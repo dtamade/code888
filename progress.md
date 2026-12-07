@@ -18728,3 +18728,17 @@
 - 结论：T3.2 再落一个真实绘制/几何切片，补全渲染与鼠标行为零回归；DoD ≤800 仍未达。
 - 合后复验（2026-12-07 12:00–13:10）：app `ec37f2c3` FF 入 main；`FULL=1 make test` **101 套 4073/0/6 RC=0**；`FULL=1 make check` **RC=0**；`test_editor` 140/140、`test_complete` 26/26；`check-tui-pty-fast` 4/4 PASS（L6 后基线）。
 - 下一步：清理任务 worktree/分支；后续 completion 候选状态/LSP 编排、paint、问题面板切片或 T7.5。
+
+## Phase LR0 — 完整上线整改 Plan（2026-12-07）
+
+- 时间：开始 2026-12-07 14:00，结束 2026-12-07 15:25（+0800）
+- 目标：对标五仓，形成 0.2.0 Local GA 可执行整改 Plan，完整覆盖差距/问题/机会/优先级，落盘 `docs/remediation.md`，并完成 3 轮独立审查 + 并发优化。
+- 事实基线：main `1779b34d`（`v0.1.0-457`）；version 仍 0.1.0；core 记录/构建/检出三值不一致（`1a79fbf3`/`4ed66d23`/`4ed66d23`）；在盘包 sha256 `efe12676`、debug_info、1,629 条构建路径；CI 裸跑被 `full-guard` 拒绝；354 单元/228,569 行；4,223 测试条目；审计 44/344 深度覆盖。
+- 改动：
+  - `docs/remediation.md` 顶部新增 `# code888 完整上线整改 Plan（Launch Readiness · 2026-12-07 · 现行单源）`（2,080 行；原 11,542 行历史章节保留在分隔线后）。
+  - `docs/plans/ROADMAP.md` §0 增加「0.2 上线整改」行并更新「下一刀」。
+  - `progress.md` 追加本条。
+- 审查：5 路只读审计（构建发布/运行时安全/架构测试/CLI-TUI/五仓对标）+ 3 路独立审查（完整性/一致性/可执行性）+ 1 路并发优化审查；所有 BLOCKER/MAJOR 直接修入 Plan，受影响章节复检。
+- 验证：结构自检 158 个问题/差距 ID、61 个任务、12 字段齐全、问题→任务→验收映射闭合、附录 A 无缺项、依赖表 61 行无环、§6.2 覆盖全部任务、gate registry owner 全部存在；`git status` 仅上述 3 文件。
+- 结论：Plan 已落盘并完成自审；0.2.0 尚未发布，G0 未开工；未验证项（当前 HEAD release 门、Docker、macOS/Windows、core TLS、真实内存峰值、外部仓库/密钥）见 Plan §11。
+- 下一步：LR-00 发布契约 → LR-01/05 版本/工具链 → LR-10/15 dist/CI；T3.2 组合层拆分可并行。

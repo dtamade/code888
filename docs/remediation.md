@@ -1,3 +1,2087 @@
+# code888 完整上线整改 Plan（Launch Readiness · 2026-12-07 · 现行单源）
+
+> **适用范围（一事一主源）**：本文件自本标题起是 code888「从当前 main 走到可公开上线」的**唯一整改 Plan**。其下既有章节（以 `# M14-L5-⑤ …` 开头）是历史模块整改记录，保留为证据与追溯，不再指导上线工作；两者冲突时以本章为准。
+>
+> **审计基线**：`main 1779b34d`（`v0.1.0-457-g1779b34d`，2026-12-07，工作树干净）；`code888 0.1.0 (phase6)`；FPC 3.3.1；core 检出 `4ed66d2328a93078758cc7176bd384e824a2a0c9`（`main`，`behind=0 ahead=4`，`src_dirty=0`）。本 Plan 中的行号/计数均为该基线的快照；实施后以当前源码与门禁实算为准。
+>
+> **对标对象**：固定五仓 `codex` / `opencode` / `grok-build` / `deepseek-harness` / `t3code`，只读对照，不 `uses`、不照抄；逐仓证据见 [`docs/reference-codebases.md`](reference-codebases.md) 与 [`docs/ARCHITECTURE-BENCHMARK.md`](ARCHITECTURE-BENCHMARK.md)。
+>
+> **纪律**：只消费 `nextpas.core.*` facade，禁 FPC RTL；core 改动必须开独立 worktree 并按 AGENTS.md §7 合回；一次主攻一个模块；关键设计先对照五仓；不留 TODO/占位/半成品；文档与代码同周期同步。
+
+---
+
+## 0. 执行摘要
+
+**结论**：code888 已经是一个**内核强、交付弱**的本地 agent runtime。它的会话五面对账、确定性重放、崩溃续跑、有界事件扇出、Linux bwrap/Landlock、脱敏单源与可复现 tar.gz 在五仓中属于第一档；但以「用户拿到就能装、就能用、出了事能诊断、发布物可信」为标准，当前**不具备公开上线条件**。
+
+阻断上线的不是 agent 能力，而是四类系统性问题：
+
+1. **发布身份与证据链不成立**：当前 main 距 `v0.1.0` 已 457 个提交，版本仍报 `0.1.0`；core 记录 rev、实际构建 rev、当前检出 rev 三值不一致；在盘 tar.gz 是 2026-11-11 的旧制品，二进制带 debug_info、含 1,629 条 `/home/dtamade` 路径；无 SHA256SUMS、签名、SBOM；CI 裸跑 `make test` / `make bench-check` 会被 `full-guard` 拒绝，FPC 安装方式也不满足 3.3.1。
+2. **服务端安全模型把客户端声明当可信输入**：`session/create` 接受客户端任意 `root` / `profile` / `sandbox`；配合 `--tools`，持有 bearer 的客户端可创建 `root=/etc`、`profile=full-access`、`sandbox=none` 的会话并写宿主文件。`file://` 注入只做字符串前缀，未归一 `..`/symlink、未做大小预检。非回环 TCP 明文 bearer、无 TLS、无入站限流、无空闲回收；审批 `approval/decide` 未驱动实际 confirm。
+3. **首次使用与帮助承诺断链**：TUI 拒绝 `--provider`，而 help、用户手册、CLI 契约都声称支持；`analyze` 首次 fake 会话会锁死 provider，之后配 key 仍静默 fake；TUI 打开文件/编辑页入口不在用户手册；`Ctrl+Shift+P` 在普通终端不可达但四处教学；坏配置会让 `--help` / `version` / `doctor` 全部 exit 3；`--help | head` 抛 `EInOutError` rc=217。
+4. **真值治理失效**：`docs/tui/README.md` 仍写多文件 BLOCKED，实际 T5.3/T7.1/T7.4 已 DONE；`docs/hooks/README.md` 写外部执行器未实现，实际已落地；协议方法数 27/31/35 三源漂移；审计覆盖一份写 328/328=100%，另一份写 44/344≈13%；`docs/` 336 个 Markdown / 83,510 行，同一执行流水散落在五处。
+
+**目标形态**：0.2.0「Local GA」——Linux x86_64 上可安装、可升级、可卸载的 CLI/TUI + loopback/UDS daemon；发布物从固定 commit/core/FPC 干净重建，带校验和、签名、SBOM 与可复现证据；非回环默认拒绝，远程/多设备不在 0.2.0 GA 承诺内（M14 仍被外部 hub 窗口阻塞）；所有当前状态文档只有一个现行结论。
+
+**规模**：61 个任务、5 个放行门（G0–G4）。G1 由两条并行链汇合：发布链 `LR-00→05→10→11→12→13→14→16→19`（8 节点）与服务端/CLI 链 `LR-00→06→22a→23→27→25→28→32→17→19`（10 节点），取较长者；G2 协议/运维 5 节点，G3 架构/质量 6 节点，G4 超越 1 节点。发布构建链独立，发布验收链依赖 CLI/服务端；服务端、CLI/TUI、文档、架构四条线可在不同 worktree 并行。
+
+**不做什么**：不换语言、不重写内核、不引入第二套 test/bench 框架、不照搬五仓的重型基础设施（codex 156 crate、opencode Effect 全栈、t3code DPoP/Cloudflare relay、deepseek 379 package）、不把「远程/手机可用」写成 0.2.0 已交付。
+
+---
+
+## 1. 事实基线与判定边界
+
+### 1.1 已复核事实（本次直接命令/源码可复现）
+
+| # | 事实 | 证据 |
+|---|---|---|
+| F-01 | `main` = `1779b34d`，`v0.1.0` tag = `40af81d7`，相距 **457** 个提交 | `git describe --tags --always`；`git rev-list --count v0.1.0..HEAD` |
+| F-02 | `code888 version` 仍输出 `code888 0.1.0 (phase6)`；版本常量在 `src/code888.version.pas` | 实跑；源码 |
+| F-03 | core 三值不一致：`NEXTPAS_CORE.rev` 记录 `1a79fbf3…`（2026-12-06）；`build/core-head.txt` 实际构建 `4ed66d23…`（2026-12-07，`ahead=4`）；当前检出同为 `4ed66d23…` | 三文件实读 |
+| F-04 | 在盘 `build/code888-0.1.0.tar.gz` sha256 `efe12676…`，2026-11-11 构建；包内 core rev 为 `e995e31284…`（2026-11-05）；包成员仅 `code888 LICENSE CHANGELOG.md THIRD-PARTY-NOTICES NEXTPAS_CORE.rev` | `sha256sum`、`tar -tzf`、包内文件 |
+| F-05 | `build/bin/code888` 为 `with debug_info, not stripped`；`strings` 含 **1,629** 条 `/home/dtamade`；strip 后 71,724,176 B → 21,618,656 B | `file`、`strings | grep -c`、`strip` 副本实测 |
+| F-06 | `.github/workflows/ci.yml` 裸跑 `make test` / `make bench-check`；`scripts/full-guard.sh` 在无 `FULL=1` 时 `exit 1`；本地 `make test` rc=2 | 源码 + 实跑 |
+| F-07 | CI/Docker 用 `apt/brew/choco install fpc`，随后断言 `3.3.1`；本机 apt 候选为 `3.2.2+dfsg-46` | `ci.yml`、`Dockerfile`、`apt-cache policy fpc` |
+| F-08 | 单元 **354** 个 / **228,569** 行；TUI **173** 单元 / **106,866** 行（**46.8%**）；**88** 个单元 >800 行；结构门只覆盖 **23 严格 + 4 冻结 = 27** 个（7.6%） | `ls src/*.pas`、`wc -l`、`check-editor-structure.py` |
+| F-09 | 测试 **4,223** 条目 / **119** 二进制；**48** 处 `CheckTrue(True, …)`；**15** 个 `Skip`（默认 6 个跳过）；**38** 处源码文本断言；**481** 处 `Sleep`/tick；**52** 个单元从未被测试直接引用 | `gen-test-count --check`、grep、测试源码 |
+| F-10 | 2 个同层 SCC：`server.agent ↔ server.daemon ↔ server.http`；`provider ↔ provider.sampling`；12 条语义 allowlist 例外，其中 `tui.runtimeport → workspace.git` 到期 **2026-12-31** | `uses` 图、SCC、`module-allowlist.txt` |
+| F-11 | 至少 12 组归一化后逐字节相同的重复实现：`ClampLspCoord` ×4、`JsonStr` ×6、`PendingToolInputOf` ×2、`TokenizeCommandLine`/`H5Tokenize` ×2、`JsonFieldStr/Int` ×2、`AccPush` ×2、`FindSpanAt` ×2、`SubagentDenyText` ×2、`HexVal` ×2、`UriToPath` ×2、字符类判定 ×3、文档符号收集 ×2 | 函数体哈希与源码逐组核对 |
+| F-12 | `session/create` 从 params 直接读取 `root` / `profile` / `sandbox`；`profile` 允许 `full-access`，`sandbox` 允许 `none`；`write_file` 只校验逻辑 root 前缀 | `src/code888.server.agent.pas` `ParseIdentityParams` / `CreateOrGet`；`src/code888.tools.fs.pas` |
+| F-13 | `file://` 注入只做字符串前缀与 `FileExists`；注释明确「`..`/symlink 归一另刀」；读取在 32KB/128KB 预算检查之前；内容仅替换 `"` 后经 JSON 往返 | `src/code888.server.agent.pas` `BuildInjectedText` |
+| F-14 | 非回环 TCP 只检查 token 非空（token 永远非空），因此实际允许任意绑定；HTTP 支持 `?auth_token=`；`/ws` 只拒绝 `Origin: null`；无 TLS | `src/code888.cli.serverops.pas`、`src/code888.server.http.pas`、`docs/server/CONTRACT.md` §TLS |
+| F-15 | `GConnMaxConns` 默认 0 = 不限，生产代码无 `SetConnMaxConns` 调用；reactor 首帧 30s 常量只被测试引用；无入站 token bucket；`hello` 是 pre-auth | `src/code888.server.daemon.pas`、`tests/server/test_daemon.lpr` |
+| F-16 | `approval/decide` 只写 `TApprovalRegistry`；runtime confirm 查询的是另一个 `ApprovalStore`；生产代码无 `Decided` 消费 | `server.agent.pas`、`runtime.turn.pas` |
+| F-17 | `events.jsonl` 以 `[fmWrite,fmAppend,fmCreate]` 打开，无文件锁；`runtime.journal` 使用 `flkExclusive`；无 session 配额/保留期 | `session.core.pas`、`runtime.journal.pas` |
+| F-18 | `TConnSink` 无 destructor，`Close` 只关通道；队列中 `PFrame` 无人释放 | `server.conn.pas` |
+| F-19 | 无 `SIGTERM`/`SIGINT` handler；`grep` 仅命中 hooks 的 condvar signal；daemon 重启后中断 turn 初始化 `slIdle`，journal 只被 CLI 消费 | `src/` grep；`session.core.pas`；`runtime.journal.pas` |
+| F-20 | HTTP `/rpc` 每请求同步 `TAgentServer`，丢弃 `AStop`；`/event` 只写一帧 `server.connected` 后关闭；`/ui/chat` 用 `EventSource("/event")` 拿不到后续消息 | `server.http.pas`、`server.web.pas` |
+| F-21 | TUI `--provider` 被守卫拒绝（`ccAnalyze/ccWorkflowRun/ccServerDaemon` 才允许）；help 与用户手册声称 TUI 支持 | `cli.pas` 守卫；`cli.format.pas`；实跑 |
+| F-22 | `analyze` 固定 `cli-analyze`；首次 fake 后设置 `CODE888_OPENAI_API_KEY` 仍输出 `fake-reply`；显式 `--provider` 报 `provider mismatch` | `cli.analyze.pas`；实跑 |
+| F-23 | `code888 --help | head -3` 触发 `EInOutError: Disk Full`，rc=**217** | 实跑 |
+| F-24 | 坏 `.code888/config.toml` 让 `--help` / `version` / `doctor` 全部 rc=3 | 实跑 |
+| F-25 | TUI `-r bad` 只显示 `[failed]`，无原因/重试；80×24 状态行不显示 `model=` | PTY 实测 |
+| F-26 | daemon `--port 0` 启动不打印实际端口；`daemon status` 默认只查 UDS | 实跑 |
+| F-27 | 文档直接矛盾至少 10 处：tui README BLOCKED、hooks README 未实现、D1–D28 vs D1–D37、协议 27/31/35、editor 6091 vs 6521、STATUS 旧 HEAD、ROADMAP 4073 vs 4223、RELEASE 73 vs 76 行、AUDIT 100% vs 13%、user-guide 旧行号 | 逐文件核对 |
+| F-28 | `docs/config/CONTRACT.md` §20 表内 `provider.base_url` 重复两次；正文计数与表行数、用户手册三者不一致 | `awk`/grep |
+| F-29 | `image_generate` 无条件注册，但无图像 provider 实现；`graph` 只有 `TNullGraphSearch` 恒返回未实现；4 个兼容单元全仓零外部 `uses` | `tools.assemble.pas`、`tools.media.pas`、`tools.graph.pas`、grep |
+| F-30 | `check_cli_contract.py` 99 项 PASS；`FULL=1 make test` 最近记录 101 套 4073/0/6；`FULL=1 make check` RC=0（均为 `1779b34d` 前的本地记录，本次未重跑） | 实跑静态门；ROADMAP/progress 记录 |
+
+> **计数口径**：F-01..F-30 是 `1779b34d` 快照；`AUDIT-20261126.md` 的 344 单元/221,674 行、`AUDIT-FULL.md` 的 328 文件/207,505 行是各自审计日期的分母，不要求与当前 354/228,569 相同；测试条目/套件数以 `gen-test-count --check`/`ROADMAP` 实算为准。文档中禁止把不同日期的分母混用为同一结论。
+
+### 1.2 五仓对标结论（只读，证据在各自仓）
+
+| 维度 | 五仓成熟做法 | code888 现状 | 结论 |
+|---|---|---|---|
+| 安装/升级 | codex 安装方式识别→升级动作单源；opencode `install` 支持版本/路径/PATH；grok `install.sh` + `grok update` + 通道；t3code `install.sh` + `t3 update` + `t3 service install` | 仅源码构建、`make install` 单二进制、tar.gz、Dockerfile | **缺一等公民安装/升级** |
+| 发布工程 | t3code nightly→stable 晋升、六产物并行、签名/公证、`SHA256SUMS`、真机 smoke；codex release matrix + tag 校验 | 可复现 tar.gz 是强项；无签名/SBOM/三平台产物/发布 workflow | **可复现是优势，交付链不完整** |
+| 协议协商 | grok leader `LEADER_PROTOCOL_VERSION` + `ClientCapabilities`；codex app-server v1/v2；deepseek API Gateway descriptor | `server schema` 35 方法冻结，无 hello 能力协商/客户端版本区间 | **缺版本握手** |
+| 服务端安全 | t3code relay DPoP + scope 表；opencode HMAC session token + 一次性配对码 + CORS；codex auth generation + RPC gate | 单静态 bearer 全权、无 TLS、无 scope/轮换、无入站限流 | **安全模型落后一代** |
+| 命令可靠性 | t3code `CommandReceiptStore` + `EventStore.readByCommandId` + `EffectOutbox` | `turn/run` 重试无 `command_id` 收据；副作用无 outbox | **断线重试可能重复执行** |
+| 事件一致性 | codex daemon recovery 快照；grok `StrictAppendAck` / `Indeterminate` + generation | eventhub 有界 + reset 快照是强项；无持久 generation | **需补 epoch** |
+| 数据格式 | deepseek 相邻 session format 迁移 + 类型指纹；codex 编号迁移 | session 无 format version；config 无 schema version | **升级兼容不可证明** |
+| 可观测/诊断 | codex doctor 17 模块 check registry；t3code metrics/OTLP/诊断；grok `mcp doctor` | doctor 9 行且被坏配置阻断；Diag 纯函数无生产出口；无 metrics/audit | **测试可读、生产不可读** |
+| 沙箱 | codex Linux bwrap/Landlock + Windows service + 进程硬化；grok 5 档 profile；deepseek Windows ACL/JobObject | Linux bwrap/Landlock 双臂强；macOS/Windows 无 OS 沙箱 | **Linux 强，平台承诺要诚实** |
+| 扩展/架构 | codex ext contributor；grok sans-IO dispatch + ACP；deepseek Remote descriptor | TUI 直接持有 runtime 桥；无 sans-IO 边界；`server.agent` 6,012 行 | **TUI/server 巨对象是主要架构债** |
+
+**明确保留的差异化资产**（不得为对标换掉）：`session verify` 五面/六面对账、`session replay --verify` 确定性重放、`runtime.journal` 崩溃续跑、SIGKILL 崩溃矩阵、有界 eventhub/activity inbox、Linux bwrap/Landlock、脱敏单源、SSRF/重定向防护、per-session gate + owner lease、可复现 tar.gz + staging install 双跑。
+
+### 1.3 根本性判断
+
+1. **技术路线成立，不建议换语言或重写内核。** Pascal + `nextpas.core` facade + 单机引擎 + 薄 hub 的定位与代码规模匹配；五仓中没有任何一家的架构可以直接移植，照搬会引入更大的组织成本。code888 的问题是实现与交付纪律，不是语言选型。
+2. **服务端安全模型必须反转。** 当前是「持有 token = 本机全权，客户端可自选 root/profile/sandbox」。这对单机单用户可解释，对任何 LAN/多设备/多租户场景都是根本性错误。0.2.0 必须改成「服务端定义上限，客户端只能收紧」；非回环默认拒绝，TLS 与设备 token 是开放远程的前置条件。
+3. **TUI 的结构债已经越过可维护阈值。** `tui.session.editor.pas` 6,521 行 / 257 方法，`tui` 占全仓 46.8%；结构门只覆盖 7.6% 的 >800 行单元。T3.2 必须继续拆到 ≤800 行，并把头部巨文件纳入只许减的冻结档；否则每次编辑器改动都在扩大回归面。
+4. **「单源」目前是文档口号，不是可执行门。** 协议方法数、审计覆盖、editor 基线、测试计数、配置键表都存在多源；`PUBLIC_FROZEN=PASS` 只存在于文档，仓库里没有脚本。上线前必须把关键真值做成生成/校验门，否则文档会继续漂移。
+5. **远程/手机不是 0.2.0 的可交付范围。** M14 codelink 仍被 hub 五问与 staging 窗口阻塞；仓内没有真机/公网证据。0.2.0 只能承诺本地 GA；把远程写成「已完成」会直接违反项目「不虚构能力」的纪律。
+
+### 1.4 事实 / 推断 / 未知
+
+**事实**：§1.1 全部条目；五仓对照中的路径与行号来自只读勘探。
+
+**推断（高置信，未在本轮实跑）**：
+- 当前 CI 在 GitHub Actions 上不能通过（`full-guard` + FPC 3.3.1 安装）。
+- Dockerfile 很可能构建失败或产出不可用镜像（Ubuntu 24.04 apt 的 FPC 通常为 3.2.x；无 libgit2 运行时；`COPY .` 带入构建产物）。
+- 87% 未深度审计的代码面（尤其 TUI 163 单元）仍可能藏有 high；这是 `AUDIT-20261126.md` 自己的推断。
+- 大 `state/get` 响应与大单行文件注入可能造成内存峰值；`TConnSink` 断连会泄漏队列帧。
+- 绝对阈值 + best-of-3 + 2× R 门的性能体系，在共享机/CI 上会假绿或假红。
+
+**未知（必须在对应任务中取得证据）**：
+- 当前 HEAD 的 `FULL=1 make release-check` 是否通过（本次未重跑；0.1.0 证据只覆盖 `40af81d7`）。
+- macOS/Windows 上 TUI、daemon、PTY、LSP、git 是否等价可用；CI 只跑 `test-tools`。
+- core TLS facade 能否直接包住 daemon 的 accept socket；若不能，需按 AGENTS.md §7 反哺。
+- 目标部署是否在 TLS 反向代理/SSH 隧道之后；若是，可降低非回环整改的紧急度，但不能替代默认拒绝。
+- 真实多进程写 `events.jsonl` 的交错概率与可观测后果；需并发写测试量化。
+- 4096 owners / 2000 条 messageList 的真实内存峰值；需压测。
+- 外部仓库/发布渠道是否存在；当前工作树 `git remote -v` 为空。
+
+---
+
+## 2. 差距、问题、机会与优先级总表
+
+> 优先级定义：**P0 = 不修不得宣称上线**；**P1 = 0.2.0 GA 前必须完成或明确风险接受**；**P2 = 上线后 1–2 迭代**；**P3 = 明确不做/规模化成因**。每条都必须映射到第 4 章任务；`→ LR-xx` 即验收归属。
+
+### 2.1 P0：上线阻断
+
+| ID | 问题/差距 | 关键证据 | 任务 |
+|---|---|---|---|
+| REL-01 | 发布契约缺失：平台、渠道、版本语义、支持期、EOL、安全姿态未定 | ROADMAP 无发布工程条目；`version.pas` 仍 0.1.0 | LR-00 |
+| REL-02 | FPC 3.3.1 获取方式未钉住；CI/Docker 用发行版包并断言 3.3.1 | `Makefile:1`、`check-toolchain.sh`、`ci.yml`、`Dockerfile` | LR-05、LR-10、LR-14、LR-15 |
+| REL-03 | 版本身份陈旧：457 提交后仍 0.1.0；无 commit/build/core 元数据 | `version.pas`、`git describe` | LR-01 |
+| REL-04 | 发布包打的是 dev 二进制：debug_info、未 strip、1,629 条构建路径 | `file`、`strings`、在盘 tar.gz | LR-10、LR-12 |
+| REL-05 | 无 SHA256SUMS / 签名 / SBOM / provenance | `release-check.sh` 只打印 sha | LR-12 |
+| REL-06 | CI 不可用；无 tag 触发 release、无 artifact 上传、无 nightly | `ci.yml`、`full-guard.sh` | LR-15、LR-16 |
+| REL-07 | core 依赖三值不一致；包内嵌「记录 rev」而非「实际构建 rev」 | `NEXTPAS_CORE.rev`、`build/core-head.txt`、包内文件 | LR-11 |
+| REL-08 | 安装/升级/卸载生命周期缺失；`install` 只装二进制 | `Makefile:1317-1319`；无 `uninstall` | LR-13 |
+| REL-09 | 包成员缺 README/用户手册/校对和/core MIT 全文/补全/man | `tar -tzf`；`THIRD-PARTY-NOTICES` | LR-12 |
+| REL-10 | CHANGELOG 快照停在 `10687391`/2026-10-30；包内更旧 | `CHANGELOG.md` | LR-02 |
+| REL-11 | 发布门未接线且重复：`accept-0.1.0`、`check-toolchain`、`check-tui-pixels/resize/snapshots`、`check-editor-fixtures` 不在 release-check；`check-editor-1m` 重复跑 | `Makefile` 配方 | LR-19、LR-18 |
+| REL-12 | Dockerfile 无 `.dockerignore`、root 运行、无 FPC pin、无多阶段、无运行时依赖、只跑 version | `Dockerfile` | LR-14 |
+| REL-13 | 测试不可移植：固定临时名、`$HOME/.cache`、`/tmp/test.txt`、GNU 工具、绝对值性能门 | 测试/脚本 | LR-18 |
+| SEC-01 | `session/create` 接受客户端任意 root/profile/sandbox；`--tools` 下可写宿主 | `server.agent.pas`、`tools.fs.pas` | LR-20 |
+| SEC-02 | `file://` 注入路径穿越/symlink/超大读取；多行文件静默不注入 | `server.agent.pas` `BuildInjectedText` | LR-21 |
+| SEC-03 | 非回环明文 bearer、无 TLS、query token、Origin 只拒 null | `cli.serverops.pas`、`server.http.pas` | LR-22 |
+| SEC-04 | 无入站限流/连接上限/idle 回收；pre-auth hello 可打 | `daemon.pas`、`agent.pas` | LR-23 |
+| SEC-05 | exec allowlist 只看命令主名；`cat/grep` 可读逻辑根外；env 继承 | `workspace.permission.pas`、`tools.exec.pas` | LR-24 |
+| SEC-06 | `approval/decide` 不驱动 confirm；远程审批链未闭环 | `server.agent.pas`、`runtime.turn.pas` | LR-25 |
+| SEC-07 | `events.jsonl` 无跨进程锁、无配额/保留期 | `session.core.pas` | LR-26 |
+| SEC-08 | 会话目录 0755、事件/meta 0644；HOME 为空回退 `/tmp/.code888` | core `fs.base`、`session.core.pas` | LR-26 |
+| SEC-09 | 单 token 全局全权；无 scope/角色/每设备 token/轮换失效 | `server.auth.pas`、`server.agent.pas` | LR-22 |
+| SEC-14 | PTY 面内存/CPU/超时帽未布防；core `TPtyProcess.Spawn` 无 RLIMIT_AS/CPU（H4/C1） | `AUDIT-20261126.md:269,571`；`tools.exec.pas` | LR-69 |
+| DOC-01 | `docs/tui/README.md` 仍写多文件 BLOCKED，与 STATUS DONE 矛盾 | 两文件对照 | LR-03 |
+| DOC-02 | `docs/hooks/README.md` 写外部执行器未实现，实际已落地 | README vs EXECUTOR/源码 | LR-03 |
+| DOC-03 | 审计覆盖 328/328=100% vs 44/344≈13%，无现行结论 | `AUDIT-FULL.md` vs `AUDIT-20261126.md` | LR-04 |
+| DOC-04 | 协议方法数 27/31/35 三源漂移 | `schema.pas`、`codeServer888.md`、`server/CONTRACT.md` | LR-03、LR-41 |
+| DOC-05 | editor 冻结基线 6091/231 vs 6521/257 | CONTRACT vs 结构门 | LR-03、LR-53 |
+| DOC-06 | D1–D28 vs D1–D37；docs/README 与 README 仍写「三仓」 | 多文件 | LR-03 |
+| DOC-07 | STATUS 仍写旧 HEAD/旧分支；ROADMAP 4073 vs 4223；RELEASE 73 vs 76 行 | 多文件 | LR-03 |
+| DOC-08 | 用户手册旧行号；配置表与 CONTRACT 计数/重复行不一致 | `user-guide.md`、`config/CONTRACT.md` | LR-03、LR-33 |
+| CI-01 | CI 裸跑被 FULL 门拒绝；无隐藏 `FULL=1` | `ci.yml`、`full-guard.sh` | LR-15 |
+| CI-02 | CI FPC 安装与 3.3.1 要求冲突 | `ci.yml`、`Dockerfile` | LR-05、LR-15 |
+| AUD-01 | 87% 单元未深度审计；24 medium / 13 low（tui.session Phase 1）待修 | `AUDIT-20261126.md` | LR-57 |
+| UX-01 | TUI `--provider` 被拒，help/手册/契约承诺支持 | 实跑 + 三文件 | LR-30 |
+| UX-02 | fake 首会话锁 provider；配 key 仍静默 fake | `cli.analyze.pas`；实跑 | LR-30 |
+| UX-03 | 坏配置阻断 `--help`/`version`/`doctor` | 实跑 | LR-31 |
+| UX-04 | `--help | head` 抛 `EInOutError` rc=217 | 实跑 | LR-31 |
+| UX-05 | 子命令 `--help` 多数报错；`help analyze` 只打印全局 help | 实跑 | LR-31 |
+| UX-06 | 帮助缺 `--config`/`--tools` 选项段；provider 列表缺 gemini/grok/xai；export 说明错位 | `cli.format.pas` | LR-31 |
+| UX-07 | TUI 文件窗/编辑页入口不在用户手册；`Ctrl+Shift+P` 不可达；`/palette` 未文档化 | 用户手册、CONTRACT、键位 | LR-32 |
+| UX-08 | permission profile 无用户级 recipe；项目层写入 exit 3；y/N 未记录 | 用户手册、`tui.launch.policy.pas` | LR-32、LR-33 |
+| UX-09 | TUI `[failed]` 无原因/重试；网络错误无 provider/model/endpoint | PTY 实测 | LR-32 |
+| UX-10 | 80 列状态行不显示 provider/model；fake 不显式标识 | PTY 实测 | LR-32 |
+| STB-01 | TConnSink 无析构，断连泄漏队列帧 | `server.conn.pas` | LR-29 |
+| STB-02 | owner/每连接 session 表 4096 只增不删 | `server.sessions.pas`、`server.agent.pas` | LR-29 |
+| STB-03 | `state/get` 返回全量 2000 条消息，出站无字节上限 | `server.agent.pas`、`server.conn.pas` | LR-23 |
+| STB-04 | `Compact`/`BudgetDeduct` 不持 `FMu` | `session.core.pas` | LR-29 |
+| STB-05 | 每连接单 activity inbox，多 session 订阅串台 | `server.agent.pas` | LR-29 |
+| STB-06 | legacy `TAgentServer.Create` 在 try 外，构造失败泄漏 | `server.daemon.pas` | LR-29 |
+| STB-07 | HTTP `/rpc` 同步长 turn；`/event` 单帧；`control/shutdown` 被丢弃 | `server.http.pas` | LR-27 |
+| STB-08 | reactor/legacy 两套连接语义；sniff 消费 7 字节不回放；OPTIONS 8 字节识别不了 | `server.daemon.pas`、`server.http.pas` | LR-27、LR-50 |
+| STB-09 | 标准 LSP `shutdown/exit` 在 reactor 路不生效 | `server.agent.pas`、`server.daemon.pas` | LR-27 |
+| STB-10 | 无 SIGTERM/SIGINT 优雅退出；无 supervisor/PID | `src/` grep | LR-28 |
+| STB-11 | 重启后中断 turn 显示 `Idle`，客户端无法区分 | `session.core.pas`、`runtime.journal.pas` | LR-28 |
+| STB-12 | 无 metrics/audit/结构化日志；Diag 纯函数无生产调用 | `server.diag.pas`、`server.daemon.pas` | LR-46 |
+| STB-13 | 无 config 热重载；未知键静默忽略 | `config.pas`、`cli.pas` | LR-44、LR-46 |
+| STB-14 | 无 session/config 格式版本与迁移 | `session.core.pas`、`config.pas` | LR-44 |
+| STB-15 | `session list` 硬钳 64，无 cursor/limit | `server.agent.pas` | LR-23 |
+| OPS-01 | 无 `hello` 能力协商/客户端版本区间 | `server.agent.pas`、`schema.pas` | LR-40 |
+| OPS-02 | 协议 schema 与方法表未生成文档，计数漂移 | `schema.pas`、三份文档 | LR-41 |
+| OPS-03 | mutating RPC 无 `command_id` 收据，断线重试可能重复执行 | `server.agent.pas`、`runtime.turn.pas` | LR-42 |
+| OPS-04 | 事件无持久 generation；重启后同 seq 可能误判已同步 | `eventhub.pas`、`server.agent.pas` | LR-43 |
+| ARCH-01 | `server.agent` 6,012 行 / `daemon` 3,679 行；同层 SCC；无 transport 适配层 | `wc -l`、SCC | LR-50 |
+| ARCH-02 | 88 个 >800 行单元，结构门只覆盖 27 个；`PUBLIC_FROZEN` 无脚本 | 结构门、grep | LR-53 |
+| ARCH-03 | 12 组重复实现；`check-duplication` 只做硬编码家族 | §1.1 F-11 | LR-52 |
+| ARCH-04 | eventhub/activity/relay/audit/conn 各自实现有界环/队列 | 多文件 | LR-51 |
+| ARCH-05 | 两套连接/写泵与两套 token 读取 | `daemon.pas`、`server.auth.pas`、`server.udsrpc.pas` | LR-51 |
+| ARCH-06 | 136 deprecated / 113 REMOVAL_IN / 4 个零使用兼容单元 | grep | LR-55 |
+| ARCH-07 | `image_generate` 无 provider；`graph` 恒未实现；`server.pair`/relay/diag/web 占位 | 多文件 | LR-55 |
+| AUD-02 | 48 处 `CheckTrue(True)`、15 Skip、38 源码文本断言、481 Sleep/tick | 测试源码 | LR-56 |
+| AUD-03 | 52 个单元从未被测试直接引用 | 单元引用比对 | LR-56 |
+| AUD-04 | 性能门绝对阈值 + best-of-3 + 2× R；CI 不跑重门 | `bench-check.sh`、`bench-repeat.sh` | LR-18、LR-65 |
+
+### 2.2 P1：0.2.0 GA 前完成或明确风险接受
+
+| ID | 问题/差距 | 关键证据 | 任务 |
+|---|---|---|---|
+| REL-14 | 包格式/平台矩阵只有 Linux x86_64 ELF；无 OS/arch 命名 | `file`/`ldd`、`Makefile` | LR-00、LR-13、LR-67 |
+| REL-15 | 仓库卫生：`build/`、tracked `build/logs`、`ppas.sh`、2.4MB `progress.md` | `git ls-files`、`ls` | LR-58 |
+| REL-16 | `accept-0.1.0` 只覆盖 fake CLI，无真 provider mock/TUI 权限/编辑 | `e2e/accept-0.1.0.sh` | LR-17 |
+| REL-17 | 无安装方式识别/`update --check` | `doctor` | LR-13 |
+| UX-11 | 用户手册无安装/升级/故障排查/隐私/平台矩阵；README 无 quickstart | `README.md`、`user-guide.md` | LR-33 |
+| UX-12 | 无 `SECURITY.md` / issue 模板 / `CONTRIBUTING` / 反馈渠道 | `.github` 只有 `ci.yml` | LR-06、LR-58 |
+| UX-13 | 无日志位置/诊断包；`doctor` 无 core 路径/config 解析/sandbox 行 | `cli.support.pas` | LR-46 |
+| UX-14 | `session list` 空态无输出；损坏会话显示 0/0；JSON 信封不一致 | 实跑 | LR-31 |
+| UX-15 | 无 `session delete`/GC CLI；TUI 两段式删除是唯一入口 | 命令面 | LR-32 |
+| UX-16 | daemon 默认端口不可发现；`daemon status` 不查 TCP | 实跑 | LR-28、LR-32 |
+| UX-17 | 无 `NO_COLOR`/颜色模式；中英混排无策略 | 源码/文档 | LR-32 |
+| UX-18 | 配置文档不全：缺 `permission.*`、`tools.*`、`provider.retry/fallback/rate`、`status_line*`、`keybinds.*`、`clipboard`、`hub.*` | `user-guide.md` §9 | LR-33 |
+| UX-19 | 配置迁移/0.2.0 权限弃用窗口未文档化 | `version.pas`、config CONTRACT | LR-33、LR-44 |
+| UX-20 | `docs/config/README.md` 示例展示明文 `api_key` | 该文件 §2.1 | LR-33 |
+| OPS-05 | 无统一错误码目录；CLI/provider/JSON-RPC 各自分类 | 多文件 | LR-45 |
+| OPS-06 | 无 secret store 抽象；MCP OAuth 与 provider key 分散 | `config.pas`、MCP | LR-47 |
+| OPS-07 | 无 command outbox/workspace lease | `runtime.tooljournal.pas` 只有 intent | LR-48 |
+| ARCH-08 | `provider ↔ provider.sampling` 环 | uses 图 | LR-54 |
+| ARCH-09 | `tui.runtimeport → workspace.git` allowlist 到期 2026-12-31 | `module-allowlist.txt` | LR-55 |
+| ARCH-10 | 无 API/协议/会话格式版本化与弃用窗口 | 多文件 | LR-44 |
+| DOC-09 | `docs/plans` 48 个 `PLAN-realuse-round*`；`progress.md` 2.4MB | `ls`、`wc` | LR-58 |
+| DOC-10 | 模块 registry 34 行 vs 人读索引 17 行 | 两文件 | LR-03、LR-50 |
+| DOC-11 | `docs/` 336 个 Markdown / 83,510 行 / 11MB，体量大 | `find`/`wc` | LR-58 |
+| DOC-12 | `PUBLIC_FROZEN=PASS` 只存在于文档，仓库无脚本 | grep | LR-53 |
+| DOC-13 | `docs/plans` 无 README，索引缺失 | `ls` | LR-58 |
+| DOC-14 | 同一执行流水散落在 `progress.md`/`findings.md`/`ROADMAP §8`/`remediation.md`/`PLAN-realuse-round*` 五处 | 多文件 | LR-58 |
+| DOC-15 | 用户手册引用旧行号/旧路径（如 TUI 入口） | `user-guide.md` | LR-03 |
+| CI-03 | 只有 Linux 主 job；macOS/Windows 只跑 `test-tools` | `ci.yml` | LR-16、LR-67 |
+| CI-04 | 无 nightly/soak/fuzz 持续门 | 脚本 | LR-65 |
+| SEC-10 | 无 auth/approval/exec 审计落盘；crash/journal 未脱敏 | `server.diag.pas`、`runtime.journal.pas` | LR-46 |
+| SEC-11 | Docker 默认 root | `Dockerfile` | LR-14 |
+| SEC-12 | macOS/Windows 无 OS sandbox | `tools.exec.pas` | LR-67 |
+| SEC-13 | 无供应链依赖审计/许可证扫描 | 仓内无工具 | LR-12 |
+| STB-16 | `server.pair` 只有弱 stub（6 位+TTL，不比对签发码），不接生产 | `server.pair.pas` | LR-55 |
+| STB-17 | `server.relay.*`/`server.diag.*`/`server.web` 占位或未接线 | 多文件 | LR-55 |
+| ARCH-12 | `PUBLIC_FROZEN` 无执行门（与 DOC-12 同源，架构视角） | 文档/脚本 | LR-53 |
+| ARCH-13 | TUI 直接持有 runtime 桥，无 sans-IO Op/Event 边界 | `tui.loop`/`runtimeport` | LR-62 |
+| ARCH-14 | 现有 `TTurnPhase` 已存在，但迁移表覆盖/缺口未量化 | `runtime.turn.pas`、`check-turn-phase-contract` | LR-63 |
+| ARCH-15 | 无统一 contributor/extension 抽象；prompt origin 未强类型；重试决策仍布尔分类 | `hooks`/`runtime`/`provider` | LR-64 |
+| UX-21 | 无面向用户的 release notes，CHANGELOG 是 git log 快照 | `CHANGELOG.md` | LR-02 |
+| UX-22 | 无平台支持矩阵；macOS/Windows TUI/daemon 未验证 | `README.md`/`user-guide.md` | LR-00、LR-67 |
+| UX-23 | 无用户级示例（config/provider/MCP/workflow/TUI） | `examples/` | LR-33、LR-60 |
+| UX-24 | README/docs 仍写「三仓」，与五仓固定不符 | 多文件 | LR-03 |
+| UX-25 | 用户手册引用旧源码行号/旧 TUI 入口 | `user-guide.md` | LR-03 |
+| UX-26 | 无 `session delete`/GC CLI，只有 TUI picker | 命令面 | LR-32 |
+| UX-27 | `completion bash/zsh` 缺 `daemon/update/init/session delete` | `completion` | LR-31、LR-32 |
+| UX-28 | 无 `NO_COLOR`/`tui.color` 显式颜色模式 | `tui.theme` | LR-32 |
+| UX-29 | 中文 TUI + 英文 CLI 错误混排，无语言策略 | UI/CLI | LR-32 |
+| UX-30 | `help analyze`/`version --help` 不工作 | 实跑 | LR-31 |
+| UX-31 | TUI 下 `-c/-s` 静默忽略，仅 `-r` 生效 | `cli.pas`/`tui.launch` | LR-31 |
+| UX-32 | `docs/README` 用户手册排第 10，README 无 quickstart 入口 | `docs/README.md` | LR-33 |
+| UX-33 | 发布包不含 README/用户手册/补全/man | 包成员 | LR-12 |
+| AUD-05 | 主审计 M3–M42 / L1–L9 与 tui.editor 约 14 条 medium/low 未逐项映射 | `AUDIT-20261126.md:502-555` | LR-59、`AUDIT-STATUS.md` |
+
+### 2.3 P2/P3：上线后或明确不做
+
+| ID | 问题/机会 | 任务/处置 |
+|---|---|---|
+| P2-01 | 首次启动无欢迎/向导/sample config/guided edit | LR-60 |
+| P2-02 | 无模型目录/能力/context/价格缓存 | LR-61 |
+| P2-03 | TUI 直接持有 runtime 桥，无 sans-IO Op/Event 边界 | LR-62 |
+| P2-04 | 现有 `TTurnPhase` 已存在；需核对迁移表覆盖缺口，不新建第二套 FSM | LR-63（仅补缺口，不重写） |
+| P2-05 | 无统一 contributor/extension 抽象；prompt origin 未强类型；重试决策仍是布尔分类 | LR-64（评估后决定） |
+| P2-06 | 无可选 OTLP/metrics 导出；无本地 usage 统计 | LR-66 |
+| P2-07 | 性能门无机器缩放/历史曲线；无 nightly soak | LR-65 |
+| P2-08 | 无 Homebrew/AUR/npm 等包管理器渠道 | LR-13/LR-16（0.2.0 仅 tar.gz + 容器） |
+| P2-09 | 无 checkpoint/workspace lease（跨客户端回滚） | LR-48 |
+| P2-10 | 无模型/provider OAuth/device code | LR-47 |
+| P2-11 | 权限规则来源只有 user/project 三层，无 managed/企业策略合并 | LR-68 |
+| P2-12 | 无签名/公证的 macOS/Windows 产物；无包管理器渠道 | LR-67、LR-13（0.2.0 不做） |
+| P3-01 | 企业 MDM/租户/计费/多区域 relay | **明确不做**；单机 + 薄 hub 定位外 |
+| P3-02 | Claude/Codex 配置导入 | **明确不做**；无用户证据，先保持配置单源 |
+| P3-03 | 桌面/移动全产物矩阵 | **不做**；M14 未解除前不铺 |
+| P3-04 | 默认遥测上报 | **明确不做**；保持本地优先，opt-in 才考虑 |
+| P3-05 | OS service install / Windows service / ACL/JobObject（五仓有，code888 无） | **0.2.0 不做**；Linux GA 用 systemd/容器 runbook；Windows 非 GA；理由：单机 CLI + 薄 hub，服务化另立 M15 |
+| P3-06 | `code888/progress` 可选通知未实现、`TODO(L1-next)` 生产者清单 | **0.2.0 不做**；协议可选面，文档标注未实现；不进 GA 能力 |
+| P3-07 | `McpWireListToolDefs` 错误文案通用化 | **P2 后置**；行为已 fail-closed，仅文案/可观测性；归 LR-46 日志改进，不阻塞 GA |
+| P3-08 | core `text.buffer` 小文档 8KB 重打包、core landing/mcp-schema | **上游/已解决**；前者归 core 性能候选，后者 2026-11-24 已解决；本仓不设任务 |
+| P3-09 | TUI T4.2 横向滚轮/终端原生 ClickCount | **后置 core**；需 core additive `DeltaX`/`ClickCount`，登记 `core-required-symbols.txt`；0.2.0 不承诺 |
+| P3-10 | TUI T6.3 `source.fixAll` 批量 / `workspace/executeCommand` | **明确不做**；架构裁决见 STATUS §2；不进入 0.2.0 能力清单 |
+| P3-11 | OSC52 读剪贴板 | **明确不做**；T4.3 已按三仓裁决拒绝，保留写路径 |
+| P3-12 | T-23 跨进程 `session list` 可见性延迟 | **已登记边界**；数据不丢，仅跨进程读到上一值窗口；LR-26 文档写明，不设修复任务 |
+| P3-13 | PTY 内存/CPU 帽（H4/C1） | 见 **LR-69**（P1，core 反哺依赖；0.2.0 必须有 fail-closed 或风险接受） |
+
+### 2.4 超越机会（在合理范围内）
+
+| ID | 机会 | 依据 | 任务 |
+|---|---|---|---|
+| OVR-01 | 五面/六面 `session verify` + 确定性重放 + 崩溃矩阵做成对外可验证的「数据完整性」卖点 | 五仓无同形单命令对账 | LR-17、LR-33 |
+| OVR-02 | 发布物「可复现 + 校验和 + SBOM + 干净重建」一次做全，超过多数单机 agent | t3code 最强，code888 已有可复现 tar 基础 | LR-10、LR-12、LR-16 |
+| OVR-03 | 本地优先隐私：默认零外发遥测、`export` 默认脱敏、`--raw` 显式风险 | 五仓中 codex/t3 有外发分析 | LR-06、LR-33、LR-66 |
+| OVR-04 | 首次使用闭环：安装→配置→第一次真对话→第一次 agent 编辑→session verify | 五仓均有安装入口，但少有把「验证」做成用户路径 | LR-13、LR-32、LR-60 |
+| OVR-05 | 错误目录 + doctor check registry + 诊断包，做成可脚本消费的运维面 | codex doctor 最强；code888 已有纯 Diag 函数 | LR-45、LR-46 |
+| OVR-06 | 协议能力协商 + 命令收据 + 事件 generation，达到 t3code 级断线可靠性 | t3code 是标杆 | LR-40、LR-42、LR-43 |
+| OVR-07 | TUI 编辑器的多缓冲/多文件审阅/语义 diff/三方合并继续领先 | 五仓编辑器能力普遍弱于 code888 | LR-53、LR-62 |
+
+
+---
+
+## 3. 目标形态与发布契约
+
+### 3.1 0.2.0「Local GA」定义
+
+**一句话**：用户在一台干净的 Linux x86_64 机器上，用签名校验过的发布包或容器，在 10 分钟内完成安装、配置一个真实 provider、完成第一次对话与第一次 agent 文件编辑，并能用一条命令验证会话完整性；升级/卸载不丢用户数据；出问题时能生成可附 issue 的诊断包。
+
+**默认采用以下口径**（LR-00 冻结；若发布负责人否决，必须在 LR-00 记录替代方案并重跑受影响任务）：
+
+| 项 | 0.2.0 口径 |
+|---|---|
+| 版本 | SemVer：`0.2.0`（stable）、`0.2.0-rc.N`、`0.2.0-dev.N+<sha>`；`version` 输出 commit/core/FPC |
+| 平台 | **GA：Linux x86_64**（glibc ≥ 2.34，与当前 ELF 一致）；Linux aarch64 为 nightly/best-effort，未 smoke 不进 GA；macOS/Windows 标记 experimental，不承诺 |
+| 渠道 | GitHub Release（或等价制品库）tar.gz + `SHA256SUMS` + 签名 + SBOM；容器镜像（ghcr.io 或等价）；源码构建 |
+| 安装 | `install.sh`（POSIX）默认 `~/.local`，支持 `--prefix` / `--version` / `--no-modify-path`；`make install` 同步安装文档/补全/man |
+| 升级 | `code888 update --check` 只打印建议命令；0.2.x 内原地升级；0.1.0→0.2.0 需迁移说明；不支持回滚到 0.1.0 写新会话 |
+| 安全姿态 | **0.2.0 只绑 `127.0.0.1` / UDS；非回环绑定直接拒绝（不提供 `--allow-remote`）**；公网入站明确禁止；远程/手机/TLS 不在 0.2.0 GA（0.3 任务 LR-22b） |
+| 兼容 | 0.1.0 会话可读；config 旧键可用；协议 1 加性扩展；`hello` 协商；0.2.0 起 `permission.profile` 缺键收紧为 read-only |
+| core | 发布构建锁定 `NEXTPAS_CORE.rev` 的精确 rev；开发仍跟随最新 main；发布包记录实际构建 rev |
+| 支持期 | 0.2.x 安全修复；0.1.0 在 0.2.0 发布日 EOL |
+| 发布门 | `FULL=1 make release-verify` + 干净环境 artifact acceptance + CI 绿 + 签名/校验和 + 文档真值门 |
+
+### 3.2 最佳形态原则（本 Plan 所有任务的设计约束）
+
+1. **上限由服务端定义**：客户端只能收紧，不能放宽 root/profile/sandbox/权限。
+2. **失败优先**：未知配置、未知协议版本、未知格式版本、越界路径、缺失审批一律 fail-closed，并给可操作错误。
+3. **有界资源**：连接、队列、帧、响应、注入、会话、事件环、审计环全部有显式上限与丢弃计数；不靠“通常不会”。
+4. **单源可验证**：协议方法、配置键、测试计数、版本、core rev、editor 基线、审计覆盖都从代码/生成物派生，文档由门校验。
+5. **可复现交付**：源码/编译器/core/构建根固定；tar 可复现；二进制 strip 且不含构建者路径；校验和/签名/SBOM 可验证。
+6. **本地优先**：默认零外发遥测；导出默认脱敏；远程能力显式开启并单独验收。
+7. **按模块推进**：一次一个模块；先读 CONTRACT，再实现，再 `tests/<module>`；跨模块只经文档化 API。
+8. **不为复用而复用**：只抽被 ≥2 个真实调用方使用的纯能力；薄门面保留白名单；不引入第二套框架。
+
+### 3.3 非目标（0.2.0 明确不做）
+
+- 公网直接监听、无 TLS 的 LAN 服务、单 token 多租户。
+- 远程/手机 GA、hub/codelink 全链、多区域 relay。
+- 桌面/移动全产物矩阵、企业 MDM/计费、默认遥测上报。
+- 重写内核、换语言、引入第二套 test/bench、照搬五仓重型基础设施。
+- 在 0.2.0 内把 300 个未审计单元全部逐行审完；采用「高风险面全审 + 其余抽样 + 书面风险接受」（LR-57）。
+
+---
+
+## 4. 整改任务（问题 → 整改 → 验收）
+
+> **读法**：每个任务给出 11 个字段。`问题` 对应第 2 章 ID；`完成标准` 必须是可运行命令/可观察输出。任务按放行门分组，组内顺序即实现顺序；跨组依赖见 §5。
+
+### 4.1 P0-0：发布真值与决策（Gate G0）
+
+#### LR-00 发布契约冻结（P0）
+
+- **问题**：REL-01、REL-14、UX-22、P3-01..04。
+- **根因**：ROADMAP 以模块开发为轴，没有「对外发布」的单一契约；版本、平台、渠道、支持期、安全姿态分散在 README/RELEASE/user-guide。
+- **目标形态**：一份可执行的 `docs/plans/RELEASE-0.2.0.md`，冻结 §3.1 全部口径；所有后续任务引用它，不再各自解释。
+- **整改方案**：新建 RELEASE-0.2.0（0.1.0 文档保留为历史）；写清平台矩阵、渠道、版本语义、安装/升级/卸载、支持期/EOL、安全姿态、兼容承诺、非目标、发布负责人；同时冻结**发布主机与 update feed URL**（GitHub Releases 或等价制品库；`CODE888_UPDATE_URL` 的默认值与离线行为）；ROADMAP §0 增加「0.2.0 Local GA」一行并指向本 Plan 与 RELEASE 文档。
+- **涉及范围**：`docs/plans/RELEASE-0.2.0.md`（新）、`docs/plans/ROADMAP.md` §0、`README.md` 当前站位、`docs/README.md` 入口、新 `scripts/check-release-contract.sh`、新 `scripts/check-release-env.sh`。
+- **API/架构调整**：无代码 API；确定发布模式（`dev`/`rc`/`stable`）与 `make dist`/`install`/`update` 的产品语义。
+- **实现顺序**：1) 写契约；2) 评审平台/渠道/支持期；3) 更新 ROADMAP/README；4) 后续任务引用。
+- **前置依赖**：无（第一刀）。
+- **测试与验证**：`make docs-check`；新增 `check-release-contract` 断言 RELEASE-0.2.0 存在且包含平台/版本/渠道/安全姿态/兼容/非目标六节；人工评审记录。
+- **性能要求**：无。
+- **兼容性/迁移影响**：0.1.0 文档转为历史；0.2.0 不承诺 0.1.0 的回滚写入；发布负责人需确认。
+- **完成标准**：RELEASE-0.2.0 落盘；ROADMAP/README 指向它；`check-release-contract` 绿；第 2 章 P0 任务均可回指该文档。
+
+#### LR-01 版本身份单源（P0）
+
+- **问题**：REL-03、REL-10、UX-21。
+- **根因**：`CODE888_VERSION` 是手写常量，`phase6` 是开发阶段标签；构建时没有注入 git/core/FPC 元数据。
+- **目标形态**：`code888 version` 输出 `code888 0.2.0 (<channel>, <short-sha>, core <short>, fpc <ver>, <build-date>)`；`version --format json` 返回同源字段；`--help` 首行带版本；构建元数据由生成单元/编译宏注入，不接受手改。**保留 `code888.version.pas` 现有全部上限/策略常量单源**，只新增 buildinfo 读取。
+- **整改方案**：新增 `scripts/gen-build-info.sh`（读 `git describe --tags --always --dirty`、`git rev-parse HEAD`、`build/core-head.txt`、`fpc -iV`、`SOURCE_DATE_EPOCH`）生成 `src/code888.buildinfo.pas`（ignored 生成物或提交生成脚本+默认值）；`code888.version.pas` 保留常量并新增读取 buildinfo 的函数；`version` 增加 `--format json`（同步修改 `src/code888.cli.pas` 的 `ccVersion` 格式守卫与 `docs/cli/CONTRACT.md` 承诺域、`scripts/check_cli_contract.py`）；`release-check.sh` 的版本正则从前缀 `^code888 <semver>` 匹配，不再要求 `(phaseN)`；dist 构建要求 clean tree（dirty 则版本带 `-dirty` 并拒绝发布）。
+- **涉及范围**：`src/code888.version.pas`、新 `src/code888.buildinfo.pas`（生成）、`src/code888.cli.pas`（`ccVersion` 格式守卫）、`programs/code888.lpr` 或 CLI version 路径、`scripts/gen-build-info.sh`、新 `scripts/check-release-identity.sh`、`Makefile`、`scripts/release-check.sh`（旧的 `phase[0-9]+` 形状正则要改）、`scripts/check_cli_contract.py`、`docs/cli/CONTRACT.md`、`tests/version/test_version.lpr`、`docs/version/CONTRACT.md`、`docs/user-guide.md`。
+- **API/架构调整**：`version` 输出形状变化（用户可见）；新增 JSON 字段 `version/channel/commit/core_rev/fpc/build_date`；保持旧纯文本前缀 `code888 <semver>` 兼容解析。
+- **实现顺序**：1) 生成脚本；2) 版本单元接线；3) CLI 输出；4) 测试/门；5) 文档。
+- **前置依赖**：LR-00（版本语义）。
+- **测试与验证**：`test_version` 增 JSON/形状/脏树腿；G0 阶段用 `./build/bin/code888 version --format json` 与 `git rev-parse HEAD`/`build/core-head.txt`/`fpc -iV` 逐项匹配；`make check-release-identity` 在 LR-10 后断言 `build/dist/code888`（dev 二进制必须被标记为“非发布物”）；`version` 双跑一致；`--help | head -1` 含版本。
+- **性能要求**：启动路径零额外 IO（buildinfo 编译期常量）；`version` < 10ms。
+- **兼容性/迁移影响**：脚本解析旧 `code888 X.Y.Z (phaseN)` 的调用方需改为前缀匹配；文档给迁移示例。
+- **完成标准**：`version`/`version --format json` 字段齐全且与构建事实一致；`test_version` 全绿；G0 用 dev 版本断言，LR-10 后 `check-release-identity` 断言 dist；release-check 用该门。
+
+#### LR-02 CHANGELOG 与发布说明（P0）
+
+- **问题**：REL-10、UX-21。
+- **根因**：`CHANGELOG.md` 是手工滚动快照，header 与正文/包内版本不一致；没有按 tag 生成的 release notes。
+- **目标形态**：每个 tag 有面向用户的 release notes（新增/修复/破坏性/迁移/已知问题/校验和）；`CHANGELOG.md` 的 header 与当前 tag 一致；包内 CHANGELOG 与 tag 一致。
+- **整改方案**：新增 `scripts/gen-release-notes.sh <prev-tag> <tag>`，从 conventional commits 分组生成 Markdown；发布 workflow 调用；0.2.0 notes 必须列出安全默认变化（非回环绑定移除/root/profile/sandbox）、版本/协议/格式迁移、已知限制；`CHANGELOG.md` header 改为「由 release notes 生成，不手改」。
+- **涉及范围**：`CHANGELOG.md`、`docs/releases/0.2.0.md`（新）、`scripts/gen-release-notes.sh`、`.github/workflows/release.yml`（LR-16）、`Makefile`。
+- **API/架构调整**：无。
+- **实现顺序**：1) 生成脚本；2) 0.2.0 notes；3) 包/Release 接线；4) 文档入口。
+- **前置依赖**：LR-00、LR-01。
+- **测试与验证**：`scripts/gen-release-notes.sh v0.1.0 HEAD` 可重复生成；`docs-check`/`make check-release-contract` 绿；release-check 断言包内 CHANGELOG 与 `docs/releases/<version>.md` 的版本号一致；人工校对迁移段。
+- **性能要求**：生成 < 5s。
+- **兼容性/迁移影响**：旧 CHANGELOG 条目保留；新格式从 0.2.0 起。
+- **完成标准**：0.2.0 notes 存在且含六节；包内 CHANGELOG 版本一致；`check-release-contract` 绿。
+
+#### LR-03 文档真值收敛与漂移门（P0）
+
+- **问题**：DOC-01..08、DOC-10、UX-24、UX-25、F-27/F-28。
+- **根因**：文档靠人工同步，没有「当前值」生成/校验门；历史文档与现行文档混放。
+- **目标形态**：所有「当前状态」文档只有一个现行结论；关键数字/路径/协议方法/editor 基线/配置键由生成或门校验；历史文档明确标注「历史快照，不适用于当前 main」。
+- **整改方案**：
+  1. 逐项修正 F-27 十处矛盾：`docs/tui/README.md` 多文件状态改 DONE 并指向 STATUS；`docs/hooks/README.md` 外部执行器改「已实现，见 EXECUTOR/CONTRACT」；`docs/README.md`/`README.md` D1–D37、五仓；`docs/tui/CONTRACT.md` editor 基线改 6521/257 或改为引用结构门；`docs/tui/CONTRACT.md:6241` 的 `44 DONE/3 BLOCKED/1 WIP/15 TODO` 与 `STATUS.md` 的 `61/0/1/1` 对齐或标历史；`STATUS.md:94` 的 `4/8 DONE` 与 T7.2/T5.3 的 BLOCKED 文案按当前事实修正；`STATUS.md` 当前 HEAD/分支改为「不写死，见 ROADMAP」；`STATUS.md`/`CONTRACT.md` 的 `core main 脏` 文案按当前干净检出修正；`ROADMAP` 测试计数改为引用 `gen-test-count`；`RELEASE-0.1.0.md` 的 `16 TODO/3 BLOCKED` 标历史；`AUDIT-FULL.md` 标注历史/结构扫描（见 LR-04）；`user-guide.md` 行号改符号引用。
+  2. 新增 `scripts/check-docs-truth.sh`（或扩 `docs-check`）：从 `schema.pas`/结构门/`gen-test-count`/`config.pas`/`version.pas`/`NEXTPAS_CORE.rev` 读取当前值，校验 README/docs/ROADMAP/user-guide 中的对应数字与路径；禁止在「现行文档」写死测试套件数/方法数/editor 行数。
+  3. `docs/README.md` 重排入口：当前版本/下一版本/历史归档三层；用户手册前移。
+- **涉及范围**：`docs/tui/README.md`、`docs/tui/CONTRACT.md`、`docs/tui/STATUS.md`、`docs/hooks/README.md`、`docs/README.md`、`README.md`、`docs/design-conventions.md`、`docs/config/CONTRACT.md`、`docs/plans/ROADMAP.md`、`docs/plans/RELEASE-0.1.0.md`、`docs/plans/AUDIT-FULL.md`、`docs/user-guide.md`、`scripts/docs-check.sh`、新 `scripts/check-docs-truth.sh`、新 `scripts/check-plan-id-graph.sh`。
+- **API/架构调整**：无；建立「文档数字来源」约定。
+- **实现顺序**：1) 先修事实矛盾；2) 再加门（避免门先红）；3) 重排入口。
+- **前置依赖**：LR-01（版本）、LR-04（审计口径）。
+- **测试与验证**：`make docs-check` + `make check-docs-truth` + `make check-plan-id-graph` 绿；grep 断言 `44 DONE|3 BLOCKED|4/8 DONE|core main.*脏|16 TODO|T5.3 BLOCKED|多文件缓冲/多文件审阅/并发队列：BLOCKED` 零命中（历史 banner 除外）；文档链接检查；人工抽读 5 个入口。
+- **性能要求**：docs-check < 10s。
+- **兼容性/迁移影响**：历史文档保留但加 banner；用户手册 URL 不变。
+- **完成标准**：`check-docs-truth` 绿；十处矛盾全部关闭；`docs/README` 入口分层；后续代码改动必须同步该门。
+
+#### LR-04 审计结论收敛（P0）
+
+- **问题**：DOC-03、DOC-09、AUD-01。
+- **根因**：`AUDIT-FULL.md` 记录的是「逐文件扫过」的结构性覆盖，`AUDIT-20261126.md` 记录的是「逐文件深度审查」；两份都叫审计，没有口径区分与现行标记。
+- **目标形态**：一份现行审计页（建议 `docs/plans/AUDIT-20261126.md`）明确「深度审查 44/344、未覆盖 300、remaining medium/low」；`AUDIT-FULL.md` 标注为「结构扫描/历史，不等于深度审查」，不再宣称 100% 深度覆盖；发布说明写残余风险。
+- **整改方案**：在两份文件头部加口径 banner；把 AUDIT-FULL 的 328/328 改为「328 文件已过结构扫描，其中 44 单元深度审查」；建立 `docs/plans/AUDIT-STATUS.md` 单页（或直接把 AUDIT-20261126 设为唯一现行），列已修 high/medium/low 与未修清单；LR-57 持续更新。
+- **涉及范围**：`docs/plans/AUDIT-20261126.md`、`docs/plans/AUDIT-FULL.md`、`docs/plans/ROADMAP.md` §0、`docs/README.md`。
+- **API/架构调整**：无。
+- **实现顺序**：1) 口径 banner；2) 未修清单对齐代码现状（部分 medium 已修）；3) 发布说明引用。
+- **前置依赖**：LR-00。
+- **测试与验证**：`make check-docs-truth`/`make check-audit-residual` 断言只有一份「现行审计」；grep 禁止「100% 覆盖」作为深度审查结论；人工核对 24 medium/13 low 的当前状态。
+- **性能要求**：无。
+- **兼容性/迁移影响**：历史结论保留，不删除证据。
+- **完成标准**：一份现行审计页；AUDIT-FULL 明确非深度结论；发布说明有残余风险段。
+
+#### LR-05 工具链与 core 发布模式（P0）
+
+- **问题**：REL-02、REL-07、CI-02、SEC-13。
+- **根因**：开发口径「跟随 core main」与发布口径「可复现」混在一起；FPC 3.3.1 只写在 Makefile 注释与 `check-toolchain`，没有固定获取方式。
+- **目标形态**：`make check-toolchain` 能在一台干净机器/容器上把 FPC 3.3.1 装好并验证；开发默认跟随 core main；发布模式强制 `CORE_PIN=1` 并断言 core HEAD == `NEXTPAS_CORE.rev`。
+- **整改方案**：
+  1. 新增 `scripts/install-fpc-3.3.1.sh`：从固定 URL/固定源码 commit 获取 FPC 3.3.1，校验 sha256，安装到 `$PREFIX/fpc-3.3.1`；`check-toolchain` 增加 `--require-pin` 与 `FPC_PIN_OK` 输出。
+  2. `scripts/check-core.sh` 增加 `CORE_PIN=1` 断言（rev 漂移判红；开发模式仍只 note）；`dist`/`release-verify` 的 `CORE_PIN` 接线归 LR-10/LR-19（G0 只交付 toolchain/check-core，不要求尚不存在的目标）。同轮执行 `make core-record`，把 `NEXTPAS_CORE.rev` 刷新到当前实际验证的 core rev（当前 `4ed66d23…`，不是旧的 `1a79fbf3…`）。
+  3. `NEXTPAS_CORE.rev` 只保留 `origin`、`rev`、`date` 三键；删除历史注释堆（移到 `docs/nextpas-core-bridge.md` 附录）以避免解析歧义。
+  4. 供应链：`scripts/check-licenses.sh` 校验 core MIT 全文、FPC 许可、第三方声明；发布 workflow 加依赖/许可证扫描（不引入重型 SCA，先用文件清单+哈希）。
+- **涉及范围**：`scripts/install-fpc-3.3.1.sh`（新）、`scripts/check-toolchain.sh`、`scripts/check-core.sh`、`NEXTPAS_CORE.rev`、`Makefile`、`Dockerfile`、`.github/workflows/ci.yml`、`docs/nextpas-core-bridge.md`、`THIRD-PARTY-NOTICES`。
+- **API/架构调整**：无产品 API；构建模式 `dev`/`release` 明确。
+- **实现顺序**：1) FPC 安装脚本；2) check-toolchain 接线；3) CORE_PIN 模式；4) CI/Docker 使用；5) 许可证检查。
+- **前置依赖**：LR-00。
+- **测试与验证**：干净容器/临时目录跑 `scripts/install-fpc-3.3.1.sh && make check-toolchain`；`CORE_PIN=1` 下改 core rev 应红；开发模式应只 note；`check-licenses` 绿。
+- **性能要求**：工具链安装 < 10 分钟；check-toolchain < 5s。
+- **兼容性/迁移影响**：开发者已有 FPC 3.3.1 可继续用；CI/Docker 改为固定脚本；core 历史注释迁移不丢信息。
+- **完成标准**：`make check-toolchain` 在干净环境 PASS；`CORE_PIN=1` 门有效；CI/Docker 不再用发行版 `fpc`。
+
+#### LR-06 安全策略与发布安全姿态（P0）
+
+- **问题**：UX-12、UX-20、SEC-03/09/10、P3-04。
+- **根因**：安全决策散在 CONTRACT/scope-rulings，没有面向用户/审计者的单一策略页；隐私默认虽好但未声明。
+- **目标形态**：`SECURITY.md` 含威胁模型、支持版本、漏洞披露、密钥处理、daemon/远程边界、审计与脱敏；用户手册有隐私章节；README 链接。
+- **整改方案**：写 `SECURITY.md`（范围：本地 CLI/TUI、loopback/UDS daemon、provider 出站、MCP/LSP、workflow、sandbox；明确公网禁止、0.2.0 非回环不支持、单 token 限制、远程/TLS 在 0.3）；写 `docs/privacy.md`（本地保存什么、发给 provider 什么、export 默认脱敏/`--raw` 风险、无默认遥测）；加 `.github/ISSUE_TEMPLATE/bug.md`/`security.md`、`CONTRIBUTING.md`；发布 checklist 引用。
+- **涉及范围**：`SECURITY.md`（新）、`docs/privacy.md`（新）、`CONTRIBUTING.md`（新）、`.github/ISSUE_TEMPLATE/*`、`README.md`、`docs/user-guide.md`、`docs/README.md`。
+- **API/架构调整**：无。
+- **实现顺序**：1) 威胁模型；2) 隐私页；3) 模板/贡献指南；4) 入口链接。
+- **前置依赖**：LR-00。
+- **测试与验证**：`make docs-check`/`make check-release-contract`；人工安全评审（至少覆盖 SEC-01..09）；发布 checklist 勾选。
+- **性能要求**：无。
+- **兼容性/迁移影响**：无。
+- **完成标准**：SECURITY/privacy/CONTRIBUTING/模板落盘并被 README/release checklist 引用；安全评审记录无开放 P0。
+
+### 4.2 P0-1：可复现制品与 CI（Gate G1）
+
+#### LR-10 干净重建与 dist 制品（P0）
+
+- **问题**：REL-04、REL-02、REL-11。
+- **根因**：`package` 直接打 `build/bin/code888`（dev flags）；`release-check` 只 touch 两个入口单元，不 clean-room 重建；dist flags 只写在注释里。
+- **目标形态**：`make dist` 从干净树、固定 FPC/core/构建根产出 release 二进制；`file` 无 debug_info，`strings` 无构建者路径；包内二进制与 dist 一致；二进制/包哈希落盘。
+- **整改方案**：
+  1. 新增 `dist` 目标：`FPC_MODE="-MObjFPC -Sh -O2 -Xs -XX"`，`-B` 全量重编，`CORE_PIN=1`，构建根固定（容器内 `/src` 或 `CODE888_BUILD_ROOT`），输出 `build/dist/code888`。
+  2. 断言：`file` 不含 `with debug_info`；`strings | grep -F "$ROOT"` 为 0；`ldd` 只依赖允许的 glibc/libc/libm/libpthread/libdl（按实际清单冻结）；二进制大小目标 ≤ 25 MiB stripped。
+  3. `release-check`/`release-verify` 必须先 `make dist`，不得复用 dev 二进制；同树双次 dist 比较 sha256（若 FPC 有非确定性，记录差异并用 `diffoscope`/`cmp` 定位，不得静默接受）。
+  4. `package` 依赖 `dist`，从 `build/dist` 取二进制。
+- **涉及范围**：`Makefile`、`scripts/release-check.sh`、`scripts/check-release-filter.sh`、新 `scripts/check-dist.sh`、`Dockerfile`、`.github/workflows/release.yml`。
+- **API/架构调整**：构建目标新增；开发默认 `make code888` 保持不变。
+- **实现顺序**：1) dist 目标；2) 断言脚本；3) package 切换；4) release-check 切换；5) CI/Docker 使用。
+- **前置依赖**：LR-05。
+- **测试与验证**：`make dist` 两次 sha 一致；`check-dist` 断言无 debug/无路径/大小/依赖；`make package` 成员验证；在干净容器重复。
+- **性能要求**：干净 dist ≤ 10 分钟（8 核）；增量 dist ≤ 2 分钟；二进制 ≤ 25 MiB；启动时间不回归（< 200ms 目标，基线以 `version` 实测为准）。
+- **兼容性/迁移影响**：发布二进制不再带符号；崩溃定位改用 `build-info.json` + 可选 debug 包（P2）；文档说明。
+- **完成标准**：`make dist` + `check-dist` 绿；包内二进制与 dist 逐字节一致；release-check 不再打 dev 二进制。
+
+#### LR-11 core provenance 锁定（P0）
+
+- **问题**：REL-07、REL-02。
+- **根因**：开发口径「跟随 main」与发布口径「可复现」未分模式；包内嵌记录 rev 而非实际构建 rev；`build/core-head.txt` 不在包内。
+- **目标形态**：发布包包含 `build-info.json`（实际构建 commit/core rev/FPC/构建时间/构建根）与 `NEXTPAS_CORE.rev`（记录 rev）；`version` 打印 core short；release-check 断言 core HEAD == rev 且 clean。
+- **整改方案**：`make dist` 在 `CORE_PIN=1` 下用 `git -C <core> worktree add --detach "$CORE_PIN_ROOT" $(rev)` 建**专用 release core worktree**（不 checkout 共享 main 检出，不违反 AGENTS §7）；构建后把**脱敏**的 core 事实写入 `build-info.json`（core_rev/core_date/branch），不把含绝对路径的 `core-head.txt` 原样进包；`release-check` 增加 `assert release core HEAD == record rev && dirty=0`；包内 `NEXTPAS_CORE.rev` 与 `build-info.json` 的 core rev 必须一致；收尾删除 `CORE_PIN_ROOT` worktree。
+- **涉及范围**：`Makefile`、`scripts/check-core.sh`、`scripts/gen-build-info.sh`、`scripts/release-check.sh`、`scripts/core-required-symbols.txt`、`NEXTPAS_CORE.rev`、`Dockerfile`、包成员。
+- **API/架构调整**：`version`/`build-info.json` 字段；无运行时 API。
+- **实现顺序**：1) CORE_PIN；2) 记录实际 rev；3) 包成员；4) release-check 断言。
+- **前置依赖**：LR-05、LR-10。
+- **测试与验证**：`CORE_PIN=1 make dist`；篡改 `NEXTPAS_CORE.rev` 应红；包内 `NEXTPAS_CORE.rev` 与 `build-info.json` 的 core_rev 一致且 `build-info.json` 无绝对路径；`check-core` 开发模式仍只 note。
+- **性能要求**：checkout 不增加构建时间（< 5s）。
+- **兼容性/迁移影响**：开发者不改；发布构建多一步 checkout。
+- **完成标准**：包内 `NEXTPAS_CORE.rev` 与 `build-info.json` core_rev 一致且无绝对路径；release-check 断言通过；文档说明开发/发布差异。
+
+#### LR-12 包清单、校验和、签名与 SBOM（P0）
+
+- **问题**：REL-05、REL-09、SEC-10、SEC-13。
+- **根因**：`package` 只打 5 个成员；`release-check` 只打印 sha；没有供应链产物。
+- **目标形态**：包成员完整、可校验、可签名；发布页/Release 带 `SHA256SUMS`、签名、SBOM、`build-info.json`。
+- **整改方案**：
+  1. 包成员：`code888`、`install.sh`、`README.md`、`LICENSE`、`THIRD-PARTY-NOTICES`、`LICENSES/nextpas.core-MIT.txt`、`CHANGELOG.md`、`docs/user-guide.md`（或 `QUICKSTART.md`）、`NEXTPAS_CORE.rev`、`build-info.json`（**脱敏**：只含 core_rev/core_date/branch/commit/version/fpc/build_date，不含构建根/绝对路径）、`completions/code888.bash|zsh`、`man/code888.1`。生成方式：`scripts/gen-completions.sh` 调 `code888 completion bash|zsh` 写 `build/dist/completions/`；`scripts/gen-man.sh` 从帮助/手写 `docs/man/code888.1` 复制；`LICENSES/` 从 core LICENSE 复制 MIT 全文。
+  2. **两层校验**：包内 `SHA256SUMS` 只列包内文件（解包目录可 `sha256sum -c`）；外层 `<pkg>.sha256`/`SHA256SUMS` 列 tar.gz（发布目录可校验）。不要把 tar.gz 行混进包内文件清单。
+  3. `release workflow` 默认用 **minisign** 签外层 `SHA256SUMS`（公钥随包/文档；备选 cosign，二选一在 LR-00 定）；签名私钥离线或 KMS/HSM 托管（与 LR-16 的自动/离线边界一致）；轮换/撤销写入发布文档；生成 CycloneDX JSON SBOM（至少列出 FPC/core/系统库/许可证）。
+  4. `release-check` 用 `sha256sum -c` 校验两层，不再只打印；签名验证命令写进发布文档；`install.sh` 必须验证签名（见 LR-13）。
+  5. 许可证：`THIRD-PARTY-NOTICES` 内附 core MIT 全文（或 `LICENSES/`），`check-licenses` 断言。
+- **涉及范围**：`Makefile`、`scripts/release-check.sh`、新 `scripts/gen-sbom.sh`、新 `scripts/sign-artifacts.sh`、新 `scripts/gen-completions.sh`、新 `scripts/gen-man.sh`、新 `scripts/check-artifact.sh`、新 `scripts/check-licenses.sh`、`install.sh`、`docs/man/code888.1`、`THIRD-PARTY-NOTICES`、`LICENSES/`、`.github/workflows/release.yml`。
+- **API/架构调整**：无；包格式变化。
+- **实现顺序**：1) 成员；2) SHA256SUMS；3) 签名；4) SBOM；5) 校验接线。
+- **前置依赖**：LR-10、LR-11。
+- **测试与验证**：`make check-artifact`/`make check-licenses`；解包后 `sha256sum -c SHA256SUMS.pkg`；外层 `sha256sum -c SHA256SUMS`；签名验证（本地公钥）；SBOM JSON schema 校验；成员清单断言。
+- **性能要求**：打包/签名 < 2 分钟；SBOM 生成 < 30s。
+- **兼容性/迁移影响**：包变大（文档/补全/man）；旧包路径不变；新增 `SHA256SUMS` 等旁车文件。
+- **完成标准**：包成员齐；`sha256sum -c`/签名/SBOM 全过；release-check 校验而非打印。
+
+#### LR-13 安装/升级/卸载生命周期（P0）
+
+- **问题**：REL-08、REL-17、UX-11、OVR-04。
+- **根因**：`make install` 只装二进制；没有面向用户的安装脚本/升级检查/卸载；安装方式无法识别。
+- **目标形态**：`install.sh` 一条命令装好并校验；`code888 update --check` 打印建议；`make uninstall` 只删程序不删用户数据；`doctor` 显示安装方式与升级命令。
+- **整改方案**：
+  1. `install.sh`：解析 `--version`/`--prefix`/`--no-modify-path`/`--from <dir>`/`--uninstall`（二选一与 `make uninstall` 同源）；下载 tar.gz + `SHA256SUMS` + `SHA256SUMS.minisig`，先验签（公钥内置或 `--pubkey`），再校验分片 sha256，通过后解包到 `$PREFIX/lib/code888/<version>`，symlink `$PREFIX/bin/code888`；不写 shell rc（除非 `--modify-path`）；失败给出手动步骤；`--insecure-skip-verify` 仅用于本地测试并显式警告。
+  2. `make install`：安装二进制 + README/LICENSE/NOTICES/user-guide/completions/man 到 `$PREFIX/share/code888`；`make uninstall` 删除这些路径，保留 `~/.code888`；生成 `build/prev/code888-0.1.0.tar.gz`（v0.1.0 worktree + 本版 install.sh 重打）供 Stage 6 升级用。
+  3. `code888 update --check`：读取 `CODE888_UPDATE_URL`（发布页 latest JSON），比较版本；未配置/离线/解析失败均 `rc=0` + `stderr: update check unavailable: <reason>`；不自动替换二进制（0.2.0）。
+  4. `doctor`：新增 `install.method`（tar/script/source/container）、`install.prefix`、`install.update_hint`。
+- **涉及范围**：新 `install.sh`、`Makefile` install/uninstall、新 `scripts/check-install-lifecycle.sh`、`src/code888.cli.support.pas` doctor、`src/code888.cli.pas` update 命令（或 `doctor --update`）、`docs/user/install.md`（新）、`docs/user/upgrade.md`（新）、`README.md`。
+- **API/架构调整**：新增 CLI 子命令/选项（`update --check`）；`doctor` 输出字段。
+- **实现顺序**：**13a（A lane）** 1) install.sh；2) make install/uninstall；**13b（C lane，LR-31 后）** 3) update check；4) doctor；5) 文档。13a/13b 是同一任务的两个合并点，不是两个任务 ID。
+- **前置依赖**：LR-12（包/校验和）。
+- **测试与验证**：干净容器从 tar.gz 安装；验证签名/校验和失败时拒绝；`code888 version`；升级 0.1.0→0.2.0（用历史包）；`make uninstall` 后二进制不存在、`~/.code888` 保留；离线 update 不报错；`doctor` JSON 含 install 字段。
+- **性能要求**：安装 < 60s；update check < 2s（网络失败快速返回）。
+- **兼容性/迁移影响**：`make install` 安装更多文件；旧用户手装二进制不受影响；升级不覆盖配置。
+- **完成标准**：干净环境一条命令安装成功；升级/卸载/离线 update 验收通过；文档步骤可复现。
+
+#### LR-14 容器镜像（P0）
+
+- **问题**：REL-12、SEC-11、UX-22。
+- **根因**：Dockerfile 是开发草稿：单阶段、`apt fpc`、root、`COPY .`、只跑 version。
+- **目标形态**：多阶段构建、base digest 固定、FPC 3.3.1 固定、运行镜像非 root、只含运行时依赖、带 labels/healthcheck/entrypoint；镜像可跑 fake analyze/doctor，TUI 需 TTY 时明确说明。
+- **整改方案**：builder 阶段用 LR-05 脚本装 FPC；runtime 阶段用 `debian:bookworm-slim` 或 `ubuntu:24.04` 固定 digest，按 `ldd` 实测只依赖 glibc（当前 `ldd build/bin/code888` 仅 libc + loader），安装 `ca-certificates`（TLS/HTTPS）与 `git`（worktree/tools 需要，可选 `tmux` 用于 PTY 场景）；不要装 libgit2（当前二进制不动态链接它）；`USER 10001`；`ENTRYPOINT ["code888"]`；`HEALTHCHECK` 跑 `code888 version`；`.dockerignore` 排除 `.git`/`build`/logs/worktrees；`docker build` 后跑 smoke（version/doctor/fake analyze）；发布 workflow 推 ghcr。
+- **涉及范围**：`Dockerfile`、`.dockerignore`（新）、`.github/workflows/release.yml`、`docs/user/install.md`（容器段）。
+- **API/架构调整**：无。
+- **实现顺序**：1) 多阶段；2) 非 root/依赖；3) smoke；4) 发布。
+- **前置依赖**：LR-05、LR-10。
+- **测试与验证**：`docker build` 成功；`docker run --rm image version`；`docker run --rm -v $HOME/.code888:/home/code888/.code888 image analyze hi`（fake）；`docker run --rm image doctor --format json`；非 root `id`；镜像大小 ≤120 MiB；`docker scout`/`trivy` 可选。
+- **性能要求**：构建缓存后 < 5 分钟；运行启动 < 1s。
+- **兼容性/迁移影响**：镜像路径/用户变化；文档给 volume 挂载。
+- **完成标准**：镜像构建/运行 smoke 绿；非 root；无构建工具；发布 workflow 可推。
+
+#### LR-15 CI 修复（P0）
+
+- **问题**：CI-01、CI-02、REL-06、REL-13。
+- **根因**：workflow 与 Makefile 的全量锁纪律不一致；FPC 安装假设错误；无 release job。
+- **目标形态**：PR CI 在 GitHub 托管 runner 上稳定绿；重门在专用 runner/nightly；tag 触发发布；所有 action 固定 SHA、最小权限、并发/超时。
+- **整改方案**：
+  1. `ci` job：PR 按**实际 `TEST_ALL` 分组**跑 `make test TEST_ONLY=<group>`——`core`（protocol session provider config version）、`workspace`（permission git workspace worktree worktree-util worktree-store）、`tools-runtime`（tools runtime hooks review examples）、`surfaces`（tui server phase1 promptlib-contract）；另加 `make check-quick`/`check-modules`/`docs-check`/`check-docs-truth`/`check-cli-contract`/`check-editor-structure`/`check-test-tempdir`；nightly 跑 `FULL=1 make test` 全量。避免 GitHub 2 核 runner 上单 job 超时。`cli` 不是独立组，CLI 集成用 `phase1`。
+  2. 重门（`bench-check`、`check-editor-1m`、`check-tui-pty`、`check-server-e2e`、`check-crash-matrix`）放 `perf`/`nightly` job 或 self-hosted runner；PR 不跑绝对值性能门。
+  3. FPC 用 LR-05 脚本；core clone 固定到 `NEXTPAS_CORE.rev`（CI 可用 `CORE_PIN=1`）。
+  4. 三个 OS matrix 只保留实际支持的 job：Linux full；macOS/Windows 仅 `test-tools`（明确 experimental），或移除直到 LR-67。
+  5. `permissions: contents: read`；`concurrency` 取消旧跑；`timeout-minutes`；actions 固定 commit。
+- **涉及范围**：`.github/workflows/ci.yml`、`.github/workflows/nightly.yml`（新）、`Makefile`、`scripts/check-toolchain.sh`。
+- **API/架构调整**：无。
+- **实现顺序**：1) FPC/core 固定；2) job 拆分；3) 权限/并发/超时；4) 真跑绿。
+- **前置依赖**：LR-05、LR-10（dist 可后置）。
+- **测试与验证**：PR 模拟（push 分支）CI 绿；故意改坏一个测试应红；`FULL=1` 不再缺失；日志可下载；nightly 跑重门。
+- **性能要求**：PR CI ≤ 30 分钟；nightly ≤ 90 分钟。
+- **兼容性/迁移影响**：开发者本地命令不变；CI 状态成为合并前置。
+- **完成标准**：CI 在真实仓库绿（至少一次）；required checks 配置；nightly 有记录。
+
+#### LR-16 tag 驱动发布自动化（P0）
+
+- **问题**：REL-06、REL-05、REL-14、CI-03。
+- **根因**：只有 `ci.yml`，无 tag/release job、无 artifact 上传、无镜像发布。
+- **目标形态**：`v0.2.0` tag 触发：构建 dist → 全门 → 打包 → 校验和/签名/SBOM → GitHub Release（notes+artifacts）→ 容器推送；nightly 从 main 出 `0.2.0-dev.N`；stable 从通过 smoke 的 nightly 晋升。
+- **整改方案**：新增 `release.yml`（`on: push: tags: v*`），复用 LR-10..14 脚本；`workflow_dispatch` 支持 rc；发布前人工 approval（environment protection）；**签名边界**：workflow 产出未签名制品 + 外层 `SHA256SUMS`，由离线签名步骤（或 KMS/HSM）签名后再上传/发布，避免“自动 workflow + 离线私钥”矛盾；artifact 保留 90 天；发布后跑 `install.sh` smoke（下载自己发布的包并验签）。
+- **涉及范围**：`.github/workflows/release.yml`（新）、`.github/workflows/nightly.yml`、`scripts/release-check.sh`、`docs/plans/RELEASE-0.2.0.md`。
+- **API/架构调整**：无。
+- **实现顺序**：1) release workflow；2) rc 干跑；3) stable 晋升；4) 发布后 smoke。
+- **前置依赖**：LR-10、LR-12、LR-13、LR-14、LR-15。
+- **测试与验证**：`v0.2.0-rc.1` 干跑全链；下载 artifact 校验签名/安装；stable 只从 rc 晋升；失败不发布半成品。
+- **性能要求**：发布 job ≤ 90 分钟。
+- **兼容性/迁移影响**：发布流程从手工转自动；保留 `FULL=1 make release-verify` 本地逃生口。
+- **完成标准**：rc 干跑产出完整 Release；stable 发布可重复；checksums/签名/SBOM 与本地一致。
+
+#### LR-17 制品验收（P0）
+
+- **问题**：REL-16、OVR-01、OVR-04。
+- **根因**：`accept-0.1.0` 在源码树跑 fake CLI，不覆盖安装后的真实路径/TUI/权限/真 provider mock。
+- **目标形态**：`e2e/accept-0.2.0.sh` 在空 HOME、解包后的 artifact 上跑：安装→配置 mock provider→CLI 真 wire 对话→TUI PTY 打开文件/编辑→session verify/replay/export→权限拒绝/审批→升级/卸载。
+- **整改方案**：复用现有本地 mock 证据：`scripts/check_real_llm_wire.py`（真 OpenAI SSE + tool_calls + breakpoint 写入）、`scripts/check_provider_config_wire.py`（config.toml + key_file 0600 自动装配）、`scripts/check_tui_provider_config_wire.py`（TUI 侧）。先给三个脚本加 `--bin`/`--scripts-dir`，删除硬编码 `/home/dtamade/projects/code888/scripts` 回退；`e2e/accept-0.2.0.sh` 定义 `--artifact <dir>`/`--repo <dir>`/`--bin <path>`，从 repo 取脚本/夹具、从 artifact 取安装树，依次调用 CLI/TUI/权限/审批/升级；`worktree list` 用例在裸解包目录用临时 `git init` 或显式 `skip`（不假设 `.git`）；验收脚本输出 TAP/JSON。
+- **涉及范围**：`e2e/accept-0.2.0.sh`（新）、`scripts/check_real_llm_wire.py`、`scripts/check_provider_config_wire.py`、`scripts/check_tui_provider_config_wire.py`、`Makefile` `accept-0.2.0`、`docs/testing.md`、`scripts/release-check.sh`。
+- **API/架构调整**：无。
+- **实现顺序**：1) mock provider；2) CLI 链路；3) TUI PTY；4) 权限/审批；5) 升级/卸载；6) 接入 release。
+- **前置依赖**：LR-12、LR-13、LR-30、LR-32（TUI 修复后）。
+- **测试与验证**：在干净容器/临时 HOME 解包 artifact 跑 `accept-0.2.0`，全绿；负控（坏 key/坏 root/无审批）应失败且文案可读；日志归档。
+- **性能要求**：验收 ≤ 15 分钟。
+- **兼容性/迁移影响**：0.1.0 验收脚本保留为历史；新脚本取代发布门。
+- **完成标准**：artifact 验收 100% 通过；release workflow 调用；失败能定位到步骤。
+
+#### LR-18 测试可移植性与确定性（P0）
+
+- **问题**：REL-13、AUD-04、CI-03。
+- **根因**：测试假设 Linux 开发机、固定临时名、`$HOME/.cache`、`/tmp` 可写、GNU 工具、44 核性能基线。
+- **目标形态**：测试在任意 `TMPDIR`、非 `/usr/bin` PATH、干净 HOME 下可跑；外部工具缺失显式 `Skip` 并计数；性能门按机器档位/专用 runner，不把绝对值当 PR 门。
+- **整改方案**：
+  1. 统一 `TempDir`（core）替换固定基名；`check-test-tempdir` 扩展到 0 残留；`/tmp/test.txt` 改 `$TMPDIR`。
+  2. 外部工具探测：`command -v git/python3/bwrap/tmux`；缺失用 `Skip` 并写 `skips.json`；禁止 `CheckTrue(True)` 冒充通过。清理 `check_real_llm_wire.py` 等脚本里的硬编码仓路径与固定 `/tmp` 名，改为 `--bin`/脚本目录/`TMPDIR`。
+  3. `accept-0.1.0.sh` 的 `$HOME/.cache/gotmp` 改 `mktemp -d`；HOME 只读场景给明确 skip/失败。
+  4. 性能门：记录 `nproc`/CPU model/load；`bench-repeat` 从 best-of-3 改为 median+worst 或专用 runner；PR 不跑绝对值；nightly 跑并保留历史。
+  5. 跨平台：macOS/Windows 只跑明确支持的子集；GNU tar/flock/timeout 用脚本探测或替换。
+- **涉及范围**：`tests/**`、`scripts/check-test-tempdir.sh`、`scripts/bench-check.sh`、`scripts/bench-repeat.sh`、`e2e/*.sh`、`Makefile`、`.github/workflows/*`。
+- **API/架构调整**：无。
+- **实现顺序**：1) tempdir；2) 工具探测/Skip；3) HOME；4) 性能门；5) CI 接线。
+- **前置依赖**：LR-15。
+- **测试与验证**：`TMPDIR=$(mktemp -d) HOME=$(mktemp -d) PATH=/usr/bin:/bin make test-...`；`check-test-tempdir` 0；`skips.json` 可审计；性能门在专用 runner 重复 3 次稳定。
+- **性能要求**：不得为可移植性显著拖慢（PR CI ≤ 30 分钟）。
+- **兼容性/迁移影响**：部分测试从“默认绿”变“显式跳过”；发布说明列 UNVERIFIED 面。
+- **完成标准**：可移植性门绿；无静默 `CheckTrue(True)`；性能门在 CI 稳定或明确不在 PR。
+
+#### LR-19 发布门接线与去重（P0）
+
+- **问题**：REL-11、REL-16、CI-01。
+- **根因**：`release-check` 依赖 `test-full + check-editor + check-tui-pty`，但 Makefile 注释声称还会跑像素/resize/fixtures；多个重门重复执行；`accept`/`check-toolchain` 未接入。
+- **目标形态**：`FULL=1 make release-verify` 是唯一发布入口，按节执行且每门只跑一次；输出 PASS/FAIL 汇总；失败红即停并保留日志。
+- **整改方案**：新增 `release-verify` 目标与 `scripts/release-verify.sh`：1) toolchain/core pin；2) dist + check-dist；3) `FULL=1 make test`；4) `FULL=1 make check`；5) server e2e/crash matrix/TUI PTY/smoke/idle CPU；6) package/checksums/sign/SBOM；7) artifact acceptance；8) docs truth；9) 汇总。删除/合并重复门（`check-editor-1m` 只跑一次；`check-tui-*` 合并为 TUI release profile）；修正 Makefile 注释。
+- **涉及范围**：`Makefile`、`scripts/release-check.sh`（改造或废弃）、新 `scripts/release-verify.sh`、`scripts/check-release-filter.sh`、`docs/testing.md`、`docs/plans/RELEASE-0.2.0.md`。
+- **API/架构调整**：无。
+- **实现顺序**：1) 盘点门/耗时；2) 写 release-verify；3) 去重；4) 接线 acceptance/docs；5) 文档。
+- **前置依赖**：LR-10..18。
+- **测试与验证**：`FULL=1 make release-verify` 在干净树跑通；故意让一门红应停并打印；每门日志独立；耗时记录。
+- **性能要求**：release-verify ≤ 90 分钟（专用 runner）；可 `--only` 分段复跑。
+- **兼容性/迁移影响**：`release-check` 保留为别名或标记 deprecated；文档改入口。
+- **完成标准**：release-verify 绿；门清单与实现一致；无重复执行；artifact acceptance 在内。
+
+### 4.3 P0-2：服务端安全与 CLI/TUI 承诺（Gate G1 的一部分）
+
+#### LR-20 会话 root/身份上限（P0）
+
+- **问题**：SEC-01、SEC-09。
+- **根因**：服务端把客户端 `root/profile/sandbox` 当可信输入；没有 allowed roots/客户端身份上限。
+- **目标形态**：服务端定义 allowed roots 与最大 profile/sandbox；客户端只能收紧；远程不能请求 `full-access`/`sandbox=none`；每 token/设备有 session/root ACL（0.2.0 至少单 token + allowed roots）。
+- **整改方案**：
+  1. CLI/config：`server daemon --allowed-root <path>`（可重复）或 `server.allowed_roots`；默认 = 启动 cwd，但 cwd 为 `/`、`$HOME` 根或无法 realpath 时要求显式 `--allowed-root`（避免默认放开整个文件系统）；`server.max_profile` 默认 `workspace`；`server.allow_client_sandbox=false`。
+  2. `session/create`：`root` 必须 realpath 后落在 allowed roots 内；`profile` 不得超过 max_profile；`sandbox` 只能比服务端默认更严；`full-access`/`none` 仅本机 UDS + `--allow-local-full-access` 可用。
+  3. UDS 连接标记为 local trusted；TCP/HTTP/WS 标记 remote，不能放宽。
+  4. 审计/错误：`-32602` + 明确 allowed roots；不泄露其他路径。
+  5. 文档：daemon 安全段、威胁模型。
+- **涉及范围**：`src/code888.cli.parse.pas`/`cli.serverops.pas`、`src/code888.server.agent.pas`、`src/code888.runtime.env.pas`、`src/code888.config.pas`、新 `scripts/check_server_security.py`、`tests/server/test_agent.lpr`、`docs/server/CONTRACT.md`、`docs/user-guide.md`。
+- **API/架构调整**：新增 CLI/config 键；`session/create` 语义收紧（破坏性安全变化）；`TAgentServer` 需要 transport trust 标记。
+- **实现顺序**：1) 配置/CLI；2) trust 标记；3) 校验；4) 测试；5) 文档。
+- **前置依赖**：LR-00；与 LR-22 共享 trust 标记。
+- **测试与验证**：`root=/etc` 拒绝；`root=/allowed/sub` 通过；`../`/symlink 逃逸拒绝；remote `full-access` 拒绝；UDS + flag 通过；错误码/文案；`make test-server`。
+- **性能要求**：realpath/前缀检查在 session/create 一次，热路径无影响；< 1ms。
+- **兼容性/迁移影响**：现有客户端若传任意 root 会失败；0.2.0 notes 必须写明；默认 cwd 可能改变行为；文档给 `--allowed-root`。
+- **完成标准**：越界/提权测试全红转绿；`test-server` 绿；文档/安全评审通过。
+
+#### LR-21 文件注入硬化（P0）
+
+- **问题**：SEC-02。
+- **根因**：只做字符串前缀；未归一 `..`/symlink；读取在预算前；JSON 只转义引号。
+- **目标形态**：`file://` 注入只读 allowed root 内 regular file；拒绝 `..`/symlink/目录/设备；先 `FileSize` 限 32KB 再读；正确 JSON 转义（换行/制表/反斜杠/控制字符），多行源码可注入；远程默认禁用磁盘回退或仅允许已打开文档。
+- **整改方案**：用 core `PathRealPath`/`PathWithinRoot`（若缺，按 AGENTS §7 反哺 worktree）；`FileSize`/`ReadFileHead` 预检；内容用 `JsonEscapeString`/builder 写入，避免手工拼接；`MAX_INJECT_BYTES_TOTAL` 检查前移；远程 `server.allow_file_fallback=false` 默认，IDE `didOpen` 仍可用；错误计数/日志。
+- **涉及范围**：`src/code888.server.agent.pas` `BuildInjectedText`、`src/code888.tools.fs.pas`（路径 helper）、`tests/server/test_agent.lpr`、`docs/server/CONTRACT.md`、`docs/user-guide.md`。
+- **API/架构调整**：注入语义收紧；新增 config `server.allow_file_fallback`；无公开 API 变化。
+- **实现顺序**：1) 路径归一；2) 大小预检；3) JSON 转义；4) 远程默认；5) 测试/文档。
+- **前置依赖**：LR-20（allowed roots）。
+- **测试与验证**：`../`、symlink、`/etc/passwd`、大文件、多行 `.pas`、含引号/反斜杠/控制字符；内存峰值有界；`test-server`。
+- **性能要求**：注入 32KB 文件 < 5ms；不改变 turn 延迟（< 1%）。
+- **兼容性/迁移影响**：多行文件从不注入变为可注入（修复）；远程磁盘回退默认关闭（行为变化，文档写明）。
+- **完成标准**：安全测试全绿；多行源码注入成功；大文件拒绝且内存有界。
+
+#### LR-22 传输安全与鉴权（P0/P1）
+
+- **问题**：SEC-03、SEC-09。
+- **根因**：单静态 bearer + 连接时校验一次；非回环只检查 token 非空；无 TLS/scope/轮换/Origin allowlist。
+- **目标形态**：**0.2.0 只允许 loopback/UDS；任何非回环绑定直接拒绝（不提供 `--allow-remote`）**；token 轮换立即失效；方法 scope（read/operate/admin）默认拒绝；浏览器用短时配对 token/cookie，URL 不再携带长期 token；Origin/CORS allowlist；每设备 token/revoke 接口预留（绑定归 M14 hub）；TLS/远程列为 0.3（22b）。
+- **整改方案**：
+  1. **22a（G1 硬门，先做）**：启动时检测监听地址；非回环直接 `rc≠0`，错误说明「0.2.0 仅支持 loopback/UDS；远程在 0.3」；移除/禁用 `?auth_token=`（返回 401/400 并提示 Bearer/pairing）；`/ws` Origin 除 null 外做 allowlist（默认同源/配置）；`/ui` 与 `/rpc` 加 CORS 策略（默认同源，不开放 `*`）。
+  2. **22b（0.3，开放远程前必须）**：TLS/远程——core `nextpas.core.tls`/`http.impl.h1.tls` 已有；daemon accept 后升级 TLS，或独立 `--tls-cert/--tls-key` 监听；若 core 缺 server-side accept 包装，按 AGENTS §7 开 core worktree 补 facade；**0.2.0 不接线**。
+  3. **auth generation**：`TServerAuth` 持 generation；轮换 token 时 generation++，所有连接在每次 RPC 校验 generation，旧 generation 返回 `-32001 auth-rotation`；排队/在飞工作按 codex 语义处理（在飞自然收尾，排队拒绝）。
+  4. **scope**：`server.schema` 方法表加 scope；默认 `read`；`control/shutdown`/`session/create`/`approval/decide` 等 `operate/admin`；未声明默认 deny；错误 `auth-scope-required`。
+  5. **设备 token**：0.2.0 可先单 token + generation；每设备 token/revoke 依赖 M14 hub 契约，列为 0.3/P1（受外部阻塞）但接口预留；`server.pair` 只做本地一次性配对，不冒充已接 hub。
+- **涉及范围**：`src/code888.server.auth.pas`、`src/code888.server.http.pas`、`src/code888.server.agent.pas`、`src/code888.server.schema.pas`、`src/code888.cli.serverops.pas`、`src/code888.cli.parse.pas`、`tests/server/*`、`docs/server/CONTRACT.md`、`docs/server/AUTH.md`（新）。
+- **API/架构调整**：新增 CLI `--tls-cert/--tls-key/--allow-remote`；HTTP auth 语义；方法 scope 表；token generation。
+- **实现顺序**：**22a（G1）** 1) 非回环拒绝/query token/Origin/CORS；2) generation；3) scope；**22b（0.3）** 4) 设备 token 接口；5) TLS。22a/22b 是同一任务的两个阶段，不是两个任务 ID。
+- **前置依赖**：LR-00；22b TLS 若需 core 改动，先开 core worktree（0.3）。
+- **测试与验证**：22a：`--addr 0.0.0.0` rc≠0；`?auth_token=` 拒绝；恶意 Origin/CORS 403；轮换后旧 token 401；scope 拒绝；`test-server`/`test-http`。22b：TLS 握手/请求（0.3）。
+- **性能要求**：每 RPC auth 校验 O(1)，不显著增加延迟（< 1%）；无每请求分配；22b TLS 握手 < 50ms（0.3）。
+- **兼容性/迁移影响**：非回环从可用变拒绝（破坏性安全变化）；query token 客户端需迁移；0.2.0 notes 写明「远程在 0.3」。
+- **完成标准**：22a 在 G1 前全绿（非回环拒绝/query token/Origin/CORS）；22b 在 0.3 开放远程前全绿；文档与 `SECURITY.md` 一致。
+
+#### LR-23 入站限流与响应上限（P0）
+
+- **问题**：SEC-04、STB-03、STB-15。
+- **根因**：默认连接不限、无 idle 回收、无速率限制、出站只限帧数不限字节、`state/get` 全量返回。
+- **目标形态**：默认 `max_conns`（建议 256）且可配；每 token/IP 令牌桶；`hello` pre-auth 小帧/频率限制；reactor 首帧/空闲超时真实接线；HTTP 连接门；出站字节 credit/单帧上限；`state/get` 对旧客户端保持原语义，新增 `state/messages` 分页方法（或 `hello` 能力协商 `state.paging` 后 opt-in；单响应上限建议 4 MiB，超出用 cursor）。
+- **整改方案**：在 daemon/agent 层实现连接计数与首帧 deadline；`TConnSink` 增字节 credit（与 LR-29 的 pump 单源一起）；**新增 `state/messages` 分页方法**（或 `hello` 能力协商 `state.paging` 后 opt-in），`state/get` 保持旧语义不默认截断；速率限制用固定窗口/令牌桶（每 token/IP，容量/速率可配）；超限 `-32002`/429 + `retry_after_ms`；`/healthz`/`/readyz` 不计入或单独小配额。
+- **涉及范围**：`src/code888.server.daemon.pas`、`src/code888.server.conn.pas`、`src/code888.server.agent.pas`、`src/code888.server.http.pas`、`src/code888.server.schema.pas`、`src/code888.version.pas`（常量）、`tests/server/*`、`docs/server/CONTRACT.md`。
+- **API/架构调整**：新增 config/CLI 键；新增 `state/messages`（加性）或能力协商分页；`state/get` 保持旧语义；`-32002` 语义扩展。
+- **实现顺序**：1) max_conns/idle；2) hello 限制；3) token bucket；4) 出站 byte cap；5) `state/messages`/能力协商分页（不默认截断 `state/get`）；6) 压测。
+- **前置依赖**：LR-22（trust/auth 标记）、LR-40（能力协商，可与本任务同批）。
+- **测试与验证**：空连接 30s 摘除；洪水连接被拒；超速率 429/-32002；旧客户端 `state/get` 原语义；新客户端 `state/messages` 分页；大 session 内存有界；`test-server` + 新 `check-server-load`。
+- **性能要求**：限流 O(1) 热路径；空闲扫描不阻塞 reactor（定时器/批量）；10k 连接压测 RSS 有界；默认配置下正常请求延迟不回归（< 5%）。
+- **兼容性/迁移影响**：默认连接上限可能拒绝极端客户端；`state/get` 不默认截断，新客户端用 `state/messages`；文档写明。
+- **完成标准**：压测/负控通过；旧/新 `state` 语义测试绿；默认值写入 CONTRACT/用户手册。
+
+#### LR-24 命令执行约束（P0）
+
+- **问题**：SEC-05、SEC-12。
+- **根因**：exec 策略只看命令主名；参数路径不校验；环境继承；sandbox 平台矩阵未声明。
+- **目标形态**：allowlist 命令的参数路径必须在 logical root 内（至少 `cat/head/tail/grep/ls/find/stat`）；子进程清理 `CODE888_*`/provider keys；workspace 档在 bwrap 不可用时 fail-closed 或降 read-only，不静默 off；文档明确 Linux-only OS sandbox。
+- **整改方案**：新增纯函数 `ExecArgPaths`/`ExecPathPolicy`（解析常见命令参数，拒绝 `..`/绝对路径越界）；在 `StrategyExec` 调用 `CheckPath`；`Exec` 创建环境白名单；`runtime.env` 的 sandbox 决策改为：`workspace` 需要 bwrap/Landlock，不可用则拒绝该档或降 read-only（配置可选）；macOS/Windows 默认 `read-only` 或 `none` 明确提示。
+- **涉及范围**：`src/code888.workspace.permission.pas`、`src/code888.tools.exec.pas`、`src/code888.runtime.env.pas`、`src/code888.runtime.config.pas`、`tests/tools/*`、`tests/workspace/permission/*`、`docs/workspace/permission/CONTRACT.md`、`docs/user-guide.md`。
+- **API/架构调整**：exec 决策新增路径检查；sandbox 档语义收紧；无公开 API 破坏。
+- **实现顺序**：1) 参数解析纯函数；2) 策略接线；3) env scrub；4) sandbox fail-closed；5) 测试/文档。
+- **前置依赖**：LR-20（allowed roots）。
+- **测试与验证**：`cat /etc/passwd` 拒绝；`cat $ROOT/file` 通过；`grep -r x /home` 拒绝；`--`/引号/相对路径/符号链接；env 不含 key；bwrap 缺失时 workspace 拒绝/降级；`test-tools`/`test-permission`。
+- **性能要求**：参数解析 < 100µs/命令；不改变 exec 启动延迟。
+- **兼容性/迁移影响**：部分现有命令（读 absolute path）会失败；0.2.0 notes；allowlist 用户需调整。
+- **完成标准**：越界读测试全绿；env 泄露测试；sandbox 降级测试；文档平台矩阵。
+
+#### LR-25 审批闭环（P0）
+
+- **问题**：SEC-06。
+- **根因**：`approval/decide` 与 runtime confirm 是两套存储；没有事件化请求。
+- **目标形态**：远程客户端收到 `approval/request` 事件；`approval/decide` 驱动 confirm；超时/断开 fail-closed；breakpoint 与普通审批语义一致；审批策略是可解释的数据（tool/pattern/decision/source），不是散在 `case` 里。
+- **整改方案**：在 `TAgentServer` 中把 confirm 请求发到连接 sink/eventhub，登记 pending approval；`DefaultServerConfirm` 阻塞/轮询 registry（有界等待，建议 120s）；`approval/decide` 写入后唤醒；取消/断连清理；审计事件；客户端 UI（TUI/Web）最小提示。
+- **涉及范围**：`src/code888.server.agent.pas`、`src/code888.server.approval.pas`、`src/code888.runtime.turn.pas`、`src/code888.server.eventhub.pas`、新 `scripts/check_approval_loop.py`、`tests/server/test_agent.lpr`、`docs/server/CONTRACT.md`、`docs/tui/CONTRACT.md`。
+- **API/架构调整**：新增 `approval/request` 通知/事件；`approval/decide` 语义从记账变驱动；需版本化（协议 1 加性）。
+- **实现顺序**：1) pending 表/事件；2) confirm 等待；3) decide 唤醒；4) 超时/断连；5) UI/测试。
+- **前置依赖**：LR-22（连接身份/scope）、LR-27（事件流）。
+- **测试与验证**：远程 approve→write 成功；deny→不执行；timeout→fail-closed；断连→清理；无审批→拒绝；`test-server`/`check-approval-decide`。
+- **性能要求**：审批等待不占 reactor 线程（阻塞 worker/异步）；正常无审批路径零额外开销。
+- **兼容性/迁移影响**：旧客户端只发 decide 不处理 request 会超时；0.2.0 notes；协议加性。
+- **完成标准**：端到端审批测试绿；审计记录；文档时序图/说明。
+
+#### LR-26 会话写完整性与权限（P0）
+
+- **问题**：SEC-07、SEC-08。
+- **根因**：events 追加无文件锁；无配额；目录/文件默认权限；HOME 为空回退 `/tmp`。
+- **目标形态**：单写者或每 session 文件锁；并发写不交错；配额/保留期/磁盘水位；`~/.code888` 0700、session 目录 0700、events/meta/journal 0600；HOME 为空拒绝启动。
+- **整改方案**：`session.core` 打开 events 后 `Lock(flkExclusive)`（或 server 单写者 + CLI 只读），写前检查配额；新增 `session.max_bytes`/`session.retention_days`/`server.disk_watermark_pct`；权限用 core fs `SetPermissions`（若缺，按 AGENTS §7 反哺）；`CODE888_HOME` 解析失败/空 HOME 直接报错，不回退 `/tmp`；迁移旧目录权限（可选 `doctor --fix`）。
+- **涉及范围**：`src/code888.session.core.pas`、`src/code888.runtime.journal.pas`、`src/code888.server.diag.pas`、`src/code888.cli.*`、新 `scripts/check_session_integrity.py`、`tests/session/*`、`tests/server/*`、`docs/session/CONTRACT.md`、`docs/user-guide.md`。
+- **API/架构调整**：新增 config 键；权限行为变化；可能新增 `session gc`（LR-32）。
+- **实现顺序**：1) 锁/单写者；2) 配额/水位；3) 权限；4) HOME；5) 测试/文档。
+- **前置依赖**：无（可与 LR-20 并行）。
+- **测试与验证**：两进程并发 append 行完整；配额超限可重试错误；磁盘水位拒绝；权限 0700/0600；HOME 空 rc≠0；`test-session`/`test-server`。
+- **性能要求**：文件锁开销 < 1%；配额检查 O(1)；批量 fsync 不变。
+- **兼容性/迁移影响**：旧目录 0755/0644 需迁移；HOME 为空从可用变拒绝（安全）；文档写明。
+- **完成标准**：并发/权限/配额测试绿；`session verify` 仍通过；迁移说明。
+
+#### LR-27 HTTP/WS 生命周期与 parity（P0）
+
+- **问题**：STB-07、STB-08、STB-09。
+- **根因**：HTTP `/rpc` 每请求同步 `TAgentServer`，与 `/ws` 异步分派两套语义；`/event` 只是单帧；`AStop` 未接；sniff 丢字节；LSP shutdown 作用域错误。
+- **目标形态**：HTTP 长 turn 不占 worker（**默认仍 200 同步；客户端显式 `Prefer: respond-async` 或 `hello` capability `http.async` 后才 202 + 事件/轮询**）；`/event` 真 SSE（eventhub + heartbeat + cursor/generation）；`control/shutdown` 经 HTTP 生效；LSP shutdown 只停 LSP 连接；sniff 回放缓存字节并支持 OPTIONS；`/rpc`/`/ws` 共享同一 transport adapter。
+- **整改方案**：HTTP `/rpc` 保留同步 200 默认路径；`Prefer: respond-async`/`hello` capability `http.async` 时走异步 dispatch（与 WS 同一注入）；短请求直接回；`/event` 订阅 eventhub，按 `last-event-id`/cursor 发送，心跳 15s；`AStop` 由 HTTP handler 转 `StopEv`；`sniff` 缓存前 N 字节并回放，`SNIFF_N>=8` 或按完整请求行；LSP `shutdown/exit` 只关 LSP 会话。
+- **涉及范围**：`src/code888.server.http.pas`、`src/code888.server.daemon.pas`、`src/code888.server.agent.pas`、`src/code888.server.web.pas`、`tests/server/test_http.lpr`、`docs/server/CONTRACT.md`。
+- **API/架构调整**：HTTP `/rpc` 默认 200 不变；异步是 opt-in（202）；`/event` 语义变化；sniff 行为修复。
+- **实现顺序**：1) 局部 transport parity；2) `/rpc` opt-in 异步；3) SSE；4) shutdown；5) sniff/LSP；6) 测试。
+- **前置依赖**：LR-22、LR-23；本任务先做局部 parity，LR-51 的 transport adapter 在 G3 再收敛（不阻塞 G1）。
+- **测试与验证**：默认同步 200 兼容；`Prefer: respond-async` 时长 turn 不占 worker；SSE 收到多帧/心跳/断线续传；HTTP shutdown 停服；OPTIONS 识别；非 HTTP 首包不丢字节；LSP shutdown 不影响 daemon；`test-http`。
+- **性能要求**：SSE 每连接内存有界；心跳开销可忽略；长 turn 不吃 worker。
+- **兼容性/迁移影响**：默认 200 不变；异步是 opt-in；旧客户端无感；0.2.0 notes；协议加性。
+- **完成标准**：HTTP/WS parity 测试绿；默认/异步双路径；SSE 可用；shutdown/LSP/sniff 修复。
+
+#### LR-28 daemon 生命周期（P0）
+
+- **问题**：STB-10、STB-11、UX-16。
+- **根因**：无 signal handler/PID/supervisor；重启不消费 journal；`--port 0` 不打印实际端口；status 只查 UDS。
+- **目标形态**：SIGTERM/SIGINT 触发现有阶段机优雅关停；PID 文件；重启扫描 journal 标记 interrupted turn；启动打印实际监听地址/端口；`daemon status` 能发现 TCP；文档给 systemd/容器 runbook。
+- **整改方案**：在 daemon 主循环安装 signal handler（core `nextpas.core.platform`/signal facade，若缺按 §7 反哺），置 `StopEv`；PID 文件 `~/.code888/code888.pid` 0600，启动写/退出删；启动时扫描 `.run/journal.jsonl` 未完成 turn，追加 `turn_failed{interrupted}` 或状态 `Interrupted`；监听后打印 `listening on <addr>:<port>`/`uds <path>`；`daemon status` 先 UDS 后 TCP（配置/发现文件）。
+- **涉及范围**：`src/code888.server.daemon.pas`、`src/code888.server.discover.pas`、`src/code888.cli.serverops.pas`、`src/code888.session.core.pas`、`tests/server/test_daemon.lpr`、`docs/server/CONTRACT.md`、`docs/user-guide.md`、`docs/operations/`（新）。
+- **API/架构调整**：新增 PID/status 字段；中断 turn 状态；CLI 输出。
+- **实现顺序**：1) signal/drain；2) PID；3) 端口输出/status；4) interrupted；5) runbook/测试。
+- **前置依赖**：LR-26（journal/权限）。
+- **测试与验证**：`kill -TERM` drain 完成 rc=0；`kill -9` 后重启 `state/get` 显示 Interrupted；PID 文件生命周期；`--port 0` 输出可复制；status 查 TCP；`test-daemon`。
+- **性能要求**：drain ≤ 5s（无长任务）；signal 处理不阻塞 reactor；启动扫描 journal < 100ms（按 session 数线性）。
+- **兼容性/迁移影响**：新增状态值；旧客户端忽略未知状态；PID 文件新路径。
+- **完成标准**：SIGTERM/重启/端口/status 测试绿；runbook 可执行。
+
+#### LR-29 资源泄漏与上限（P0）
+
+- **问题**：STB-01、STB-02、STB-04、STB-05、STB-06。
+- **根因**：TConnSink 无析构；owner/session 表只增；Compact/BudgetDeduct 无锁；activity inbox 单例；AgentServer 构造在 try 外。
+- **目标形态**：断连排空并释放所有帧；owner/session 表可删除/过期；activity inbox 按 session 隔离；共享状态加锁；构造失败无泄漏。
+- **整改方案**：TConnSink 增 destructor/`Close` 排空 `PFrame`；owner/session 表增 `Remove/Evict`（空闲 TTL/LRU）并暴露 `session delete`（LR-32）；activity inbox 用 `sessionId -> inbox` map；`Compact/BudgetDeduct` 持 `FMu`（注意锁序）；`TAgentServer.Create` 移入 try/finally；heaptrc/压力测试。
+- **涉及范围**：`src/code888.server.conn.pas`、`src/code888.server.sessions.pas`、`src/code888.server.agent.pas`、`src/code888.session.core.pas`、`tests/server/*`、`tests/session/*`。
+- **API/架构调整**：新增删除/淘汰 API；锁语义收紧。
+- **实现顺序**：1) sink 析构；2) 表淘汰；3) inbox map；4) 锁；5) try/finally；6) 测试。
+- **前置依赖**：LR-23（连接上限）、LR-26（session）。
+- **测试与验证**：heaptrc 反复断连零泄漏；10k create/delete count 稳定；双 session activity 不串台；并发 Compact/state/get 无竞态（race detector 不可用则压力+断言）；构造失败无泄漏。
+- **性能要求**：淘汰 O(1)/摊销；锁不显著增加延迟；内存随连接/session 有界。
+- **兼容性/迁移影响**：session 可被删除/过期；文档写明 TTL；旧 session 不会自动丢（默认长 TTL/手动）。
+- **完成标准**：泄漏/淘汰/并发测试绿；压力下 RSS 稳定。
+
+#### LR-30 TUI `--provider` 与 provider 解析（P0）
+
+- **问题**：UX-01、UX-02。
+- **根因**：CLI 守卫排除 TUI；`analyze` 固定 session 记录 fake；provider 解析优先 session 记录而非 env/config。
+- **目标形态**：TUI 接受 `--provider` 并按同一解析器装配；fake 首会话在检测到真实 provider 配置时给显式提示/迁移（不静默 fake）；`provider mismatch` 错误给 `-s new` 示例；help/手册/契约一致。
+- **整改方案**：把 `ccTui` 加入 `ProvSeen` 允许集合，TUI launch 传递 provider 到 runtime 装配；`ResolveProvider` 在 session 记录 fake 且 env/config 有真 provider 时输出 warning（或按 `--provider` 显式切换）；`analyze` 首次建会话时若配置了真 provider，默认用真 provider（或明确 fake 需 `--provider fake`）；更新 help 列表（gemini/grok/xai）与用户手册。
+- **涉及范围**：`src/code888.cli.pas`、`src/code888.cli.format.pas`、`src/code888.cli.analyze.pas`、`src/code888.tui.launch.pas`、`src/code888.provider.assemble.pas`、`tests/phase1/*`、`tests/tui/*`、`docs/user-guide.md`、`docs/cli/CONTRACT.md`。
+- **API/架构调整**：TUI CLI 行为变化；provider 默认选择变化（需文档/测试）。
+- **实现顺序**：1) 守卫/传递；2) 解析/提示；3) fake 迁移；4) 测试；5) 文档。
+- **前置依赖**：LR-00。
+- **测试与验证**：`tui --provider openai` 不再报错；无 key 时清晰错误；fake→real 配置后不再静默 fake；`provider mismatch` 提示可操作；`check_cli_contract` + `test_phase1` + TUI PTY。
+- **性能要求**：无。
+- **兼容性/迁移影响**：默认 provider 可能从 fake 变真（若有 key）；0.2.0 notes；用户可用 `--provider fake`。
+- **完成标准**：三处承诺一致；PTY 实测；测试绿。
+
+#### LR-31 CLI 自救、帮助与错误（P0）
+
+- **问题**：UX-03、UX-04、UX-05、UX-06、UX-12、UX-13、UX-27、UX-30、UX-31。
+- **根因**：配置在命令分发前加载/校验；写 stdout 未处理 broken pipe；help 是手写字符串；子命令 parse 先于 help；错误未点名。
+- **目标形态**：`--help`/`version`/`doctor` 在坏配置下仍可运行；`--help | head` 不抛栈；每个子命令 `--help` 可用；`help <cmd>` 给专属帮助；错误回显未知命令/互斥；`session list` 空态/损坏态清晰；JSON 信封统一。
+- **整改方案**：
+  1. CLI 解析分两阶段：先识别 `help/version/doctor` 与 `--help`，再加载配置；坏配置时这些命令输出配置错误摘要 + 修复提示（doctor 返回 rc=3/4 但能输出）。
+  2. 写 stdout/stderr 包装 SIGPIPE/EPIPE：失败静默退出 0/1，不打印 Pascal 栈；`--help` 用分页安全写。
+  3. 每个命令 parse 先处理 `--help`；`help <cmd>` 查表；补 `--config`/`--tools`/`--output-last-message`/`--stdio`/`--uds` 选项段；provider 列表补 gemini/grok/xai；export 说明移到 export 条目；`--format` 补 `session state`。
+  4. 未知命令回显；`-c/-s` 互斥具名；`session list` 空态 `no sessions`，损坏 `unreadable`；JSON 空态统一 `items` 或文档化差异。
+  5. `version --help` 给用法；`workflow run --help` 不被 enabled 门拦截。
+- **涉及范围**：`src/code888.cli.pas`、`src/code888.cli.parse.pas`、`src/code888.cli.format.pas`、`src/code888.cli.base.pas`、`src/code888.cli.sessionops.pas`、`scripts/check_cli_contract.py`、`tests/phase1/*`、`docs/cli/CONTRACT.md`、`docs/user-guide.md`。
+- **API/架构调整**：CLI 行为修复；help 形状；错误码保持 0–5（新增内部异常映射）。
+- **实现顺序**：1) 两阶段解析；2) 写包装；3) 子命令 help；4) 错误/空态；5) 契约门扩展；6) 文档。
+- **前置依赖**：LR-00。
+- **测试与验证**：坏配置下 `--help/version/doctor`；`--help | head`；每个子命令 `--help` rc=0；未知命令回显；`session list` 空/坏；`check_cli_contract` 扩到全部 `TCliCommand` 枚举成员（当前 38，含 ccNone/ccUnknown；新增 update/delete/gc/init 后由生成器更新）；`test_phase1`。
+- **性能要求**：help/version 启动 < 50ms；错误路径无额外分配。
+- **兼容性/迁移影响**：部分错误文案/退出码变化；脚本解析需更新；0.2.0 notes。
+- **完成标准**：所有 help/错误负控绿；契约门覆盖全部命令；文档与 help 同源。
+
+#### LR-32 TUI 首次使用、诊断与状态（P0）
+
+- **问题**：UX-07..10、UX-15、UX-16、UX-17、OVR-04。
+- **根因**：用户手册只写编辑页快捷键，不写入口；键位在普通终端不可达；失败 note 不进主画面；状态行段序把 model 放最后；无 NO_COLOR。
+- **目标形态**：用户按手册能完成「打开文件→编辑→保存」；`/palette` 是通用入口；TUI 失败显示原因+重试/verify 指引；网络错误含 provider/model/endpoint；80 列状态行可见 provider/model 或 fake 标识；支持 `NO_COLOR`/`tui.color`；daemon 端口/status 可发现；`session delete`/GC CLI。
+- **整改方案**：
+  1. 用户手册新增 TUI 首次使用章节：`Alt+PgUp/PgDn` 聚焦文件窗、`Enter` 打开、`Ctrl+S` 保存、`/palette`、`Ctrl+K` 帮助；把 `FilePaneHelpRows` 并入主帮助。
+  2. 状态行：默认段序把 `model` 提前，或 80 列折叠为 `provider/model` 短标签；fake 显式 `fake`；`/status` 显示完整。
+  3. 失败：`[failed]` 旁显示 `session load failed: <reason>`；`r` 重试；提示 `session verify`；网络错误加 provider/model/base URL（脱敏）。
+  4. 颜色：`NO_COLOR`/`tui.color=auto|always|never`；文档写 256/16 降级。
+  5. daemon：启动打印实际端口；`daemon status` 查 TCP；用户手册加 `daemon status`/日志路径。
+  6. `session delete`/`session gc` CLI（带确认/`--yes`），TUI picker 复用；`completion bash/zsh` 补 `daemon/update/init/session delete|gc`。
+  7. 本地化策略：0.2.0 明确「TUI 中文、CLI 错误英文」或统一中文；至少保证同一界面不混排；错误/帮助/状态文案写进文档，不在本任务大范围翻译。
+- **涉及范围**：`src/code888.tui.loop.pas`、`src/code888.tui.app.status.pas`、`src/code888.tui.keybinds.pas`、`src/code888.tui.launch.policy.pas`、`src/code888.tui.filepane.pas`、`src/code888.cli.sessionops.pas`、`tests/tui/*`、`tests/phase1/*`、`docs/user-guide.md`、`docs/tui/CONTRACT.md`、`docs/tui/ACCESSIBILITY.md`。
+- **API/架构调整**：新增 `session delete/gc` 命令；状态行/键位行为；`tui.color` 配置键。
+- **实现顺序**：1) 文档/键位；2) 状态行；3) 失败/网络；4) 颜色；5) daemon/日志；6) delete/gc；7) PTY 测试。
+- **前置依赖**：LR-30、LR-31、LR-28。
+- **测试与验证**：PTY 场景：打开文件/编辑/保存、`/palette`、坏 session 显示原因、网络失败文案、80×24 状态行、`NO_COLOR`、`session delete` 确认/拒绝；`test-tui`/`check-tui-pty`。
+- **性能要求**：状态行渲染不增加帧时间；PTY 场景 < 30s/个。
+- **兼容性/迁移影响**：默认状态行段序变化；旧键位保留；`session delete` 破坏性需确认。
+- **完成标准**：PTY 场景全绿；用户手册步骤可复现；状态行可见 provider/model。
+
+#### LR-33 用户文档、配置参考与迁移（P0）
+
+- **问题**：UX-11、UX-18、UX-19、UX-20、UX-23、UX-32、OVR-01、OVR-03、OVR-04。
+- **根因**：`docs/user-guide.md` 是源码构建视角，配置表只覆盖 34 个扩展键，缺少权限/工具/重试/状态行/键位/剪贴板/hub 等生产键；`docs/config/CONTRACT.md` 与用户手册计数/重复行不一致；`docs/config/README.md` 示例展示明文 `api_key`；没有安装/升级/故障排查/隐私/平台矩阵/示例。
+- **目标形态**：用户入口文档完整、可执行、与配置单源一致；配置参考覆盖全部生产键与默认值/来源/项目层禁键；0.2.0 迁移步骤明确；示例配置使用 `provider.key_file`。
+- **整改方案**：
+  1. 新增 `docs/user/install.md`、`docs/user/upgrade.md`、`docs/user/troubleshooting.md`、`docs/user/quickstart.md`；`README.md` 首屏加 quickstart/安装入口；`docs/README.md` 用户手册前移。
+  2. 重写 `docs/user-guide.md` §9 配置表：从 `ExtendedConfigKeySpecs` 生成（或逐键核对），列键/类型/默认/来源/项目层是否允许/说明；修 `docs/config/CONTRACT.md` §20 的重复 `provider.base_url` 与计数；`docs/config/README.md` 示例改 `provider.key_file`。
+  3. 增加 `docs/user/migration-0.2.md` 草稿：版本/包/daemon 非回环/session root/profile/sandbox/文件注入/权限缺键/配置未知键/协议/CLI 变化；`config migrate`/`session migrate` 步骤。最终语义由 LR-44 定稿，本任务只保证入口与已确定项。
+  4. 示例：`examples/config/minimal.toml`、`examples/config/mcp.json`、`examples/config/workflow.json`、`examples/tui-first-edit.md`；与测试 fixture 同源或校验。
+  5. 隐私/安全：`docs/privacy.md`（LR-06）链接；`--raw` 风险；日志/会话位置；平台矩阵（LR-00）。
+- **涉及范围**：`README.md`、`docs/README.md`、`docs/user-guide.md`、`docs/config/CONTRACT.md`、`docs/config/README.md`、`docs/user/*`（新）、`examples/*`、`docs/testing.md`（示例校验）、`scripts/check-docs-truth.sh`（LR-03）、新 `scripts/check_config_docs.py`。
+- **API/架构调整**：无产品 API；文档结构/入口变化。
+- **实现顺序**：1) 安装/quickstart；2) 配置表单源；3) 迁移；4) 示例；5) 入口/索引。
+- **前置依赖**：LR-00、LR-03、LR-13、LR-30、LR-32；迁移语义的最终版依赖 LR-44（G2），本任务先交付安装/quickstart/配置与迁移入口。
+- **测试与验证**：按文档从零安装/配置/第一次对话/第一次编辑；`docs-check`/`check-docs-truth`/`check-config-docs`（新）绿；示例配置能启动 fake/mock provider；配置表与 `ExtendedConfigKeySpecs` 逐键一致。
+- **性能要求**：无。
+- **兼容性/迁移影响**：旧链接可能变化；保留重定向/索引；用户手册 URL 尽量不变。
+- **完成标准**：新用户按文档 10 分钟跑通；配置表无缺键/重复；0.2.0 已确定破坏性变化有迁移入口（最终语义由 LR-44 收口）；示例可执行。
+
+
+### 4.4 P1-0：协议、格式与运维（Gate G2）
+
+#### LR-40 `hello` 能力协商（P1）
+
+- **问题**：OPS-01。
+- **根因**：`code888/hello` 只返回 protocolVersion/serverVersion，没有客户端版本区间/能力集；`server schema` 是方法冻结，不是握手。
+- **目标形态**：客户端 `hello` 带 `clientVersion`/`minServer`/`capabilities`；服务端返回 `serverVersion`/`protocolVersion`/`minClient`/`capabilities`；版本不匹配给结构化错误（可读、可机器判断）；未知能力 fail-closed 或忽略白名单。
+- **整改方案**：扩展 `hello` schema（加性）；`TServerCapabilities` 集合（tools/approval/eventCursor/scope/…）；服务端校验 min/max；客户端（TUI/CLI/未来 App）统一走一个 handshake helper；协议版本保持 1，能力位独立；文档/测试。
+- **涉及范围**：`src/code888.server.schema.pas`、`src/code888.server.agent.pas`、`src/code888.server.transport.pas`、客户端 handshake（TUI/CLI server 调用点）、新 `scripts/check_hello_negotiation.py`、`tests/server/test_agent.lpr`、`docs/server/CONTRACT.md`、`docs/cli/CONTRACT.md`。
+- **API/架构调整**：加性字段；版本/能力语义；客户端需处理错误。
+- **实现顺序**：1) schema；2) 服务端校验；3) 客户端 helper；4) 测试/文档。
+- **前置依赖**：LR-22（scope 表可复用）。
+- **测试与验证**：兼容客户端通过；旧客户端缺字段通过（默认）；未来版本/缺能力拒绝；错误码；`test-server`。
+- **性能要求**：握手 < 5ms；无额外每请求开销。
+- **兼容性/迁移影响**：加性；旧客户端仍可用；新客户端对旧服务端给降级提示。
+- **完成标准**：握手矩阵测试绿；文档；客户端实际使用。
+
+#### LR-41 协议 schema 单源与 CLI 契约扩展（P1）
+
+- **问题**：OPS-02、DOC-04、UX-06、ARCH-10。
+- **根因**：方法表/计数散在 `schema.pas` 与多份文档；CLI 契约门只覆盖 6 个命令。
+- **目标形态**：`server schema` 是方法/scope/参数的唯一源；文档由生成器输出并校验；CLI `check_cli_contract` 覆盖全部 `TCliCommand` 枚举成员（当前 38，含哨兵；新增命令后由生成器更新）的 `--format`/退出码/帮助。
+- **整改方案**：新增 `scripts/gen-protocol-docs.sh` 从 `schema.pas`/方法表生成 `docs/server/PROTOCOL.md`（方法数/scope/参数/错误）；`docs-check` 断言文档与生成一致；`check_cli_contract.py` 扩展命令矩阵与 help 断言；删除文档中手写的方法计数。
+- **涉及范围**：`src/code888.server.schema.pas`、新 `docs/server/PROTOCOL.md`（生成）、`scripts/gen-protocol-docs.sh`、`scripts/check_cli_contract.py`、`docs/server/CONTRACT.md`、`docs/cli/CONTRACT.md`、`docs/plans/codeServer888.md`。
+- **API/架构调整**：文档生成；方法 scope 进 schema；无运行时 API 破坏。
+- **实现顺序**：1) schema 导出；2) 生成器；3) 文档替换；4) CLI 契约扩展；5) 门。
+- **前置依赖**：LR-40、LR-22（scope）。
+- **测试与验证**：`make check-protocol-schema` 绿；改方法数应红；`make check-cli-contract` 覆盖全部枚举成员（当前 38）；help/exit 断言。
+- **性能要求**：生成 < 5s；门 < 10s。
+- **兼容性/迁移影响**：文档路径新增；旧文档计数删除。
+- **完成标准**：协议文档由生成器产出且门绿；CLI 契约覆盖全部命令。
+
+#### LR-42 命令收据与幂等（P1）
+
+- **问题**：OPS-03。
+- **根因**：mutating RPC 无 `command_id`/收据；断线重试可能重复调 provider/tool。
+- **目标形态**：`turn/run`、`session/create`、`approval/decide`、`worktree/*` 等 mutating 方法接受 `command_id`；服务端持久化 accepted/rejected + result seq；重复 `command_id` 返回原结果；不重复执行副作用；收据键为 `(auth principal, command_id)`，连接级只做内存缓存，断线重连仍可查。
+- **整改方案**：新增 `TCommandReceiptStore`（JSONL/内存+落盘，**按 principal + command_id**，TTL/容量；`session/create` 用客户端/设备身份）；`HandleRpc` 在 dispatch 前查收据、执行后写收据；工具副作用与 `runtime.tooljournal` 对齐；客户端重试带同一 id；协议加性；测试。
+- **涉及范围**：`src/code888.server.agent.pas`、新 `src/code888.server.receipts.pas`、`src/code888.runtime.turn.pas`、`src/code888.server.schema.pas`、新 `scripts/check_command_receipts.py`、`tests/server/*`、`docs/server/CONTRACT.md`。
+- **API/架构调整**：新增 `command_id` 字段/收据 API；持久化文件；协议加性。
+- **实现顺序**：1) 收据存储；2) turn/run 接线；3) 其他 mutating；4) 清理/TTL；5) 测试/文档。
+- **前置依赖**：LR-26（session 权限/锁）。
+- **测试与验证**：同 id 重复请求只执行一次；断线重连（含 `session/create`）返回原结果；rejected 收据；TTL/容量；崩溃后收据可读；`test-server`。
+- **性能要求**：收据查找 O(1)；落盘批量/异步；热路径增加 < 1ms。
+- **兼容性/迁移影响**：旧客户端不带 id 仍执行（无幂等）；新客户端获得幂等；收据按 principal 持久化；文档写明。
+- **完成标准**：重复请求/重连测试绿；收据持久化/恢复；协议文档更新。
+
+#### LR-43 事件 generation/epoch（P1）
+
+- **问题**：OPS-04。
+- **根因**：eventhub 重启 reset 但无持久 generation；cursor 只有 seq，客户端可能误判已同步。
+- **目标形态**：generation 写入**耐久真值**（`events.jsonl` 的持久事件或独立原子 sidecar + fsync），不只依赖可重建的 `meta.json`；所有事件/cursor 带 generation；daemon 重启 generation++；客户端 cursor 不匹配时触发 reset/全量同步；`event/stream`/`activity/stream` 返回 generation。
+- **整改方案**：新增 generation sidecar/事件（原子写 + fsync）；eventhub 从耐久源读/递增；`EventCursor` 结构加 generation；`state/get`/`event/stream` 响应带 generation；客户端处理 mismatch；同时修 `docs/session/CONTRACT.md` 中「meta 是可重建缓存 vs meta 唯一真相」的自相矛盾；测试重启/断线/meta 损坏重建。
+- **涉及范围**：`src/code888.server.eventhub.pas`、`src/code888.server.agent.pas`、`src/code888.session.core.pas`、`src/code888.protocol.codec.pas`、`tests/server/*`、`tests/session/*`、`docs/server/CONTRACT.md`。
+- **API/架构调整**：cursor/响应加字段；meta 格式变化（LR-44 版本化）。
+- **实现顺序**：1) meta generation；2) eventhub；3) cursor/响应；4) 客户端；5) 测试。
+- **前置依赖**：LR-44（meta 先有 `session_format`/generation 字段的落点；可与本任务同一 PR，但依赖方向单向）。
+- **测试与验证**：重启后 generation++；旧 cursor 触发 reset；同 seq 不同 generation 不误判；meta 损坏/重建后 generation 不回退；`test-server`/`test-session`。
+- **性能要求**：每事件增加 generation 字段可忽略；generation 持久化只在重启/创建。
+- **兼容性/迁移影响**：旧客户端忽略新字段；新客户端对旧服务端降级；0.2.0 notes。
+- **完成标准**：重启/断线测试绿；cursor 语义文档化。
+
+#### LR-44 格式版本、迁移与配置严格化（P1）
+
+- **问题**：OPS-05、STB-13、STB-14、UX-19、ARCH-10。
+- **根因**：session/config 无格式版本；config 未知键静默忽略；无热重载；0.2.0 权限弃用无迁移入口。
+- **目标形态**：`meta.json` 有 `session_format`；config 有 `schema_version`；相邻迁移包；未来版本拒绝；`code888 config migrate --dry-run`/`session migrate --dry-run`；config 未知键 warn/deny 可选；daemon 支持 SIGHUP/热重载或明确需重启。
+- **整改方案**：
+  1. session：新会话写 `session_format=1`；读取 0.1.0 无版本视为 1；未来版本拒绝；迁移函数表（v1→v2 预留）；`session migrate` dry-run 报告。
+  2. config：`schema_version=1`；未知键默认 `warn`（0.2.0），`strict=true` 可 deny；迁移表；`config migrate` 输出新文件（备份原文件）。
+  3. 权限：`permission.profile` 缺键在 0.2.0 读为 read-only，`doctor`/`config migrate` 提示写显式值。
+  4. 热重载：daemon 接 `SIGHUP` 或 `Watch`，只重载安全键（provider/limits/status），不支持的重启提示。
+- **涉及范围**：`src/code888.session.core.pas`、`src/code888.config.pas`、`src/code888.cli.*`、`src/code888.server.daemon.pas`、新 `scripts/check_migration.sh`、`tests/session/*`、`tests/config/*`、`docs/session/CONTRACT.md`、`docs/config/CONTRACT.md`、`docs/user-guide.md`。
+- **API/架构调整**：meta/config 字段；CLI migrate 命令；未知键策略；热重载语义。
+- **实现顺序**：1) session format；2) config schema；3) 迁移 CLI；4) 权限迁移；5) 热重载；6) 测试/文档。
+- **前置依赖**：无（本任务先落 format_version；LR-43 可同批但不反向依赖）。
+- **测试与验证**：旧 session 读取；未来版本拒绝；迁移 dry-run 幂等；未知键 warn/strict；SIGHUP 重载；`test-session`/`test-config`。
+- **性能要求**：读取版本 O(1)；迁移只在启动/命令；热重载不阻塞 reactor。
+- **兼容性/迁移影响**：0.2.0 破坏性（缺键权限收紧/未知键 warn）；必须写迁移文档；0.1.0 不回滚。
+- **完成标准**：格式版本/迁移/权限/热重载测试绿；迁移文档可复现。
+
+#### LR-45 统一错误目录（P1）
+
+- **问题**：OPS-05、UX-13。
+- **根因**：CLI 退出码、provider 错误、JSON-RPC 码各自分类；错误消息靠字符串解析。
+- **目标形态**：一个 `TErrorCode` 目录（code/retryable/action/scope/message），provider/JSON-RPC/CLI/工具共用；错误响应带稳定 `code`/`retryable`/`action`；文档由目录生成。
+- **整改方案**：新增 `src/code888.errors.pas`（纯数据/纯函数）；映射现有 `LLMStatusIsRetryable`/JSON-RPC 码/CLI exit；`server` 错误响应加 `data.code`；CLI 错误加 `code`（`--format json`）；`scripts/gen-error-docs.sh`；测试。
+- **涉及范围**：新 `src/code888.errors.pas`、`src/code888.cli.*`、`src/code888.provider.*`、`src/code888.server.rpc.pas`、`src/code888.server.agent.pas`、`tests/*`、`docs/errors.md`（生成）。
+- **API/架构调整**：错误响应/JSON 输出加字段；保持旧 message/exit 兼容。
+- **实现顺序**：1) 目录；2) provider/JSON-RPC 映射；3) CLI；4) 文档生成；5) 测试。
+- **前置依赖**：LR-31（CLI 错误路径）、LR-41（协议文档）。
+- **测试与验证**：每个 code 有测试；retryable/action 一致；旧 exit 码不变；文档生成校验。
+- **性能要求**：错误构造 O(1)；热路径无额外分配（静态表）。
+- **兼容性/迁移影响**：加性字段；脚本可继续用 exit code；文档。
+- **完成标准**：错误目录/映射/文档/测试完整；无字符串解析依赖。
+
+#### LR-46 可观测性、doctor 与审计（P1）
+
+- **问题**：STB-12、STB-13、UX-11、UX-13、UX-18、SEC-10、OPS-07。
+- **根因**：Diag 纯函数无出口；doctor 只有 9 行且被坏配置阻断；无 metrics/结构化日志/审计/crash 提示/诊断包。
+- **目标形态**：`doctor` 是 check registry（ID/status/severity/detail/hint/fixable），覆盖 config parse/core path/provider effective/session dir/sandbox/daemon/update/disk；`daemon status --format json` 含 uptime/fd/RSS/队列/shed/auth；`/readyz` 检查 sessions 目录可写/token 文件/provider 配置（存在时可解析）/sandbox 可用性，`notify` 未配置时状态明确；可选 `/metrics`；结构化日志/请求 ID；auth/approval/exec 审计落盘（0600）；`doctor --bundle` 生成脱敏压缩包；启动提示上次 crash。
+- **整改方案**：
+  1. `doctor` 重写为 registry；每项纯函数；JSON/plain 同源；`--fix` 只做安全项（创建目录/权限/写显式 profile），不做网络/凭据。
+  2. daemon stats 从 `TurnStats/ConnDeliveryStats/AcceptStats/ReactorBenchStats` 快照到 `control/status` 加性字段；可选 `/metrics`（默认关）。
+  3. 日志：`CODE888_LOG_LEVEL`/`--log-format json|text`；请求 ID；不记录 prompt/key（脱敏单源）。
+  4. 审计：`.audit/` JSONL（seq/prev_hash/actor/action/result），auth/approval/exec 至少三类；`session verify` 加审计面（可选）。
+  5. `doctor --bundle`：版本/build-info/config 脱敏/session 列表/最近 crash/log tail；zip/tar；0600。
+  6. 启动扫描 `crashes/`，TUI/doctor 显示 last crash。
+- **涉及范围**：`src/code888.cli.support.pas`、`src/code888.server.diag.pas`、`src/code888.server.daemon.pas`、`src/code888.server.agent.pas`、`src/code888.server.http.pas`、新 `src/code888.audit.pas`、新 `scripts/check_readyz.sh`、`tests/*`、`docs/user-guide.md`、`docs/operations/`、`docs/server/CONTRACT.md`。
+- **API/架构调整**：doctor 输出/字段；`control/status` 加性；`/metrics` 可选；审计文件；`--bundle`。
+- **实现顺序**：1) doctor registry；2) status stats；3) 日志；4) 审计；5) bundle/crash；6) 测试/文档。
+- **前置依赖**：LR-26（权限/路径）、LR-28（daemon 生命周期）、LR-45（错误码）。
+- **测试与验证**：坏 config doctor 输出配置行；status JSON 字段；审计文件权限/哈希链；bundle 不含 key/prompt；crash 提示；`test-server`/`test-phase1`。
+- **性能要求**：doctor < 1s；status 快照 O(队列数)；审计写入批量/异步，热路径 < 0.5ms；日志默认 info 不显著增加 IO。
+- **兼容性/迁移影响**：doctor 输出形状变化（文档/脚本更新）；新增文件；默认 metrics 关。
+- **完成标准**：doctor/status/audit/bundle/crash 测试绿；文档；无敏感信息泄露。
+
+#### LR-47 密钥存储与 provider 认证（P1）
+
+- **问题**：OPS-06、SEC-13。
+- **根因**：provider key 只有 env/key_file；MCP OAuth 与 provider 认证分散；无 keyring/轮换。
+- **目标形态**：`ISecretStore` 抽象（env/file/keyring，keyring 可选）；provider 支持 `api_key`（env/file）与 OAuth/device code（P2）；密钥轮换/过期错误分类；`doctor` 显示密钥来源（不显示值）；脱敏覆盖 URL query/header。
+- **整改方案**：定义 `ISecretStore` + file/env 实现；keyring 用 core/OS（若可用，P2）；provider 认证适配器；MCP OAuth 复用 store；`shared.redact` 增 URL query/header 负控；测试。
+- **涉及范围**：新 `src/code888.secrets.pas`、`src/code888.provider.*`、`src/code888.config.pas`、`src/code888.shared.redact.pas`、`tests/*`、`docs/env-secrets.md`。
+- **API/架构调整**：抽象接口；provider 认证配置；`doctor` 字段。
+- **实现顺序**：1) 接口/file/env；2) provider 接线；3) MCP；4) 脱敏；5) 测试/文档。
+- **前置依赖**：LR-46（doctor）。
+- **测试与验证**：env/file 来源；缺失/权限错误；轮换；redact URL/header；`test-provider`/`test-config`。
+- **性能要求**：密钥读取一次/启动；热路径不查 keyring。
+- **兼容性/迁移影响**：旧 env/key_file 继续可用；新增接口；文档。
+- **完成标准**：密钥来源/轮换/脱敏测试绿；无明文落盘。
+
+#### LR-48 副作用 outbox 与 workspace lease（P1/P2）
+
+- **问题**：OPS-07、P2-09。
+- **根因**：工具副作用只有 intent journal，没有 outbox 重放/补偿；多客户端回滚无 lease。
+- **目标形态**：工具/通知/远端副作用先写 outbox（intent），执行后标 done/failed；崩溃后扫描 outbox，按策略重试或标 failed；workspace lease（read/write/rollback），共享工作区回滚拒绝。**G2 只要求最小 outbox（工具副作用 intent 恢复 + 去重）；全量 outbox/lease 可在 G3/P2 收口**。
+- **整改方案**：扩展 `runtime.tooljournal` 为 outbox（状态机/payload/attempts）；启动恢复；`workspace` 增 lease 文件/锁；`checkpoint/rollback` 检查 lease；测试。
+- **涉及范围**：`src/code888.runtime.tooljournal.pas`、`src/code888.runtime.turn.pas`、`src/code888.workspace.*`、`tests/runtime/*`、`tests/workspace/*`、`docs/runtime/CONTRACT.md`。
+- **API/架构调整**：outbox 状态；lease API；可能新增 RPC 字段。
+- **实现顺序**：1) outbox；2) 恢复；3) lease；4) rollback；5) 测试。
+- **前置依赖**：LR-42（收据）、LR-44（格式）。
+- **测试与验证**：崩溃后 outbox 重试/标 failed；重复副作用不重复；双客户端回滚后者拒绝；`test-runtime`/`test-workspace`。
+- **性能要求**：outbox 写入批量/fsync 不显著增加 turn 延迟（< 2ms）。
+- **兼容性/迁移影响**：旧 journal 兼容；lease 新文件；0.2.0 notes。
+- **完成标准**：outbox/lease 测试绿；崩溃恢复证据。
+
+### 4.5 P1-1：架构、复用与测试质量（Gate G3）
+
+#### LR-49 server.contract 类型抽取（P1）
+
+- **问题**：ARCH-01、ARCH-05、STB-08、DOC-10。
+- **根因**：`server.agent`/`daemon`/`http` 互相引用共享类型，形成同层 SCC；没有纯类型/接口层。
+- **目标形态**：新增 `server.contract`（消息/会话/连接/统计/传输接口/值类型，无实现、无 IO），`server.session/turn/event/approval/transport/stats` 只依赖它；`server.http/daemon` 依赖服务层；类型环消除。
+- **整改方案**：从 `server.agent`/`daemon`/`http` 抽共享 record/interface/enum 到 `server.contract`；保持现有方法签名/行为；`server.schema` 的协议类型可保留/转发；更新 module registry/allowlist。
+- **涉及范围**：`src/code888.server.contract.pas`（新）、`src/code888.server.agent/daemon/http/conn/sessions/eventhub.pas`、新 `scripts/check-scc.sh`、`docs/module-registry.md`、`scripts/module-allowlist.txt`、tests/server。
+- **API/架构调整**：内部单元边界；公开 JSON-RPC 不变。
+- **实现顺序**：1) 盘点共享类型；2) 抽 contract；3) 改 uses；4) 消除类型环；5) 门/文档。
+- **前置依赖**：LR-27 接口冻结。
+- **测试与验证**：`check-scc`（新）无 server 环；`check-modules` 绿；`test-server`/`test-http` 行为不变；API 兼容测试。
+- **性能要求**：纯类型/接口无运行时开销；不引入虚调用热路径。
+- **兼容性/迁移影响**：内部；外部不感知。
+- **完成标准**：contract 落盘；server SCC 消除；测试绿；registry/allowlist 一致。
+
+#### LR-50 server SCC 拆分（P1）
+
+- **问题**：ARCH-01、ARCH-05、STB-08、DOC-10。
+- **根因**：`server.agent` 同时负责 session/turn/event/approval/breakpoint/jobs/export/IDE/activity/documents；`daemon` 同时负责 reactor/legacy/pump/shutdown/stats/WS；`http` 直接依赖 agent。
+- **目标形态**：在 LR-49 contract 与 LR-51 共享抽象之上，把 `TAgentServer` 按 session/turn/approval/export/IDE 拆成独立 unit（保持门面 API）；daemon 抽 `server.transport.reactor`/`server.transport.legacy`/`server.lifecycle`/`server.pump`；`http` 走 transport adapter；每个目标单元 ≤800 行（拆分不要求总行数 -30%，但新增文件不得 >800）。
+- **整改方案**：按方法组分四刀（session/turn/approval/export+IDE），每刀保持公开方法转发；daemon 按 reactor/legacy/lifecycle/pump 拆；`server.diag` 接 stats；新增 `check-scc`（基于 `uses-graph.sh`）作为门；更新 registry/allowlist。
+- **涉及范围**：`src/code888.server.*.pas`（大范围）、`docs/server/CONTRACT.md`、`docs/module-registry.md`、`scripts/module-allowlist.txt`、新 `scripts/check-scc.sh`、tests/server。
+- **API/架构调整**：内部 API/单元边界；公开 JSON-RPC 不变；兼容门面 forwarding。
+- **实现顺序**：1) 四刀拆分 agent；2) 拆 daemon；3) http adapter；4) check-scc；5) 门/文档。
+- **前置依赖**：LR-49、LR-51、LR-27。
+- **测试与验证**：`check-scc` 无环；`check-modules` 绿；`test-server`/`test-http`/`check-server-e2e` 不变绿；每个新 unit ≤800 行；API 兼容测试。
+- **性能要求**：不引入虚调用热路径；转发薄；延迟不回归（< 1%）。
+- **兼容性/迁移影响**：内部单元路径变化；外部不感知；模块 registry 更新。
+- **完成标准**：`check-scc` 绿；目标新单元 ≤800 行；测试全绿；文档 registry 一致。
+
+#### LR-51 共享有界队列/泵/认证/会话存储/指标（P1）
+
+- **问题**：ARCH-04、ARCH-05、SEC-09、STB-01。
+- **根因**：eventhub/activity/relay/audit/conn 各自实现有界环/队列；两套连接泵；token 读取两套；metrics 无出口。
+- **目标形态**：**保留现有 eventhub/activity/conn 的有界实现作为语义核心**；只抽被 ≥2 个真实调用方使用的**最小接口**：`IOutboundPump`（TryEnqueue→单 writer→Close/Drain/Flush/字节 credit/析构释放，替换 conn 两套泵）、`IServerAuth`（token 解析/常量时间/轮换/Origin/query 策略，替换两套 token 读取）、`IServerMetrics`（stats 快照/status/metrics，接 diag）；`ISessionStore` 只封装 LR-26 已实现的磁盘锁/配额/append/torn-tail，**不引入第二套锁**；`IBoundedRing/IBoundedQueue` 仅在 eventhub/activity 行为等价测试通过后抽取，不强制替换。
+- **整改方案**：先做行为等价测试，再抽接口；conn sink 优先（修复泄漏）；auth 从 agent 移到独立 unit，http 依赖 auth；session store 包住现有 session.core（不重写格式、不双锁）；metrics 接 diag；eventhub/activity 保留原实现。
+- **涉及范围**：`src/code888.server.conn.pas`、`eventhub.pas`、`activity.pas`、`relay.audit.pas`、`relay.stats.pas`、`server.auth.pas`、`server.udsrpc.pas`、`server.diag.pas`、`session.core.pas`、tests/server。
+- **API/架构调整**：内部接口；token/auth 单元边界；metrics 字段；无公开 JSON-RPC 破坏。
+- **实现顺序**：1) 行为等价测试；2) `IOutboundPump`/conn；3) `IServerAuth`；4) `ISessionStore`（只封装 LR-26）；5) `IServerMetrics`；6) 评估 bounded queue（可拒绝）。
+- **前置依赖**：LR-49（contract）、LR-26（session 锁/配额先落）。
+- **测试与验证**：队列容量/丢弃计数；泵 drain/析构/heaptrc；auth 常量时间/generation；session 并发写无双锁；metrics 快照；eventhub/activity 行为等价；`test-server`/`test-session`。
+- **性能要求**：抽象不引入堆分配/虚调用热路径；队列/泵吞吐不回归（< 5%）；内存有界。
+- **兼容性/迁移影响**：内部；行为保持不变；统计口径文档化。
+- **完成标准**：最小接口落地；eventhub/activity 保留且等价测试绿；无双重锁/双重配额；测试/泄漏/压测绿。
+
+#### LR-52 重复 helper 收敛与重复门（P1）
+
+- **问题**：ARCH-03、F-11。
+- **根因**：`check-duplication` 只按硬编码家族扫描；小函数复制粘贴未被发现。
+- **目标形态**：12 组重复收敛到合适的纯叶（`shared.text.json`/`shared.text.path`/`tui.editor.lsp.json` 等，按依赖方向选）；薄门面白名单显式；`check-duplication` 增加「归一化实现体哈希跨单元重复」规则，误报用白名单。
+- **整改方案**：逐组决定归属（不能为了复用而复用）：`ClampLspCoord`/`JsonStr`/`HexVal`/`UriToPath` → `tui.editor.lsp.json` 纯叶；`PendingToolInputOf` → `tui.runtimeport`/`tui.session` 共享纯函数；`TokenizeCommandLine` → `shared.text.command`（依赖方向 exec→permission 保持）；`JsonFieldStr/Int` → `shared.json.field`；`AccPush` → provider 纯叶；`FindSpanAt` → `tui.render.span`；`SubagentDenyText` → `shared.text.deny`；字符类/文档符号按语义评估，不强行合并。门规则：归一化（去注释/空白/标识符？至少去注释/空白）后哈希；跨单元相同且非 `RegisterForwarder` 白名单即红。
+- **涉及范围**：上述 12 组文件、新 `src/code888.shared.*`/`tui.editor.lsp.json.pas`、`scripts/check-duplication.sh`、tests。
+- **API/架构调整**：内部纯函数；公开 API 不变。
+- **实现顺序**：1) 分组/归属；2) 抽叶；3) 替换；4) 门规则；5) 测试。
+- **前置依赖**：LR-50/51（避免与 server 拆分冲突）。
+- **测试与验证**：12 组行为测试（边界：Int64 溢出/Windows 盘符/null/大小写）；`check-duplication` 新规则红/绿负控；`FULL=1 make test`。
+- **性能要求**：纯函数调用不增加分配；热路径（LSP JSON）不回归。
+- **兼容性/迁移影响**：内部；测试覆盖边界。
+- **完成标准**：12 组归零或白名单有理由；重复门生效；测试绿。
+
+#### LR-53 TUI 结构棘轮（P1）
+
+- **问题**：ARCH-02、DOC-05、ARCH-12、T3.2 WIP。
+- **根因**：结构门只覆盖 27 个单元；`session.editor` 冻结基线可被同脚本上调；`PUBLIC_FROZEN` 无脚本。
+- **目标形态**：0.2.0 把 `session.editor` 从 6,521 行降到 **≤3,000 行**（可度量中间目标），头部 TUI 巨文件只减不增；**≤800 行/40 方法移到 0.3**；新增文件 >800 行直接红；public 段哈希门；冻结基线只能由显式 review 下调，且 CI 校验基线不回涨。
+- **整改方案**：
+  1. 继续 T3.2 组合层拆分（候选状态/paint/问题面板/LSP 编排），每刀只减；0.2.0 目标 ≤3,000 行，0.3 目标 ≤800 行/40 方法（写进 ROADMAP，不再用“或文档定义的阈值”）。
+  2. `check-editor-structure.py` 增加 TUI top-8 冻结档（`session.editor`、`tui.session`、`tui.loop`、`tui.runtimeport`、`tui.app.*`、`tui.filepane`、`tui.scrollback.*`、`tui.render`），基线只许降；非 TUI 巨文件（`server.agent`、`server.daemon`、`session.core`、`runtime.turn`、`workspace.permission`、`cli.parse`）由 LR-49/50/63 各自冻结，本任务只在其拆分后校验不回涨。
+  3. `scripts/check-public-api.py`（或 shell）：`PUBLIC_UNITS` 白名单显式列 `TuiSession`/`TuiAppLoop`/`TuiEditor`/`TuiFilePane`/`TAgentServer` 等 public 段，规范化哈希；变更需显式更新并 review。
+- **涉及范围**：`src/code888.tui.session.editor.pas`、新 tui 子单元、`scripts/check-editor-structure.py`、新 `scripts/check-public-api.py`、`docs/tui/CONTRACT.md`、`docs/tui/STATUS.md`、`ROADMAP`。
+- **API/架构调整**：内部拆分；public 段保持；哈希门。
+- **实现顺序**：1) TUI 冻结档；2) public hash；3) T3.2 续拆到 ≤3000；4) 文档/门。
+- **前置依赖**：LR-52（避免重复代码搬移）；非 TUI 冻结依赖 LR-49/50/63 的拆分。
+- **测试与验证**：`check-editor-structure` 绿；故意加行/改 public 应红；`test-tui`/PTY 全绿；`session.editor` ≤3,000 行；ROADMAP 记录 0.3 目标。
+- **性能要求**：结构门 < 5s；TUI 渲染/输入延迟不回归。
+- **兼容性/迁移影响**：内部；public 段不变。
+- **完成标准**：`session.editor` ≤3,000 行；TUI top-8 冻结；public hash 门生效；0.3 ≤800 目标已登记。
+
+#### LR-54 provider SCC 清理（P1）
+
+- **问题**：ARCH-08。
+- **根因**：`provider.sampling` 接口段 uses `provider`，`provider` 实现段 uses `provider.sampling`，形成同层环。
+- **目标形态**：`provider.contract`/纯叶承载采样类型/常量；`provider` 与 `provider.sampling` 单向依赖；无同层 SCC。
+- **整改方案**：抽 `provider.types`（消息/采样/错误值类型）或把 sampling 接口移到纯叶；更新 uses/allowlist；测试。
+- **涉及范围**：`src/code888.provider.pas`、`src/code888.provider.sampling.pas`、新 `provider.contract`、`scripts/module-allowlist.txt`、tests/provider。
+- **API/架构调整**：内部；公开 API 不变。
+- **实现顺序**：1) 类型抽取；2) 依赖调整；3) 门/测试。
+- **前置依赖**：LR-52（避免同文件冲突）。
+- **测试与验证**：`check-modules` 无 SCC；`test-provider`；采样行为不变。
+- **性能要求**：无。
+- **兼容性/迁移影响**：内部。
+- **完成标准**：SCC 清零；测试绿。
+
+#### LR-55 allowlist 到期、死代码与半成品（P1）
+
+- **问题**：ARCH-06、ARCH-07、ARCH-09、STB-16/17、F-29。
+- **根因**：兼容层/占位模块长期保留；allowlist 例外无到期；半成品公开面未下线。
+- **目标形态**：`tui.runtimeport → workspace.git` 在 2026-12-31 前消除或书面续期；4 个零使用兼容单元删除；`image_generate`/`graph` 二选一（实现或从工具目录移除并在文档明确不可用）；`server.pair`/relay/diag/web 占位归档/删除或接线；`REMOVAL_IN` 有版本窗口；`workflow` 默认关闭与 T7.5 编辑预测保持非目标并在发布文档明确「未实现」，不进入工具/能力清单。
+- **整改方案**：用 `uses-graph` 确认零引用后删除；`image_generate` 若无 provider，改为不注册或注册为明确 `unavailable` 并从工具列表隐藏；`graph` 同；`server.pair` 若 M14 未接，标 reference-only 并移出生产路径；`server.relay.*` 若 codelink 未接，标 reference-only；`server.diag` 接 LR-46 metrics 或删除未用纯函数；`server.web` PWA 若 `/event` 不可用，修 LR-27 或标 experimental。
+- **涉及范围**：上述文件、`tools.assemble.pas`、`tools.media.pas`、`tools.graph.pas`、`docs/module-registry.md`、`docs/server/CONTRACT.md`、`docs/tools/CONTRACT.md`。
+- **API/架构调整**：工具目录变化（用户可见）；占位模块移除；allowlist 更新。
+- **实现顺序**：1) 零引用确认；2) 删除兼容单元；3) 工具二选一；4) 占位归档；5) 文档/门。
+- **前置依赖**：LR-46（diag/metrics）、LR-50（server 拆分）。
+- **测试与验证**：`check-modules`/`check-duplication` 绿；工具列表测试；`image_generate` 不可用有明确错误；`server.pair`/relay 无生产调用；`FULL=1 make test`。
+- **性能要求**：删除死代码不降低性能；工具列表更小。
+- **兼容性/迁移影响**：移除工具/模块可能影响用户；0.2.0 notes；保留文档说明 successor。
+- **完成标准**：零使用单元删除；半成品有明确处置；allowlist 例外减少/续期有据。
+
+#### LR-56 测试质量与直接覆盖（P1）
+
+- **问题**：AUD-02、AUD-03。
+- **根因**：环境缺失用 `CheckTrue(True)` 冒充通过；源码文本断言替代行为；52 个单元无直接测试。
+- **目标形态**：所有跳过显式 `Skip` 并有 `skips.json`；源码文本断言仅用于结构门并标注，不冒充行为；52 个单元至少各有一条直接/门面行为测试；覆盖率代理门只升不降。
+- **整改方案**：批量替换 `CheckTrue(True, ...)` 为 `Skip`（core test API）；把 38 处源码 `Pos` 断言迁到结构门或行为测试；为 52 个单元建最小测试（纯叶优先）；`gen-test-count` 增 `skip` 统计；CI 上传 skip 清单；发布说明列 UNVERIFIED 面。
+- **涉及范围**：`tests/**`、`scripts/gen-test-count.sh`、`scripts/tui-suites-check.sh`、`docs/testing.md`、`Makefile`。
+- **API/架构调整**：测试 API 使用；无产品 API。
+- **实现顺序**：1) Skip 替换；2) 源码断言分类；3) 52 单元测试；4) 计数/文档。
+- **前置依赖**：LR-18（可移植性）。
+- **测试与验证**：`grep CheckTrue(True)` 归零；`skips.json` 条目可解释；52 单元测试绿；`gen-test-count --check`。
+- **性能要求**：测试总时长不显著增加（< 10%）。
+- **兼容性/迁移影响**：默认绿可能变跳过；发布说明诚实标注。
+- **完成标准**：无静默通过；skip 可审计；直接覆盖达标。
+
+#### LR-57 深度审计收口（P1）
+
+- **问题**：AUD-01、DOC-03、SEC-01..13。
+- **根因**：13% 深度审查发现 15 high，剩余 87% 未审；24 medium/13 low 未清。
+- **目标形态**：**基线段（G1 前）**对高风险面 100% 深度审查（`server.*`、`tools.exec/fs/fetch/*`、`session.*`、`provider.*`、`config.*`、`workspace.permission/git/worktree*`、`runtime.turn/journal/sched.*`、`tui.session.editor*`）；**增量段（G3）**在 LR-49/50/53 拆分后只审移动/新增代码，避免“先拆后审”作废结论；其余 TUI cosmetic 抽样 + 书面风险接受；所有 high 清零，medium 有修复/接受结论；`AUDIT-STATUS.md` 单一现行。
+- **整改方案**：基线段按风险排序（server/security → tools → session → provider → config/workspace → runtime → TUI editor），每批五维清单 + 复现/负控/门；增量段对照拆分 diff 只审新增/移动；LR-59 维护逐项表；发布说明写残余风险与接受人。
+- **涉及范围**：全 `src/`（读）、`docs/plans/AUDIT-20261126.md`、新 `docs/plans/AUDIT-STATUS.md`、tests。
+- **API/架构调整**：按发现修复；不预设。
+- **实现顺序**：1) 基线段高风险面；2) high/medium 修复或接受；3) 拆分后增量段；4) 抽样/风险接受；5) 发布说明。
+- **前置依赖**：LR-04、LR-56；**基线段不依赖 LR-49/50/53**；增量段依赖 LR-49/50/53。
+- **测试与验证**：每批修复有复现/负控/门；基线段覆盖数/状态；增量段 diff 覆盖；发布说明。
+- **性能要求**：按发现；不得为修缺陷放宽性能门。
+- **兼容性/迁移影响**：按发现；文档。
+- **完成标准**：基线段高风险面 100% 审、high 清零；增量段覆盖拆分代码；medium 有结论；风险接受签字。
+
+#### LR-58 仓库与文档卫生（P1）
+
+- **问题**：REL-15、DOC-09、UX-12、DOC-13/14。
+- **根因**：构建产物/日志/历史计划长期堆积；`docs/plans` 无索引；同一流水五处。
+- **目标形态**：工作区干净可提交；构建产物/日志不进仓库；`docs/plans` 有 README 和归档规则；`progress.md` 摘要化，明细进 `logs/`；过程性文档合并/删除。
+- **整改方案**：`git ls-files build/logs` 清理并加 `.gitignore`；删除 `ppas.sh`/无用文件；48 个 `docs/plans/PLAN-realuse-round*` 合并为 `findings.md`/`CHANGELOG.md` 摘要，历史移 `docs/archive/`；`docs/plans/README.md` 索引；`progress.md` 按轮摘要，超长移 `logs/YYYY-MM-DD-*.md`；`.dockerignore`。
+- **涉及范围**：`.gitignore`、`.dockerignore`、`build/logs`、`ppas.sh`、`docs/plans/*`、`progress.md`、`findings.md`。
+- **API/架构调整**：无。
+- **实现顺序**：1) 产物/日志；2) plans 归档；3) progress 摘要；4) 索引/忽略。
+- **前置依赖**：LR-12（包内容）、LR-16（发布）。
+- **测试与验证**：`git status --porcelain` 干净；`git ls-files build/logs` 为空；`make docs-check`/`make check-docs-truth`；`find docs -name 'PLAN-realuse-round*'` 为空或归档；`progress.md` 行数下降。
+- **性能要求**：无。
+- **兼容性/迁移影响**：历史链接可能失效；保留 archive 索引。
+- **完成标准**：仓库卫生清单归零；docs 单源；无 tracked 构建产物。
+
+#### LR-59 审计残余逐项收口（P1）
+
+- **问题**：AUD-05、DOC-03、P3-07、P3-12。
+- **根因**：`AUDIT-20261126.md` 的 M3–M42/L1–L9 与 tui.editor 批次没有逐项映射到任务/验收；部分已修、部分可接受，但没有一张现行表。
+- **目标形态**：`docs/plans/AUDIT-STATUS.md` 列出每个 open high/medium/low：ID、文件、问题、状态（fixed/accepted/deferred）、任务、负控/验收、接受人/日期；`check-audit-residual` 断言没有无结论项。
+- **整改方案**：从审计文档抽取 M/L 项与 tui.editor 项；逐项对照当前源码/测试标记 fixed（附 commit/门）或 accepted（附理由）；把可修项分配到 LR-20..57 对应任务；P3-07 文案/P3-12 可见性窗口标 accepted 并写边界；发布说明引用该表。
+- **涉及范围**：`docs/plans/AUDIT-20261126.md`、新 `docs/plans/AUDIT-STATUS.md`、`scripts/check-audit-residual.sh`（新）、`Makefile`、发布说明。
+- **API/架构调整**：无。
+- **实现顺序**：1) 抽取清单；2) 对照源码标状态；3) 分配任务/接受；4) 门；5) 发布说明。
+- **前置依赖**：LR-04、LR-57。
+- **测试与验证**：`make check-audit-residual` 绿；计数与审计文档一致；随机抽 5 项人工复核。
+- **性能要求**：无。
+- **兼容性/迁移影响**：无。
+- **完成标准**：所有 open 项有 fixed/accepted/deferred 结论；门绿；发布说明引用。
+
+### 4.6 P2：超越与产品打磨（Gate G4）
+
+#### LR-60 首次使用向导（P2）
+
+- **问题**：P2-01、OVR-04。
+- **根因**：无欢迎/向导/sample config；用户需自己拼配置。
+- **目标形态**：`code888 init` 生成最小 `~/.code888/config.toml`（provider/key_file/permission profile 注释）；TUI 首启欢迎页给三条路径（fake demo / 配 provider / 打开文件）；`doctor` 引导；示例配置/MCP/workflow。
+- **整改方案**：`init` 命令；TUI 首启面板；`examples/config/*.toml`；用户手册 quickstart 复用。
+- **涉及范围**：`cli.*`、`tui.launch.*`、`examples/`、`docs/user-guide.md`。
+- **API/架构调整**：新增 CLI 命令；TUI 首启 UI。
+- **实现顺序**：1) init；2) examples；3) TUI 欢迎；4) 文档。
+- **前置依赖**：LR-13、LR-30、LR-32。
+- **测试与验证**：`init` 幂等/不覆盖；TUI 首启 PTY；示例 config 能跑 fake/mock provider；`make test-phase1`/`check-tui-pty-fast`；文档步骤。
+- **性能要求**：init < 100ms；首启不阻塞。
+- **兼容性/迁移影响**：新命令；不改默认配置。
+- **完成标准**：新用户按 quickstart 10 分钟内完成第一次真对话/编辑。
+
+#### LR-61 模型目录与能力元数据（P2）
+
+- **问题**：P2-02。
+- **根因**：只有名字/effort，无 context/caps/price 缓存。
+- **目标形态**：`models.json` 缓存（context/capabilities/price，TTL），离线回退内置表；`doctor models` 刷新；provider 适配器声明能力。
+- **整改方案**：静态内置表 + 可选远端刷新；`provider.capabilities`；UI/status 显示 context；测试。
+- **涉及范围**：`provider.*`、`config.*`、`doctor`、`docs/provider/CONTRACT.md`。
+- **API/架构调整**：模型元数据接口；可选刷新。
+- **实现顺序**：1) 内置表；2) 缓存/刷新；3) UI；4) 文档。
+- **前置依赖**：LR-46（doctor）。
+- **测试与验证**：离线回退；TTL；未知模型 fail-soft；`test-provider`。
+- **性能要求**：启动读取 < 10ms；缓存 IO 异步。
+- **兼容性/迁移影响**：加性；未知模型仍可用默认。
+- **完成标准**：模型能力可查/可刷新；离线可用。
+
+#### LR-62 TUI sans-IO 边界（P2）
+
+- **问题**：P2-03、ARCH-13。
+- **根因**：TUI 直接持有 runtime 桥，输入/渲染/状态耦合；headless 测试难。
+- **目标形态**：TUI 用 `Op → Effect → Event` 或等价纯契约；runtime 桥只在边界适配；核心状态机可 headless 测试；渲染是纯函数。
+- **整改方案**：先抽 `tui.contract`（Op/Event/State），把 loop 的 runtime 调用集中到 adapter；逐模块迁移；保持行为；测试。
+- **涉及范围**：`tui.loop`、`tui.runtimeport`、`tui.session`、`tui.app.*`、tests/tui。
+- **API/架构调整**：内部大改；public 段尽量保持。
+- **实现顺序**：1) contract；2) adapter；3) loop 迁移；4) headless 测试；5) 文档。
+- **前置依赖**：LR-53（结构拆分）。
+- **测试与验证**：headless 场景与 PTY 结果一致；`test-loop`/`test-tui`；无行为回归。
+- **性能要求**：不增加帧时间；无额外分配热路径。
+- **兼容性/迁移影响**：内部；用户无感。
+- **完成标准**：核心 loop 可 headless；PTY 全绿。
+
+#### LR-63 现有 turn FSM 缺口补齐（P2）
+
+- **问题**：P2-04、ARCH-14。
+- **根因**：**`TTurnPhase` 已存在**（`runtime.turn.pas`：tmPrepare/tmInfer/tmAfterInfer/tmTools/tmDone），`check-turn-phase-contract` 已存在；但迁移表覆盖/非法迁移/事件相位仍有未量化缺口。**不新建第二套 FSM**。
+- **目标形态**：列出现有 `TTurnPhase` 迁移表的已覆盖/未覆盖路径；只补缺失的守卫/事件相位/测试；契约门覆盖全部合法/非法迁移。
+- **整改方案**：1) 审计现有迁移表与 `check-turn-phase-contract`；2) 列出缺口（例如 cancel/崩溃恢复/工具返回后的 phase）；3) 只补缺口；4) 扩门；5) 测试。
+- **涉及范围**：`runtime.turn.pas`、`docs/runtime/CONTRACT.md`、`tests/runtime`、`scripts/check_turn_phase_contract.*`（现有）。
+- **API/架构调整**：内部；事件字段可能加性；不新增状态机。
+- **实现顺序**：1) 缺口清单；2) 补守卫；3) 事件相位；4) 测试/门。
+- **前置依赖**：LR-57 基线段（审计现有 FSM）；不依赖 LR-50/53。
+- **测试与验证**：现有迁移表全绿；新增缺口负控；非法迁移拒绝；正常/取消/崩溃恢复；`test-runtime`。
+- **性能要求**：无。
+- **兼容性/迁移影响**：内部；旧事件忽略 phase；不改变现有公开行为。
+- **完成标准**：缺口清单清零或书面接受；现有 FSM 覆盖全部 turn 路径；契约门绿。
+
+#### LR-64 扩展/提示/重试抽象评估（P2）
+
+- **问题**：P2-05、ARCH-15。
+- **根因**：hooks/MCP/skill 平铺注册；prompt origin 未强类型；retry 决策布尔分类。
+- **目标形态**：评估后决定是否引入统一 contributor 抽象/`PromptOrigin`/`RetryDecision`；只在有 ≥2 真实调用方时落地；否则书面拒绝。
+- **整改方案**：先写设计对照（五仓）+ 调用方盘点；能收敛则做最小接口；不能则记录拒绝理由，避免过度设计。
+- **涉及范围**：`hooks.*`、`runtime.*`、`provider.*`、`docs/design-conventions.md`、`docs/plans/ADR-extensibility.md`（新）。
+- **API/架构调整**：仅在评估通过后。
+- **实现顺序**：1) 盘点/对照；2) 决策；3) 最小实现或拒绝；4) 文档。
+- **前置依赖**：LR-57（审计）。
+- **测试与验证**：ADR 评审记录；若实现则行为/性能门；若拒绝则 `make docs-check` + §3.3 记录。
+- **性能要求**：若实现，热路径无额外分配。
+- **兼容性/迁移影响**：按决策。
+- **完成标准**：有明确决策与证据，不留半成品。
+
+#### LR-65 性能预算缩放与 nightly soak（P2）
+
+- **问题**：P2-07、CI-04、AUD-04。
+- **根因**：绝对阈值/本机标定/best-of-3；无历史/夜间长稳。
+- **目标形态**：记录机器档位/负载，按相对基线缩放；median/worst；历史曲线；nightly 跑全量 + soak + fuzz；阈值只收紧不放宽。
+- **整改方案**：`bench-check` 记录 CPU/负载/缩放因子；`bench-repeat` 统计 median/p95；nightly workflow；soak（daemon 24h/1h CI）；内存趋势。
+- **涉及范围**：`scripts/bench-check.sh`、`bench-repeat.sh`、新 `scripts/check_perf_budget.sh`、`.github/workflows/nightly.yml`、`docs/testing.md`。
+- **API/架构调整**：无。
+- **实现顺序**：1) 记录/缩放；2) 统计；3) nightly；4) soak。
+- **前置依赖**：LR-18、LR-19。
+- **测试与验证**：同机重复稳定；跨机不假红；nightly 历史；soak 无泄漏。
+- **性能要求**：门本身 < 10 分钟；soak 资源可控。
+- **兼容性/迁移影响**：阈值可能调整，需记录。
+- **完成标准**：性能门可跨机解释；nightly/soak 运行。
+
+#### LR-66 可选 OTLP 与本地用量（P2）
+
+- **问题**：P2-06、OVR-03。
+- **根因**：无 metrics 导出；无本地 usage。
+- **目标形态**：可选 OTLP exporter（默认关）；本地 usage 统计/导出 JSON（opt-in）；默认零外发。
+- **整改方案**：在 LR-46 metrics 上加 exporter 接口；配置开关；本地统计文件；文档隐私。
+- **涉及范围**：`server.diag.pas`、新 `telemetry.*`、`config.*`、docs。
+- **API/架构调整**：可选接口；默认关。
+- **实现顺序**：1) exporter 接口；2) OTLP；3) 本地 usage；4) 文档。
+- **前置依赖**：LR-46。
+- **测试与验证**：默认关；开启后导出；失败不影响主流程；`make check-readyz` + 隐私审计。
+- **性能要求**：默认零开销；开启异步/有界。
+- **兼容性/迁移影响**：加性；默认不变。
+- **完成标准**：可选导出可用；默认零外发验证。
+
+#### LR-67 跨平台与沙箱矩阵（P2）
+
+- **问题**：P2-08、SEC-12、CI-03、REL-14。
+- **根因**：macOS/Windows 无 OS sandbox；CI 只跑 test-tools；GNU 工具依赖。
+- **目标形态**：明确平台矩阵：Linux GA；macOS/Windows experimental，TUI/daemon 至少编译+基础 smoke；无 sandbox 时默认 read-only 并明确提示；不承诺未验证能力。
+- **整改方案**：先修 GNU 工具依赖/测试可移植性（LR-18）；macOS/Windows CI 加 `test-tools` + `version` + `doctor` + `analyze fake`；sandbox 无实现时 `permission.profile` 上限 read-only；文档矩阵。
+- **涉及范围**：`.github/workflows/*`、`runtime.env`、`tools.exec`、`docs/user/install.md`、`README.md`。
+- **API/架构调整**：平台能力查询；默认 profile。
+- **实现顺序**：1) 工具依赖；2) CI smoke；3) sandbox 限制；4) 文档。
+- **前置依赖**：LR-18、LR-24。
+- **测试与验证**：macOS/Windows CI 绿（基础）；Linux sandbox 不变；无 sandbox 平台 read-only；文档。
+- **性能要求**：无。
+- **兼容性/迁移影响**：平台承诺收紧；用户预期管理。
+- **完成标准**：平台矩阵有证据；未验证能力不宣称。
+
+#### LR-68 权限来源合并与 managed policy（P2）
+
+- **问题**：P2-11。
+- **根因**：当前只有 user/project 两层 + 三档 profile/allow-deny；没有企业/CI managed 策略来源与优先级表；`bypassPermissions` 类宽松策略无法被上层阻止。
+- **目标形态**：权限来源固定为 managed → user → project → CLI，后者只能收紧；managed 文件可下发 deny/allow 上限；来源与最终裁决可由 `doctor`/`permission rules` 解释。
+- **整改方案**：定义 managed 文件路径（`/etc/code888/managed.toml` 或 `CODE888_MANAGED_POLICY`）；解析为最高优先级；合并规则 deny-wins/上限；`permission rules` 输出来源链；测试。
+- **涉及范围**：`src/code888.config.pas`、`src/code888.workspace.permission.pas`、`src/code888.cli.*`、新 `scripts/check_permission_sources.py`、`docs/config/CONTRACT.md`、`docs/workspace/permission/CONTRACT.md`。
+- **API/架构调整**：新增来源层/配置键；权限合并语义；无公开 API 破坏。
+- **实现顺序**：1) 来源/优先级；2) 合并；3) CLI 解释；4) 测试/文档。
+- **前置依赖**：LR-44（config schema）、LR-57（权限审计）。
+- **测试与验证**：managed deny 覆盖 user allow；project 不能放宽 managed；来源链输出；`test-config`/`test-permission`。
+- **性能要求**：启动解析一次；裁决 O(规则数)，热路径缓存。
+- **兼容性/迁移影响**：无 managed 文件时行为不变；企业用户新增入口。
+- **完成标准**：来源合并/优先级测试绿；文档；`permission rules` 可解释。
+
+#### LR-69 PTY 资源帽（P1）
+
+- **问题**：SEC-14、AUD-05（H4/C1）。
+- **根因**：core `TPtyProcess.Spawn` 未布防 RLIMIT_AS/CPU；app 的 PTY 面没有独立内存/CPU/超时帽；只依赖 exec 的通用限制。
+- **目标形态**：PTY 进程有内存/CPU/墙钟/输出帽；超限 fail-closed 并回收；不支持平台/核心时明确拒绝或降级并记录风险。
+- **整改方案**：优先复用 `tools.exec` 的 `exec_mem_limit`/`exec_timeout_ms`/输出帽；core 缺 `RLIMIT_AS`/CPU 参数时按 AGENTS §7 开 core worktree 补 facade（`TPtyProcess` 选项/`spawn_opts`），登记 `core-required-symbols.txt`；app 在 PTY spawn 时传入；测试用故意吃内存/CPU 的子进程验证被杀。
+- **涉及范围**：`src/code888.tools.exec.pas`、`src/code888.runtime.config.pas`、core `nextpas.core.process.pty`（worktree）、新 `scripts/check_pty_caps.py`、`tests/tools/*`、`docs/tools/CONTRACT.md`、`docs/user-guide.md`。
+- **API/架构调整**：新增 PTY 限制选项/config 键；core facade 可能新增参数。
+- **实现顺序**：1) 复用现有限制；2) core 反哺（如需）；3) app 接线；4) 负控；5) 文档/风险接受。
+- **前置依赖**：LR-24、core worktree（如需）。
+- **测试与验证**：PTY 吃内存/CPU/超时被杀；正常 PTY 不受影响；`test-tools`；heaptrc。
+- **性能要求**：PTY 启动不增加明显延迟（< 10ms）；限制检查 O(1)。
+- **兼容性/迁移影响**：默认限制可能杀掉极端 PTY；文档给配置；core 未合前标风险。
+- **完成标准**：PTY 负控绿；core 若改动已合 `origin/main` + 符号登记；文档/风险接受。
+
+---
+
+## 5. 实施顺序与依赖
+
+### 5.1 放行门
+
+| 门 | 包含任务 | 进入条件 | 退出条件（必须全部满足） |
+|---|---|---|---|
+| **G0 真值门** | LR-00..06 | 无 | 发布契约/版本/CHANGELOG/文档真值/审计口径/工具链/安全策略落盘；`check-release-contract`/`check-docs-truth` 绿 |
+| **G1 可发布门** | LR-10..19 + LR-20..33 + LR-69 + **LR-57 基线段** | G0 | 干净 dist + 包/校验和/签名/SBOM + 安装/升级/卸载 + CI 绿 + artifact acceptance 绿 + 服务端 P0 + CLI/TUI P0 + 用户文档 + 高风险面基线审计（LR-57 基线段） |
+| **G2 可运维门** | LR-40..48 + LR-59 | G1 | 协议协商/收据/generation/格式版本/错误目录/observability/密钥/outbox 最小闭环 + 审计残余表全绿；`release-verify` 扩展通过 |
+| **G3 可维护门** | LR-49..58 + **LR-57 增量段** + LR-59 更新 | G2 | server SCC 清零；共享抽象/重复门/TUI 结构/public hash/测试质量/拆分后审计增量收口；`FULL=1 make check` 绿 |
+| **G4 超越门** | LR-60..68 + LR-69 后续 | G3 | 首次使用闭环/模型目录/sans-IO/现有 FSM 缺口/性能/可选遥测/平台矩阵/权限来源按决策落地或书面拒绝 |
+
+### 5.2 关键路径（两条 G1 链 + 门屏障）
+
+G1 不是一条链，而是**两条必须在 G1 前汇合的链**；G1 取二者较长者，不能把服务端 P0 画到 G1 之后。
+
+```text
+发布链（8 节点）：
+LR-00 → LR-05 → LR-10 → LR-11 → LR-12 → LR-13a → LR-14 → LR-16 → LR-19
+（LR-01/02/03/04/06/15/17/18 为旁支，在各自前置满足后并入；LR-17 依赖 C 的 LR-32）
+
+服务端/CLI/TUI 链（9 节点）：
+LR-00 → LR-06 → LR-22a → LR-23 → LR-27 → LR-25 → LR-28 → LR-32 → LR-17 → LR-19
+
+G1 = max(发布链, 服务端/CLI 链) + LR-33（用户文档）+ LR-69（PTY 帽）+ LR-57 基线段
+G2：LR-40 → LR-41 → LR-45 → LR-46 → LR-47（+ LR-42/43/44/48/59 旁支）
+G3：LR-49 → LR-51 → LR-50 → LR-52 → LR-53 → LR-57 增量段 → LR-58
+G4：LR-60..68（多数只依赖 G1，可在 G2/G3 期间并行）
+```
+
+**修正后的关键路径长度（相对节点数，不是工期）**：
+- G1：发布链 8、服务端/CLI 链 10，取 10；加上 G1 文档/审计/PTY 并入，约 11–12 个节点。
+- G2：5 个节点（40→41→45→46→47）。
+- G3：6 个节点（49→51→50→52→53→57）。
+- G4：1 个节点（64/68）。
+- 合计约 **22–23 个串行节点**；原草稿字面约 34 个，缩短约 32%。
+
+**可并行但不得越过门的任务**：
+- LR-01（版本）、LR-05（工具链）、LR-03/04（文档）、LR-06（安全策略）在 LR-00 后可并行；LR-03 必须等 LR-01/04。
+- LR-20/21/26/22a（服务端安全/会话权限）与 LR-10..19（发布链）并行；G1 前必须合并。
+- LR-30/31/32（CLI/TUI）与 LR-20..26 并行；共享 `cli.pas`/`cli.parse.pas`/`config.pas` 时按 §6 文件 owner 串行。
+- LR-40/44（协议/格式）在 LR-22/26/27 接口冻结后可并行；LR-42/43/48 依赖 40/44。
+- LR-49（server contract）可在 G1 边界做纯类型抽取；LR-51 随即可启动，LR-50 在 G2 关闭后做。
+- LR-56/57/59（测试/审计）可与 LR-49..55 并行；LR-57 基线在 G1 前，增量在拆分后。
+- LR-60/61/65/66/67 只依赖 G1/G2 任务，可在 G2/G3 期间并行，不必堆到 W5。
+
+### 5.3 任务级依赖表
+
+| 任务 | 前置 | 被依赖 |
+|---|---|---|
+| LR-00 | — | 全部 |
+| LR-01 | LR-00 | LR-02、LR-11、LR-19 |
+| LR-02 | LR-00、LR-01 | LR-16 |
+| LR-03 | LR-01、LR-04 | LR-19、LR-58 |
+| LR-04 | LR-00 | LR-03、LR-57 |
+| LR-05 | LR-00 | LR-10、LR-14、LR-15 |
+| LR-06 | LR-00 | LR-22、LR-57 |
+| LR-10 | LR-05 | LR-11、LR-12、LR-14、LR-16、LR-19 |
+| LR-11 | LR-05、LR-10 | LR-12、LR-16、LR-19 |
+| LR-12 | LR-10、LR-11 | LR-13、LR-16、LR-19 |
+| LR-13 | LR-12 | LR-17、LR-19、LR-60 |
+| LR-14 | LR-05、LR-10 | LR-16 |
+| LR-15 | LR-05、LR-10 | LR-16、LR-18 |
+| LR-16 | LR-10..15 | LR-19 |
+| LR-17 | LR-12、LR-13、LR-30、LR-32 | LR-19 |
+| LR-18 | LR-15 | LR-19、LR-56、LR-67 |
+| LR-19 | LR-10..18 | G1 |
+| LR-20 | LR-00 | LR-21、LR-24、LR-30 |
+| LR-21 | LR-20 | LR-24 |
+| LR-22 | LR-00、LR-06 | LR-23、LR-25、LR-27、LR-40、LR-41 |
+| LR-23 | LR-22 | LR-27、LR-29 |
+| LR-24 | LR-20 | LR-67 |
+| LR-25 | LR-22、LR-27 | LR-46 |
+| LR-26 | — | LR-28、LR-29、LR-42、LR-44、LR-46 |
+| LR-27 | LR-22、LR-23 | LR-25、LR-28、LR-43 |
+| LR-28 | LR-26 | LR-32、LR-46 |
+| LR-29 | LR-23、LR-26 | LR-46 |
+| LR-30 | LR-00 | LR-17、LR-32 |
+| LR-31 | LR-00 | LR-32、LR-45、LR-46 |
+| LR-32 | LR-28、LR-30、LR-31 | LR-17、LR-60 |
+| LR-40 | LR-22 | LR-41 |
+| LR-41 | LR-22、LR-40 | LR-45 |
+| LR-42 | LR-26 | LR-48 |
+| LR-43 | LR-44 | LR-46 |
+| LR-44 | — | LR-43、LR-46、LR-48 |
+| LR-45 | LR-31、LR-41 | LR-46 |
+| LR-46 | LR-26、LR-28、LR-29、LR-43、LR-45 | LR-47、LR-55、LR-61、LR-66 |
+| LR-47 | LR-46 | LR-61 |
+| LR-48 | LR-42、LR-44 | — |
+| LR-33 | LR-00、LR-03、LR-13、LR-30、LR-32；最终迁移语义 LR-44 | LR-60 |
+| LR-49 | LR-27 | LR-50、LR-51、LR-52、LR-55 |
+| LR-50 | LR-49、LR-51、LR-27 | LR-53、LR-55、LR-57 增量 |
+| LR-51 | LR-49、LR-26 | LR-50、LR-52 |
+| LR-52 | LR-49、LR-51 | LR-53、LR-54 |
+| LR-53 | LR-52；非 TUI 冻结另依赖 LR-49/50/63 | LR-57 增量、LR-62 |
+| LR-54 | LR-52 | — |
+| LR-55 | LR-46、LR-49、LR-50 | — |
+| LR-56 | LR-18 | LR-57 |
+| LR-57 | 基线：LR-04、LR-56；增量：LR-49、LR-50、LR-53 | LR-59、LR-63、LR-64 |
+| LR-58 | LR-12、LR-16 | — |
+| LR-59 | LR-04、LR-57 | G2/G3 |
+| LR-60 | LR-13、LR-30、LR-32 | — |
+| LR-61 | LR-46、LR-47 | — |
+| LR-62 | LR-53 | — |
+| LR-63 | LR-57 基线段 | — |
+| LR-64 | LR-57 | — |
+| LR-65 | LR-18、LR-19 | — |
+| LR-66 | LR-46 | — |
+| LR-67 | LR-18、LR-24 | — |
+| LR-68 | LR-44、LR-57 | — |
+| LR-69 | LR-24；core 反哺（如需） | G1 |
+
+---
+
+## 6. 并发执行编排（Plan 并发优化）
+
+### 6.1 单写者文件域与 lane 串行队列
+
+新增 **S（会话/配置）** 与 **H（core 反哺）** 两个 lane；A–F 保留，但文件域收窄。**一个文件同一时间只有一个 writer**；跨 lane 需要共享文件时，由 owner 代提交一小段，不让两个 lane 各开 worktree 改同一文件。
+
+| Lane | 单写者文件域 | 串行队列（按合并顺序） | 可并行 |
+|---|---|---|---|
+| **A 构建/发布** | `Makefile`、`mk/*.mk`、`scripts/release-*.sh`、`scripts/install-*.sh`、`scripts/check-toolchain.sh`、`scripts/check-core.sh`、`scripts/gen-build-info.sh`、`scripts/gen-completions.sh`、`scripts/gen-man.sh`、`scripts/gen-sbom.sh`、`Dockerfile`、`.github/workflows/*`、`NEXTPAS_CORE.rev` | LR-05→10→11→12→13a→14→15→16→18→19 | 14/15 在 10 后并行；01/02 走 `mk/version.mk` 队列 |
+| **B 服务端核心** | `src/code888.server.agent/daemon/http/conn/auth/approval/sessions/eventhub.pas`、`runtime.env.pas`、`tests/server/*` | LR-20→21→22a→23→27→25→28→29 | 24（workspace/tools）与队列并行；26 归 S |
+| **S 会话/配置** | `src/code888.session.core.pas`、`config.pas`、`runtime.journal.pas`、`server.diag.pas`、`tests/session/*`、`tests/config/*` | LR-26→44a→29（session 部分）→44b→43→48 | 44a 可在 W1；43/48 在 G2 |
+| **C CLI/TUI** | `src/code888.cli.pas`、`cli.parse.pas`、`cli.format.pas`、`cli.analyze.pas`、`tui.*.pas`、`tests/phase1/*`、`tests/tui/*`、`docs/cli/*`、`docs/tui/*` | LR-31→30→13b→32→60→62 | 13b 必须在 31 后；32 依赖 28/30/31 |
+| **D 协议/可观测** | `src/code888.server.schema.pas`、`server.receipts.pas`、`errors.pas`、`secrets.pas`、`audit.pas`、`docs/server/PROTOCOL.md`、`docs/errors.md` | LR-40→41→42→45→46→47 | 41 文档生成可与 42 并行；46 等 43/45 |
+| **E 架构/质量** | `src/code888.server.contract.pas`、`shared.*`、`scripts/check-scc.sh`、`check-editor-structure.py`、`check-public-api.py`、`check-test-quality.sh`、`module-allowlist.txt`、`docs/module-registry.md` | LR-49→51→50→52b→55→57b；52a/53/54/56/57a 可并行 | 52a/53/54/56 在 W3；57a 非 server 审计在 W3 |
+| **F 文档/集成** | `docs/user-guide.md`、`README.md`、`docs/README.md`、`docs/plans/ROADMAP.md`、`progress.md`、`CHANGELOG.md`、`SECURITY.md`、`docs/user/*`、`.gitignore`、`logs/*` | LR-04→03→06→33a→33b→58→59；64/68 最后 | 03 必须等 01/04；33a 等 13/30/32 |
+| **H core 反哺** | 独立 core worktree；`scripts/core-required-symbols.txt`；请求 A 更新 `NEXTPAS_CORE.rev` | LR-21-path→26-perm→28-signal→69-pty→22b-tls（如需） | 每个改动：core 测试→合 origin/main→`core-record`→登记符号→`check-core` |
+
+**逐文件 owner（冲突时必须查）**：
+
+| 文件 | owner | 说明 |
+|---|---|---|
+| `Makefile`/`mk/*.mk` | A | B/C/D/E 只提交目标名/manifest 行；A 拆 `mk/build.mk`/`tests.mk`/`release.mk`/`docs.mk` |
+| `src/code888.cli.pas`/`cli.parse.pas`/`cli.format.pas` | C | B 的 `cli.serverops.pas` 归 B，C 不碰；`server daemon` 参数由 B 提需求 |
+| `src/code888.config.pas` | S | B/C 只经冻结接口；新增键由 S 代改 |
+| `src/code888.session.core.pas` | S | LR-26 独占磁盘锁/配额；LR-51 只封装，不双锁 |
+| `src/code888.server.schema.pas` | D | B 只读/提需求；scope/方法表由 D 改 |
+| `src/code888.server.agent.pas`/`daemon.pas`/`http.pas` | B（G1）→ D（G2）→ E（G3） | 按阶段移交；同阶段单 writer |
+| `src/code888.version.pas` | A | 保留现有常量；B 新增常量走 A 代改 |
+| `docs/user-guide.md`/`README.md`/`docs/README.md`/`ROADMAP.md`/`progress.md` | F | 代码 lane 提交 `docs/_fragments/lr-xx.md`，F 合入；`progress.md` 由每波集成 scribe 统一追加 |
+| `docs/server/CONTRACT.md` | D（协议段）+ B（安全/生命周期段） | 分节冻结；合并前 diff 对齐 |
+| `docs/config/CONTRACT.md` | S | LR-03 只做漂移门，不改内容 |
+| `docs/tui/CONTRACT.md`/`STATUS.md` | C（TUI 段）+ F（状态段） | 分节 owner；计数只引用生成值 |
+| `tests/server/*` | B/D/E 按任务 | 同阶段单 writer；新门脚本归 owner |
+| `scripts/module-allowlist.txt`/`docs/module-registry.md` | E | 新单元合入前由 E 统一 regen；其他 lane 不直接编辑 |
+
+**规则修正**：
+- **每 lane 每波一个 worktree**（`task/<lane>-w<k>`）；lane 内任务从前置任务 commit 切出；只有跨 lane 的独立任务才从最新 main 切出。不再“每个任务一个 worktree、统一从最新 main”。
+- core 改动只走 H；app worktree 不得把指向未合 core worktree 的 `NEXTPAS_CORE` 当作最终验证。
+- 每波合并按**拓扑序**，不按 lane 字母序；冲突保留双方有效代码，由文件 owner 裁决。
+- 生成物（`build-info`、`PROTOCOL.md`、`errors.md`、结构基线、`gen-test-count` 输出）只允许重新生成，不允许手工合并。
+- 每个 G 门前设 merge freeze；Stage 0 在专用 release worktree + 专用 core checkout 上执行。
+
+### 6.2 并行批次（修正后）
+
+| 批次 | 目标/门 | 任务（按合并顺序） | 合并点 |
+|---|---|---|---|
+| **W0 真值/引导** | G0 | A：`LR-00→LR-01→LR-02`；A-build：`LR-05`；F：`LR-04→LR-03→LR-06`；S：`LR-26`；B：`LR-20`；H：core 能力侦察/建 core worktree | `LR-00` →（`01 ∥ 04 ∥ 05 ∥ 06 ∥ 26 ∥ 20`）→ `LR-03` → `LR-02`；G0 在 LR-03 后 |
+| **W1 构建/安全/CLI** | 无门 | A：`LR-10→LR-11→LR-12→LR-13a→LR-14`；A2：`LR-15`；B：`LR-21→LR-22a`；C：`LR-31→LR-30→LR-13b`；S：`LR-44a`；H：path/perm core 合流 | H core 先合 → S44a →（B21 ∥ C31）→ C30 → B22a → A10/11/12/13a/14/15；LR-13b 在 C31 后 |
+| **W2 G1 关门** | G1 | A：`LR-16→LR-18→LR-17→LR-19`；B：`LR-23→LR-27→LR-25→LR-28→LR-29`，`LR-24 ∥`；C：`LR-32`；F：`LR-33a`；E：`LR-57 基线段`；S：`LR-69` | A16 早合；B/C 队列先合；C32 后 A17；A19 最后；G1 在 19+33a+57 基线+69 后 |
+| **W3 G2 + P2 预备** | G2 | D：`LR-40→LR-41→LR-42→LR-45→LR-46→LR-47`；S：`LR-44b→LR-43→LR-48`；E：`LR-49→（LR-52a ∥ LR-53 ∥ LR-54 ∥ LR-56）`；F：`LR-33b ∥ LR-58 ∥ LR-59 ∥ LR-60 ∥ LR-65 ∥ LR-67` | E49 作为 W3 第一个合并点（纯类型抽取，D 从其后分支）；D/S 队列到 47/48；G2 在 47/48+59 后 |
+| **W4 G3** | G3 | E：`LR-51→LR-50→LR-52b→LR-55→LR-57 增量`；B：`LR-61→LR-66`；C：`LR-62→LR-63→LR-64` | LR-50 必须等 G2 关闭；G3 在 57 增量后 |
+| **W5 G4 收尾** | G4 | F：`LR-68` | G4 |
+
+**关键取舍**：`LR-49` 在 W3 开头做纯类型抽取，收益是 `LR-51` 可立即启动、`LR-50` 在 W4 开头即可开始；若评审认为 G2 期间动 `server.contract` 风险高，则把 LR-49 移到 W4 开头，G3 链增加 2 个节点，其余不变。此取舍必须在 LR-49 的完成标准中写明「无行为变化」。
+
+### 6.3 并发风险与缓解
+
+| 风险 | 缓解 |
+|---|---|
+| 两个 lane 同时改 `Makefile`/`cli.pas`/`config.pas`/`server.schema.pas` | 逐文件 owner 表；`mk/*.mk` 拆分；接口先冻结；按拓扑序合并 |
+| 文档数字与代码不一致 | F 唯一 owner；代码 lane 只提交 `docs/_fragments`；LR-03 生成门；数字不写死 |
+| 服务端拆分与安全修复冲突 | 安全修复先合 G1；LR-49 只抽类型；LR-50 在 G2 关闭后；拆分只搬不改语义 |
+| 测试/性能门在共享机抖动/串行 | 每 lane 聚焦门；每波一次集成门；`flock` 主机锁；专用 runner；median/worst |
+| core 改动阻塞 app | H lane 先行；app 用 `NEXTPAS_CORE` 指向；core 合并 + 符号登记后 app 再合；release core 用专用 worktree |
+| 发布链与功能 lane 互相等待 | 发布**构建**链（A10–A16）独立；发布**验收**链（A17/A19）依赖 C32/B28；不要按 A→B→C 字母序 |
+| 每任务一个 worktree 成本/依赖断链 | 每 lane 每波一个 worktree；依赖任务从前置 commit 切出；波末清理 |
+| 文档/progress 多写者 | 代码契约文档按 lane/分节；user-guide/README/ROADMAP/progress 归 F；progress 由集成 scribe 每波追加 |
+
+---
+
+## 7. 测试与验证矩阵
+
+### 7.1 现有门（保留/扩展）
+
+| 门 | 用途 | 0.2.0 变化 |
+|---|---|---|
+| `FULL=1 make test` | 全量单元/集成 | CI 必须真跑；计数以 `gen-test-count` 为源 |
+| `FULL=1 make check` | 全量静态/结构/文档 | 增加 `check-docs-truth`/`check-protocol-schema`/`check-server-security`/`check-test-quality` |
+| `FULL=1 make bench-check` | 性能回归 | 专用 runner/nightly；缩放/median |
+| `check-editor-1m` | 1MiB 编辑器 | 保留阈值；不重复跑 |
+| `check-tui-pty` | TUI PTY | 扩展首次使用/失败/状态行场景 |
+| `check-server-e2e` | 服务端端到端 | 扩展安全/限流/审批/重启 |
+| `check-crash-matrix` | SIGKILL 恢复 | 扩展到 daemon/工具副作用 |
+| `check-modules`/`check-duplication`/`docs-check`/`gen-test-count`/`check-cli-contract`/`check-editor-structure`/`check-test-tempdir`/`check-release-filter` | 静态 | 扩展规则；纳入 release-verify |
+| `accept-0.1.0` | 0.1.0 验收 | 保留历史；0.2.0 用 `accept-0.2.0` |
+
+### 7.2 新增门（gate registry：owner / 脚本 / Make 目标 / 负控）
+
+> **规则**：每个门必须由表中 owner 任务创建脚本与 Make 目标，并写进该任务的“涉及范围/测试与验证”；其他任务只调用，不重复实现。没有 owner 的门不得出现在 §10。本表是门归属的单源；owner 任务实施时把脚本/目标补入自己的“涉及范围”，不要求每个任务重复列同一脚本。
+
+| 门 | owner 任务 | 脚本/目标 | 覆盖 | 负控 |
+|---|---|---|---|---|
+| `check-release-contract` | LR-00 | `scripts/check-release-contract.sh` / `make check-release-contract` | RELEASE-0.2.0 六节/平台/版本/渠道/安全/兼容/非目标 | 删一节应红 |
+| `check-release-identity` | LR-01 | `scripts/check-release-identity.sh` / `make check-release-identity` | `build/dist/code888` vs git/core/FPC/包名；dev 二进制必须红 | 改 core rev/dev 二进制应红 |
+| `check-release-env` | LR-00 | `scripts/check-release-env.sh` | 远程仓库/gh auth/minisign 公钥/工具 | 缺任一项输出 BLOCKED |
+| `check-dist` | LR-10 | `scripts/check-dist.sh` / `make check-dist` | debug/path/size/依赖/双跑 | 加 `-gl` 或路径应红 |
+| `check-docs-truth` | LR-03 | `scripts/check-docs-truth.sh` / `make check-docs-truth` | 协议/测试/editor/config/版本/仓数/TUI 状态计数 | 改数字应红 |
+| `check-plan-id-graph` | LR-03 | `scripts/check-plan-id-graph.sh` / `make check-plan-id-graph` | §2 ID ↔ 任务 ↔ 验收 ↔ 附录 A | 删任务/ID 应红 |
+| `check-protocol-schema` | LR-41 | `scripts/gen-protocol-docs.sh --check` / `make check-protocol-schema` | 方法/scope/文档 | 改方法数应红 |
+| `check-server-security` | LR-20（聚合 21/22/23/24/25） | `scripts/check_server_security.py` / `make check-server-security` | root/profile/sandbox/注入/TLS/限流/审批/权限 | 越界/提权/明文应红 |
+| `check-session-integrity` | LR-26 | `tests/session` + `scripts/check_session_integrity.py` / `make check-session-integrity` | 并发写/配额/权限/格式迁移/generation | 双写/越权应红 |
+| `check-install-lifecycle` | LR-13 | `scripts/check-install-lifecycle.sh` / `make check-install-lifecycle` | install/upgrade/uninstall/update/签名 | 坏校验和/缺签名应红 |
+| `check-artifact` | LR-12 | `scripts/check-artifact.sh` / `make check-artifact` | 包成员/两层校验和/签名/SBOM/license | 缺成员/坏 sha 应红 |
+| `check-licenses` | LR-12 | `scripts/check-licenses.sh` / `make check-licenses` | core MIT 全文/第三方声明 | 删全文应红 |
+| `check-approval-loop` | LR-25 | `scripts/check_approval_loop.py` / `make check-approval-loop`（扩展现有 `check-approval-decide`） | approve/deny/timeout/断开 | 无审批执行应红 |
+| `check-hello-negotiation` | LR-40 | `scripts/check_hello_negotiation.py` / `make check-hello-negotiation` | 版本/能力矩阵 | 未来版本/缺能力应红 |
+| `check-command-receipts` | LR-42 | `scripts/check_command_receipts.py` / `make check-command-receipts` | 幂等/重试/持久化 | 重复执行应红 |
+| `check-test-quality` | LR-56 | `scripts/check-test-quality.sh` / `make check-test-quality` | CheckTrue(True)/Skip/源码断言/直接覆盖 | 新增静默通过应红 |
+| `check-config-docs` | LR-33 | `scripts/check_config_docs.py` / `make check-config-docs` | 用户手册配置表 vs `ExtendedConfigKeySpecs`/schema | 缺键/重复行应红 |
+| `check-readyz` | LR-46 | `scripts/check_readyz.sh` / `make check-readyz` | `/healthz`/`/readyz` 真实依赖 | 坏目录/坏 token 应红 |
+| `check-permission-sources` | LR-68 | `scripts/check_permission_sources.py` / `make check-permission-sources` | managed/user/project/CLI 优先级与 deny-wins | 越权放宽应红 |
+| `check-perf-budget` | LR-65 | `scripts/check_perf_budget.sh` / `make check-perf-budget`（nightly） | 机器档位/median/历史 | 回归应红 |
+| `check-public-api` | LR-53 | `scripts/check-public-api.py` / `make check-public-api` | `PUBLIC_UNITS` public 段哈希 | 未 review 变更应红 |
+| `check-scc` | LR-49/50 | `scripts/check-scc.sh` / `make check-scc` | `uses-graph.sh` 全图 SCC | 加环应红 |
+| `check-audit-residual` | LR-59 | `scripts/check-audit-residual.sh` / `make check-audit-residual` | AUDIT-STATUS 计数/无结论项 | 遗漏应红 |
+| `release-verify` | LR-19 | `scripts/release-verify.sh` / `make release-verify` | 发布聚合 | 任一门红应停 |
+| `check-pty-caps` | LR-69 | `scripts/check_pty_caps.py` / `make check-pty-caps` | PTY 内存/CPU/超时 | 吃内存/CPU 应杀 |
+| `check-migration` | LR-44 | `scripts/check_migration.sh` / `make check-migration` | session/config 相邻迁移/未来版本拒绝 | 未来版本应红 |
+
+### 7.3 验证闭环（每个任务）
+
+1. **复现/基线**：先跑现有门或最小复现，记录 rc/计数。
+2. **实现**：只改任务范围；不夹带。
+3. **聚焦门**：`tests/<module>` / 新门；失败先修因。
+4. **回归门**：受影响模块 + `check-modules`/`docs-check`/`check-duplication`。
+5. **收尾门**：G 门前 `FULL=1 make test`/`FULL=1 make check`；发布前 `FULL=1 make release-verify`。
+6. **证据落盘**：任务日志写 `logs/YYYY-MM-DD-lr-xx.md`（命令/通过/失败/跳过/日志路径）；每波末由集成 scribe 统一追加 `progress.md` 摘要；`findings.md` 只收结论。
+7. **文档同步**：代码契约文档由对应 lane 在同一任务更新（server/cli/config 各自 owner）；用户手册/README/ROADMAP 由 F owner 合入 `docs/_fragments/lr-xx.md`；无变化写明原因。
+
+---
+
+## 8. 性能要求
+
+### 8.1 全局约束
+
+- **不回归**：现有 `bench-check` 阈值不放宽；新路径先记录基线再设阈值。
+- **有界**：连接、队列、帧、响应、注入、会话、事件环、审计环全部有上限；默认值写入 CONTRACT。
+- **热路径**：认证 O(1)、限流 O(1)、收据查找 O(1)、metrics 快照 O(队列数)；不引入每请求堆分配。
+- **启动**：`version` < 10ms；CLI help < 50ms；daemon 启动 < 1s（无 session 扫描）；TUI 首帧不回归。
+- **空闲**：daemon 空闲 CPU 保持现有 `check-idle-cpu` 目标（历史 0.07%）；新增定时器不忙轮询。
+- **内存**：默认 256 连接、每连接 64/256 帧、state/get 4 MiB 上限下 RSS 有界；10k 连接压测无泄漏。
+- **发布**：干净 dist ≤ 10 分钟（8 核）；release-verify ≤ 90 分钟；二进制 ≤ 25 MiB stripped；镜像 ≤ 120 MiB。
+- **TUI**：保留 `check-editor-1m` 的 typing p50 ≤500µs/p99 ≤1ms、open/save 50/100ms、scroll p99 ≤2ms、1MiB 查找 ≤50ms；新功能不得突破。
+- **安全**：TLS 握手 < 50ms（本机）；常量时间比较不因长度泄露；限流/审计失败不影响主流程（fail-open 仅限非安全计数，安全门 fail-closed）。
+
+### 8.2 性能验证方式
+
+- 专用 runner：记录 CPU model/nproc/load/kernel；`BENCH_REPEAT` 至少 3 轮，取 median + worst；阈值按相对基线/机器档位。
+- 每次发布保留 `bench-history.json`；回归 > 阈值红；优化需附前后数据。
+- 内存：heaptrc + `/proc/self/status` VmRSS 采样；长稳/soak 1h（nightly）/24h（release 前可选）。
+- 发布物：`check-dist` 检查大小/依赖；`file`/`strings`；启动时间用 `hyperfine` 或 shell 循环。
+
+---
+
+## 9. 兼容性与迁移
+
+### 9.1 0.1.0 → 0.2.0
+
+| 面 | 变化 | 迁移 |
+|---|---|---|
+| 版本 | `0.1.0 (phase6)` → `0.2.0 (<channel>, <sha>, core <rev>, fpc <ver>)` | 脚本用前缀匹配；JSON 输出 |
+| 包 | 5 成员 → 完整成员 + checksums/签名 | 重新下载；校验 |
+| 安装 | 手装二进制 → `install.sh`/`make install` | 按 `docs/user/install.md`；旧二进制可覆盖 |
+| 非回环 daemon | 明文 token 可用 → **0.2.0 直接拒绝**（不提供 `--allow-remote`） | 继续 loopback/UDS；远程/TLS 等 0.3 |
+| query token | 可用 → 拒绝 | 改 Bearer/配对 token |
+| session/create | 任意 root/profile/sandbox → allowed roots/上限 | 服务端配 `--allowed-root`；客户端传合法 root |
+| 文件注入 | 远程磁盘回退默认开 → 默认关 | 配 `server.allow_file_fallback=true` 或 IDE didOpen |
+| 权限 | `permission.profile` 缺键宽松 → 0.2.0 收紧 read-only | `code888 config migrate`/显式写 `workspace`/`full-access`（用户层） |
+| 配置 | 未知键静默忽略 → warn（strict 可 deny） | 清理未知键；`--strict` 预检 |
+| session | 无 format version → `session_format=1` | 自动读旧；`session migrate --dry-run` |
+| 协议 | 1 无 hello/scope → 1 + 能力/scope/收据 | 客户端升级；旧客户端降级 |
+| 事件 | seq only → generation+seq | 客户端处理 reset |
+| CLI | TUI `--provider` 拒绝 → 接受；默认 provider 可能变真 | 用 `--provider fake` 保持 demo；文档 |
+
+### 9.2 兼容承诺
+
+- **会话**：0.2.x 读 0.1.0 会话；0.2.x 写 `session_format=1`；不承诺 0.1.0 读 0.2.0 新会话（回滚前备份）。
+- **配置**：0.2.x 接受 0.1.0 键；删键/改语义给 deprecation 窗口；`config migrate` 只加不改。
+- **协议**：JSON-RPC 1 加性；方法不删，deprecated 至少 1 个 minor；scope 默认 deny 只影响新方法。
+- **CLI**：flag 加性；退出码 0–5 保持；错误文案可改，脚本用 code。
+- **文件格式**：meta 加字段；events 行加字段；旧客户端忽略未知。
+- **平台**：Linux x86_64 GA；aarch64/macOS/Windows 明确 experimental；不承诺未验证。
+
+### 9.3 回滚
+
+- 发布包保留上一版本 tar.gz；`~/.code888` 不自动迁移/删除；回滚只需换二进制。
+- 0.2.0 写的新 session 在 0.1.0 可能不可读；文档要求升级前备份/导出。
+- 数据库/格式迁移先 dry-run；失败保留原文件。
+
+---
+
+## 10. 最终验收流程（严格、完整、可执行）
+
+> 所有命令在**发布候选 commit** 上执行；工作树干净；core 检出为 `NEXTPAS_CORE.rev` 的精确 rev；FPC 为 3.3.1；记录 `uname -a`/`nproc`/`fpc -iV`/`git describe`。任何一步失败即停，不进入下一步。
+
+### Stage 0：前置与身份
+
+> 前置：发布候选 commit 已打 `v0.2.0-rc.N` annotated tag；`release_owner`/`backup`/`security_reviewer` 已在 RELEASE-0.2.0 填写。
+
+```bash
+git status --porcelain                     # 必须为空
+CORE=$(sh scripts/core-resolve.sh); export NEXTPAS_CORE="$CORE"
+make check-core                            # 生成 build/core-head.txt（fresh clone 也有）
+cat NEXTPAS_CORE.rev                       # rev/date/origin
+git -C "$NEXTPAS_CORE" rev-parse HEAD      # 必须等于发布 pin rev（当前应刷新到 4ed66d23…）
+git -C "$NEXTPAS_CORE" status --porcelain  # 必须为空
+fpc -iV                                    # 必须 3.3.1
+CODE888_REQUIRE_TMUX=1 make check-toolchain # PASS（tmux 必需）
+make check-release-env                     # 远程仓库/gh auth/minisign 公钥/工具；缺则输出 BLOCKED
+```
+
+**通过标准**：干净树；core HEAD 等于发布 pin 且干净；FPC 3.3.1；`check-toolchain`/`check-release-env` PASS。`build-info.json` 在 Stage 4 生成后与 `git rev-parse HEAD`/core/FPC 对比；`check-release-identity` 只在 Stage 4 对 `build/dist/code888` 断言，不用 `git describe` 直接对 semver。
+
+### Stage 1：静态门
+
+```bash
+make check-quick
+make check-modules
+make check-duplication
+make docs-check
+make check-release-contract
+make check-docs-truth
+make check-plan-id-graph
+make check-protocol-schema
+make check-config-docs
+make check-cli-contract
+make check-editor-structure
+make check-test-tempdir
+make check-release-filter
+make check-public-api
+make check-test-quality
+```
+
+**通过标准**：全部 rc=0；无新增 warning/FAIL；`check-docs-truth` 无漂移。
+
+### Stage 2a：G1 全量测试与安全
+
+```bash
+FULL=1 make test
+FULL=1 make check
+make check-server-security          # G1 子集：root/profile/sandbox/注入/限流/审批/权限
+make check-session-integrity
+make check-approval-loop
+make check-pty-caps
+make check-server-e2e
+make check-crash-matrix
+```
+
+**通过标准**：`FULL=1 make test` 通过/失败/跳过计数记录（跳过必须有清单/理由）；`FULL=1 make check` rc=0；G1 安全门全绿；无未解释失败。
+
+### Stage 2b：G2 协议/格式门
+
+```bash
+make check-hello-negotiation
+make check-command-receipts
+make check-migration
+make check-readyz
+make check-audit-residual
+```
+
+**通过标准**：协议协商/收据/迁移/readyz 全绿；G2 门不阻塞 G1；若在 G1 阶段运行，未完成项必须显式 `NOT-RUN`，不得记为 PASS。
+
+### Stage 3：性能与 TUI
+
+```bash
+FULL=1 make bench-check
+make check-editor-1m
+make check-tui-pty
+make smoke-tui
+make check-idle-cpu
+make check-tui-pixels
+make check-tui-resize
+make check-tui-snapshots
+```
+
+**通过标准**：性能门在专用 runner 通过；TUI PTY/像素/resize/snapshot 全绿；空闲 CPU 达标；无重复跑。
+
+### Stage 4：干净 dist 与可复现
+
+```bash
+FULL=1 make purge                           # 或干净容器/新 clone
+export SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)
+export CODE888_BUILD_ROOT=/src               # 容器内固定构建根；本机用 /tmp/code888-dist
+rm -f build/.fingerprints/dist.fp            # 禁止增量 SKIP 复用上一次二进制
+make CORE_PIN=1 dist
+make check-dist
+make check-release-identity                  # 现在断言 build/dist/code888
+make CORE_PIN=1 dist                        # 第二次（再清 dist 指纹）
+sha256sum build/dist/code888                # 两次一致；不一致用 cmp -l/diffoscope 定位并红
+make CORE_PIN=1 package
+make check-artifact
+```
+
+**通过标准**：`file` 无 debug_info；`strings` 无构建根；二进制 ≤25 MiB；两次 sha 一致（或记录差异并解释，不得静默接受）；包成员齐；包内 `SHA256SUMS` 与外层 `<pkg>.sha256` 分层校验；签名/SBOM 通过。
+
+### Stage 5：制品验收（干净环境）
+
+```bash
+REPO=$PWD
+FRESH=$(mktemp -d)
+tar -xzf build/code888-<ver>.tar.gz -C "$FRESH"
+"$FRESH/install.sh" --prefix "$FRESH/prefix" --no-modify-path
+"$FRESH/prefix/bin/code888" version
+"$FRESH/prefix/bin/code888" doctor --format json
+"$FRESH/prefix/bin/code888" analyze "hello"                     # fake
+python3 "$REPO/scripts/check_provider_config_wire.py" --bin "$FRESH/prefix/bin/code888"  # 本地 mock 真 wire
+python3 "$REPO/scripts/check_real_llm_wire.py" --bin "$FRESH/prefix/bin/code888"          # SSE/tool_calls/审批
+# TUI PTY：打开文件→编辑→保存；权限拒绝/审批；脚本定义 --artifact/--repo/--bin
+sh "$REPO/e2e/accept-0.2.0.sh" --artifact "$FRESH" --repo "$REPO" --bin "$FRESH/prefix/bin/code888"
+```
+
+**通过标准**：安装/版本/doctor/fake/真 wire/TUI/权限/审批/verify 全过；`accept-0.2.0` 100%；无源码树依赖（脚本从 `--repo` 取夹具/脚本）；`worktree list` 用例在裸解包目录用临时 `git init` 或显式 skip。
+
+### Stage 6：升级/卸载/回滚
+
+```bash
+# 前置：准备可安装的 0.1.0 包（v0.1.0 worktree + 本版 install.sh 重打）或上一 rc 包
+PREV=$REPO/build/prev/code888-0.1.0.tar.gz   # 由 LR-13 生成；无则用 0.2.0-rc.1
+"$FRESH/install.sh" --from "$PREV" --prefix "$FRESH/prefix"
+"$FRESH/install.sh" --from build/code888-<ver>.tar.gz --prefix "$FRESH/prefix"
+"$FRESH/prefix/bin/code888" version
+"$FRESH/prefix/bin/code888" config migrate --dry-run
+"$FRESH/prefix/bin/code888" session migrate --dry-run
+"$FRESH/prefix/bin/code888" update --check
+make uninstall PREFIX="$FRESH/prefix" DESTDIR=   # 或 install.sh --uninstall（二选一，LR-13 定）
+test ! -e "$FRESH/prefix/bin/code888"
+test -d ~/.code888                                # 用户数据保留
+```
+
+**通过标准**：升级后版本正确；迁移 dry-run 无破坏；update check 可离线；卸载只删程序；用户数据保留；回滚文档可执行。`<prev>` 不得是占位符；必须是实际构建/保存的 0.1.0 或 rc 包。
+
+### Stage 7：发布自动化与证据
+
+```bash
+make check-release-env                         # 远程/gh auth/minisign 公钥；缺则 BLOCKED
+git tag -a v0.2.0-rc.1 -m "code888 0.2.0-rc.1"
+git push origin v0.2.0-rc.1
+# 观察 release workflow（build → 未签名制品 → 离线/KMS 签名 → 发布）
+gh release view v0.2.0-rc.1
+gh release download v0.2.0-rc.1
+sha256sum -c SHA256SUMS                        # 外层 tar.gz
+minisign -Vm SHA256SUMS -p code888.pub         # 默认 minisign；若 LR-00 选 cosign 则同源替换
+tar -xzf code888-<ver>.tar.gz -C "$FRESH"
+( cd "$FRESH" && sha256sum -c SHA256SUMS.pkg ) # 包内文件
+```
+
+**通过标准**：workflow 绿；Release 含 tar.gz/两层 SHA256SUMS/签名/SBOM/notes；下载后外层与包内校验都通过；`install.sh` 从 Release 安装成功；无手动补步骤。**无远程仓库/签名密钥时，Stage 7 标 `BLOCKED (external release)`，不得签 stable；本地 GA 只能标 `local-candidate`。</**
+
+### Stage 8：文档与支持
+
+```bash
+make docs-check
+make check-release-contract
+make check-docs-truth
+make check-plan-id-graph
+make check-config-docs
+make check-audit-residual
+# 人工检查
+ls docs/user/install.md docs/user/upgrade.md docs/user/troubleshooting.md SECURITY.md docs/privacy.md
+```
+
+**通过标准**：安装/升级/故障排查/隐私/安全文档可执行；README quickstart 指向正确；无 BLOCKED/未实现与当前状态矛盾；审计残余风险已写。
+
+### Stage 9：聚合门与签核
+
+```bash
+FULL=1 make release-verify                  # 唯一发布聚合门；Stage 1–7 的展开必须由它复跑确认
+```
+
+**通过标准**：`release-verify` rc=0；每门只跑一次；日志/产物路径归档；Stage 1–8 的证据与聚合门一致。
+
+| 项 | 证据 | 签核人 |
+|---|---|---|
+| 发布合同 | RELEASE-0.2.0 | 发布负责人 |
+| 版本/commit/core/FPC | `build-info.json` + Stage 0 | 构建负责人 |
+| 测试/安全/性能 | Stage 1–3 日志 | 质量负责人 |
+| 制品/校验和/签名/SBOM | Stage 4/7 | 发布负责人 |
+| 干净环境验收 | Stage 5/6 日志 | 质量负责人 |
+| 文档/隐私/安全 | Stage 8 | 文档/安全负责人 |
+| 聚合发布门 | Stage 9 `release-verify` 日志 | 发布负责人 |
+| 残余风险 | AUDIT-STATUS + 接受记录 | 技术负责人 |
+
+**签核规则**：任何一项无证据不得签字；P0 未关闭不得发 stable；rc 可带已知 P1，但必须在 release notes 列明。
+
+---
+
+## 11. 风险、假设与未验证项
+
+| 风险/假设 | 影响 | 缓解/验证 |
+|---|---|---|
+| M14 codelink/hub 仍阻塞 | 远程/手机无法 GA | 0.2.0 明确本地 GA；远程列为非目标；LR-22 只做安全地基 |
+| FPC 3.3.1 二进制分发许可/来源 | 安装脚本无法固定 | LR-05 选官方源码/固定 tarball；记录许可；备选降 3.2.2 重跑全门（未验证） |
+| core TLS server-side facade 缺失 | 远程/TLS 延期到 0.3 | LR-22 在 0.2.0 直接拒绝非回环；0.3 按 AGENTS §7 开 core worktree 补；未补前不开放远程 |
+| 87% 未审计代码仍有 high | 发布后缺陷 | LR-57 高风险面全审 + 抽样 + 风险接受；发布说明诚实 |
+| 性能门在共享机不稳定 | CI 假红/假绿 | 专用 runner；median/worst；nightly；记录机器档位 |
+| 发布渠道/仓库不存在 | 无法下载/更新 | LR-00 先定渠道；LR-16 用实际仓库；无渠道则 GA 延期 |
+| macOS/Windows 能力未验证 | 用户预期落空 | LR-67 明确 experimental；不承诺；CI 只跑基础 |
+| 大 session/大注入内存峰值 | OOM | LR-21/23 预检/上限/压测 |
+| 多进程写 events 损坏 | 数据丢失 | LR-26 锁/单写者/并发测试 |
+| 审批链改变行为 | 旧客户端卡住 | LR-25 协议加性/超时/文档；旧客户端降级 |
+| 发布包签名密钥管理 | 供应链风险 | LR-12 密钥离线/KMS/轮换/文档；最小权限 |
+| 文档迁移链接失效 | 用户困惑 | LR-58 archive 索引/重定向 |
+| 发布负责人/签核人未定 | G1/G4 无法签核 | LR-00 填 `release_owner`/`backup`/`security_reviewer`；无人则 GA 不发布 |
+| FPC 3.3.1 URL/sha256 未定 | 工具链无法复现 | LR-05 固定官方 tarball/源码 commit + sha256；脚本 `--check` |
+| 签名工具/密钥路径未定 | Stage 7 无法验签 | LR-00 冻结 minisign 或 cosign；公钥入库/文档；私钥离线或 KMS |
+| update feed URL 未定 | `update --check` 无判据 | LR-00 定 `CODE888_UPDATE_URL`；未配置时 rc=0 + 明确文案 |
+| 容器 base digest 未定 | 镜像不可复现 | LR-14 用 `docker buildx imagetools inspect` 取 digest 固定 |
+| TLS 测试证书/密钥未备 | 22b 无法验收 | 0.3 用 `openssl req -x509` 临时夹具；0.2.0 不接线 |
+| 可安装 0.1.0/prev 包未备 | Stage 6 升级无对象 | LR-13 生成 `build/prev/code888-0.1.0.tar.gz`；无则用上一 rc |
+| completions/man/LICENSES 生成器未建 | 包成员缺失 | LR-12 建 `gen-completions.sh`/`gen-man.sh`/`LICENSES`；`check-artifact` 断言 |
+
+**未验证项（必须在对应任务取得证据，不得当成事实）**：
+- 当前 HEAD 的 `FULL=1 make release-check` 结果；本次只验证了静态门与事实。
+- Docker build 是否成功；FPC 3.2.2 兼容性。
+- macOS/Windows TUI/daemon/PTY/LSP/git 等价性。
+- core TLS 对 daemon accept socket 的可用性。
+- 4096 owners/2000 messageList 的真实内存峰值。
+- 真实多进程写 events 的交错概率。
+- 外部仓库/发布渠道是否存在。
+- 手机/PWA/APNs/FCM 真机链路（M14 阻塞）。
+
+---
+
+## 12. 自审与修订记录（3 轮 + 并发优化）
+
+> 本节记录 Plan 成稿后的独立审查与修复，证明最终版本经过完整性、一致性、可执行性与并发优化；不保留草稿文件。
+
+| 轮次 | 审查范围 | 发现（摘要） | 修复（已落本 Plan） |
+|---|---|---|---|
+| **R1 完整性** | 五路审计 + 直接事实 vs §2/§4 映射 | ① §2 ID 未闭合（UX-21..33、DOC-11..15、ARCH-12..15、STB-16/17 只在任务/附录）；② AUD-01 把 tui.session 的 24/13 当成全仓，主审计 M3–M42/L1–L9 未映射；③ RELEASE-0.1.0 §3 与 TUI STATUS 的 open items（T4.2/T6.3/T-23/text.buffer/McpWireListToolDefs/PTY 帽）无处置；④ 13+ 发布门无 owner；⑤ 安装/升级/卸载链路（install.sh/completions/man/uninstall/prev 包）不完整 | 补 §2 的 24 个 ID、AUD-05、SEC-14、P3-05..13；新增 LR-59（审计残余表）、LR-69（PTY 帽）；新增 §7.2 gate registry（owner/脚本/目标/负控）；LR-12 加 install.sh/生成器/两层校验和；LR-13 加 `--uninstall`/prev 包；LR-03 扩 TUI 旧计数 |
+| **R2 一致性** | 任务之间/发布契约/现有门/依赖 | ① G1 与关键路径矛盾（G1 已含服务端 P0，路径却画到 G1 后）；② LR-25 依赖 LR-27，路径写反；③ LR-50↔LR-51 形式化成环；④ LR-01 改版本后 `release-check.sh`/`version --format` 必红；⑤ LR-33 不在 G1/依赖表/批次；⑥ `state/get` 默认截断破坏协议加性；⑦ HTTP 200→202 非加性；⑧ LR-26/LR-51 双锁；⑨ LR-50 完成标准“≤800 且 -30%”不可同时成立；⑩ LR-63 重复已有 TTurnPhase | 两条 G1 链 + 门屏障（发布链 8 / 服务端 CLI 链 9）；LR-27→LR-25；新增 LR-49 contract，LR-51 只依赖 49、LR-50 依赖 49/51；LR-01 范围加 release-check/cli.pas/docs/契约门；LR-33 入 G1/依赖/W2；`state/messages` opt-in；`Prefer: respond-async` opt-in；LR-26 独占锁/配额、LR-51 只封装；LR-50 改为“新 unit ≤800”+`check-scc`；LR-63 改为补现有 FSM 缺口 |
+| **R3 可执行性** | 每任务字段/命令/Stage 0–9 | ① Stage 0 在 tag 前要求 `git describe`=版本、`$NEXTPAS_CORE` 未定义、`build-info` 未生成；② Stage 2 在 G1 跑 G2 门；③ Stage 5 在解包目录找 `accept-0.2.0.sh`；④ Stage 6 用 `<prev>`/`--uninstall` 未定义；⑤ Stage 7 无远程/密钥且 cosign/minisign 不一致；⑥ 21 个门无脚本/目标；⑦ dist 未固定 `SOURCE_DATE_EPOCH`/构建根，增量指纹会 SKIP；⑧ checksum 混包内外；⑨ core-head 泄漏绝对路径 | Stage 0 先 `core-resolve`/`check-core`/RC tag/`check-release-env`，dist 断言移 Stage 4；Stage 2 拆 2a/2b；Stage 5 从 repo 调 `accept --artifact --repo --bin`，mock wire 用现有脚本；Stage 6 用实际 0.1.0/rc 包 + `make uninstall`；Stage 7 默认 minisign、无远程标 BLOCKED；§7.2 gate registry；LR-10 加 `SOURCE_DATE_EPOCH`/`CODE888_BUILD_ROOT`/清 dist 指纹；LR-12 两层 checksum + 脱敏 build-info；LR-11 专用 core worktree + core-record |
+| **并发优化（第 4 路）** | 写者边界/批次/关键路径/worktree | ① LR-33 不在任何批次；② W2 `A→B→C` 与 LR-17 依赖 C32 冲突；③ LR-11 在共享 core 主树 checkout；④ 同批同文件多写者（cli.parse/config/server.agent/daemon/session.core/docs）；⑤ `progress.md` 单写者与“每任务更新”矛盾；⑥ G2 含 LR-48 但 W3 未排；⑦ 每任务一个 worktree + 最新 main 对依赖任务不可执行；⑧ 全量门无主机锁 | 新增 S/H lane；逐文件 owner 表；`mk/*.mk` 拆分；W0–W5 改为拓扑序（A16→B/C→C32→A17→A19）；LR-49 在 W3 开头；LR-48 入 W3；每 lane 每波一个 worktree、依赖任务从前置 commit 切出；`flock` 集成门 + 专用 runner；docs 归 F、代码 lane 提交 fragment |
+
+**审查方式**：三路独立只读审查（完整性/一致性/可执行性）+ 第四路并发优化审查；每路都给出文件/行号证据与修复建议，主代理逐条核对源码/门/文档后直接修入本 Plan，并重新检查受影响的 §2/§5/§6/§7/§10。**当前版本无已知的 BLOCKER/MAJOR 冲突或无法执行任务**；§11 的未知项（远程仓库/TLS/跨平台/真实内存峰值等）仍为未验证，不得当作事实。§12 不替代正文：若正文与本节冲突，以正文任务/验收为准。
+
+---
+
+## 附录 A：问题 → 任务索引（快速核对）
+
+| 问题 ID | 任务 |
+|---|---|
+| REL-01 | LR-00 |
+| REL-02 | LR-05、LR-10、LR-14、LR-15 |
+| REL-03 | LR-01 |
+| REL-04 | LR-10、LR-12 |
+| REL-05 | LR-12 |
+| REL-06 | LR-15、LR-16 |
+| REL-07 | LR-11 |
+| REL-08 | LR-13 |
+| REL-09 | LR-12 |
+| REL-10 | LR-02 |
+| REL-11 | LR-18、LR-19 |
+| REL-12 | LR-14 |
+| REL-13 | LR-18 |
+| REL-14 | LR-00、LR-13、LR-67 |
+| REL-15 | LR-58 |
+| REL-16 | LR-17 |
+| REL-17 | LR-13 |
+| SEC-01 | LR-20 |
+| SEC-02 | LR-21 |
+| SEC-03 | LR-22 |
+| SEC-04 | LR-23 |
+| SEC-05 | LR-24 |
+| SEC-06 | LR-25 |
+| SEC-07 | LR-26 |
+| SEC-08 | LR-26 |
+| SEC-09 | LR-22 |
+| SEC-10 | LR-46 |
+| SEC-11 | LR-14 |
+| SEC-12 | LR-24、LR-67 |
+| SEC-13 | LR-05、LR-12、LR-47 |
+| STB-01 | LR-29 |
+| STB-02 | LR-29 |
+| STB-03 | LR-23 |
+| STB-04 | LR-29 |
+| STB-05 | LR-29 |
+| STB-06 | LR-29 |
+| STB-07 | LR-27 |
+| STB-08 | LR-27、LR-50 |
+| STB-09 | LR-27 |
+| STB-10 | LR-28 |
+| STB-11 | LR-28 |
+| STB-12 | LR-46 |
+| STB-13 | LR-44、LR-46 |
+| STB-14 | LR-44 |
+| STB-15 | LR-23 |
+| STB-16 | LR-55 |
+| STB-17 | LR-55 |
+| UX-01 | LR-30 |
+| UX-02 | LR-30 |
+| UX-03 | LR-31 |
+| UX-04 | LR-31 |
+| UX-05 | LR-31 |
+| UX-06 | LR-31 |
+| UX-07 | LR-32 |
+| UX-08 | LR-32、LR-33 |
+| UX-09 | LR-32 |
+| UX-10 | LR-32 |
+| UX-11 | LR-33 |
+| UX-12 | LR-06、LR-58 |
+| UX-13 | LR-46 |
+| UX-14 | LR-31 |
+| UX-15 | LR-32 |
+| UX-16 | LR-28、LR-32 |
+| UX-17 | LR-32 |
+| UX-18 | LR-33 |
+| UX-19 | LR-33、LR-44 |
+| UX-20 | LR-33 |
+| UX-21 | LR-02 |
+| UX-22 | LR-00、LR-67 |
+| UX-23 | LR-33、LR-60 |
+| UX-24 | LR-03 |
+| UX-25 | LR-03 |
+| UX-26 | LR-32 |
+| UX-27 | LR-31、LR-32 |
+| UX-28 | LR-32 |
+| UX-29 | LR-32 |
+| UX-30 | LR-31 |
+| UX-31 | LR-31 |
+| UX-32 | LR-33 |
+| UX-33 | LR-12 |
+| DOC-01 | LR-03 |
+| DOC-02 | LR-03 |
+| DOC-03 | LR-04 |
+| DOC-04 | LR-03、LR-41 |
+| DOC-05 | LR-03、LR-53 |
+| DOC-06 | LR-03 |
+| DOC-07 | LR-03 |
+| DOC-08 | LR-03、LR-33 |
+| DOC-09 | LR-58 |
+| DOC-10 | LR-03、LR-50 |
+| DOC-11 | LR-58 |
+| DOC-12 | LR-03、LR-50 |
+| DOC-13 | LR-58 |
+| DOC-14 | LR-58 |
+| DOC-15 | LR-53 |
+| CI-01 | LR-15 |
+| CI-02 | LR-05、LR-15 |
+| CI-03 | LR-16、LR-67 |
+| CI-04 | LR-65 |
+| ARCH-01 | LR-50 |
+| ARCH-02 | LR-53 |
+| ARCH-03 | LR-52 |
+| ARCH-04 | LR-51 |
+| ARCH-05 | LR-51 |
+| ARCH-06 | LR-55 |
+| ARCH-07 | LR-55 |
+| ARCH-08 | LR-54 |
+| ARCH-09 | LR-55 |
+| ARCH-10 | LR-41、LR-44 |
+| ARCH-12 | LR-53 |
+| ARCH-13 | LR-62 |
+| ARCH-14 | LR-63 |
+| ARCH-15 | LR-64 |
+| AUD-01 | LR-57 |
+| AUD-02 | LR-56 |
+| AUD-03 | LR-56 |
+| AUD-04 | LR-18、LR-65 |
+| OPS-01 | LR-40 |
+| OPS-02 | LR-41 |
+| OPS-03 | LR-42 |
+| OPS-04 | LR-43 |
+| OPS-05 | LR-44、LR-45 |
+| OPS-06 | LR-47 |
+| OPS-07 | LR-48、LR-46 |
+| P2-01 | LR-60 |
+| P2-02 | LR-61 |
+| P2-03 | LR-62 |
+| P2-04 | LR-63 |
+| P2-05 | LR-64 |
+| P2-06 | LR-66 |
+| P2-07 | LR-65 |
+| P2-08 | LR-13、LR-16 |
+| P2-09 | LR-48 |
+| P2-10 | LR-47 |
+| P2-11 | LR-68 |
+| P2-12 | LR-67、LR-13 |
+| AUD-05 | LR-59 |
+| SEC-14 | LR-69 |
+| P3-01 | 明确不做；§3.3 记录 |
+| P3-02 | 明确不做；§3.3 记录 |
+| P3-03 | 明确不做；§3.3 记录 |
+| P3-04 | 明确不做；§3.3 记录 |
+| P3-05 | 0.2.0 不做；LR-28/67 文档写明 |
+| P3-06 | 0.2.0 不做；LR-40/41 文档写明 |
+| P3-07 | LR-59（accepted/后续） |
+| P3-08 | 无任务；已在 RELEASE-0.1.0 记录 |
+| P3-09 | 后置 core；LR-69/ROADMAP 登记 |
+| P3-10 | 明确不做；STATUS §2 |
+| P3-11 | 明确不做；T4.3 裁决 |
+| P3-12 | LR-26 文档写明边界 |
+| P3-13 | LR-69 |
+| OVR-01 | LR-17、LR-33 |
+| OVR-02 | LR-10、LR-12、LR-16 |
+| OVR-03 | LR-06、LR-33、LR-66 |
+| OVR-04 | LR-13、LR-32、LR-60 |
+| OVR-05 | LR-45、LR-46 |
+| OVR-06 | LR-40、LR-42、LR-43 |
+| OVR-07 | LR-53、LR-62 |
+
+## 附录 B：关键证据路径
+
+| 主题 | 证据 |
+|---|---|
+| 发布/构建 | `Makefile`（dist flags 注释、install/package/release-check）、`scripts/release-check.sh`、`scripts/full-guard.sh`、`.github/workflows/ci.yml`、`Dockerfile`、`NEXTPAS_CORE.rev`、`build/core-head.txt` |
+| 版本 | `src/code888.version.pas`、`docs/version/CONTRACT.md`、`docs/plans/RELEASE-0.1.0.md` |
+| 服务端安全 | `src/code888.server.agent.pas`（`ParseIdentityParams`/`BuildInjectedText`）、`src/code888.server.http.pas`、`src/code888.cli.serverops.pas`、`docs/server/CONTRACT.md` |
+| 会话/恢复 | `src/code888.session.core.pas`、`src/code888.session.integrity.pas`、`src/code888.session.flightrec.pas`、`src/code888.runtime.journal.pas`、`docs/session/CONTRACT.md` |
+| 架构/门 | `scripts/check-modules.sh`、`scripts/check-duplication.sh`、`scripts/check-editor-structure.py`、`scripts/module-allowlist.txt`、`docs/module-registry.md` |
+| 测试 | `scripts/gen-test-count.sh`、`docs/testing.md`、`tests/**`、`e2e/accept-0.1.0.sh` |
+| 审计 | `docs/plans/AUDIT-20261126.md`、`docs/plans/AUDIT-FULL.md` |
+| 文档矛盾 | `docs/tui/README.md`、`docs/tui/STATUS.md`、`docs/tui/CONTRACT.md`、`docs/hooks/README.md`、`docs/hooks/EXECUTOR.md`、`docs/README.md`、`README.md`、`docs/design-conventions.md`、`docs/user-guide.md`、`docs/config/CONTRACT.md` |
+| 五仓对照 | `docs/ARCHITECTURE-BENCHMARK.md`、`docs/reference-codebases.md`、`docs/plans/codeServer888.md` §6e；各参考仓路径见 §1.2 |
+
+---
+
+**Plan 版本**：2026-12-07 · 现行单源 · 与基线 `1779b34d` 对齐。执行时若基线变化，先重跑第 1 章事实核对与受影响门，再按本 Plan 顺序推进。
+
+
+---
+
 # M14-L5-⑤ isReplay租户级计数后续打磨 Plan（F-series · 2026-10-08 · 打磨单源）
 
 > 关系声明（一事一主源）：本文件内已有一章 `# M14-L5-⑤ isReplay 租户级计数整改 Plan（T-series · 2026-10-07）` 为**实施主源**（T-A..T-H 已按 ROADMAP §8 2026-10-07 记录落地：`SetStatTenant` 透传 + 去重改记 `('local',FTenant)` + 溢出共享读 + 快照行 + shed additive + 未知串记数 + `test_http` +6 + gated5 升级 + `test_agent` +1），该章保持不动。本章（F-series）是其**后续打磨单源**，只收敛打磨项 F-G1..F-G11（诊断标签消歧/修整单源/守卫/口径冻结/contention 补强/测量占位），不重复 T-A..T-H 实施内容，不与 T-series 章竞争“实施单源”。
