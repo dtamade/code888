@@ -18694,7 +18694,7 @@
 
 ## Phase T3.2 L6 — 查找栏控制器下沉（2026-12-07）
 
-- 时间：开始 2026-12-07 09:05，结束 2026-12-07 09:45（+0800，任务支）
+- 时间：开始 2026-12-07 09:05，结束 2026-12-07 10:55（+0800）
 - 目标：按 T3.2「查找栏各自持字段」再切一个低耦合状态簇：栏型/字段/查询/替换/跳转/历史/标志与打开关闭/重搜/提交/替换/粘贴/鼠标编排从 `session.editor` 下沉；外部 API 不变。
 - 设计对照：沿用 T4.1 已定的 `TFindBarModel`（core `TLineEdit` 单源）；VS Code/Zed 查找栏状态所有权作为卡内参照；本仓不引入 context 层，控制器直接持模型 + 活动 `TEditorFile` getter。
 - 改动（worktree `.worktrees/wt-t32-findbar-20261207`，分支 `task/t32-findbar-20261207`，基线 main `ab880c09`）：
@@ -18709,4 +18709,5 @@
   - `FULL=1 make test`：**101 套 4073/0/6 RC=0**（首轮 phase1 B62 负载抖动 1 failed，独立 `make test-phase1` 244/0 后复跑全量绿）；`FULL=1 make check`：**RC=0**。
   - `check-editor-structure` PASS（6656/256 冻结；22 严格）；`check-modules` PASS（edges=3448）；`tui-suites-check` 75；`gen-test-count` 4223。
 - 结论：T3.2 再落一个真实状态所有权切片，查找栏外部行为/测试零回归；DoD ≤800 仍未达，T3.2 保持 WIP。
-- 下一步：全量门 → 合并 app main → 回填 main 哈希/全量 → 清理任务 worktree/分支；后续 completion/paint/问题面板切片或 T7.5。
+- 合后复验（2026-12-07 09:45–10:55）：app `7f3b7f59` FF 入 main；`FULL=1 make test` **101 套 4073/0/6 RC=0**；`FULL=1 make check` **RC=0**；`test_editor` 140/140、`test_complete` 26/26；`check-tui-pty-fast` 4/4 PASS。
+- 下一步：清理任务 worktree/分支；后续 T3.2 completion/paint/问题面板切片或 T7.5 可选编辑预测。
