@@ -46,6 +46,8 @@ FORMAT_MATRIX = {
     ("workflow", "list"): {"plain", "json"},
     ("worktree", "list"): {"plain"},          # 契约：worktree 仅 plain in v1
     ("session", "list"): {"plain", "json"},
+    ("config", "schema"): {"plain", "json"},
+    ("errors", "list"): {"plain", "json"},
 }
 
 # 只测「拒绝形态」的用例（命令 → 期望退出码）。全部零副作用。
@@ -60,6 +62,12 @@ EXIT_CASES = [
     (("turn", "cancel"), 1, "用法错误：缺 --session"),
     (("breakpoint", "set"), 1, "用法错误：缺参数"),
     (("workflow", "run"), 1, "用法错误：缺 name"),
+    (("config",), 1, "用法错误：config 缺子命令"),
+    (("config", "migrate", "--path", "/no/such/config.toml"), 2, "迁移缺文件 → 2"),
+    (("config", "schema", "--format", "jsonl"), 1, "config schema 拒绝 jsonl"),
+    (("errors",), 1, "用法错误：errors 缺子命令"),
+    (("session", "migrate"), 1, "用法错误：session migrate 缺 --session"),
+    (("session", "migrate", "--session", "no-such-session-x"), 1, "未知会话"),
     (("no-such-command",), 1, "未知子命令"),
     (("completion", "tcsh"), 5, "completion 不支持的 shell → 5"),
 ]
@@ -393,6 +401,23 @@ def probe_format_missing_value(binary, home, verbose):
     note("  ok   --format 缺值拒绝", verbose)
 
 
+def probe_self_rescue(binary, home, verbose):
+    """LR-31：坏配置不得阻断 help/version/doctor（显式 --config 同判）。"""
+    bad = os.path.join(home, "bad-config.toml")
+    with open(bad, "w") as f:
+        f.write("key = [unclosed\n")
+    for args, want in [
+        (["--config", bad, "version"], 0),
+        (["--config", bad, "doctor"], 0),
+        (["--config", bad, "--help"], 0),
+        (["--config", bad, "session", "list"], 3),
+    ]:
+        r = run(binary, args, home)
+        check(r.returncode == want,
+              f"self-rescue: {' '.join(args)} 应 rc={want}",
+              f"rc={r.returncode} stderr={r.stderr[:160]}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", default="build/bin/code888")
@@ -422,6 +447,8 @@ def main():
         probe_verify_repair_scope(binary, home, args.verbose)
         print("check_cli_contract: config cvStrArray 类型门（R923）")
         probe_config_strarray_type(binary, home, args.verbose)
+        print("check_cli_contract: 坏配置自救（LR-31）")
+        probe_self_rescue(binary, home, args.verbose)
     finally:
         shutil.rmtree(home, ignore_errors=True)
 

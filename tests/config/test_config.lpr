@@ -2104,8 +2104,9 @@ begin
   Schema := BuildCliConfigSchema;
   CheckEqual(kExpected, Length(Specs), 'T-25 spec count');
   { T4.5：legacy 面 48 + keybinds 两动作 2 = 50。 }
-  { R-B38：+1 = permission.rules（schema 85 → 86 键）。 }
-  CheckEqual(kExpected + 52, Length(Schema), 'full schema = 49 legacy + T4.5 2 + T-25 + R-B38');
+  { R-B38：+1 = permission.rules（schema 85 → 86 键）；LR-44：+1 =
+    schema_version（86 → 87 键）。 }
+  CheckEqual(kExpected + 53, Length(Schema), 'full schema = 53 legacy (incl. schema_version) + T4.5 2 + T-25 + R-B38');
   for I := 0 to High(Specs) do
   begin
     CheckTrue(Specs[I].Key <> '', 'spec key non-empty');

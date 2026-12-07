@@ -11,6 +11,9 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.fs,
+  nextpas.core.process,
+  nextpas.core.text.conv,
   nextpas.core.net,
   nextpas.core.net.intf,
   nextpas.core.net.sync,
@@ -27,6 +30,7 @@ uses
   code888.server.agent,
   code888.server.gate,
   code888.server.sessions,
+  code888.server.discover,
   code888.server.approval,
   code888.server.breakpoint,
   code888.server.notify,   { MC5 A 刀：daemon 域通知 hub }
@@ -35,6 +39,7 @@ uses
   code888.server.transport,
   code888.server.diag,
   code888.server.http,
+  code888.server.lifecycle,
   code888.server.relay,
   nextpas.core.thread.intf,
   nextpas.core.platform.thread,
@@ -2117,6 +2122,9 @@ type
     { F10：上轮泵零送达标记（慢端判定：本轮同样零送达且出站仍满即断开。
       单调布尔，reactor 单线程独占，无锁）。 }
     PumpIdle: Boolean;
+    { LR-23：最后活动毫秒（读/写任一真实字节推进）；reactor sweep 据此
+      回收长期无活动的连接。reactor 单线程独占，无锁。 }
+    LastSeenMs: QWord;
     SlotGate: ITcpServerConnGate;
     Drain: PReactorDrain;
   end;
@@ -2186,6 +2194,39 @@ const
     线程唤醒送达——见 RunAcceptPollerLoop 内注释。 }
   ACCEPT_WAIT_SLICE_MS = 200;
 
+{ LR-28：把进程信号（SIGTERM/SIGINT/SIGHUP）消费为现有 StopEv 阶段机。
+  handler 只写一个 Int32（异步信号安全）；本过程在 Accept 循环节拍内运行，
+  可安全调 Event/WriteLn。SIGHUP 在 0.2.0 明确需重启（LR-44 允许形态）。 }
+procedure PumpLifecycleSignals(const AStopEv: IEvent);
+begin
+  if AStopEv = nil then
+    Exit;
+  if DaemonStopRequested then
+    AStopEv.SetEvent;
+  if DaemonReloadRequested then
+  begin
+    DaemonReloadClear;
+    WriteLn(StdErr, 'code888 daemon: SIGHUP received; configuration reload ' +
+      'requires a restart (0.2.0)');
+  end;
+end;
+
+{ LR-23：reactor 空闲连接回收窗（0=关；默认 1800s）。env 坏值/负值回落
+  缺省，不静默关闭。 }
+const
+  kReactorIdleTimeoutDefaultS = 1800;
+
+function ReactorIdleTimeoutMs: QWord;
+var
+  S: string;
+  V: Int64;
+begin
+  S := GetEnv('CODE888_SERVER_IDLE_TIMEOUT_S');
+  if (S = '') or (not TryStrToInt64(S, V)) or (V < 0) then
+    V := kReactorIdleTimeoutDefaultS;
+  Result := QWord(V) * 1000;
+end;
+
 { C2：poller 就绪 Accept 循环本体。True=已跑完整循环；
   False=poller 不可用（无原生句柄/建 poller 失败）→ 调用方回退旧轮询。
   无连接时阻塞于 poller_wait（零空转）；shutdown 经 WakeAcceptPoller
@@ -2209,6 +2250,7 @@ var
   Entries: array[0..63] of TPlatformPollEntry;
   Count, LErr, I, Batch: Int32;
   LNeedSweep: Boolean;
+  LIdleTick: Integer;
   Conn: ITcpStream;
   Rt: ITcpStreamRuntime;
   Fd: PtrUInt;
@@ -2229,9 +2271,14 @@ begin
       栈垃圾——误 True 则空扫一次（无害但噪音），误 False 则漏扫（出站滞留
       到下一次 wake）。循环顶置 False，语义与清零点一致。 }
     LNeedSweep := False;
+    LIdleTick := 0;
     try
       while not StopEv.IsSet do
       begin
+        { LR-28：信号 → StopEv；置位后立即退出，不再等满一个切片。 }
+        PumpLifecycleSignals(StopEv);
+        if StopEv.IsSet then
+          Break;
         { C9 修复：等待**有界**（ACCEPT_WAIT_SLICE_MS），循环顶每轮重判
           StopEv。关停活性因此不再依赖跨线程唤醒一定送达：实测在 64 并发
           连接下，shutdown 已 SetEvent、eventfd 也确实在 epoll 兴趣表里，
@@ -2343,6 +2390,13 @@ begin
           ReactorFlushActivityPending;
           { MC5 B 刀：同一空闲切片驱一次通知重试泵（无待重试即零开销）。 }
           NotifyTickFromReactor;
+          { LR-23：空闲切片每 ~1s 扫一次，保证 idle 回收不依赖新流量事件。 }
+          Inc(LIdleTick);
+          if LIdleTick >= 5 then
+          begin
+            LIdleTick := 0;
+            LNeedSweep := True;
+          end;
         end;
         if LNeedSweep then
         begin
@@ -2378,6 +2432,9 @@ var
 begin
   while not StopEv.IsSet do
   begin
+    PumpLifecycleSignals(StopEv);
+    if StopEv.IsSet then
+      Break;
     Conn := nil;
     if (Lr <> nil) and (Lr.TryAccept(Conn) = tarAccepted) then
       TrySubmitAcceptedConn(Pool, Gates, Conn, AHome, AAuthToken, ACfg,
@@ -2496,6 +2553,9 @@ begin
   if (Pool <> nil) then
     SetWsRpcDispatch(@WsRpcDaemonDispatch);
   GStopEvent := StopEv;
+  { LR-50：把泵提交许可谓词装进 gate 叶子注册表，agent 装配 runtime 时读取；
+    段收尾（全部池 join 后）清除。 }
+  SetTurnAllowedProc(@PumpSubmitAllowed);
   { SHUT：每段入口复位 Running（同进程多段先后起停时，上一段的 Done 不污染
     下一段门测；推进单调，复位只走直接赋值——复位点唯一，在此一处）。 }
   StatsMu.Acquire;
@@ -2642,6 +2702,7 @@ begin
     Breakpoints.Free;
     ShutdownAdvanceTo(psGatesFreed);
     ShutdownAdvanceTo(psDone);
+    SetTurnAllowedProc(nil);
   end;
 end;
 
@@ -2734,6 +2795,8 @@ begin
   Ctx^.Sink := nil;
   Ctx^.Server := nil;
   Ctx^.Drain := nil;
+  Ctx^.PumpIdle := False;
+  Ctx^.LastSeenMs := GetTickCount64;
   { 先挂接 poller（失败 → 归还在途位 + 关连接，不建装配） }
   if platform_poller_add(APoller, AFd, [peReadable], Ctx) <> 0 then
   begin
@@ -3069,6 +3132,7 @@ begin
     begin
       Inc(WWrote, W);
       Ctx^.PumpIdle := False;
+      Ctx^.LastSeenMs := GetTickCount64;
       Delete(Ctx^.Pending, 1, Integer(W));
     end;
     if (R = tsiorWouldBlock) or (Ctx^.Pending <> '') then
@@ -3124,6 +3188,7 @@ begin
       OutStatFlushed(Int64(W));
       Inc(WWrote, W);
       Ctx^.PumpIdle := False;
+      Ctx^.LastSeenMs := GetTickCount64;
     end;
     if W < SizeUInt(Length(F)) then
     begin
@@ -3192,7 +3257,11 @@ end;
 
 procedure ReactorSweepAll(var APoller: TPlatformPoller);
 var
-  I, NWatch: Integer;begin
+  I, NWatch: Integer;
+  LIdleMs, LNow: QWord;
+begin
+  LIdleMs := ReactorIdleTimeoutMs;
+  LNow := GetTickCount64;
   StatsMu.Acquire;
   try
     Inc(GF2SweepCount);
@@ -3216,6 +3285,16 @@ var
       泵已推进即放行。倒序遍历下摘除只影响已访下标，不漏未访）。 }
     if (I <= High(GReactorConns)) and (GReactorConns[I]^.Sink <> nil) and
       (GReactorConns[I]^.Sink.IsFull) and (GReactorConns[I]^.PumpIdle) then
+    begin
+      ReactorDetachConn(APoller, GReactorConns[I]);
+      if I > High(GReactorConns) then
+        I := High(GReactorConns);
+    end;
+    { LR-23：空闲回收——读写任一真实字节都推进 LastSeen；超窗且仍有条目
+      即摘除（0=关闭）。reactor 单线程独占该字段，无锁。 }
+    if (I <= High(GReactorConns)) and (LIdleMs > 0) and
+      (LNow >= GReactorConns[I]^.LastSeenMs) and
+      (LNow - GReactorConns[I]^.LastSeenMs >= LIdleMs) then
     begin
       ReactorDetachConn(APoller, GReactorConns[I]);
       if I > High(GReactorConns) then
@@ -3517,6 +3596,7 @@ begin
     finally
       StatsMu.Release;
     end;
+    Ctx^.LastSeenMs := GetTickCount64;
     Ctx^.Buf := Ctx^.Buf + Copy(PAnsiChar(@Chunk[0]), 1, N);
     { M14: 同端口 HTTP 首包直判——首读即含完整请求行且为 HTTP 动词时，
       本连接转 HTTP（prefix 重放进 H1 transport），不再走 LSP 成帧。
@@ -3642,13 +3722,41 @@ begin
   until False;
 end;
 
+procedure DaemonPidWrite(const APath: string);
+begin
+  if APath = '' then
+    Exit;
+  try
+    WriteFileText(APath, IntToStr(CurrentPid) + #10,
+      PermOwnerRead or PermOwnerWrite);
+  except
+    { PID 文件是运维提示，不挡 daemon 启动（LR-28 best-effort）。 }
+  end;
+end;
+
+procedure DaemonPidRemove(const APath: string);
+begin
+  if APath = '' then
+    Exit;
+  try
+    DeleteFile(APath);
+  except
+  end;
+end;
+
 procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16;
   const AAuthToken: string; const ACfg: TConfig;
   const AToolsEnabled: Boolean; const ATenant: string);
 var
   L: ITcpListener;
+  PidPath: string;
 begin
   L := TcpListen(AAddr, APort);
+  { LR-28：打印实际监听地址。APort=0 时由内核分配，daemon 运维需要可复制的
+    真值（F-26）；stdout 留给协议/命令输出，启动日志走 stderr。 }
+  WriteLn(StdErr, 'code888 daemon listening on ' + L.LocalAddr.ToString);
+  PidPath := DiscoverDefaultPidPath(AHome);
+  DaemonPidWrite(PidPath);
   { P0-2 出站移交收窄：AHubUrl/AHubTicket 死参删除（daemon 不拨号，无消费者）；
     段统计租户由 ATenant 直注（CLI 经 exit-3 门恒 ''；facade 注入仅此一路，
     不再读 flag/env 回退链）。 }
@@ -3658,7 +3766,11 @@ begin
   { M14-L5-⑤：段统计租户随 ATenant 落定（恒记，供本地去重统计）。 }
   GDaemonStatTenant := RelayNormalizeTenant(ATenant);
   GDaemonLocalTransport := False;
-  ServeAcceptLoop(L, AHome, AAuthToken, ACfg, AToolsEnabled);
+  try
+    ServeAcceptLoop(L, AHome, AAuthToken, ACfg, AToolsEnabled);
+  finally
+    DaemonPidRemove(PidPath);
+  end;
 end;
 
 procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
@@ -3666,14 +3778,29 @@ procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
   const AToolsEnabled: Boolean; const ATenant: string);
 var
   L: ITcpListener;
+  PidPath: string;
 begin
   L := UnixListen(AUdsPath);
+  WriteLn(StdErr, 'code888 daemon listening on uds ' + AUdsPath);
+  PidPath := DiscoverDefaultPidPath(AHome);
+  DaemonPidWrite(PidPath);
   { P0-2 出站移交收窄（同 TCP 入口）：死参删除，`ATenant→GDaemonStatTenant`
     直注保留；link 专属装配与 `RelayLinkStart/Stop` 退役。 }
   { M14-L5-⑤：段统计租户随 ATenant 落定（恒记，供本地去重统计）。 }
   GDaemonStatTenant := RelayNormalizeTenant(ATenant);
   GDaemonLocalTransport := True;
-  ServeAcceptLoop(L, AHome, AAuthToken, ACfg, AToolsEnabled);
+  try
+    ServeAcceptLoop(L, AHome, AAuthToken, ACfg, AToolsEnabled);
+  finally
+    DaemonPidRemove(PidPath);
+    { LR-28：UDS 文件归 daemon 生命周期——Close 不保证 unlink（core 语义），
+      残留会让下一次同路径启动/客户端探活误判。只删自己刚监听的路径。 }
+    try
+      if Exists(AUdsPath) then
+        DeleteFile(AUdsPath);
+    except
+    end;
+  end;
 end;
 
 initialization

@@ -32,10 +32,13 @@ uses
   nextpas.core.exception,
   nextpas.core.fs,
   nextpas.core.path,
+  nextpas.core.process,
   nextpas.core.text.conv,
   code888.session,
+  code888.server.discover,
   code888.server.facade,
   code888.server.agent,
+  code888.server.lifecycle,
   code888.server.relay.link,
   code888.cli.parse,
   code888.cli.support,
@@ -44,6 +47,36 @@ uses
 function ServerDaemonErrText(const AMsg: string): string;
 begin
   Result := kServerDaemonErrPrefix + AMsg;
+end;
+
+{ LR-28：同路径重启安全——socket 残留且无活 PID = 上次崩溃/被 kill -9，
+  清掉后重建；PID 仍活则明确拒绝，绝不抢别人的监听。 }
+function ClearStaleUdsSocket(const APath, AHome: string;
+  out AErr: string): Boolean;
+var
+  PidPath, Raw: string;
+  Pid: Int64;
+begin
+  AErr := '';
+  Result := True;
+  if (APath = '') or (not Exists(APath)) then
+    Exit;
+  PidPath := DiscoverDefaultPidPath(AHome);
+  if Exists(PidPath) then
+  begin
+    Raw := Trim(ReadFileText(PidPath));
+    if TryStrToInt64(Raw, Pid) and (Pid > 0) and IsProcessAlive(Int32(Pid)) then
+    begin
+      AErr := 'daemon already running (pid ' + IntToStr(Pid) + '): ' + APath;
+      Exit(False);
+    end;
+    DeleteFile(PidPath);
+  end;
+  if not DeleteFile(APath) then
+  begin
+    AErr := 'stale socket cannot be removed: ' + APath;
+    Exit(False);
+  end;
 end;
 
 function CliServerLsp(const ARest: array of string; ACfg: TConfig;
@@ -79,6 +112,7 @@ var
   DOom: Int64;
   DOomOk: Boolean;
   DWritable: TStringArray;
+  DSignals: Boolean;
 begin
   DAddr := '127.0.0.1';
   DPort := 0;
@@ -217,8 +251,21 @@ begin
       Exit(1);
     end;
     SetServerIdentityPolicy([GetCurrentDir, PathDir(Code888Home)], 'workspace', False, False);
-    RunAgentDaemonUds(Code888Home, DUds, DToken, ACfg, ToolsWanted,
-      DTenant);
+    if not ClearStaleUdsSocket(DUds, Code888Home, DErr) then
+    begin
+      WriteLn(StdErr, ServerDaemonErrText(DErr));
+      Exit(1);
+    end;
+    DSignals := DaemonSignalsInstall;
+    if not DSignals then
+      WriteLn(StdErr, 'warning: daemon signal handlers unavailable; ' +
+        'SIGTERM uses the platform default disposition');
+    try
+      RunAgentDaemonUds(Code888Home, DUds, DToken, ACfg, ToolsWanted,
+        DTenant);
+    finally
+      DaemonSignalsRestore;
+    end;
   end
   else
   begin
@@ -230,8 +277,16 @@ begin
       Exit(1);
     end;
     SetServerIdentityPolicy([GetCurrentDir, PathDir(Code888Home)], 'workspace', False, False);
-    RunAgentDaemon(Code888Home, DAddr, DPort, DToken, ACfg, ToolsWanted,
-      DTenant);
+    DSignals := DaemonSignalsInstall;
+    if not DSignals then
+      WriteLn(StdErr, 'warning: daemon signal handlers unavailable; ' +
+        'SIGTERM uses the platform default disposition');
+    try
+      RunAgentDaemon(Code888Home, DAddr, DPort, DToken, ACfg, ToolsWanted,
+        DTenant);
+    finally
+      DaemonSignalsRestore;
+    end;
   end;
   ACfg.Free;
   Exit(0);

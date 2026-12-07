@@ -17,7 +17,8 @@ uses
   nextpas.core.http.client.decorator,
   nextpas.core.os.env,
   nextpas.core.text.conv,
-  code888.protocol;
+  code888.protocol,
+  code888.provider.types;
 
 type
   TLLMModel = record
@@ -25,37 +26,23 @@ type
     DisplayName: string;
   end;
 
-  { tool_choice：tckUnset 不上送字段（勿臆造 auto） }
-  TToolChoiceKind = (tckUnset, tckAuto, tckNone, tckRequired, tckNamed);
-  TToolChoice = record
-    Kind: TToolChoiceKind;
-    Name: string; { tckNamed 时的工具名 }
-  end;
+  { LR-54：共享值类型下沉 code888.provider.types（provider.sampling 不再
+    反向 uses 本单元）；此处 re-export 保持既有公开 API 与类型同一性。 }
+  TToolChoiceKind = code888.provider.types.TToolChoiceKind;
+  TToolChoice = code888.provider.types.TToolChoice;
+  TStopSequences = code888.provider.types.TStopSequences;
+  TCompletionOptions = code888.provider.types.TCompletionOptions;
 
-  TStopSequences = array of string;
+const
+  { 枚举字面量随类型下沉后不在本单元作用域；re-export 常量保持既有
+    调用方（case 标签/比较）源码兼容。 }
+  tckUnset = code888.provider.types.tckUnset;
+  tckAuto = code888.provider.types.tckAuto;
+  tckNone = code888.provider.types.tckNone;
+  tckRequired = code888.provider.types.tckRequired;
+  tckNamed = code888.provider.types.tckNamed;
 
-  { 单次生成控制（CONTRACT §2.1）。Temperature/TopP 哨兵 = CTempUnset 表示不上送。 }
-  TCompletionOptions = record
-    Model: string;
-    Temperature: Double;
-    MaxTokens: Integer; { 0 = 默认；Anthropic 适配器可强制默认 max_tokens }
-    ToolChoice: TToolChoice;
-    TopP: Double; { CTopPUnset = 不上送 }
-    Stop: TStopSequences; { 空 = 不上送；OA→stop[]；Anthropic→stop_sequences[] }
-    { OpenAI sampling extras；哨兵不上送 }
-    Seed: Int64;
-    FrequencyPenalty: Double;
-    PresencePenalty: Double;
-    { Anthropic top_k；0 = 不上送 }
-    TopK: Integer;
-    { T-P3/T-P9 末尾 additive：ReasoningEffort 原串（''=不上送）；
-      ThinkingBudgetTokens（CThinkingBudgetUnset=不上送）；
-      ReturnCitations（False=不上送） }
-    ReasoningEffort: string;
-    ThinkingBudgetTokens: Int64;
-    ReturnCitations: Boolean;
-  end;
-
+type
   { LLM 语义错误（映射 401/429/协议坏帧等；非传输层） }
   TLLMErrorCode = (
     lecUnauthorized,
@@ -375,6 +362,7 @@ function DrainCompletion(const Comp: ILLMCompletion): specialize TArray<TStreamD
 implementation
 uses
   code888.version,
+  code888.provider.retry,
   code888.provider.sampling,
   code888.provider.gateway;
 
@@ -826,8 +814,9 @@ end;
 
 function LLMClampRetryHintMs(ARetryAfterMs: Int64): Int64;
 begin
-  { K82 反哺单点：钳帽语义（负哨兵透传/超帽收敛）下沉 core ClampHintMs }
-  Result := ClampHintMs(ARetryAfterMs, kLLMRetryCapMs);
+  { K82 反哺单点：钳帽语义下沉 core ClampHintMs；实现单源在
+    code888.provider.retry（sampling 同源消费，避免循环 uses）。 }
+  Result := code888.provider.retry.LLMClampRetryHintMs(ARetryAfterMs);
 end;
 
 function LLMStreamRetryDelayMs(AAttempt: Integer; ABaseMs,

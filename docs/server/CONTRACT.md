@@ -289,7 +289,33 @@ function ParseIdentityParams(const P: TJsonValue;
 5. stdio 与 daemon **均在契约内**（D24）
 6. 改前读本 CONTRACT
 
+## 7.9 运行限流与生命周期（LR-23/LR-28）
+
+- **入站连接帽**：`GConnMaxConns` 默认 256（`SetConnMaxConns` 注入；0=不限）。
+- **请求令牌桶**：每连接默认 `2000 req/s`、burst `4000`；env
+  `CODE888_SERVER_RATE_PER_SEC` / `CODE888_SERVER_RATE_BURST`（0=关闭限流）。
+  超限请求回 `-32002` + `data.code="rate-limited"`，通知静默丢弃；
+  `code888/control/shutdown` 豁免，过载时仍可优雅关停。
+- **空闲回收**：reactor 连接默认 1800s 无读写即摘除；env
+  `CODE888_SERVER_IDLE_TIMEOUT_S`（0=关闭）；空闲切片每 ~1s 扫一次，
+  不依赖新流量事件。
+- **信号**：`SIGTERM`/`SIGINT` → 既有 StopEv 阶段机优雅关停（先排空等位、
+  再关 dispatch/turn/pump 池）；`SIGHUP` 只打印「需重启」提示，0.2.0 不做
+  热重载（`TConfig` 线程亲和，见 config CONTRACT §7）。
+- **hello（LR-40）**：pre-auth；客户端 `protocolVersion` 必须是 1。兼容请求回
+  `serverVersion` + `minClientProtocol` + `capabilities`；未来版本 → `-32602`
+  + `data.minClientProtocol`（结构化 fail-closed，不静默降级）。
+- **PID/监听**：启动写 `<home>/codeServer888.pid`（0600，退出删除），
+  实际监听地址打印到 stderr（`--port 0` 可复制真实端口）；UDS 退出清理
+  socket 文件，同路径重启自动清残留（有活 PID 则拒绝抢占）。
+
 ## 8. 错误契约
+
+稳定错误目录（code/scope/retryable/action/JSON-RPC/HTTP）见
+[`docs/errors.md`](../errors.md)，由 `code888 errors list --format json`
+生成（`make check-error-catalog`）。新客户端按 `data.code` 字符串分流，
+旧客户端可继续按 JSON-RPC 数值码分流；未登记错误 fail-closed 到
+`internal` 形状。
 
 - 未知 sessionId → 可映射 JSON-RPC 错误（如 InvalidParams）
 - load 不存在 → 与 D23 一致的「不存在」语义

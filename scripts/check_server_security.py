@@ -178,8 +178,74 @@ def test_query_token():
         p.wait(timeout=5)
 
 
+def _start_uds_env(home, extra_env):
+    cfg = os.path.join(home, ".code888")
+    os.makedirs(cfg, mode=0o700, exist_ok=True)
+    sock = os.path.join(home, "codeServer888.sock")
+    env = dict(os.environ, HOME=home, CODE888_HOME=cfg, **extra_env)
+    p = subprocess.Popen([BIN, "server", "daemon", "--uds", sock], cwd=home,
+                         env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    assert E.wait_sock(sock), "UDS socket did not appear"
+    token = open(os.path.join(cfg, "server.auth")).read().strip()
+    return p, sock, token
+
+
+def test_rate_limit():
+    home = tempfile.mkdtemp(prefix="code888-sec-rate-")
+    p = sock = None
+    try:
+        p, sock, token = _start_uds_env(
+            home, {"CODE888_SERVER_RATE_PER_SEC": "1", "CODE888_SERVER_RATE_BURST": "1"})
+        c = E.RpcClient(sock)
+        try:
+            assert '"result":null' in c.rpc("code888/auth", {"token": token})
+            time.sleep(1.1)
+            denied = 0
+            for _ in range(5):
+                if "rate limited" in c.rpc("code888/control/ping"):
+                    denied += 1
+            if denied < 3:
+                fail.append(f"rate limit not enforced (denied={denied}/5)")
+            time.sleep(1.1)
+            if "rate limited" in c.rpc("code888/control/ping"):
+                fail.append("rate limiter did not refill")
+        finally:
+            c.close()
+    finally:
+        if p is not None:
+            p.terminate()
+            p.wait(timeout=5)
+
+
+def test_idle_timeout():
+    home = tempfile.mkdtemp(prefix="code888-sec-idle-")
+    p = sock = None
+    try:
+        p, sock, token = _start_uds_env(
+            home, {"CODE888_SERVER_IDLE_TIMEOUT_S": "1"})
+        c = E.RpcClient(sock)
+        try:
+            assert '"result":null' in c.rpc("code888/auth", {"token": token})
+            time.sleep(2.5)
+            closed = False
+            try:
+                got = c.rpc("code888/control/ping")
+                closed = (got.strip() == "")
+            except Exception:
+                closed = True
+            if not closed:
+                fail.append("idle connection was not closed")
+        finally:
+            c.close()
+    finally:
+        if p is not None:
+            p.terminate()
+            p.wait(timeout=5)
+
+
 def main():
-    for fn in (test_identity, test_injection, test_nonloopback, test_query_token):
+    for fn in (test_identity, test_injection, test_nonloopback, test_query_token,
+               test_rate_limit, test_idle_timeout):
         try:
             fn()
         except Exception as e:

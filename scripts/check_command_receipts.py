@@ -36,6 +36,37 @@ try:
     if "session_start" in r2:
         print("FAIL: duplicate re-emitted session_start")
         sys.exit(1)
+    # LR-42：turn/run command_id——第二次返回原结果且不重跑（fake provider）。
+    tparams = {"sessionId": "rc", "text": "hi", "command_id": "turn-1"}
+    t1 = c.rpc("code888/turn/run", tparams)
+    t2 = c.rpc("code888/turn/run", tparams)
+    dec = json.JSONDecoder()
+
+    def last_result(raw):
+        obj = None
+        i = 0
+        while i < len(raw):
+            j = raw.find("{", i)
+            if j < 0:
+                break
+            try:
+                cand, end = dec.raw_decode(raw[j:])
+            except Exception:
+                i = j + 1
+                continue
+            if isinstance(cand, dict) and "result" in cand:
+                obj = cand
+            i = j + end
+        return obj or {}
+
+    a = last_result(t1.split("\r\n\r\n", 1)[-1])
+    b = last_result(t2.split("\r\n\r\n", 1)[-1])
+    if not a or not b:
+        print("FAIL: turn/run duplicate returned no result")
+        sys.exit(1)
+    if a.get("result") != b.get("result"):
+        print("FAIL: turn/run duplicate result differs:", a, b)
+        sys.exit(1)
     c.rpc("code888/control/shutdown")
     c.close()
     p.wait(timeout=5)

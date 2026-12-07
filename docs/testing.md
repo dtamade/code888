@@ -25,6 +25,8 @@ FULL=1 make test               # 全量轻门（收尾/发布，需显式放行�
 FULL=1 make test-full          # 全量重门（收尾/发布，需显式放行）
 FULL=1 make bench-check        # 全量性能回归门（收尾/发布；BENCH_MIN_MS<300 降档硬拒绝）
 FULL=1 make release-check      # 发布重门（收尾/发布，需显式放行）
+FULL=1 make release-verify     # 0.2.0 聚合发布门：dist/包/签名/SBOM/安装/安全/e2e/accept（远端缺失时 LOCAL PASS + exit 2）
+make check-config-docs check-protocol-schema check-error-catalog check-daemon-lifecycle  # 0.2.0 新增单源/生命周期门
 ```
 
 所有测试经由 `tests/<module>/<lpr>` 编译为 `build/bin/test_*` 运行；输出统一

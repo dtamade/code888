@@ -240,6 +240,13 @@ type
     FReceiptKeys: TStringArray;
     FReceiptVals: TStringArray;
     FReceiptNext: Integer;
+    { LR-23: per-connection inbound token bucket. Requests only; the
+      shutdown control path is exempt so overload cannot block draining. }
+    FRateMu: INativeMutex;
+    FRateTokens: Int64;
+    FRateLastMs: Int64;
+    FRatePerSec: Int64;
+    FRateBurst: Int64;
     FSubKinds: TStringArray;
     { M14 R2: 跟随会话过滤表（空 = 全会话；非空 = 只收表内 sessionId，per-connection 私有）。 }
     FSubSessionIds: TStringArray;
@@ -302,6 +309,8 @@ type
     { 满表返 -1（table-full sentinel，不增长；调用方必须守卫，禁索引 FEntries[Ent]）。 }
     function ReceiptLookup(const AKey: string; out AVal: string): Boolean;
     procedure ReceiptStore(const AKey, AVal: string);
+    { LR-23：每连接入站令牌桶（0 = 关闭）。 }
+    function InboundRateAllowed: Boolean;
     function CreateOrGet(const AId, ARoot: string;
       AExplicitIdentity: Boolean = False): TAgentEntryHandle;
     function EnsureProvider: TLLMProvider;
@@ -801,6 +810,8 @@ uses
   nextpas.core.json.value,
   nextpas.core.text.builder,
   nextpas.core.text.conv,
+  nextpas.core.text.utf8,
+  code888.errors,
   nextpas.core.time,
   nextpas.core.process.sandbox,
   code888.protocol,
@@ -820,11 +831,9 @@ uses
   code888.server.relay.envelope,
   code888.server.relay.link,
   code888.server.eventstream, { P2-161 W4：事件流编解码（server/TUI 共用单源） }
-  code888.server.schema,
-  { H-E2：泵门回调装配（`PumpSubmitAllowed` 经 `TRuntime.SetTurnAllowed`
-    注入 runtime，阈值与泵门同源；仅实现段引用，daemon 接口段 uses
-    本单元接口，实现段反向引用无循环依赖）。 }
-  code888.server.daemon;
+  code888.server.schema;
+  { LR-50：泵门回调经 gate 叶子注册表装配（daemon 段入口安装
+    `PumpSubmitAllowed`；agent 不反向 uses daemon）。 }
 
 const
   { MC3 合批阈值：64 条 / 8KiB 或 16ms 窗（reactor tick 兜底另算）。
@@ -1191,6 +1200,16 @@ begin
   AHasResponse := True;
 end;
 
+{ LR-45：带稳定 data.code 的 JSON-RPC 错误（旧客户端忽略 data 不受影响）。 }
+procedure RespondErrorData(const AMsg: TJsonRpcMessage; const ACode: Integer;
+  const AMessage, AData: string;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean);
+begin
+  AResponse := MakeJsonRpcError(AMsg.IdStr, ACode, AMessage, AData);
+  CopyJsonRpcId(AMsg, AResponse);
+  AHasResponse := True;
+end;
+
 { M12 后置刀: 常量时间字符串比较（防 timing side-channel；长度差也计入
   异或累加——短串越界按 0，与长串对应字节异或后必非 0）。 }
 function ConstantTimeStrEq(const A, B: string): Boolean;
@@ -1359,6 +1378,7 @@ constructor TAgentServer.Create(const AHome: string; const AWriteFn: TJsonRpcWri
   const ABreakpointTable: TBreakpointTable;
   const ASessions: IServerSessionRegistry);
 var Options: TServerSessionOptions;
+  V: Int64;
 begin
   inherited Create;
   FHome := AHome;
@@ -1385,6 +1405,19 @@ begin
   FActivityPendingSince := 0;
   FActivityPushMerged := 0;
   FTableMut := Mutex;
+  { LR-23：入站令牌桶（0=关；默认 2000 req/s、burst 4000——本地 agent
+    正常流量远低于此，仍能挡住无限帧风暴/单连接 CPU 饥饿）。 }
+  FRateMu := Mutex;
+  FRatePerSec := 2000;
+  FRateBurst := 4000;
+  if TryStrToInt64(GetEnv('CODE888_SERVER_RATE_PER_SEC'), V) and (V >= 0) then
+    FRatePerSec := V;
+  if TryStrToInt64(GetEnv('CODE888_SERVER_RATE_BURST'), V) and (V >= 0) then
+    FRateBurst := V;
+  if FRateBurst < 1 then
+    FRateBurst := 1;
+  FRateTokens := FRateBurst;
+  FRateLastMs := Int64(GetTickCount64);
   FDocStore := TAgentDocStore.Create(TAgentDocTableLock.Create(FTableMut));
   FToolsEnabled := False;
   FProviderOverride := nil;
@@ -2034,6 +2067,40 @@ begin
   end;
 end;
 
+function TAgentServer.InboundRateAllowed: Boolean;
+var
+  NowMs, Elapsed, Add: Int64;
+begin
+  if FRatePerSec <= 0 then
+    Exit(True);
+  NowMs := Int64(GetTickCount64);
+  FRateMu.Acquire;
+  try
+    Elapsed := NowMs - FRateLastMs;
+    if Elapsed > 0 then
+    begin
+      Add := (Elapsed * FRatePerSec) div 1000;
+      if Add > 0 then
+      begin
+        if FRateTokens + Add >= FRateBurst then
+          FRateTokens := FRateBurst
+        else
+          Inc(FRateTokens, Add);
+        FRateLastMs := NowMs;
+      end;
+    end;
+    if FRateTokens > 0 then
+    begin
+      Dec(FRateTokens);
+      Result := True;
+    end
+    else
+      Result := False;
+  finally
+    FRateMu.Release;
+  end;
+end;
+
 function TAgentServer.CreateOrGet(const AId, ARoot: string;
   AExplicitIdentity: Boolean): TAgentEntryHandle;
 var
@@ -2085,7 +2152,7 @@ begin
     { H-E2：关停期泵许可谓词装配（`PumpSubmitAllowed`，阈值未进 psAsyncDone，
       与泵门同源；两条创建路径（新建/重载）同经本单漏斗，一处装配；nil 永不
       ——此处恒装配，runtime 仍零 `uses server`）。 }
-    AEntry.Rt.SetTurnAllowed(@PumpSubmitAllowed);
+    AEntry.Rt.SetTurnAllowed(TurnAllowedProc);
     AEntry.Rt.BindSession(AEntry.Sess, False);
     { R-B84：持久事件镜像缝装配——会话每次新增事件（AppendEvent）即回调本服务，
       由 NotifySessionEvent 送入 EventHub 环 + 连接推送。放在 BindSession 之后：
@@ -4080,7 +4147,16 @@ begin
         Snapshot := FEntries[Ent].Rt.GetState;
         if PathHasDotDotSegment(PathStr) then
           Continue;
-        PathStr := PathRealPath(PathStr);
+        { LR-21 fail-closed：缺失/不可归一/越界一律跳过，不把异常带进 turn。
+          先 FileExists 再 realpath：realpath 对不存在路径会抛错。 }
+        if not FileExists(PathStr) then
+          Continue;
+        try
+          PathStr := PathRealPath(PathStr);
+        except
+          on E: TObject do
+            Continue;
+        end;
         if PathStr = '' then
           Continue;
         if Snapshot.Root <> '' then
@@ -4102,6 +4178,10 @@ begin
           on E: TObject do
             Continue;
         end;
+        { Hostile/invalid UTF-8 不注入：字符串后续要进 JSON/终端，坏字节会
+          让请求或渲染失败；缺文件同路径 fail-closed。 }
+        if not UTF8ValidString(FileText) then
+          Continue;
         FileLen := Length(FileText);
         if InjectedBytes + FileLen > MAX_INJECT_BYTES_TOTAL then
           Break;
@@ -5971,6 +6051,9 @@ var
   P: TJsonValue;
   TmpDoc: IJsonDocument;
   PrevNotifier: TAgentServer;
+  RErr: TErrorInfo;
+  LCmdId, LRKey, LSessionId, LReceiptVal: string;
+  LCmdV, LSessV: TJsonValue;
 begin
   AStop := False;
   AHasResponse := False;
@@ -5999,6 +6082,22 @@ begin
           'unauthorized: call code888/auth first', AResponse, AHasResponse);
       Exit;
     end;
+    { LR-23：入站限流。shutdown 豁免（过载时仍可优雅关停）；通知超限静默
+      丢弃（JSON-RPC 通知本就不回包），请求回 -32002 retryable。 }
+    if (AMsg.Method <> 'code888/control/shutdown') and
+      (not InboundRateAllowed) then
+    begin
+      if AMsg.Kind = rkRequest then
+      begin
+        if TryErrorByCode('rate-limited', RErr) then
+          RespondErrorData(AMsg, RErr.RpcCode, RErr.Message, ErrorDataJson(RErr),
+            AResponse, AHasResponse)
+        else
+          RespondError(AMsg, JSONRPC_SERVER_BUSY, 'rate limited (retry)',
+            AResponse, AHasResponse);
+      end;
+      Exit;
+    end;
     if HandleNotification(AMsg, AStop) then Exit;
     if AMsg.Kind <> rkRequest then Exit;
     if HandleInitialize(AMsg, AResponse, AHasResponse) then Exit;
@@ -6013,6 +6112,28 @@ begin
       TmpDoc 在本方法持有，P 零拷贝引用其 params 子对象。 }
     TmpDoc := nil;
     P := GetParams(AMsg, TmpDoc);
+    { LR-42：turn/run 的 command_id 收据（同步路径）。异步 turn 的终态由
+      池回调发射，当前不在本表缓存；重复同步请求返回原结果，不重复执行。 }
+    LCmdId := '';
+    LRKey := '';
+    if AMsg.Method = 'code888/turn/run' then
+    begin
+      LCmdV := P.ObjectGet('command_id');
+      if LCmdV.IsValid and (LCmdV.Kind = jnkString) then
+        LCmdId := LCmdV.AsStr.ToString;
+      LSessV := P.ObjectGet('sessionId');
+      if LSessV.IsValid and (LSessV.Kind = jnkString) then
+        LSessionId := LSessV.AsStr.ToString
+      else
+        LSessionId := '';
+      if LCmdId <> '' then
+        LRKey := FAuthToken + '|turn/run|' + LSessionId + '|' + LCmdId;
+      if (LRKey <> '') and ReceiptLookup(LRKey, LReceiptVal) then
+      begin
+        RespondResult(AMsg, LReceiptVal, AResponse, AHasResponse);
+        Exit;
+      end;
+    end;
     if HandleAuth(AMsg, AResponse, AHasResponse, P) then Exit;
     if HandleHello(AMsg, AResponse, AHasResponse, P) then Exit;
     if HandleEventSub(AMsg, AResponse, AHasResponse, P) then Exit;
@@ -6030,7 +6151,12 @@ begin
     try
       if HandleSessionCreate(AMsg, AResponse, AHasResponse, P) then Exit;
       if HandleSessionLoad(AMsg, AResponse, AHasResponse, P) then Exit;
-      if HandleSessionScoped(AMsg, AResponse, AHasResponse, P) then Exit;
+      if HandleSessionScoped(AMsg, AResponse, AHasResponse, P) then
+      begin
+        if (LRKey <> '') and AHasResponse and (AResponse.Result <> '') then
+          ReceiptStore(LRKey, AResponse.Result);
+        Exit;
+      end;
     except
       on E: ESessionError do
         RespondError(AMsg, JSONRPC_INVALID_PARAMS, E.Message, AResponse, AHasResponse);

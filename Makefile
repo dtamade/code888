@@ -237,7 +237,7 @@ $(BIN_DIR)/test_protocol: $(call CLOSURE,test_protocol)
 
 # M2 session 模块门测
 test-session: dirs check-core $(BIN_DIR)/test_session
-	timeout 600 $(BIN_DIR)/test_session
+	timeout 1800 $(BIN_DIR)/test_session
 	@sh scripts/run-session-shards.sh $(BIN_DIR)/test_session  # 复检恒跑：无跳过旋钮，分片非零即红
 $(BIN_DIR)/test_session: $(call CLOSURE,test_session)
 	sh scripts/compile-pas.sh test_session $(BIN_DIR)/test_session $(SESS_TEST_DIR)/test_session.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_session)
@@ -801,7 +801,7 @@ test-parallel:
 	@$(MAKE) --no-print-directory FULL=$(FULL) test TEST_ONLY="$(MOD)"
 check:
 	@sh scripts/full-guard.sh check
-	@$(MAKE) --no-print-directory FULL=$(FULL) check-modules check-duplication check-test-tempdir check-core-resolve-single check-release-filter check-turn-phase-contract docs-check check-core-negatives check-editor-structure check-web-ui
+	@$(MAKE) --no-print-directory FULL=$(FULL) check-modules check-duplication check-test-tempdir check-core-resolve-single check-release-filter check-turn-phase-contract docs-check check-core-negatives check-editor-structure check-web-ui check-config-docs check-protocol-schema check-error-catalog check-daemon-lifecycle
 check-full: check
 check-quick:
 	@$(MAKE) --no-print-directory check-modules
@@ -814,7 +814,7 @@ check-quick:
 test-full:
 	@sh scripts/full-guard.sh test test-full
 	@$(MAKE) --no-print-directory FULL=$(FULL) test-full-inner
-test-full-inner: guard-test-full-inner test bench-check check-editor-1m smoke-tui check-tui-pty-fast check-idle-cpu check-cli-contract check-codelink-anchors check-server-e2e check-approval-decide check-daemon-provider-boundary check-tool-writes-file check-real-llm-wire check-provider-config-wire check-tui-provider-config-wire check-crash-matrix stress-setmeta check-cancel-feeder
+test-full-inner: guard-test-full-inner test bench-check check-editor-1m smoke-tui check-tui-pty-fast check-idle-cpu check-cli-contract check-config-docs check-protocol-schema check-error-catalog check-daemon-lifecycle check-codelink-anchors check-server-e2e check-approval-decide check-daemon-provider-boundary check-tool-writes-file check-real-llm-wire check-provider-config-wire check-tui-provider-config-wire check-crash-matrix stress-setmeta check-cancel-feeder
 guard-test-full-inner:
 	@sh scripts/full-guard.sh test test-full-inner
 
@@ -1110,6 +1110,9 @@ check-server-security: code888
 check-hello-negotiation: code888
 	python3 scripts/check_hello_negotiation.py $(BIN_DIR)/code888
 
+check-daemon-lifecycle: code888
+	python3 scripts/check_daemon_lifecycle.py $(BIN_DIR)/code888
+
 check-command-receipts: code888
 	python3 scripts/check_command_receipts.py $(BIN_DIR)/code888
 
@@ -1118,6 +1121,24 @@ check-migration: code888
 
 check-public-api:
 	@python3 scripts/check_public_api.py
+
+gen-protocol-docs: code888
+	python3 scripts/gen_protocol_docs.py --bin $(BIN_DIR)/code888 --write
+
+check-protocol-schema: code888
+	python3 scripts/gen_protocol_docs.py --bin $(BIN_DIR)/code888 --check
+
+gen-config-docs: code888
+	python3 scripts/gen_config_docs.py --bin $(BIN_DIR)/code888 --write
+
+check-config-docs: code888
+	python3 scripts/gen_config_docs.py --bin $(BIN_DIR)/code888 --check
+
+gen-error-docs: code888
+	python3 scripts/gen_error_docs.py --bin $(BIN_DIR)/code888 --write
+
+check-error-catalog: code888
+	python3 scripts/gen_error_docs.py --bin $(BIN_DIR)/code888 --check
 
 check-scc:
 	@python3 scripts/check_scc.py

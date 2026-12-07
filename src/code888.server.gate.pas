@@ -35,8 +35,13 @@ const
   GATE_PERF_FIND_P99_MS = 1;
 
 type
-  TSessionGate = record
-    Mut: INativeMutex;   { 保护 Next/Grant（无竞争快路径 ~100ns） }
+  { LR-50：关停期泵提交许可谓词的单源注册点。daemon 在段入口安装
+    `PumpSubmitAllowed`，agent 只取指针装配 runtime——agent 不再 uses
+    daemon，服务器 SCC 由 agent↔daemon↔http 收敛为 daemon→http→agent。
+    nil = 永许（默认，行为与注入前一致）。 }
+  TTurnAllowedProc = function: Boolean;
+
+  TSessionGate = record    Mut: INativeMutex;   { 保护 Next/Grant（无竞争快路径 ~100ns） }
     Cond: ICondVar;
     Next: Int64;         { 取号计数 }
     Grant: Int64;        { 放行计数 }
@@ -179,7 +184,25 @@ type
     function GetExpireMs: QWord;
   end;
 
+{ LR-50：关停期泵提交许可谓词注册（进程级单值；daemon 段入口安装、
+  收尾清除；agent 装配时读取）。nil = 永许。 }
+procedure SetTurnAllowedProc(AProc: TTurnAllowedProc);
+function TurnAllowedProc: TTurnAllowedProc;
+
 implementation
+
+var
+  GTurnAllowedProc: TTurnAllowedProc = nil;
+
+procedure SetTurnAllowedProc(AProc: TTurnAllowedProc);
+begin
+  GTurnAllowedProc := AProc;
+end;
+
+function TurnAllowedProc: TTurnAllowedProc;
+begin
+  Result := GTurnAllowedProc;
+end;
 
 constructor TSessionGateTable.Create;
 begin

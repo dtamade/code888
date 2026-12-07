@@ -992,6 +992,39 @@ begin
       Rest[I - 1] := Positional[I];
     Exit;
   end;
+  if A = 'config' then
+  begin
+    { LR-44：配置面工具。schema=键表机器可读出口；migrate=格式版本迁移。
+      子式缺失/未知即 usage 错误（exit 1），不猜。 }
+    if (PCount >= 2) and
+      ((Positional[1] = 'schema') or (Positional[1] = 'migrate')) then
+    begin
+      Cmd := ccConfig;
+      N := PCount - 1;
+      SetLength(Rest, N);
+      for I := 1 to PCount - 1 do
+        Rest[I - 1] := Positional[I];
+      Exit;
+    end;
+    Cmd := ccUnknown;
+    Result := 1;
+    Exit;
+  end;
+  if A = 'errors' then
+  begin
+    if (PCount >= 2) and (Positional[1] = 'list') then
+    begin
+      Cmd := ccErrors;
+      N := PCount - 1;
+      SetLength(Rest, N);
+      for I := 1 to PCount - 1 do
+        Rest[I - 1] := Positional[I];
+      Exit;
+    end;
+    Cmd := ccUnknown;
+    Result := 1;
+    Exit;
+  end;
   if A = 'completion' then
   begin
     Cmd := ccCompletion;
@@ -1098,6 +1131,16 @@ begin
     begin
       { R910：session verify（会话完整性体检；旗标复用 ParseStateOptions）。 }
       Cmd := ccSessionVerify;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
+    if (PCount >= 2) and (Positional[1] = 'migrate') then
+    begin
+      { LR-44：会话格式迁移（缺 session_format 的旧档补 1；未来版本拒绝）。 }
+      Cmd := ccSessionMigrate;
       N := PCount - 2;
       SetLength(Rest, N);
       for I := 2 to PCount - 1 do

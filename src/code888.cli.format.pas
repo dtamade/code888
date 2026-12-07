@@ -294,6 +294,8 @@ begin
   WriteLn('  session verify --session <id>  Integrity check across event source, meta, index,');
   WriteLn('                   flight recorder and run journal (plain|json; exit 0/1/2)');
   WriteLn('                   --repair-plan: dry-run safe repairs; --apply: write (backups first)');
+  WriteLn('  session migrate --session <id> [--write]  Add session_format=1 to a legacy');
+  WriteLn('                   session meta (dry-run default; future formats refused)');
   WriteLn('  export --session <id> [--out <file>] [--raw] [--share-link]');
   WriteLn('  permission rules   Print effective permission rules (D33 audit export)');
   WriteLn('  breakpoint set --session <id> --id <bid> --tool <name> [--input <json>] [--disabled]');
@@ -327,6 +329,9 @@ begin
   WriteLn('                   --tools enables built-in tool surface');
   WriteLn('                   --provider <name> overrides the turn provider (default fake)');
   WriteLn('  server schema    Print server JSON-RPC schema (--out <file>)');
+  WriteLn('  config schema    Print the effective config key table (--format plain|json)');
+  WriteLn('  config migrate   Add schema_version=1 to a config file (--path <f> [--write])');
+  WriteLn('  errors list      Print the stable error catalog (--format plain|json)');
   WriteLn;
   WriteLn('Options:');
   WriteLn('  --config <path>            Explicit config file (fail-closed exit 3)');

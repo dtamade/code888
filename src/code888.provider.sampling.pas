@@ -18,7 +18,8 @@ interface
 uses
   nextpas.core.base,
   code888.protocol,
-  code888.provider;
+  code888.provider.types,
+  code888.provider.retry;
 
 { 粗估 token（文本/思考/工具调用输入/工具结果文本错/JSON 输出，均按 4 字符 1 token） }
 function EstimateMessageTokens(const AMsgs: array of TMessage): Int64;

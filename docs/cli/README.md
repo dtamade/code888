@@ -46,6 +46,7 @@ type
     ccSessionRewind,  // code888 session rewind --session <id> --to <n>（T-32：保留前 n 个 user turn，0 = 全丢；只追加 checkpoint_rolled_back，不改写 events.jsonl；退出 0/1/2）
     ccSessionRecover, // code888 session recover --session <id> [--retry <turn>|--abandon <turn>]（T-32：kill -9 未收尾 turn 的列表/重跑/放弃；retry 走独立子进程，退出 0/1/2）
     ccSessionVerify,  // code888 session verify --session <id>（R910：五面完整性体检；plain|json；退出 0/1/2）
+    ccSessionMigrate, // code888 session migrate --session <id> [--write]（LR-44：旧档补 session_format=1；未来版本拒绝）
     ccSessionReplay,  // code888 session replay <id> [--list] [--turn <assistantId>] [--verify] [--all] [--against-session]（R906/R907：零网络重放已录模型流并逐字节校验；--all 全量、--against-session 对账 events 真源；退出 0/1/2）
     ccExport,         // code888 export --session <id> [--out][--raw][--share-link]（刀 18：脱敏全量导出，脱敏默认开；link 恒拒；L2-2：RPC 优先本地兜底，走 session/export）
     ccWorktreeList,   // code888 worktree list（B154：cwd 仓库托管树列表）
@@ -62,6 +63,8 @@ type
     ccMcpList,         // code888 mcp list [--config FILE] [--json]（T-24：配置装配后逐工具 server__tool）
     ccDaemonStatus,    // code888 daemon status [--uds | --addr/--port] [--format plain|json]（MC5：control/status 用户入口，含 notify 计数）
     ccMcpStatus,       // code888 mcp status [--config FILE] [--json]（T-24：server 状态/连接/工具数）
+    ccConfig,          // code888 config schema|migrate（LR-41/LR-44：键表机器出口与 schema_version 迁移）
+    ccErrors,          // code888 errors list（LR-45：稳定错误目录，plain|json）
     ccWorkflowList,    // code888 workflow list [--format plain|json]（T-31：.code888/workflows 规格列）
     ccWorkflowRun,     // code888 workflow run <name> [--file][--session][--provider]（T-31：顺序 phase turn）
     ccWorkflowStatus,  // code888 workflow status [<name>] [--session]（T-31：最近一次运行状态，只读）

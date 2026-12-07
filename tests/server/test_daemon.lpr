@@ -3092,9 +3092,14 @@ begin
     MkdirAll(DstDir);
     Entries := ReadDir(SrcDir);
     Copied := 0;
+    { 只拷真源两文件（meta/events）；events.jsonl.lock 等 sidecar 是运行期
+      锁/派生文件，不属于会话真相，且会让「两文件」判据失真。 }
     for J := 0 to High(Entries) do
     begin
       if Entries[J].IsDir then
+        Continue;
+      if (Entries[J].Name <> 'meta.json') and
+        (Entries[J].Name <> 'events.jsonl') then
         Continue;
       if CopyFile(SrcDir + '/' + Entries[J].Name, DstDir + '/' + Entries[J].Name) >= 0 then
         Inc(Copied);

@@ -11,7 +11,7 @@
 
 ## 2. 公开类型
 
-实现（`code888.cli.pas`）中会话旗标**也占** `TCliCommand` 枚举值（早期契约写「不占枚举值」，与代码不符，以此处为准）。全量 27 项，与 `src/code888.cli.base.pas` + `README.md` §2.1 + `ARCHITECTURE.md` §3 同序同成员（R3-task4 对齐实测）：
+实现（`code888.cli.pas`）中会话旗标**也占** `TCliCommand` 枚举值（早期契约写「不占枚举值」，与代码不符，以此处为准）。全量 41 项，与 `src/code888.cli.base.pas` + `README.md` §2.1 + `ARCHITECTURE.md` §3 同序同成员（R3-task4 对齐实测）：
 
 ```pascal
 type TCliCommand = (
@@ -19,10 +19,13 @@ type TCliCommand = (
   ccAnalyze,                        // code888 analyze …
   ccServerLsp, ccServerDaemon,      // code888 server lsp / daemon
   ccServerSchema,                   // code888 server schema
+  ccDaemonStatus,                   // code888 daemon status
   ccResume, ccContinue, ccSessionId,// 会话选择旗标（D23），解析后进入 TCliSessionMode
   ccDoctor,                         // code888 doctor
   ccCompletion,                     // code888 completion
   ccSessionList, ccSessionState,    // code888 session list / state
+  ccSessionRewind, ccSessionRecover, ccSessionReplay, ccSessionVerify,
+  ccSessionMigrate,                 // code888 session migrate（LR-44）
   ccExport,                         // code888 export
   ccWorktreeList, ccWorktreeCreate,  // code888 worktree list / create
   ccWorktreeRemove, ccWorktreeApply, // code888 worktree remove / apply
@@ -31,6 +34,9 @@ type TCliCommand = (
   ccBreakpointList, ccBreakpointDecide, // code888 breakpoint list / decide（P3-bpcli）
   ccJobsList, // code888 jobs list（P2-9）
   ccTurnCancel, // code888 turn cancel（P2-40：幂等广播）
+  ccMcpList, ccMcpStatus, // code888 mcp list / status（T-24 / MC5）
+  ccConfig, // code888 config schema / migrate（LR-44）
+  ccErrors, // code888 errors list（LR-45 稳定错误目录）
   ccWorkflowList, ccWorkflowRun, // code888 workflow list / run（T-31）
   ccWorkflowStatus, // code888 workflow status（T-31：只读）
   ccUnknown
@@ -65,6 +71,10 @@ procedure PrintHelp;
 | `code888 server lsp …` | **真跑（M12 S2）**：`--stdio` → `RunLspStdioServer`（LSP initialize/initialized/shutdown/exit + `code888/*` 扩展经 AgentServer）；无 `--stdio` → 退出 **1**（提示需 --stdio）；`--tools`（任意位置）开工具面 S5（刀 13：`SetToolsEnabled` + 档位同源权限上下文，config 信任档位 warning 仅在 `--tools` 时打） |
 | `code888 server daemon …` | **真跑（M12 S11）**：TCP JSON-RPC daemon；`--addr 127.0.0.1`（缺省）/ `--port N`（缺省 0 系统分配；B183：显式 `--port 0` ≡ 缺省，B174 explicit==default 放行先例，同 parser 显式缺省 `--addr` 照放）/ `--uds <path>`（UDS 控制面，S15）；`--tools` 开工具面（刀 13，同 lsp 语义）；无效 flag/port → 退出 **1**；重复 `--addr`/`--port`/`--uds` → **1**，显式空 `--addr`/`--uds` → **1**（B164 strict，对齐 B161–B163 `--profile` 先例；纯解析 `ParseServerDaemonOptions` 直测）；`--uds` 与 `--addr`/`--port` 同传 → **1**（B167：UDS 分支恒胜，addr/port 静默变死旗标）；**F-H（G9）启动快照行**：启动门全过后打一行 `code888 daemon: limits …`（与 doctor 第 6 行同源同字面，`ExecLimitsRowDetail` 单源，`BuildDaemonLimitsSnapshotLine` 纯面，门测钉住去前缀逐字一致） |
 | `code888 server schema …` | **真跑（M12 后置刀）**：静态 JSON Schema 输出（`code888.server.schema` + cli `server schema [--out file]`）；无效 flag → **1**；重复 `--out`/显式空 `--out` → **1**（B163 strict，对齐 B161/B162 `--profile` 先例）；`--out` 落盘失败 → **2**（B165 fail-closed，无 backtrace） |
+| `code888 config schema` | **真跑（LR-41）**：`BuildCliConfigSchema` 的机器可读出口（键/类型/边界/枚举/互斥/显式缺省）；`--format plain|json`；`jsonl`/多余参数 → **1**；输出与 `docs/config/KEYS.md` 同源（`make check-config-docs`）。 |
+| `code888 config migrate [--path <f>] [--dry-run\|--write]` | **真跑（LR-44）**：缺失 `schema_version` 时补 1；默认 dry-run，`--write` 先写 `<f>.bak` 0600 再写回；文件缺失/读写失败 → **2**；坏 TOML → **3**；`--write` 与 `--dry-run` 互斥 → **1**；未知键计数不擅自删除。 |
+| `code888 session migrate --session <id> [--write]` | **真跑（LR-44）**：旧档 meta 补 `session_format=1`（`FlushPersist` 单源重写）；未来格式拒绝 → **2**；缺 `--session`/未知选项 → **1**；会话不存在 → **1**；`--format plain\|json`。 |
+| `code888 errors list` | **真跑（LR-45）**：稳定错误目录（code/scope/retryable/JSON-RPC/HTTP/message/action）；`--format plain\|json`；缺子命令/多余参数/jsonl → **1**；与 `docs/errors.md` 同源（`make check-error-catalog`）。 |
 | `code888 tui [--uds <path> \| --addr <h> --port <p>]` | **真跑（M13 S23 + P2-15 跟随链路覆盖 + P2-30 TCP 臂）**：解析 `tui` → `ccTui` → UDS 臂 `LaunchTuiSock(ttGrokNight, Cfg, UdsSock)` / TCP 臂 `LaunchTuiTcp(ttGrokNight, Cfg, Addr, Port)`（装配 `code888.tui.launch`，真终端主循环，`/quit` 或 Ctrl+C 退出 0；旧 `LaunchTui` = Sock 臂空串薄转发；`--uds` 显式路径经 `TuiUdsResolveSock` 单源收敛，缺省恒走缺省决议；TCP 臂须双给，与 `--uds` 互斥）；`-r/-c/-s` 会话旗标仅解析不传递（ccTui 分支不接收 SessMode/SessId）；未知/重复/空值/位置参数/单给/互斥/非法端口/`--local` 一律用法错 **1**（`ParseTuiOptions` 五参纯面，strict 族）；无可用终端 → **2**（B170 fail-closed，无 backtrace） |
 | `code888 doctor` | **运维子命令（M11 深化 + L6 codeServer888 §5/§5b 生效值行 + M14-L6 F-H 启动快照同源 + L1-8 cost 灰显行）**：环境自检（构建 / 密钥存在性 / config 层链 + 第 6 行 `hub/exec limits` 生效值行：`hub.enabled/transport（auto 落定 wss）/heartbeat/backoff/exec_mem/exec_cpu/exec_cpu_quota/exec_oom`，nil/未配走缺省 `false/auto/15s/1,60/512MB/60s/0pct/0` 并标 `(defaults)`，越界 `Ok=False` 并标 `(invalid: …)`；只报不拦 + 第 8 行 `cost caps` 灰显行：`caps.Cost` 永 False=服务端计费不支持（hub 侧已定不做，本地换算指 tools `BillingToMicroCents`；行文 = version `CODE888_COST_CAPS_NOTE` 前缀 + `DoctorCostDetail` 本地示例锚点后缀（`local 1k/1k/0 = 2000mc` 确定性值，证换算面可达；费率键未立项前不臆造键）；`Ok=True` 非 `Severe` 只报不拦不抬退出码））；daemon 启动快照行与第 6 行同源（`ExecLimitsRowDetail` 单源，去前缀逐字一致，门测钉死）；`--format json` 同 analyze 复用（`jsonl` 无语义 → **1**，B166 fail-closed）；发现环境问题 → 退出 **4**（仅 `Severe` 行计入；第 6/8 行非 `Severe`，越界不抬退出码，daemon 启动门处 fail-closed 拦，退出 **3**）；**P2-164**：`--format json` 顶层追加 `terminal` 对象（env 面 + 终端诊断，`TuiTermDoctorToJson` 单源；物理 `items` 不动 = 向后兼容；plain 输出仍纯 env 自检） |
 | `code888 completion` | **运维子命令（M11 深化）**：shell 补全脚本生成（bash/zsh）；不支持 shell → 退出 **5**；bash 词表 = 命令 + 会话旗标（含长形）+ 全部 `--` 选项（B191：`CompletionBashWords` 单源，`TestCliCompletionWords` 逐词钉住，新增旗标同步此表）；zsh = 首位置命令 spec + 选项 bare optspec（B192：命令/选项双单源 + 全文纯源 `CompletionZshText`，`TestCliCompletionZsh` 钉住） |

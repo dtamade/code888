@@ -3229,8 +3229,9 @@ begin
     CheckTrue(Pos(' 401 ', LResp) > 0, 'ws without token 401, got: ' + Copy(LResp, 1, 64));
 
     LResp := HttpRoundTrip(LRouter,
-      'GET /ws?auth_token=secret HTTP/1.1'#13#10'Host: 127.0.0.1'#13#10 +
+      'GET /ws HTTP/1.1'#13#10'Host: 127.0.0.1'#13#10 +
       'Upgrade: websocket'#13#10'Connection: Upgrade'#13#10 +
+      'Authorization: Bearer secret'#13#10 +
       'Origin: null'#13#10 +
       'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=='#13#10 +
       'Sec-WebSocket-Version: 13'#13#10'Connection: close'#13#10#13#10);
@@ -3267,9 +3268,10 @@ begin
         LWs := nil;
         try
           LWs := ConnectWebSocket('ws://127.0.0.1:' +
-            IntToStr(LListener.LocalAddr.Port) + '/ws?auth_token=secret');
+            IntToStr(LListener.LocalAddr.Port) + '/ws',
+            TWebSocketOptions.Default.WithHeader('Authorization', 'Bearer secret'));
           try
-            CheckTrue(LWs.IsOpen, 'ws upgraded with query token');
+            CheckTrue(LWs.IsOpen, 'ws upgraded with bearer header');
             LWs.WriteText('{"jsonrpc":"2.0","id":1,"method":"code888/control/status"}');
             LFrame := LWs.ReadMessage;
             LResp := BytesToString(LFrame.Payload);

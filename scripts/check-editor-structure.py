@@ -119,6 +119,41 @@ FROZEN = {
         "max_lines": 824,
         "max_methods": 22,
     },
+    # LR-53 TUI 结构棘轮：所有 >800 行的 TUI 单元必须被结构门覆盖。
+    # 下列单元是已审的单一职责/页面组合层，暂不机械拆分，纳入冻结档
+    # 「只许减」；基线 = 2026-12-07 实测值。新增 >800 单元必须先进 UNITS
+    # （800/40 严格档），不得直接加到这里。
+    "src/code888.tui.session.pas": {"max_lines": 4847, "max_methods": 409},
+    "src/code888.tui.loop.pas": {"max_lines": 4477, "max_methods": 84},
+    "src/code888.tui.runtimeport.pas": {"max_lines": 4341, "max_methods": 99},
+    "src/code888.tui.app.pas": {"max_lines": 2178, "max_methods": 0},
+    "src/code888.tui.session.nodemodal.pas": {"max_lines": 2159, "max_methods": 94},
+    "src/code888.tui.loop.services.pas": {"max_lines": 2002, "max_methods": 10},
+    "src/code888.tui.session.keyroute.pas": {"max_lines": 1773, "max_methods": 28},
+    "src/code888.tui.rowrender.pas": {"max_lines": 1626, "max_methods": 12},
+    "src/code888.tui.render.pas": {"max_lines": 1529, "max_methods": 25},
+    "src/code888.tui.session.state.pas": {"max_lines": 1465, "max_methods": 0},
+    "src/code888.tui.scrollback.projection.pas": {"max_lines": 1427, "max_methods": 0},
+    "src/code888.tui.theme.pas": {"max_lines": 1369, "max_methods": 0},
+    "src/code888.tui.mermaid.draw.pas": {"max_lines": 1368, "max_methods": 0},
+    "src/code888.tui.mermaid.render.pas": {"max_lines": 1354, "max_methods": 0},
+    "src/code888.tui.udssnap.pas": {"max_lines": 1315, "max_methods": 5},
+    "src/code888.tui.session.input.pas": {"max_lines": 1230, "max_methods": 0},
+    "src/code888.tui.tree.pas": {"max_lines": 1085, "max_methods": 0},
+    "src/code888.tui.runtimeport.cells.pas": {"max_lines": 1064, "max_methods": 0},
+    "src/code888.tui.port.pas": {"max_lines": 1048, "max_methods": 0},
+    "src/code888.tui.session.pickerctl.pas": {"max_lines": 992, "max_methods": 38},
+    "src/code888.tui.filepane.pas": {"max_lines": 962, "max_methods": 0},
+    "src/code888.tui.sessiontree.pas": {"max_lines": 931, "max_methods": 0},
+    "src/code888.tui.complete.pas": {"max_lines": 923, "max_methods": 1},
+    "src/code888.tui.syntax.pas": {"max_lines": 916, "max_methods": 0},
+    "src/code888.tui.session.export.pas": {"max_lines": 913, "max_methods": 0},
+    "src/code888.tui.session.pointerctl.pas": {"max_lines": 906, "max_methods": 48},
+    "src/code888.tui.statusproc.pas": {"max_lines": 894, "max_methods": 12},
+    "src/code888.tui.session.filepane.pas": {"max_lines": 884, "max_methods": 38},
+    "src/code888.tui.selection.pas": {"max_lines": 856, "max_methods": 0},
+    "src/code888.tui.session.tree.pas": {"max_lines": 832, "max_methods": 32},
+    "src/code888.tui.editor.navstate.pas": {"max_lines": 831, "max_methods": 0},
 }
 
 # 负控用的冻结档常量（与 FROZEN 同形，便于造 +1 越界样本）
@@ -186,7 +221,10 @@ def scan_fields(path: Path) -> dict[str, list[str]]:
 
 def check(paths: list[Path], frozen: dict[Path, dict[str, int]] | None = None
           ) -> list[str]:
-    """严格档扫 paths；冻结档按各自基线扫 frozen；字段所有者合并查重。"""
+    """严格档扫 paths；冻结档按各自基线扫 frozen。
+    字段单一所有者只对严格档单元生效——冻结档是跨页面组合层，通用字段名
+    （FState/FSession/FTheme 等）在不同类里合法重名；对全量 TUI 套用会制造
+    假红。冻结档仍受行数/方法数只许减约束。"""
     problems: list[str] = []
     owners: dict[str, list[str]] = {}
     frozen = frozen or {}
@@ -202,11 +240,11 @@ def check(paths: list[Path], frozen: dict[Path, dict[str, int]] | None = None
             )
         else:
             unit_problems, _ = scan_unit(path, MAX_LINES, MAX_METHODS)
+            for name, classes in scan_fields(path).items():
+                owners.setdefault(name, []).extend(
+                    f"{path.name}:{cls}" for cls in classes
+                )
         problems.extend(unit_problems)
-        for name, classes in scan_fields(path).items():
-            owners.setdefault(name, []).extend(
-                f"{path.name}:{cls}" for cls in classes
-            )
     for name, places in sorted(owners.items()):
         if len(places) > 1:
             problems.append(
@@ -309,6 +347,16 @@ def main() -> int:
     paths = [repo / u for u in UNITS]
     frozen = {repo / u: cfg for u, cfg in FROZEN.items()}
     problems = check(paths, frozen)
+    # LR-53：覆盖棘轮——任何 >800 行的 TUI 单元都必须进严格档或冻结档。
+    # 新增超限单元未登记即红，避免「门只覆盖 27/173」的旧洞复发。
+    covered = set(paths) | set(frozen)
+    for unit in sorted((repo / "src").glob("code888.tui*.pas")):
+        if unit in covered:
+            continue
+        if len(unit.read_text(encoding="utf-8").splitlines()) > MAX_LINES:
+            problems.append(
+                f"{unit.name}: >{MAX_LINES} 行未纳入结构门（先加 UNITS 或 FROZEN）"
+            )
     if problems:
         for p in problems:
             print(f"FAIL: {p}", file=sys.stderr)

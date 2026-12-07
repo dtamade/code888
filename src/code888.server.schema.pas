@@ -96,6 +96,10 @@ begin
   B.Str('code888 server JSON-RPC surface');
   B.Key('version');
   B.Str(CODE888_VERSION);
+  B.Key('protocolVersion');
+  B.Int(kServerProtocolVersion);
+  B.Key('methodCount');
+  B.Int(kServerMethodCount);
   B.Key('transport');
   B.Str('JSON-RPC 2.0 over TCP / Unix domain socket / stdio, LSP framing');
 
@@ -108,9 +112,10 @@ begin
   WriteMethod(B, 'exit', [], 'NoResult');
   { 鉴权 }
   WriteMethod(B, 'code888/auth', [SF('token', 'string', True)], 'Null');
-  { Loopback freeze (P01): pre-auth hello. Version policy: server always
-    answers truthfully with kServerProtocolVersion (never fails hello on
-    mismatch; negotiation is the CLIENT's job). Reachable without prior
+  { Loopback freeze (P01): pre-auth hello. LR-40: protocol 1 only; a future
+    protocolVersion is rejected with -32602 + minClientProtocol (structured
+    fail-closed), while a compatible client gets serverVersion/capabilities.
+    Reachable without prior
     code888/auth on TCP loopback / UDS / HTTP /rpc (agent + http gates). }
   WriteMethod(B, 'code888/hello',
     [SF('protocolVersion', 'integer', True),

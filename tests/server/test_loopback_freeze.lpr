@@ -142,8 +142,10 @@ begin
     try
       CheckTrue(HandleOnce(S, ReqJson('h9', 'code888/hello',
         '{"protocolVersion":999}'), R), 'mismatch responds');
-      CheckTrue(R.Kind = rkResult, 'mismatch never fails hello');
-      CheckHelloResult(R.Result);
+      CheckTrue((R.Kind = rkError) and (R.Error.Code = -32602),
+        'future protocol rejected -32602 (LR-40)');
+      CheckTrue(Pos('unsupported protocolVersion', R.Error.Message) > 0,
+        'future protocol names the reason');
       CheckTrue(HandleOnce(S, ReqJson('h0', 'code888/hello',
         '{}'), R), 'missing version responds');
       CheckTrue((R.Kind = rkError) and (R.Error.Code = -32602), 'missing version -32602');
@@ -423,8 +425,10 @@ begin
       Resp := THttpAgentBridge.HandleRpcJson(
         '{"jsonrpc":"2.0","id":"h9","method":"code888/hello","params":{"protocolVersion":999}}', S);
       D := DecodeJsonRpcMessage(Resp);
-      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'http mismatch still result');
-      CheckTrue(Pos('"protocolVersion":1', D.Msg.Result) > 0, 'http mismatch truthful');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkError) and (D.Msg.Error.Code = -32602),
+        'http future protocol rejected -32602 (LR-40)');
+      CheckTrue(Pos('unsupported protocolVersion', D.Msg.Error.Message) > 0,
+        'http future protocol names the reason');
     finally
       S.Free;
     end;
@@ -539,7 +543,7 @@ begin
   T := TTestSuite.Create('code888 loopback freeze (P01)');
   T.Test('hello pre-auth no token', @TestHelloPreAuthNoToken);
   T.Test('hello pre-auth with token', @TestHelloPreAuthWithToken);
-  T.Test('hello mismatch truthful', @TestHelloMismatchTruthful);
+  T.Test('hello mismatch rejected (LR-40)', @TestHelloMismatchTruthful);
   T.Test('schema registers hello', @TestSchemaRegistersHello);
   T.Test('auth gate unchanged', @TestAuthGateUnchanged);
   T.Test('frozen wire direct', @TestFrozenWireDirect);

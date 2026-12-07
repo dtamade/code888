@@ -461,7 +461,8 @@ begin
   WriteFileText(Bad, 'key = [unclosed' + #10, PermDefault);
 
   CheckEqual(Int64(0), Int64(RunCli(['--config', Good, 'version'])), 'good config version -> 0');
-  CheckEqual(Int64(3), Int64(RunCli(['--config', Bad, 'version'])), 'bad config -> 3');
+  CheckEqual(Int64(0), Int64(RunCli(['--config', Bad, 'version'])),
+    'bad config version self-rescues -> 0 (LR-31)');
   CheckEqual(Int64(0), Int64(RunCli(['version', '--config', Good])), 'flag after positional -> 0');
   CheckEqual(Int64(1), Int64(RunCli(['--config'])), 'missing value -> 1');
   CheckEqual(Int64(1), Int64(RunCli(['--config', Good, '--config', Good, 'version'])), 'duplicate -> 1');
@@ -487,9 +488,9 @@ begin
   WriteFileText(BadNeg,
     '[tools]' + #10 +
     'fetch_max_bytes = -5' + #10, PermDefault);
-  CheckEqual(Int64(0), Int64(RunCli(['--config', Good, 'version'])), 'fetch good -> 0');
-  CheckEqual(Int64(3), Int64(RunCli(['--config', BadRange, 'version'])), 'fetch range -> 3');
-  CheckEqual(Int64(3), Int64(RunCli(['--config', BadNeg, 'version'])), 'fetch negative -> 3');
+  CheckEqual(Int64(0), Int64(RunCli(['--config', Good, 'session', 'list'])), 'fetch good -> 0');
+  CheckEqual(Int64(3), Int64(RunCli(['--config', BadRange, 'session', 'list'])), 'fetch range -> 3');
+  CheckEqual(Int64(3), Int64(RunCli(['--config', BadNeg, 'session', 'list'])), 'fetch negative -> 3');
 end;
 
 { M11: --format / --allow / --deny / doctor / completion（三仓对照修订后契约） }
@@ -3744,7 +3745,8 @@ var
   ClosedCount, AllowedCount: Integer;
   function IsClosedKey(const K: string): Boolean;
   begin
-    Result := (K = 'provider.rate_per_second') or (K = 'provider.rate_burst') or
+    Result := (K = 'schema_version') or
+      (K = 'provider.rate_per_second') or (K = 'provider.rate_burst') or
       (K = 'provider.throttle_max_wait_ms') or (K = 'provider.hedge_delay_ms') or
       (K = 'provider.fallback') or (K = 'runtime.doom_loop_threshold') or
       (K = 'share') or
@@ -3753,7 +3755,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(86, Length(S), 'schema 86 keys (39 + write_allowlist1 + permission.rules1 + L6 hub5/exec2 + E quota1 + F-B oom1 + T-25 34 + T4.5 keybinds2)');
+  CheckEqual(87, Length(S), 'schema 87 keys (schema_version1 + 39 + write_allowlist1 + permission.rules1 + L6 hub5/exec2 + E quota1 + F-B oom1 + T-25 34 + T4.5 keybinds2)');
   ClosedCount := 0;
   AllowedCount := 0;
   for I := 0 to High(S) do
@@ -3767,15 +3769,16 @@ begin
       CheckTrue(EnvOverlayAllowed(S[I].Key), 'allowed: ' + S[I].Key);
       Inc(AllowedCount);
     end;
-  CheckEqual(8, ClosedCount, 'eight closed keys (+ permission.rules)');
+  CheckEqual(9, ClosedCount, 'nine closed keys (+ schema_version + permission.rules)');
   CheckEqual(78, AllowedCount, 'seventy-eight allowed keys (42 + T-25 34 + T4.5 2)');
 end;
 
 { === L6 codeServer888：七键 schema 面（存在性 + 钳制 + 枚举 + 计数 46） ===
   E-series T-E5：八键（+ CPU 配额 tools.exec_cpu_quota_pct，计数 47）。
   M14-L6 F-B：九键（+ 子进程 OOM 分数 tools.exec_oom_score_adj，计数 48）。
-  T-25：扩展键 33 个由 ExtendedConfigSchema 追加（计数 81）。
-  T4.5：keybinds.command_palette / keybinds.help 两键（计数 84）。 }
+  T-25：扩展键 34 个由 ExtendedConfigSchema 追加（计数 82）。
+  T4.5：keybinds.command_palette / keybinds.help 两键（计数 84）。
+  LR-44：schema_version 一键（计数 87）。 }
 procedure TestHubExecSchemaKeys;
 var
   S: TConfigSchema;
@@ -3791,7 +3794,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(86, Length(S), 'schema 86 keys (write_allowlist1 + permission.rules1 + F-B oom1 + T-25 34 + T4.5 2)');
+  CheckEqual(87, Length(S), 'schema 87 keys (schema_version1 + write_allowlist1 + permission.rules1 + F-B oom1 + T-25 34 + T4.5 2)');
   CheckTrue(FindRule('tools.write_allowlist').Kind = cvStrArray,
     'write_allowlist str array');
   CheckTrue(FindRule('hub.transport').Kind = cvStr, 'transport str');
@@ -3831,10 +3834,13 @@ begin
   try
     CheckEqual(Int64(0), Int64(RunCli(['version'])), 'auto-discovered good config -> 0');
 
-    { 用户级坏配置 → 3 }
+    { 用户级坏配置：version 自救（LR-31），其余命令仍 exit 3 }
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'key = [unclosed' + #10, PermDefault);
-    CheckEqual(Int64(3), Int64(RunCli(['version'])), 'auto-discovered bad config -> 3');
+    CheckEqual(Int64(0), Int64(RunCli(['version'])),
+      'auto-discovered bad config version self-rescues -> 0 (LR-31)');
+    CheckEqual(Int64(3), Int64(RunCli(['session', 'list'])),
+      'auto-discovered bad config blocks data commands -> 3');
   finally
     platform_env_unset(PAnsiChar(NameAnsi));
     try
@@ -3985,21 +3991,21 @@ begin
   try
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'render_mermaid = "off"' + #10, PermDefault);
-    CheckEqual(Int64(0), Int64(RunCli(['version'])), 'off -> 0');
+    CheckEqual(Int64(0), Int64(RunCli(['session', 'list'])), 'off -> 0');
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'render_mermaid = "on"' + #10, PermDefault);
-    CheckEqual(Int64(0), Int64(RunCli(['version'])), 'on -> 0');
+    CheckEqual(Int64(0), Int64(RunCli(['session', 'list'])), 'on -> 0');
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'render_mermaid = "auto"' + #10, PermDefault);
-    CheckEqual(Int64(0), Int64(RunCli(['version'])), 'auto -> 0');
+    CheckEqual(Int64(0), Int64(RunCli(['session', 'list'])), 'auto -> 0');
     { 非法枚举 → 3 }
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'render_mermaid = "yes"' + #10, PermDefault);
-    CheckEqual(Int64(3), Int64(RunCli(['version'])), 'bad enum -> 3');
+    CheckEqual(Int64(3), Int64(RunCli(['session', 'list'])), 'bad enum -> 3');
     { 类型不符 → 3 }
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'render_mermaid = 123' + #10, PermDefault);
-    CheckEqual(Int64(3), Int64(RunCli(['version'])), 'wrong type -> 3');
+    CheckEqual(Int64(3), Int64(RunCli(['session', 'list'])), 'wrong type -> 3');
   finally
     platform_env_unset(PAnsiChar(NameAnsi));
     try
@@ -4027,26 +4033,26 @@ begin
   try
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'status_line = "off"' + #10, PermDefault);
-    CheckEqual(Int64(0), Int64(RunCli(['version'])), 'off -> 0');
+    CheckEqual(Int64(0), Int64(RunCli(['session', 'list'])), 'off -> 0');
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'status_line = "builtin"' + #10, PermDefault);
-    CheckEqual(Int64(0), Int64(RunCli(['version'])), 'builtin -> 0');
+    CheckEqual(Int64(0), Int64(RunCli(['session', 'list'])), 'builtin -> 0');
     { 非法枚举 → 3 }
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'status_line = "auto"' + #10, PermDefault);
-    CheckEqual(Int64(3), Int64(RunCli(['version'])), 'bad enum -> 3');
+    CheckEqual(Int64(3), Int64(RunCli(['session', 'list'])), 'bad enum -> 3');
     { 类型不符 → 3 }
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'status_line = 12' + #10, PermDefault);
-    CheckEqual(Int64(3), Int64(RunCli(['version'])), 'wrong type -> 3');
+    CheckEqual(Int64(3), Int64(RunCli(['session', 'list'])), 'wrong type -> 3');
     { status_line_items：数组（含未知元素）通过——元素宽容，TUI 层跳过 }
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'status_line_items = ["state", "timer", "bogus"]' + #10, PermDefault);
-    CheckEqual(Int64(0), Int64(RunCli(['version'])), 'items array -> 0');
+    CheckEqual(Int64(0), Int64(RunCli(['session', 'list'])), 'items array -> 0');
     { R923：数组键类型不符 → 3（与 cvInt/cvBool 同口径，D3 契约兑现） }
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'status_line_items = 12' + #10, PermDefault);
-    CheckEqual(Int64(3), Int64(RunCli(['version'])),
+    CheckEqual(Int64(3), Int64(RunCli(['session', 'list'])),
       'items wrong type rejected with exit 3 (R923)');
   finally
     platform_env_unset(PAnsiChar(NameAnsi));
@@ -4071,24 +4077,24 @@ begin
   try
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'clipboard = "auto"' + #10, PermDefault);
-    CheckEqual(Int64(0), Int64(RunCli(['version'])), 'auto -> 0');
+    CheckEqual(Int64(0), Int64(RunCli(['session', 'list'])), 'auto -> 0');
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'clipboard = "osc52"' + #10, PermDefault);
-    CheckEqual(Int64(0), Int64(RunCli(['version'])), 'osc52 -> 0');
+    CheckEqual(Int64(0), Int64(RunCli(['session', 'list'])), 'osc52 -> 0');
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'clipboard = "external"' + #10, PermDefault);
-    CheckEqual(Int64(0), Int64(RunCli(['version'])), 'external -> 0');
+    CheckEqual(Int64(0), Int64(RunCli(['session', 'list'])), 'external -> 0');
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'clipboard = "off"' + #10, PermDefault);
-    CheckEqual(Int64(0), Int64(RunCli(['version'])), 'off -> 0');
+    CheckEqual(Int64(0), Int64(RunCli(['session', 'list'])), 'off -> 0');
     { 非法枚举 → 3 }
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'clipboard = "bogus"' + #10, PermDefault);
-    CheckEqual(Int64(3), Int64(RunCli(['version'])), 'bad enum -> 3');
+    CheckEqual(Int64(3), Int64(RunCli(['session', 'list'])), 'bad enum -> 3');
     { 类型不符 → 3 }
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'clipboard = 12' + #10, PermDefault);
-    CheckEqual(Int64(3), Int64(RunCli(['version'])), 'wrong type -> 3');
+    CheckEqual(Int64(3), Int64(RunCli(['session', 'list'])), 'wrong type -> 3');
   finally
     platform_env_unset(PAnsiChar(NameAnsi));
     try
@@ -14759,14 +14765,14 @@ begin
 
   try
     SetHome(HomeA);
-    Rc := RunCli(['version']);
-    CheckEqual(Int64(0), Int64(Rc), 'version with provider config -> 0');
+    Rc := RunCli(['session', 'list']);
+    CheckEqual(Int64(0), Int64(Rc), 'session list with provider config -> 0');
     CheckTrue(InjectedOpenAIConfig(B, K, M, S),
       'first call injected (precondition): model=[' + M + ']');
 
     SetHome(HomeB);
-    Rc := RunCli(['version']);
-    CheckEqual(Int64(0), Int64(Rc), 'version with clean config -> 0');
+    Rc := RunCli(['session', 'list']);
+    CheckEqual(Int64(0), Int64(Rc), 'session list with clean config -> 0');
     CheckFalse(InjectedOpenAIConfig(B, K, M, S),
       'second call must not inherit first call injection (leak: model=[' +
       M + '] base=[' + B + '])');

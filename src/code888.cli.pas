@@ -46,6 +46,7 @@ const
   ccSessionRecover = code888.cli.base.ccSessionRecover;
   ccSessionReplay = code888.cli.base.ccSessionReplay;
   ccSessionVerify = code888.cli.base.ccSessionVerify;
+  ccSessionMigrate = code888.cli.base.ccSessionMigrate;
   ccExport = code888.cli.base.ccExport;
   ccWorktreeList = code888.cli.base.ccWorktreeList;
   ccWorktreeCreate = code888.cli.base.ccWorktreeCreate;
@@ -60,6 +61,8 @@ const
   ccTurnCancel = code888.cli.base.ccTurnCancel;
   ccMcpList = code888.cli.base.ccMcpList;
   ccMcpStatus = code888.cli.base.ccMcpStatus;
+  ccConfig = code888.cli.base.ccConfig;
+  ccErrors = code888.cli.base.ccErrors;
   ccDaemonStatus = code888.cli.base.ccDaemonStatus;
   ccWorkflowList = code888.cli.base.ccWorkflowList;
   ccWorkflowRun = code888.cli.base.ccWorkflowRun;
@@ -127,6 +130,8 @@ uses
   code888.cli.support,
   code888.cli.analyze,
   code888.cli.sessionops,
+  code888.cli.configops,
+  code888.cli.errorsops,
   code888.cli.mcp,
   code888.cli.daemon,
   { P2-164：doctor --json 的终端面（env→caps 单源 + 纯 JSON 编解码）。 }
@@ -292,13 +297,50 @@ end;
 function SelfRescueRequested(const Args: array of string): Boolean;
 var
   I: Integer;
+  LSkipNext: Boolean;
 begin
   for I := 0 to High(Args) do
     if (Args[I] = '--help') or (Args[I] = '-h') then
       Exit(True);
-  for I := 0 to High(Args) do
-    if (Args[I] <> '') and (Args[I][1] <> '-') then
-      Exit((Args[I] = 'help') or (Args[I] = 'version') or (Args[I] = 'doctor'));
+  { LR-31：跳过全局选项的值，避免把 `--config <path> version` 的 path
+    当成命令 → 自救误判失效（坏配置下 version/doctor 必须仍可跑）。
+    兼容 `--opt=value`（整 token 以 - 开头，不消费下一个）。 }
+  I := 0;
+  LSkipNext := False;
+  while I <= High(Args) do
+  begin
+    if LSkipNext then
+    begin
+      LSkipNext := False;
+      Inc(I);
+      Continue;
+    end;
+    if Args[I] = '' then
+    begin
+      Inc(I);
+      Continue;
+    end;
+    if Args[I][1] = '-' then
+    begin
+      if (Pos('=', Args[I]) = 0) and
+        ((Args[I] = '--config') or (Args[I] = '--provider') or
+         (Args[I] = '--model') or (Args[I] = '--effort') or
+         (Args[I] = '--format') or (Args[I] = '--profile') or
+         (Args[I] = '--sandbox') or (Args[I] = '--session-id') or
+         (Args[I] = '-s') or (Args[I] = '-r') or (Args[I] = '--resume') or
+         (Args[I] = '--allow') or (Args[I] = '--deny') or
+         (Args[I] = '--uds') or (Args[I] = '--addr') or (Args[I] = '--port') or
+         (Args[I] = '--out') or (Args[I] = '--file') or (Args[I] = '--to') or
+         (Args[I] = '--turn') or (Args[I] = '--mode') or
+         (Args[I] = '--materializer') or (Args[I] = '--id') or
+         (Args[I] = '--tool') or (Args[I] = '--input') or
+         (Args[I] = '--ref') or (Args[I] = '--path')) then
+        LSkipNext := True;
+      Inc(I);
+      Continue;
+    end;
+    Exit((Args[I] = 'help') or (Args[I] = 'version') or (Args[I] = 'doctor'));
+  end;
   Result := False;
 end;
 
@@ -922,6 +964,8 @@ begin
       Exit(CliSessionReplay(Rest, Fmt));
     ccSessionVerify:
       Exit(CliSessionVerify(Rest, Fmt));
+    ccSessionMigrate:
+      Exit(CliSessionMigrate(Rest, Fmt));
     ccExport:
       begin
         if Cfg <> nil then
@@ -953,6 +997,10 @@ begin
       Exit(CliMcpList(Rest, Fmt, Cfg));
     ccMcpStatus:
       Exit(CliMcpStatus(Rest, Fmt, Cfg));
+    ccConfig:
+      Exit(CliConfig(Rest, Fmt));
+    ccErrors:
+      Exit(CliErrors(Rest, Fmt));
     ccDaemonStatus:
       Exit(CliDaemonStatus(Rest, Fmt));
     ccWorkflowList:

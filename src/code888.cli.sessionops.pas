@@ -47,6 +47,10 @@ function CliSessionReplay(const ARest: array of string;
   plain 逐行，json 信封。退出码：0 无 error；1 用法/会话不存在；2 数据损坏。 }
 function CliSessionVerify(const ARest: array of string;
   const Fmt: string): Integer;
+{ LR-44：会话格式迁移（缺 session_format 的旧档补 1；未来版本拒绝；
+  默认 dry-run，--write 才落盘）。 }
+function CliSessionMigrate(const ARest: array of string;
+  const Fmt: string): Integer;
 { Wave 4 刀 18：脱敏导出（ARest 旗标 + AShareCfg=配置 share 串，可空；
   脱敏默认开；--share-link 走三态门；--out 落盘否则 stdout） }
 function CliExport(const ARest: array of string;
@@ -108,6 +112,7 @@ uses
   nextpas.core.json.builder,
   nextpas.core.process,
   nextpas.core.process.base,
+  nextpas.core.text.conv,
   nextpas.core.text.utf8,
   code888.cli.parse,
   code888.protocol,
@@ -1901,6 +1906,193 @@ begin
   if R.Ok then
     Exit(0);
   Exit(2);
+end;
+
+{ meta.json 的 session_format 读取（缺失=旧档 0）。只认第一个键；坏形由
+  调用方按损坏处理。 }
+function MetaFormatOf(const AText: string; out AFormat: Integer;
+  out AHas: Boolean): Boolean;
+var
+  P, Q: Integer;
+  S: string;
+begin
+  AFormat := 0;
+  AHas := False;
+  Result := True;
+  P := Pos('"session_format"', AText);
+  if P = 0 then
+    Exit;
+  P := P + Length('"session_format"');
+  while (P <= Length(AText)) and (AText[P] <> ':') do
+    Inc(P);
+  if P > Length(AText) then
+    Exit(False);
+  Inc(P);
+  while (P <= Length(AText)) and ((AText[P] = ' ') or (AText[P] = #9)) do
+    Inc(P);
+  Q := P;
+  while (Q <= Length(AText)) and (AText[Q] >= '0') and (AText[Q] <= '9') do
+    Inc(Q);
+  if Q = P then
+    Exit(False);
+  S := Copy(AText, P, Q - P);
+  AFormat := Integer(StrToIntDef(S, -1));
+  AHas := AFormat >= 0;
+  Result := AFormat >= 0;
+end;
+
+function CliSessionMigrate(const ARest: array of string;
+  const Fmt: string): Integer;
+var
+  SessId, Home, WKey, Dir, MetaPath, Text: string;
+  I, V: Integer;
+  HasFmt, WriteMode, DrySeen: Boolean;
+  S: TSession;
+begin
+  SessId := '';
+  WriteMode := False;
+  DrySeen := False;
+  I := 0;
+  while I <= High(ARest) do
+  begin
+    if (ARest[I] = '--session') or (ARest[I] = '-s') then
+    begin
+      if I >= High(ARest) then
+      begin
+        WriteLn(StdErr, 'error: session migrate --session requires a value');
+        Exit(1);
+      end;
+      Inc(I);
+      if SessId <> '' then
+      begin
+        WriteLn(StdErr, 'error: session migrate duplicate --session');
+        Exit(1);
+      end;
+      SessId := ARest[I];
+    end
+    else if ARest[I] = '--write' then
+      WriteMode := True
+    else if ARest[I] = '--dry-run' then
+      DrySeen := True
+    else
+    begin
+      WriteLn(StdErr, 'error: session migrate unknown option: ' + ARest[I]);
+      Exit(1);
+    end;
+    Inc(I);
+  end;
+  if SessId = '' then
+  begin
+    WriteLn(StdErr, 'error: session migrate requires --session <id>');
+    Exit(1);
+  end;
+  if WriteMode and DrySeen then
+  begin
+    WriteLn(StdErr, 'error: session migrate --write and --dry-run are mutually exclusive');
+    Exit(1);
+  end;
+  if (Fmt <> 'plain') and (Fmt <> 'json') then
+  begin
+    WriteLn(StdErr, 'error: session migrate only supports --format plain|json');
+    Exit(1);
+  end;
+  Home := Code888Home;
+  WKey := EncodeWorkspaceKey(GetCwd);
+  Dir := SessionPersistPath(Home, WKey, SessId);
+  if not DirectoryExists(Dir) then
+  begin
+    try
+      S := LoadSessionById(Home, SessId);
+      try
+        WKey := S.WorkspaceKey;
+        Dir := S.PersistDir;
+      finally
+        S.Free;
+      end;
+    except
+      on E: ESessionNotFound do
+      begin
+        WriteLn(StdErr, 'error: session migrate: session not found: ', SessId);
+        Exit(1);
+      end;
+      on E: ESessionError do
+      begin
+        WriteLn(StdErr, 'error: session migrate: session unreadable: ', SessId);
+        Exit(2);
+      end;
+    end;
+  end;
+  MetaPath := PathJoin2(Dir, 'meta.json');
+  if not Exists(MetaPath) then
+  begin
+    WriteLn(StdErr, 'error: session migrate: meta missing: ', MetaPath);
+    Exit(2);
+  end;
+  try
+    Text := ReadFileText(MetaPath);
+  except
+    on E: Exception do
+    begin
+      WriteLn(StdErr, 'error: session migrate: read: ', E.Message);
+      Exit(2);
+    end;
+  end;
+  if not MetaFormatOf(Text, V, HasFmt) then
+  begin
+    WriteLn(StdErr, 'error: session migrate: meta session_format malformed');
+    Exit(2);
+  end;
+  if HasFmt and (V > 1) then
+  begin
+    WriteLn(StdErr, 'error: session migrate: unsupported session_format ', V,
+      ' (this build reads <= 1)');
+    Exit(2);
+  end;
+  if HasFmt then
+  begin
+    if Fmt = 'json' then
+      WriteLn('{"status":"current","sessionId":"' + SessId +
+        '","sessionFormat":', V, '}')
+    else
+      WriteLn('session ', SessId, ': up to date (session_format=', V, ')');
+    Exit(0);
+  end;
+  if not WriteMode then
+  begin
+    if Fmt = 'json' then
+      WriteLn('{"status":"would-migrate","sessionId":"' + SessId +
+        '","sessionFormat":1}')
+    else
+      WriteLn('session ', SessId, ': would add session_format=1 (run with --write)');
+    Exit(0);
+  end;
+  try
+    S := LoadSessionById(Home, SessId);
+    try
+      S.EnablePersist(Home, S.WorkspaceKey);
+      S.FlushPersist;
+    finally
+      S.Free;
+    end;
+  except
+    on E: Exception do
+    begin
+      WriteLn(StdErr, 'error: session migrate: ', E.Message);
+      Exit(2);
+    end;
+  end;
+  Text := ReadFileText(MetaPath);
+  if not MetaFormatOf(Text, V, HasFmt) or (not HasFmt) or (V <> 1) then
+  begin
+    WriteLn(StdErr, 'error: session migrate: post-check failed');
+    Exit(2);
+  end;
+  if Fmt = 'json' then
+    WriteLn('{"status":"migrated","sessionId":"' + SessId +
+      '","sessionFormat":1}')
+  else
+    WriteLn('session ', SessId, ': migrated -> session_format=1');
+  Result := 0;
 end;
 
 function IntegrityRepairJson(const R: TIntegrityReport;

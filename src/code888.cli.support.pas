@@ -122,6 +122,7 @@ begin
     收紧走两阶段（现版告警→下版退出 3，版号见 docs/config/CONTRACT）；
     provider.fallback/render_mermaid 有消费接线，保留不删。 }
   Keys := TStringArray.Create(
+    'schema_version',
     'agent.max_rounds', 'agent.token_budget', 'agent.tool_budget',
     'agent.compaction_budget', 'provider.retry_max',
     'provider.retry_initial_delay_ms', 'provider.retry_max_delay_ms',
@@ -158,6 +159,13 @@ begin
     if code888.config.TryExtendedConfigRule(Keys[I], R) then
     begin
       { T-25：规则由扩展键表单源给出（Kind/Min/Max/Enum 已填）。 }
+    end
+    else if Keys[I] = 'schema_version' then
+    begin
+      { LR-44：配置格式版本；0.2.0 只认 1（未来版本由 migrate 拒绝）。 }
+      R := SchemaRule(Keys[I], cvInt);
+      R.Min := 1;
+      R.Max := 1;
     end
     else if Keys[I] = 'permission.profile' then
     begin

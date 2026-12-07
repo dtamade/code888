@@ -60,7 +60,9 @@
 # ===== body：机器源（每行一个登记项；再生成命令见上）=====
 code888.cli	code888.cli.analyze	baseline	-
 code888.cli	code888.cli.base	baseline	-
+code888.cli	code888.cli.configops	baseline	-
 code888.cli	code888.cli.daemon	baseline	-
+code888.cli	code888.cli.errorsops	baseline	-
 code888.cli	code888.cli.format	baseline	-
 code888.cli	code888.cli.mcp	baseline	-
 code888.cli	code888.cli.parse	baseline	-
@@ -122,6 +124,15 @@ code888.cli.analyze	nextpas.core.text	baseline	-
 code888.cli.analyze	nextpas.core.text.builder	baseline	-
 code888.cli.analyze	nextpas.core.text.conv	baseline	-
 code888.cli.analyze	nextpas.core.time	baseline	-
+code888.cli.configops	code888.cli.support	baseline	-
+code888.cli.configops	code888.config	baseline	-
+code888.cli.configops	code888.session	baseline	-
+code888.cli.configops	nextpas.core.base	baseline	-
+code888.cli.configops	nextpas.core.exception	baseline	-
+code888.cli.configops	nextpas.core.fs	baseline	-
+code888.cli.configops	nextpas.core.json.builder	baseline	-
+code888.cli.configops	nextpas.core.path	baseline	-
+code888.cli.configops	nextpas.core.text.conv	baseline	-
 code888.cli.daemon	code888.cli.base	baseline	-
 code888.cli.daemon	code888.cli.daemonstatus	baseline	-
 code888.cli.daemon	code888.cli.parse	baseline	-
@@ -140,6 +151,10 @@ code888.cli.daemonstatus	nextpas.core.json.builder	baseline	-
 code888.cli.daemonstatus	nextpas.core.json.types	baseline	-
 code888.cli.daemonstatus	nextpas.core.json.value	baseline	-
 code888.cli.daemonstatus	nextpas.core.text.conv	baseline	-
+code888.cli.errorsops	code888.errors	baseline	-
+code888.cli.errorsops	nextpas.core.base	baseline	-
+code888.cli.errorsops	nextpas.core.json.builder	baseline	-
+code888.cli.errorsops	nextpas.core.text.conv	baseline	-
 code888.cli.format	code888.cli.base	baseline	-
 code888.cli.format	code888.session	baseline	-
 code888.cli.format	code888.version	baseline	-
@@ -159,7 +174,9 @@ code888.cli.serverops	code888.cli.parse	baseline	-
 code888.cli.serverops	code888.cli.support	baseline	-
 code888.cli.serverops	code888.config	baseline	-
 code888.cli.serverops	code888.server.agent	baseline	-
+code888.cli.serverops	code888.server.discover	baseline	-
 code888.cli.serverops	code888.server.facade	baseline	-
+code888.cli.serverops	code888.server.lifecycle	baseline	-
 code888.cli.serverops	code888.server.relay.link	baseline	-
 code888.cli.serverops	code888.session	baseline	-
 code888.cli.serverops	code888.tools.exec	baseline	-
@@ -167,6 +184,7 @@ code888.cli.serverops	nextpas.core.base	baseline	-
 code888.cli.serverops	nextpas.core.exception	baseline	-
 code888.cli.serverops	nextpas.core.fs	baseline	-
 code888.cli.serverops	nextpas.core.path	baseline	-
+code888.cli.serverops	nextpas.core.process	baseline	-
 code888.cli.serverops	nextpas.core.text.conv	baseline	-
 code888.cli.sessionops	code888.cli.base	baseline	-
 code888.cli.sessionops	code888.cli.format	baseline	-
@@ -195,6 +213,7 @@ code888.cli.sessionops	nextpas.core.json.types	baseline	-
 code888.cli.sessionops	nextpas.core.json.value	baseline	-
 code888.cli.sessionops	nextpas.core.process	baseline	-
 code888.cli.sessionops	nextpas.core.process.base	baseline	-
+code888.cli.sessionops	nextpas.core.text.conv	baseline	-
 code888.cli.sessionops	nextpas.core.text.utf8	baseline	-
 code888.cli.support	code888.cli.base	baseline	-
 code888.cli.support	code888.cli.daemonstatus	baseline	-
@@ -270,6 +289,8 @@ code888.diag.profile	nextpas.core.path	baseline	-
 code888.diag.profile	nextpas.core.platform.time	baseline	-
 code888.diag.profile	nextpas.core.sync.mutex	baseline	-
 code888.diag.profile	nextpas.core.text.conv	baseline	-
+code888.errors	nextpas.core.base	baseline	-
+code888.errors	nextpas.core.text.conv	baseline	-
 code888.hooks	code888.protocol	baseline	-
 code888.hooks	code888.session	baseline	-
 code888.hooks	nextpas.core.base	baseline	-
@@ -344,7 +365,9 @@ code888.protocol.validate	nextpas.core.json.types	baseline	-
 code888.protocol.validate	nextpas.core.text.conv	baseline	-
 code888.provider	code888.protocol	baseline	-
 code888.provider	code888.provider.gateway	baseline	-
+code888.provider	code888.provider.retry	baseline	-
 code888.provider	code888.provider.sampling	baseline	-
+code888.provider	code888.provider.types	baseline	-
 code888.provider	code888.version	baseline	-
 code888.provider	nextpas.core.agent.resilience	baseline	-
 code888.provider	nextpas.core.base	baseline	-
@@ -521,6 +544,9 @@ code888.provider.responses	nextpas.core.text	baseline	-
 code888.provider.responses	nextpas.core.text.builder	baseline	-
 code888.provider.responses	nextpas.core.text.conv	baseline	-
 code888.provider.responses	nextpas.core.text.view	baseline	-
+code888.provider.retry	code888.version	baseline	-
+code888.provider.retry	nextpas.core.agent.resilience	baseline	-
+code888.provider.retry	nextpas.core.base	baseline	-
 code888.provider.routing	code888.protocol	baseline	-
 code888.provider.routing	code888.provider	baseline	-
 code888.provider.routing	code888.provider.assemble	baseline	-
@@ -532,7 +558,8 @@ code888.provider.routing	nextpas.core.json.builder	baseline	-
 code888.provider.routing	nextpas.core.json.value	baseline	-
 code888.provider.routing	nextpas.core.text.conv	baseline	-
 code888.provider.sampling	code888.protocol	baseline	-
-code888.provider.sampling	code888.provider	baseline	-
+code888.provider.sampling	code888.provider.retry	baseline	-
+code888.provider.sampling	code888.provider.types	baseline	-
 code888.provider.sampling	nextpas.core.base	baseline	-
 code888.provider.sse	nextpas.core.http.sse	baseline	-
 code888.provider.sse	nextpas.core.text.conv	baseline	-
@@ -976,6 +1003,7 @@ code888.server.activity	nextpas.core.sync	baseline	-
 code888.server.activity	nextpas.core.sync.intf	baseline	-
 code888.server.activity	nextpas.core.text	baseline	-
 code888.server.agent	code888.config	baseline	-
+code888.server.agent	code888.errors	baseline	-
 code888.server.agent	code888.hooks	baseline	-
 code888.server.agent	code888.protocol	baseline	-
 code888.server.agent	code888.provider	baseline	-
@@ -994,7 +1022,6 @@ code888.server.agent	code888.server.auth	baseline	-
 code888.server.agent	code888.server.breakpoint	baseline	-
 code888.server.agent	code888.server.commands	baseline	-
 code888.server.agent	code888.server.conn	baseline	-
-code888.server.agent	code888.server.daemon	baseline	-
 code888.server.agent	code888.server.diag	baseline	-
 code888.server.agent	code888.server.eventhub	baseline	-
 code888.server.agent	code888.server.eventstream	baseline	-
@@ -1033,6 +1060,7 @@ code888.server.agent	nextpas.core.process.sandbox	baseline	-
 code888.server.agent	nextpas.core.sync	baseline	-
 code888.server.agent	nextpas.core.text.builder	baseline	-
 code888.server.agent	nextpas.core.text.conv	baseline	-
+code888.server.agent	nextpas.core.text.utf8	baseline	-
 code888.server.agent	nextpas.core.thread.intf	baseline	-
 code888.server.agent	nextpas.core.time	baseline	-
 code888.server.agent.documents	nextpas.core.base	baseline	-
@@ -1068,9 +1096,11 @@ code888.server.daemon	code888.server.approval	baseline	-
 code888.server.daemon	code888.server.breakpoint	baseline	-
 code888.server.daemon	code888.server.conn	baseline	-
 code888.server.daemon	code888.server.diag	baseline	-
+code888.server.daemon	code888.server.discover	baseline	-
 code888.server.daemon	code888.server.eventhub	baseline	-
 code888.server.daemon	code888.server.gate	baseline	-
 code888.server.daemon	code888.server.http	baseline	-
+code888.server.daemon	code888.server.lifecycle	baseline	-
 code888.server.daemon	code888.server.notify	baseline	-
 code888.server.daemon	code888.server.relay	baseline	-
 code888.server.daemon	code888.server.relay.audit	baseline	-
@@ -1082,6 +1112,7 @@ code888.server.daemon	code888.version	baseline	-
 code888.server.daemon	nextpas.core.base	baseline	-
 code888.server.daemon	nextpas.core.errors	baseline	-
 code888.server.daemon	nextpas.core.exception	baseline	-
+code888.server.daemon	nextpas.core.fs	baseline	-
 code888.server.daemon	nextpas.core.net	baseline	-
 code888.server.daemon	nextpas.core.net.intf	baseline	-
 code888.server.daemon	nextpas.core.net.server.base	baseline	-
@@ -1090,9 +1121,11 @@ code888.server.daemon	nextpas.core.net.sync	baseline	-
 code888.server.daemon	nextpas.core.platform.io	baseline	-
 code888.server.daemon	nextpas.core.platform.io.base	baseline	-
 code888.server.daemon	nextpas.core.platform.thread	baseline	-
+code888.server.daemon	nextpas.core.process	baseline	-
 code888.server.daemon	nextpas.core.sync	baseline	-
 code888.server.daemon	nextpas.core.sync.intf	baseline	-
 code888.server.daemon	nextpas.core.system.sysutils	baseline	-
+code888.server.daemon	nextpas.core.text.conv	baseline	-
 code888.server.daemon	nextpas.core.thread	baseline	-
 code888.server.daemon	nextpas.core.thread.intf	baseline	-
 code888.server.daemon	nextpas.core.time.cpu	baseline	-
@@ -1140,6 +1173,7 @@ code888.server.http	code888.server.transport	baseline	-
 code888.server.http	code888.server.web	baseline	-
 code888.server.http	nextpas.core.base	baseline	-
 code888.server.http	nextpas.core.bytes.ops.text	baseline	-
+code888.server.http	nextpas.core.fs	baseline	-
 code888.server.http	nextpas.core.http.base	baseline	-
 code888.server.http	nextpas.core.http.headers	baseline	-
 code888.server.http	nextpas.core.http.intf	baseline	-
@@ -1162,6 +1196,8 @@ code888.server.ide	nextpas.core.json.builder	baseline	-
 code888.server.ide	nextpas.core.json.types	baseline	-
 code888.server.ide	nextpas.core.json.value	baseline	-
 code888.server.ide	nextpas.core.text.conv	baseline	-
+code888.server.lifecycle	nextpas.core.base	baseline	-
+code888.server.lifecycle	nextpas.core.platform.signal	baseline	-
 code888.server.notify	nextpas.core.base	baseline	-
 code888.server.notify	nextpas.core.sync	baseline	-
 code888.server.opid	code888.protocol	baseline	-
