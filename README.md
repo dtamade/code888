@@ -34,8 +34,8 @@ FRESH=$(mktemp -d) && tar -xzf "code888-$VER.tar.gz" -C "$FRESH"
 "$FRESH/install.sh" --from "$FRESH" --prefix "$HOME/.local"
 ```
 
-> 仓库当前为 private：无 `gh` 凭据时用 `gh release download v0.2.0 -R dtamade/code888`
-> 获取资产；owner 将仓库设为 public 后上述 `curl` 可直接使用。
+> Release 资产含外层 SHA256、minisign 签名、CycloneDX SBOM 与 `code888.pub`；
+> 安装前按上面命令验签，包内还有 `SHA256SUMS.pkg` 二次校验。
 
 **源码构建**：
 

@@ -18795,4 +18795,4 @@
 - 改动：`README.md`（release 链接 / 私有仓下载说明）；本日志。
 - 验证：`gh release download v0.2.0` 全部资产；`sha256sum -c`、`minisign -Vm`、包内 `SHA256SUMS.pkg`、`install.sh` 安装、`version --format json` 均通过；release 为 latest，commit `8b2af42faf29` / core `0c1b961b6b3c` / stable / dirty=false。
 - 结论：GitHub Release `v0.2.0` 已发布并验收。GitHub-hosted runner 未分配（job 无 runner），release workflow 失败后由同一 pinned 输入的本地构建手动发布；CI/release workflow 保留，runner 可用后可复跑。
-- 下一步：配置 self-hosted/付费 runner 后复跑 CI/release workflow；仓库可见性由 owner 决定。
+- 下一步：配置 self-hosted/付费 runner 后复跑 CI/release workflow。仓库已切为 public，Release 资产匿名下载已验证（200 / 3,366,335 bytes）。
