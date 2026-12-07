@@ -11,6 +11,7 @@ interface
 uses
   code888.session,
   code888.workspace.worktree.store,
+  code888.version,
   code888.cli.base;
 
 function SessionMetaToPlain(const AList: TSessionMetaArray): string;
@@ -264,6 +265,8 @@ end;
 
 procedure PrintHelp;
 begin
+  WriteLn(CODE888_NAME + ' ' + CODE888_VERSION + ' (' + CODE888_BUILD_CHANNEL +
+    ', ' + CODE888_BUILD_COMMIT_SHORT + ')');
   WriteLn('Usage: code888 [session-flags] <command> [options]');
   WriteLn;
   WriteLn('Session flags (D23, mutually exclusive):');
@@ -326,12 +329,17 @@ begin
   WriteLn('  server schema    Print server JSON-RPC schema (--out <file>)');
   WriteLn;
   WriteLn('Options:');
+  WriteLn('  --config <path>            Explicit config file (fail-closed exit 3)');
+  WriteLn('  --tools                    Enable the built-in tool surface (analyze/server lsp/daemon)');
+  WriteLn('  --session-id <-s> <id>     Load existing or create id under workspace-key');
+  WriteLn('  --output-last-message      Compatibility flag for analyze (plain is already last-message)');
+  WriteLn('  --stdio / --uds <path>     Server transport (server lsp / daemon; mutually exclusive with TCP)');
   WriteLn('  --format plain|json|jsonl  Output format (analyze: all three; doctor/session list/session rewind/session recover/session replay/session verify/mcp/workflow: plain|json; worktree: plain only)');
   WriteLn('  --allow/--deny <class>     Permission class override (read|write|exec|net|meta|pure)');
   WriteLn('  --profile <p>              Explicit exec identity (read-only|workspace|full-access; analyze only,');
   WriteLn('                             mismatch with session record -> reject)');
   WriteLn('  --sandbox <s>              Explicit sandbox identity (none|workspace|devbox|read-only|strict; bwrap|off compat; analyze only, same check)');
-  WriteLn('  --provider <name>          Model provider (fake|anthropic|openai|openai_compat|');
+  WriteLn('  --provider <name>          Model provider (fake|anthropic|openai|openai_compat|gemini|grok|xai|');
   WriteLn('                             openai_responses|replay; analyze/workflow run/tui/server daemon; default from config/env)');
   WriteLn('  --model <name>             Model for this run (analyze/tui; family-qualified form');
   WriteLn('                             <family>/<model> accepted; invalid family -> fail-fast)');

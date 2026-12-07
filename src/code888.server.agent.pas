@@ -232,6 +232,10 @@ type
       事件订阅过滤表（空 = 全收；非空 = 只收表内 kind，per-connection 私有）。 }
     FAuthToken: string;
     FAuthed: Boolean;
+    { LR-20: transport trust marker. UDS/stdio can be marked local by the
+      assembler; TCP/HTTP/WS stay False. Local-only policy (full-access /
+      sandbox=none) checks this. }
+    FLocalTransport: Boolean;
     FSubKinds: TStringArray;
     { M14 R2: 跟随会话过滤表（空 = 全会话；非空 = 只收表内 sessionId，per-connection 私有）。 }
     FSubSessionIds: TStringArray;
@@ -520,6 +524,8 @@ type
       动机：/rpc 每请求新建实例，bearer 只过传输门时消息层仍回 -32001，
       导致除 hello/auth 外无方法可用（实测）。 }
     procedure MarkTransportAuthed;
+    { LR-20: UDS/stdio 为本地信任传输；TCP/HTTP/WS 不调用。 }
+    procedure MarkLocalTransport;
     { M14 R2: 跟随标记（置过 sessionIds 过滤即跟随连接，只读，不得 cancel）。 }
     function IsFollower: Boolean;
     { M12 S14: 异步 turn——在当前（池任务）线程执行 Handle 并响应入 FSink。
@@ -718,6 +724,11 @@ function ServerBreakpointConfirm(const AToolName, AReason: string;
   out AApproved: Boolean; out AFeedback: string;
   out AAlways: Boolean): Boolean;
 
+{ LR-25 test seam: bind the confirm globals to a server/session so the shipped
+  DefaultServerConfirm can be driven against a real TApprovalRegistry. }
+procedure SetConfirmTestContext(AServer: TAgentServer; const ASessId: string);
+function ApprovalRegistryForTest(AServer: TAgentServer): TApprovalRegistry;
+
 { P3-bpui2 逐次命中等待上限/切片（单源；门测经 SetBreakpointWaitMs 覆盖）。 }
 const
   kBreakpointWaitDefaultMs = 30000;
@@ -761,12 +772,25 @@ function ConstantTimeStrEq(const A, B: string): Boolean;
 function ParseIdentityParams(const P: TJsonValue;
   out AProfile, ASandbox, AErr: string): Boolean;
 
+{ LR-20: server-side session identity policy. The daemon sets this once at
+  startup (allowed roots = startup cwd by default, max profile = workspace,
+  full-access/sandbox=none local-only). Unset = legacy in-process behavior. }
+procedure SetServerIdentityPolicy(const AAllowedRoots: array of string;
+  const AMaxProfile: string; AAllowLocalFullAccess, AAllowSandboxNone: Boolean);
+procedure ClearServerIdentityPolicy;
+function ServerIdentityPolicyActive: Boolean;
+function ServerIdentityPolicyJson: string;
+function ValidateSessionRoot(const ARoot: string; out AErr: string): Boolean;
+function ValidateIdentityPolicy(ALocalTransport: Boolean;
+  const AProfile, ASandbox: string; out AErr: string): Boolean;
+
 implementation
 
 uses
   nextpas.core.exception,
   nextpas.core.encoding,
   nextpas.core.fs,
+  nextpas.core.path,
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.text.builder,
@@ -777,6 +801,7 @@ uses
   code888.tools,
   code888.tools.assemble,
   code888.runtime.ops,
+  code888.runtime.confirmctx,
   code888.provider.assemble,
   code888.runtime.env,
   code888.server.auth,
@@ -802,6 +827,170 @@ const
   kActivityPushBatchMaxBytes = 8192;
   kActivityPushBatchWindowMs = 16;
 
+
+var
+  GIdentityPolicyActive: Boolean = False;
+  GIdentityAllowedRoots: TStringArray;
+  GIdentityMaxProfile: string = 'workspace';
+  GIdentityAllowLocalFullAccess: Boolean = False;
+  GIdentityAllowSandboxNone: Boolean = False;
+
+function IdentityProfileRank(const AProfile: string): Integer;
+begin
+  if AProfile = 'read-only' then
+    Result := 0
+  else if AProfile = 'workspace' then
+    Result := 1
+  else if AProfile = 'full-access' then
+    Result := 2
+  else
+    Result := -1;
+end;
+
+function IdentityCanonicalPath(const APath: string): string;
+begin
+  Result := PathRealPath(APath);
+  if Result = '' then
+    Result := PathNormalize(APath);
+end;
+
+function IdentityJsonQuote(const AValue: string): string;
+begin
+  Result := StringReplace(AValue, '\', '\\', True);
+  Result := StringReplace(Result, '"', '\"', True);
+end;
+
+procedure SetServerIdentityPolicy(const AAllowedRoots: array of string;
+  const AMaxProfile: string; AAllowLocalFullAccess, AAllowSandboxNone: Boolean);
+var
+  I: Integer;
+begin
+  SetLength(GIdentityAllowedRoots, Length(AAllowedRoots));
+  for I := 0 to High(AAllowedRoots) do
+    GIdentityAllowedRoots[I] := AAllowedRoots[I];
+  if AMaxProfile = '' then
+    GIdentityMaxProfile := 'workspace'
+  else
+    GIdentityMaxProfile := AMaxProfile;
+  GIdentityAllowLocalFullAccess := AAllowLocalFullAccess;
+  GIdentityAllowSandboxNone := AAllowSandboxNone;
+  GIdentityPolicyActive := True;
+end;
+
+procedure ClearServerIdentityPolicy;
+begin
+  SetLength(GIdentityAllowedRoots, 0);
+  GIdentityMaxProfile := 'workspace';
+  GIdentityAllowLocalFullAccess := False;
+  GIdentityAllowSandboxNone := False;
+  GIdentityPolicyActive := False;
+end;
+
+function ServerIdentityPolicyActive: Boolean;
+begin
+  Result := GIdentityPolicyActive;
+end;
+
+function ServerIdentityPolicyJson: string;
+var
+  I: Integer;
+  LRoots: string;
+begin
+  LRoots := '';
+  for I := 0 to High(GIdentityAllowedRoots) do
+  begin
+    if I > 0 then
+      LRoots := LRoots + ',';
+    LRoots := LRoots + '"' + IdentityJsonQuote(GIdentityAllowedRoots[I]) + '"';
+  end;
+  Result := '{"allowed_roots":[' + LRoots + ']' +
+    ',"max_profile":"' + IdentityJsonQuote(GIdentityMaxProfile) + '"' +
+    ',"allow_local_full_access":';
+  if GIdentityAllowLocalFullAccess then Result := Result + 'true' else Result := Result + 'false';
+  Result := Result + ',"allow_sandbox_none":';
+  if GIdentityAllowSandboxNone then Result := Result + 'true' else Result := Result + 'false';
+  Result := Result + '}';
+end;
+
+function ValidateSessionRoot(const ARoot: string; out AErr: string): Boolean;
+var
+  I: Integer;
+  LRoot, LAllowed: string;
+  LAny: Boolean;
+begin
+  AErr := '';
+  Result := True;
+  if not GIdentityPolicyActive then
+    Exit;
+  LRoot := ARoot;
+  if Trim(LRoot) = '' then
+    LRoot := GetCurrentDir;
+  if PathHasDotDotSegment(LRoot) then
+  begin
+    AErr := 'session root must not contain .. segments';
+    Exit(False);
+  end;
+  LRoot := IdentityCanonicalPath(LRoot);
+  if LRoot = '' then
+  begin
+    AErr := 'session root is empty or invalid';
+    Exit(False);
+  end;
+  LAny := False;
+  for I := 0 to High(GIdentityAllowedRoots) do
+  begin
+    LAny := True;
+    LAllowed := IdentityCanonicalPath(GIdentityAllowedRoots[I]);
+    if (LAllowed <> '') and PathWithinRoot(LAllowed, LRoot) then
+      Exit(True);
+  end;
+  if not LAny then
+  begin
+    LAllowed := IdentityCanonicalPath(GetCurrentDir);
+    if (LAllowed <> '') and PathWithinRoot(LAllowed, LRoot) then
+      Exit(True);
+  end;
+  AErr := 'session root not allowed: ' + LRoot +
+    ' (see server --allowed-root)';
+  Result := False;
+end;
+
+function ValidateIdentityPolicy(ALocalTransport: Boolean;
+  const AProfile, ASandbox: string; out AErr: string): Boolean;
+begin
+  AErr := '';
+  Result := True;
+  if not GIdentityPolicyActive then
+    Exit;
+  if AProfile <> '' then
+  begin
+    if IdentityProfileRank(AProfile) < 0 then
+    begin
+      AErr := 'profile must be read-only|workspace|full-access';
+      Exit(False);
+    end;
+    if IdentityProfileRank(AProfile) > IdentityProfileRank(GIdentityMaxProfile) then
+    begin
+      AErr := 'profile ' + AProfile + ' exceeds server max profile ' +
+        GIdentityMaxProfile;
+      Exit(False);
+    end;
+    if (AProfile = 'full-access') and
+      (not (GIdentityAllowLocalFullAccess and ALocalTransport)) then
+    begin
+      AErr := 'profile full-access is local-only and disabled for this transport';
+      Exit(False);
+    end;
+  end;
+  if ASandbox = 'none' then
+  begin
+    if not (GIdentityAllowSandboxNone and ALocalTransport) then
+    begin
+      AErr := 'sandbox=none is local-only and disabled for this transport';
+      Exit(False);
+    end;
+  end;
+end;
 
 { C5 缺陷 A：TAgentServer 析构累计（Destroy 自增；门测读）。 }
 var
@@ -1045,6 +1234,11 @@ begin
   FAuthed := True;
 end;
 
+procedure TAgentServer.MarkLocalTransport;
+begin
+  FLocalTransport := True;
+end;
+
 function TAgentServer.IsFollower: Boolean;
 begin
   Result := Length(FSubSessionIds) > 0;
@@ -1167,6 +1361,7 @@ begin
   FSink := ASink;
   FAuthToken := AAuthToken;
   FAuthed := False;
+  FLocalTransport := False;
   FConfig := ACfg;   { 刀 9: 不 owns；cli 移交生命周期内有效 }
   FSubMut := RecursiveMutex;
   FInFlight := 0;
@@ -2892,6 +3087,16 @@ begin
     RespondError(AMsg, JSONRPC_INVALID_PARAMS, IdErr, AResponse, AHasResponse);
     Exit;
   end;
+  if not ValidateSessionRoot(Root, IdErr) then
+  begin
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS, IdErr, AResponse, AHasResponse);
+    Exit;
+  end;
+  if not ValidateIdentityPolicy(FLocalTransport, ReqProfile, ReqSandbox, IdErr) then
+  begin
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS, IdErr, AResponse, AHasResponse);
+    Exit;
+  end;
   if SessId = '' then
   begin
     { 随机 hex 优先（不可预测、防并发碰撞）；熵源不可用时回退 tick 拼盘 }
@@ -3773,11 +3978,10 @@ function TAgentServer.BuildInjectedText(const P: TJsonValue;
   const Ent: TAgentEntryHandle; const BaseText: string;
   out Injected: Integer): string;
 var
-  IdV, TextV, Idx: TJsonValue;
-  TmpDoc: IJsonDocument;
+  IdV, Idx: TJsonValue;
   Snapshot: TSessionSnapshot;
   InjB: IStringBuilder;
-  UriStr, PathStr, DocText, FragText, FileText: string;
+  UriStr, PathStr, DocText, FragText, FileText, RootReal: string;
   InjectedBytes, DocIdx, FileLen, DocLen, I: Integer;
 begin
   Injected := 0;
@@ -3797,76 +4001,58 @@ begin
     if DocIdx < 0 then
     begin
       { M12 S9: 未打开文档 → 磁盘回退（仅 root 内；file:// 解析）}
-      TextV.FDoc := nil;
-      TextV.FIdx := JSON_NODE_NONE;
       if Copy(UriStr, 1, 7) = 'file://' then
       begin
-        { 路径即字符串：直接取用，不经 JSON 往返（旧往返对含引号/
-          反斜杠的 URI 恒得无效值，文件永不注入） }
+        { LR-21: 路径即字符串；realpath + root containment + 拒绝 .. / symlink
+          越界；先 FileSize 预算再读，内容直接使用，不再经 JSON 往返
+          （旧往返对换行/制表/控制字符恒失败，多行源码永不注入）。 }
         PathStr := Copy(UriStr, 8, Length(UriStr) - 7);
         if PathStr = '' then
           Continue;
         Snapshot := FEntries[Ent].Rt.GetState;
-        { H1：root 归属加分隔符边界——前缀命中后，剩余首字节须为 `/`
-          （Root 自身相等即文件本身亦可）。纯前缀会把 `/tmp/root-evil`
-          误判进 `/tmp/root`，同胞目录越界注入。`..`/symlink 归一另刀。 }
-        if (Snapshot.Root <> '')
-          and ((PathStr = Snapshot.Root) or
-            ((Copy(PathStr, 1, Length(Snapshot.Root)) = Snapshot.Root) and
-            (Length(PathStr) > Length(Snapshot.Root)) and
-            (PathStr[Length(Snapshot.Root) + 1] = '/')))
-          and FileExists(PathStr) then
+        if PathHasDotDotSegment(PathStr) then
+          Continue;
+        PathStr := PathRealPath(PathStr);
+        if PathStr = '' then
+          Continue;
+        if Snapshot.Root <> '' then
         begin
-          { 内容经 JSON 往返还原；坏输入只得无效值（core 宽容解析），
-            try 覆盖读盘竞态（文件在检查与读取之间消失/无权限）等抛错 →
-            统一视为无效跳过注入（不连累整连接） }
-          try
-            TmpDoc := JsonParse(
-              '{"t":"' + StringReplace(ReadFileText(PathStr), '"', #$5C + 'u0022', True)
-              + '"}');
-            TextV := TmpDoc.Root.ObjectGet('t');
-          except
-            on E: TObject do
-            begin
-              TextV.FDoc := nil;
-              TextV.FIdx := JSON_NODE_NONE;
-            end;
-          end;
-          if not (TextV.IsValid and (TextV.Kind = jnkString)) then
-          begin
-            TextV.FDoc := nil;
-            TextV.FIdx := JSON_NODE_NONE;
-          end;
-        end
-        else
-        begin
-          TextV.FDoc := nil;
-          TextV.FIdx := JSON_NODE_NONE;
+          RootReal := PathRealPath(Snapshot.Root);
+          if RootReal = '' then
+            RootReal := PathNormalize(Snapshot.Root);
+          if not PathWithinRoot(RootReal, PathStr) then
+            Continue;
         end;
-        if TextV.IsValid and (TextV.Kind = jnkString) then
-        begin
-          { 单次转换缓存文本与长度，复用于预算/截断/计数，免重复 AsStr }
-          FileText := TextV.AsStr.ToString;
-          FileLen := Length(FileText);
-          if InjectedBytes + FileLen > MAX_INJECT_BYTES_TOTAL then
-            Break;
-          FragText := TruncateInjectText(FileText);
-          if InjB = nil then
-          begin
-            InjB := MakeStringBuilder(SizeUInt(Length(Result) +
-              MAX_INJECT_BYTES_TOTAL + 1024));
-            InjB.AppendStr(Result);
-          end;
-          if Injected > 0 then
-            InjB.AppendStr(#13#10);
-          InjB.AppendStr('<file uri="');
-          InjB.AppendStr(UriStr);
-          InjB.AppendStr('">');
-          InjB.AppendStr(FragText);
-          InjB.AppendStr('</file>');
-          Inc(Injected);
-          Inc(InjectedBytes, FileLen);
+        if not FileExists(PathStr) then
+          Continue;
+        FileLen := FileSize(PathStr);
+        if (FileLen < 0) or (FileLen > MAX_INJECT_BYTES_PER_FILE) then
+          Continue;
+        try
+          FileText := ReadFileText(PathStr);
+        except
+          on E: TObject do
+            Continue;
         end;
+        FileLen := Length(FileText);
+        if InjectedBytes + FileLen > MAX_INJECT_BYTES_TOTAL then
+          Break;
+        FragText := TruncateInjectText(FileText);
+        if InjB = nil then
+        begin
+          InjB := MakeStringBuilder(SizeUInt(Length(Result) +
+            MAX_INJECT_BYTES_TOTAL + 1024));
+          InjB.AppendStr(Result);
+        end;
+        if Injected > 0 then
+          InjB.AppendStr(#13#10);
+        InjB.AppendStr('<file uri="');
+        InjB.AppendStr(UriStr);
+        InjB.AppendStr('">');
+        InjB.AppendStr(FragText);
+        InjB.AppendStr('</file>');
+        Inc(Injected);
+        Inc(InjectedBytes, FileLen);
       end;
       Continue;
     end;
@@ -4492,6 +4678,11 @@ begin
   if TextV.IsValid and (TextV.Kind = jnkString) then
     Text := TextV.AsStr.ToString;
   if not ParseIdentityParams(P, ReqProfile, ReqSandbox, IdErr) then
+  begin
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS, IdErr, AResponse, AHasResponse);
+    Exit;
+  end;
+  if not ValidateIdentityPolicy(FLocalTransport, ReqProfile, ReqSandbox, IdErr) then
   begin
     RespondError(AMsg, JSONRPC_INVALID_PARAMS, IdErr, AResponse, AHasResponse);
     Exit;
@@ -5521,7 +5712,7 @@ var
   SessId: string;
   Ent: TAgentEntryHandle;
   B: IJsonBuilder;
-  DWKey, DRoot: string;
+  DWKey, DRoot, LRootErr: string;
   SnapIds, SnapTexts, SnapWs, SnapStatus: TStringArray;
   SnapCnt: Integer;
   LNow: Int64;
@@ -5635,6 +5826,14 @@ begin
         DRoot := ''
       else
         DRoot := UrlDecode(DWKey);
+      if not ValidateSessionRoot(DRoot, LRootErr) then
+      begin
+        AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
+          LRootErr, '{"code":"session-root-not-allowed"}');
+        CopyJsonRpcId(AMsg, AResponse);
+        AHasResponse := True;
+        Exit;
+      end;
       try
         Ent := CreateOrGet(SessId, DRoot);
       except
@@ -5864,17 +6063,82 @@ function DefaultServerConfirm(const AToolName, AReason: string;
   out AAlways: Boolean): Boolean;
 var
   Spec: TToolSpec;
+  Srv: TAgentServer;
+  SessId, Key, Input, Payload: string;
+  Ent: TAgentEntryHandle;
+  Gen, Deadline: Int64;
+  Appr: Boolean;
+  B: IJsonBuilder;
 begin
   AFeedback := '';
   AApproved := False;
   AAlways := False;
-  AAlways := False;
   { B3b：plan 提案 headless 放行（无外部副作用；TUI 走模态批准） }
   if AToolName = TOOL_PLAN then
-    AApproved := True
-  else if FindToolSpec(AToolName, Spec) and Spec.Capabilities.IsReadOnly then
+  begin
     AApproved := True;
+    Exit(True);
+  end;
+  if FindToolSpec(AToolName, Spec) and Spec.Capabilities.IsReadOnly then
+  begin
+    AApproved := True;
+    Exit(True);
+  end;
+  { LR-25: normal write/exec approval is an event + decide loop. Read-only
+    tools and plan are auto-approved above; everything else fails closed when
+    no server/session is available. }
+  Srv := GAgentNotifier;
+  SessId := GBreakpointSess;
+  if (Srv = nil) or (SessId = '') then
+    Exit(True);
+  Input := TakeConfirmInput;
+  Key := MakeApprovalKey(AToolName, Input);
+  Gen := 0;
+  Ent := Srv.Find(SessId);
+  if Ent >= 0 then
+    Gen := Srv.LeaseOwner(Ent).TurnGeneration;
+  if Srv.FApprovals.Decided(SessId, Key, Gen, Appr) then
+  begin
+    AApproved := Appr;
+    Exit(True);
+  end;
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('key'); B.Str(Key);
+  B.Key('tool'); B.Str(AToolName);
+  B.Key('reason'); B.Str(AReason);
+  B.Key('input'); B.Str(Input);
+  B.Key('generation'); B.Int(Gen);
+  B.EndObject;
+  Payload := B.ToString;
+  Srv.EmitEvent(SessId, 'approval_request', Payload, False);
+  Deadline := GetTickCount64 + 120000;
+  while GetTickCount64 < Deadline do
+  begin
+    if Srv.FApprovals.Decided(SessId, Key, Gen, Appr) then
+    begin
+      AApproved := Appr;
+      Exit(True);
+    end;
+    MsSleep(50);
+  end;
+  { timeout = deny, fail-closed }
+  AApproved := False;
   Result := True;
+end;
+
+procedure SetConfirmTestContext(AServer: TAgentServer; const ASessId: string);
+begin
+  GAgentNotifier := AServer;
+  GBreakpointSess := ASessId;
+end;
+
+function ApprovalRegistryForTest(AServer: TAgentServer): TApprovalRegistry;
+begin
+  if AServer = nil then
+    Result := nil
+  else
+    Result := AServer.FApprovals;
 end;
 
 { P3-bpui2 逐次命中确认：命中登记在飞→事件→切片等决（`__breakpoint__:` 前缀

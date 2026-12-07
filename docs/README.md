@@ -1,15 +1,15 @@
 # code888 文档地图
 
 > **双公理**：① **Pascal 旗舰** agent；② 长在 **nextpas.core** 上。  
-> **设计方法**：关键决策对照 **codex · opencode · grok-build** 择优（[`design-conventions.md`](./design-conventions.md) §0）。  
+> **设计方法**：关键决策对照 **codex · opencode · grok-build · deepseek-harness · t3code** 择优（[`design-conventions.md`](./design-conventions.md) §0）。  
 > **进度 / 下一刀：** [`plans/ROADMAP.md`](./plans/ROADMAP.md)。
 
 ## 先读顺序
 
 1. [`../AGENTS.md`](../AGENTS.md) — 开工纪律  
 2. [`plans/ROADMAP.md`](./plans/ROADMAP.md) — 现在做到哪、下一刀  
-3. [`design-conventions.md`](./design-conventions.md) — **§0 双公理 + 对照方法论** + D1–D28  
-4. [`reference-codebases.md`](./reference-codebases.md) — **三仓对照索引（设计强制）**  
+3. [`design-conventions.md`](./design-conventions.md) — **§0 双公理 + 对照方法论** + D1–D37  
+4. [`reference-codebases.md`](./reference-codebases.md) — **五仓对照索引（设计强制）**  
 5. [`nextpas-core-bridge.md`](./nextpas-core-bridge.md) — 如何 uses core / 反哺  
 6. [`module-registry.md`](./module-registry.md) — 模块 × core facade  
 7. [`architecture/overview.md`](./architecture/overview.md) — 两层 + 五平面  

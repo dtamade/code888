@@ -110,7 +110,7 @@ git --version && make --version
 # 构建
 make code888
 
-# 版本验收（期望形如 code888 0.1.0 (phase6)，双跑一致）
+# 版本验收（期望形如 code888 0.2.0 (dev, <sha>, core <sha>, fpc 3.3.1, <date>)；双跑一致）
 ./build/bin/code888 version
 ./build/bin/code888 version
 ./build/bin/code888 --help | head
@@ -212,8 +212,8 @@ inlay 虚拟文本默认关（零进程），可在 TUI 里直接打开，无需
 构建口径见 [`../Dockerfile`](../Dockerfile)（默认 `origin/main`；`--build-arg CORE_REV=<40hex>` 复现历史镜像）：
 
 ```bash
-docker build -t code888:0.1.0 .
-docker build --build-arg CORE_REV=$(sed -n 's/^rev=//p' NEXTPAS_CORE.rev) -t code888:0.1.0-repro .
+docker build -t code888:0.2.0 .
+docker build --build-arg CORE_REV=$(sed -n 's/^rev=//p' NEXTPAS_CORE.rev) -t code888:0.2.0-repro .
 ```
 
 ## 8. 离线包（可复现 tar）

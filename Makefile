@@ -51,7 +51,15 @@ NEXTPAS_CORE ?= $(if $(wildcard $(abspath $(ROOT)/../nextPas/.worktrees/code888-
 CORE_SRC     := $(NEXTPAS_CORE)/src
 
 FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
-	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC)
+	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -dCODE888_USE_GENERATED_BUILDINFO -Fi$(BUILD)/generated -Fi$(SRC_DIR) -Fi$(CORE_SRC)
+
+# 发布 dist：去符号 + 优化；独立 lib/dist 目录避免与 dev 增量缓存混用。
+DIST_DIR := $(BUILD)/dist
+DIST_LIB_DIR := $(BUILD)/lib-dist
+DIST_FPC_MODE := -MObjFPC -Sh -O2 -Xs -XX
+DIST_FPC_FLAGS := $(DIST_FPC_MODE) -FU$(DIST_LIB_DIR) -FE$(DIST_DIR) \
+	-Fu$(SRC_DIR) -Fu$(CORE_SRC) -dCODE888_USE_GENERATED_BUILDINFO \
+	-Fi$(BUILD)/generated -Fi$(SRC_DIR) -Fi$(CORE_SRC)
 
 # 子集过滤（向后兼容）：TEST_ONLY 为空=全跑；非空=空格分隔的子集名（不带 test- 前缀），
 # 如 make test TEST_ONLY="protocol session" 只跑 test-protocol test-session（静态守护仍跑）。
@@ -60,7 +68,9 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 #   make test-parallel MOD=protocol JOBS=4 | make check-quick | make bench-quick |
 #   make smoke-quick | make stress-quick。收尾全量见下 FULL 表。
 FULL ?=
+CORE_PIN ?=
 export FULL
+export CORE_PIN
 # 子脚本（build-inc.sh/compile-pas.sh 等）必须看到与编译 flags 同一 core 检出，
 # 否则增量指纹回退到 sibling 共享检出 → 换 checkout 产生假 SKIP（2026-10-18 实测：
 # 二进制编译自 r37 worktree，指纹却记共享检出 HEAD，切换后仍报 SKIP）。
@@ -73,13 +83,19 @@ TEST_ONLY ?=
 TEST_ALL := test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
+.PHONY: buildinfo dist package-assets install uninstall check-release-contract check-release-identity check-release-env check-docs-truth check-plan-id-graph
 .PHONY: check-tui-pty-fast check-tui-terminals all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor check-tui-contrast check-editor-1m check-editor-complete check-editor-theme check-editor-memory check-editor-leak check-editor-structure test-lsp-client test-diagnostics test-problems test-lsp-session test-lsp-assembly test-lsp-requests test-lsp-complete test-lsp-wiring test-lsp-hover-wiring test-lsp-hover-state test-lsp-signature-wiring test-lsp-nav-wiring test-lsp-complete-candidates test-lsp-audit test-lsp-outline-wiring test-lsp-rename-wiring test-lsp-actions test-lsp-actions-wiring test-lsp-functional test-editor-commands test-lsp-stability test-lsp-semantics test-lsp-semantics-wiring check-editor-lsp check-editor-lsp-functional smoke-quick stress-quick purge worktrees test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-followup check-duplication bench-check check-idle-cpu check-cli-contract check-codelink-anchors check-web-ui check-server-e2e check-crash-matrix e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder check-editor-1m-stability bench-redact bench-redact-bin check-test-tempdir check-core-resolve-single check-release-filter check-session-open-cpu test-lsp-overlay-state accept-0.1.0 check-turn-phase-contract accept-real-chain check-approval-decide check-daemon-provider-boundary check-lsp-ui test-editor-recovery test-editor-ai-context test-editor-ai-patch test-editor-ai-review test-editor-fuzz check-editor-ai-ui check-editor-ai-patch-ui check-editor-ai-diag-ui check-editor-recovery check-recovery-ui check-editor-perf check-editor-look check-tool-writes-file check-real-llm-wire check-provider-config-wire check-tui-provider-config-wire check-tui-real-use check-tui-no-ssl-log check-bench-repeat-best-of check-tui-ws-note
 
 all: code888
 
 dirs:
-	@mkdir -p $(LIB_DIR) $(BENCH_LIB_DIR) $(BIN_DIR) $(BUILD)/.fingerprints
+	@mkdir -p $(LIB_DIR) $(BENCH_LIB_DIR) $(BIN_DIR) $(BUILD)/.fingerprints $(BUILD)/generated
+	@sh scripts/gen-build-info.sh --out $(BUILD)/generated/code888.buildinfo.generated.inc
 	@touch $(BUILD_LOCK)
+
+# 构建身份单源（版本/commit/core/FPC/日期/通道）；任何目标先经 dirs 生成 include。
+buildinfo: dirs
+	@sh scripts/gen-build-info.sh --out $(BUILD)/generated/code888.buildinfo.generated.inc
 
 # 闭包片段生成（T-58b）：源文件集合/目录/Makefile/生成器变更即重生成；PID 临时文件 + 原子替换，
 # 防并行 make 读到半写片段（GNU make 在重生成 include 后自动重启并重读）。
@@ -160,6 +176,22 @@ check-followup:
 check-test-tempdir:
 	@sh scripts/check-test-tempdir.sh
 
+# LR-00..03 发布真值门（G0）
+check-release-contract:
+	@sh scripts/check-release-contract.sh
+
+check-release-identity:
+	@sh scripts/check-release-identity.sh $(if $(BIN),--bin $(BIN),)
+
+check-release-env:
+	@sh scripts/check-release-env.sh
+
+check-docs-truth:
+	@sh scripts/check-docs-truth.sh
+
+check-plan-id-graph:
+	@python3 scripts/check_plan_id_graph.py
+
 # R944：core 检出解析单源门（禁 release-check / check-core-negatives 私有链）
 check-core-resolve-single:
 	@sh scripts/check-core-resolve-single.sh
@@ -179,6 +211,17 @@ check-duplication:
 code888: dirs check-core
 	@touch $(BUILD_LOCK)
 	sh scripts/compile-pas.sh code888 $(BIN_DIR)/code888 $(PROG_DIR)/code888.lpr $(FPC_FLAGS) -- $(call CLOSURE,code888)
+
+# 发布 dist（LR-10）：固定 SOURCE_DATE_EPOCH/构建根，强制重编，输出 build/dist/code888。
+dist: dirs check-core
+	@mkdir -p $(DIST_DIR) $(DIST_LIB_DIR)
+	@rm -f $(BUILD)/.fingerprints/code888-dist.fp
+	@touch $(BUILD_LOCK)
+	@export SOURCE_DATE_EPOCH="$${SOURCE_DATE_EPOCH:-$$(git show -s --format=%ct HEAD)}"; \
+	sh scripts/gen-build-info.sh --out $(BUILD)/generated/code888.buildinfo.generated.inc; \
+	sh scripts/compile-pas.sh code888-dist $(DIST_DIR)/code888 $(PROG_DIR)/code888.lpr $(DIST_FPC_FLAGS) -- $(call CLOSURE,code888); \
+	$(DIST_DIR)/code888 version --format json > $(DIST_DIR)/build-info.json; \
+	sed -n 's/^core_rev=/core_rev=/p; s/^core_date=/core_date=/p; s/^core_branch=/core_branch=/p' $(BUILD)/core-head.txt > $(DIST_DIR)/core-head.txt
 
 # Phase 1 门测子集 — nextpas.core.test (TTestSuite + Check*)
 test-phase1: dirs check-core code888 $(BIN_DIR)/test_phase1
@@ -1052,6 +1095,29 @@ check-approval-decide: code888
 	@sh scripts/full-guard.sh e2e check-approval-decide
 	python3 scripts/check_approval_decide.py
 
+$(BIN_DIR)/test_approval_loop: $(call CLOSURE,test_approval_loop)
+	sh scripts/compile-pas.sh test_approval_loop $(BIN_DIR)/test_approval_loop $(SERVER_TEST_DIR)/test_approval_loop.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_approval_loop)
+
+test-approval-loop: dirs check-core code888 $(BIN_DIR)/test_approval_loop
+	timeout 120 $(BIN_DIR)/test_approval_loop
+
+check-approval-loop: test-approval-loop
+	python3 scripts/check_approval_decide.py --bin build/bin/code888
+
+check-server-security: code888
+	python3 scripts/check_server_security.py $(BIN_DIR)/code888
+
+check-session-integrity: code888
+	python3 scripts/check_session_integrity.py $(BIN_DIR)/code888
+
+$(BIN_DIR)/test_pty_caps: $(call CLOSURE,test_pty_caps)
+	sh scripts/compile-pas.sh test_pty_caps $(BIN_DIR)/test_pty_caps $(TOOLS_TEST_DIR)/test_pty_caps.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_pty_caps)
+
+test-pty-caps: dirs check-core code888 $(BIN_DIR)/test_pty_caps
+	timeout 60 $(BIN_DIR)/test_pty_caps
+
+check-pty-caps: test-pty-caps
+
 check-tool-writes-file: code888
 	@sh scripts/full-guard.sh e2e check-tool-writes-file
 	python3 scripts/check_tool_writes_file.py
@@ -1314,14 +1380,40 @@ PACKAGE    := $(BUILD)/code888-$(VERSION).tar.gz
 # 可复现发布 mtime 单源：NEXTPAS_CORE.rev date（tar --mtime/gzip -n 固定时间戳）
 REPRO_MTIME := $(shell sed -n 's/^date=//p' $(ROOT)/NEXTPAS_CORE.rev)
 
-install: code888
-	@mkdir -p $(INSTBINDIR)
-	install -m 0755 $(BIN_DIR)/code888 $(INSTBINDIR)/code888
+package-assets: dist
+	@sh scripts/gen-completions.sh $(DIST_DIR)/code888 $(DIST_DIR)/completions
+	@sh scripts/gen-man.sh $(DIST_DIR)/code888 $(DIST_DIR)/man/code888.1
+	@mkdir -p $(DIST_DIR)/LICENSES
+	@core=$$(sh scripts/core-resolve.sh); cp "$$core/LICENSE" $(DIST_DIR)/LICENSES/nextpas.core-MIT.txt
 
-package: code888
+install: dist package-assets
+	@sh install.sh --from $(DIST_DIR) --prefix $(DESTDIR)$(PREFIX) --no-modify-path --insecure-skip-verify
+
+uninstall:
+	@sh install.sh --uninstall --prefix $(DESTDIR)$(PREFIX)
+
+package: dist package-assets
 	@mkdir -p $(BUILD)
-	GZIP=-n tar --sort-name --owner=0 --group=0 --mtime='$(REPRO_MTIME)' -czf $(PACKAGE) -C $(BIN_DIR) code888 -C $(ROOT) LICENSE CHANGELOG.md THIRD-PARTY-NOTICES NEXTPAS_CORE.rev 2>/dev/null || GZIP=-n tar --sort=name --owner=0 --group=0 --mtime='$(REPRO_MTIME)' -czf $(PACKAGE) -C $(BIN_DIR) code888 -C $(ROOT) LICENSE CHANGELOG.md THIRD-PARTY-NOTICES NEXTPAS_CORE.rev
-	@ls -l $(PACKAGE)
+	@rm -rf $(BUILD)/pkg-root
+	@mkdir -p $(BUILD)/pkg-root/docs/releases
+	@cp $(DIST_DIR)/code888 $(BUILD)/pkg-root/code888
+	@cp README.md LICENSE THIRD-PARTY-NOTICES CHANGELOG.md install.sh $(BUILD)/pkg-root/
+	@cp docs/user-guide.md $(BUILD)/pkg-root/docs/user-guide.md
+	@cp docs/releases/0.2.0.md $(BUILD)/pkg-root/docs/releases/0.2.0.md
+	@cp NEXTPAS_CORE.rev $(BUILD)/pkg-root/NEXTPAS_CORE.rev
+	@cp $(DIST_DIR)/build-info.json $(DIST_DIR)/core-head.txt $(BUILD)/pkg-root/
+	@cp -R $(DIST_DIR)/completions $(DIST_DIR)/man $(DIST_DIR)/LICENSES $(BUILD)/pkg-root/
+	@( cd $(BUILD)/pkg-root && find . -type f ! -name SHA256SUMS.pkg -print | LC_ALL=C sort | xargs sha256sum > SHA256SUMS.pkg )
+	@GZIP=-n tar --sort=name --owner=0 --group=0 --mtime='$(REPRO_MTIME)' -czf $(PACKAGE) -C $(BUILD)/pkg-root $$(cd $(BUILD)/pkg-root && printf '%s\n' *)
+	@sha256sum $(PACKAGE) | sed 's# .*/# #' > $(PACKAGE).sha256
+	@if [ -n "$${MINISIGN:-}" ] && [ -n "$${CODE888_RELEASE_SECKEY:-}" ]; then \
+	  "$${MINISIGN}" -S -s "$${CODE888_RELEASE_SECKEY}" -m $(PACKAGE) -x $(PACKAGE).minisig -t "code888 $(VERSION)"; \
+	  echo "signed: $(PACKAGE).minisig"; \
+	else \
+	  echo "note: signature skipped (set MINISIGN and CODE888_RELEASE_SECKEY for release)"; \
+	fi
+	@python3 scripts/gen-sbom.py $(PACKAGE).sbom.json
+	@ls -l $(PACKAGE) $(PACKAGE).sha256 $(PACKAGE).sbom.json
 
 # 发布验收常驻门：重型（前置 test-full = 轻门 + bench-check/smoke-tui/check-idle-cpu/check-server-e2e，不重复单列重型）+ 入口构建 + version/--help 双跑一致 + 安装路径冒烟
 release-check: code888 test-full check-editor check-tui-pty

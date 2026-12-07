@@ -116,6 +116,7 @@ uses
   nextpas.core.process.sandbox,
   nextpas.core.text.conv,
   code888.version,
+  code888.provider.assemble,
   code888.protocol,
   code888.runtime,
   code888.runtime.env,
@@ -288,9 +289,23 @@ begin
   Result := TuiTermDoctorToJson(LCaps, LTmux, LSsh);
 end;
 
+function SelfRescueRequested(const Args: array of string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Args) do
+    if (Args[I] = '--help') or (Args[I] = '-h') then
+      Exit(True);
+  for I := 0 to High(Args) do
+    if (Args[I] <> '') and (Args[I][1] <> '-') then
+      Exit((Args[I] = 'help') or (Args[I] = 'version') or (Args[I] = 'doctor'));
+  Result := False;
+end;
+
 function RunCli(const Args: array of string): Integer;
 var
   Cmd: TCliCommand;
+  SelfRescue: Boolean;
   Rest: TCliStringArray;
   ParseRc: Integer;
   SessMode: TCliSessionMode;
@@ -349,6 +364,15 @@ begin
   ReqSandbox := '';
   ReqProvider := '';
   ProvSeen := False;
+  SelfRescue := SelfRescueRequested(Args);
+  { LR-31: every command's --help is a terminal help request; do not enter
+    config/provider/tool assembly first. }
+  for I := 0 to High(Args) do
+    if (Args[I] = '--help') or (Args[I] = '-h') then
+    begin
+      PrintHelp;
+      Exit(0);
+    end;
   ReqModel := '';
   ReqEffort := '';
   ModelSeen := False;
@@ -541,7 +565,10 @@ begin
         on E: EConfigError do
         begin
           WriteLn(StdErr, 'error: config: ', E.Message);
-          Exit(3);
+          if SelfRescue then
+            Cfg := nil
+          else
+            Exit(3);
         end;
       end;
     end
@@ -558,7 +585,7 @@ begin
     WriteLn(StdErr, 'error: --allow/--deny conflict on same permission class');
     Exit(1);
   end;
-  if Cfg = nil then
+  if (not SelfRescue) and (Cfg = nil) then
   begin
     UserCfg := PathJoinN([Code888Home, 'config.toml']);
     ProjCfg := PathJoinN([GetCwd, '.code888', 'config.toml']);
@@ -580,12 +607,15 @@ begin
         on E: EConfigError do
         begin
           WriteLn(StdErr, 'error: config: ', E.Message);
-          Exit(3);
+          if SelfRescue then
+            Cfg := nil
+          else
+            Exit(3);
         end;
       end;
     end;
   end;
-  if Cfg <> nil then
+  if (not SelfRescue) and (Cfg <> nil) then
   begin
     { D4 项目层 denylist：自动发现链中的项目层命中禁键即错（退出码 3）。
       覆写语义需在 Validate 之前裁决：禁键命中即拒，不看合并后有效值
@@ -641,11 +671,16 @@ begin
     WriteLn(StdErr, 'error: --profile/--sandbox only valid with analyze');
     Exit(1);
   end;
-  if (Cmd in [ccVersion, ccTui, ccCompletion, ccServerLsp, ccServerDaemon,
+  if (Cmd in [ccTui, ccCompletion, ccServerLsp, ccServerDaemon,
     ccServerSchema, ccResume, ccContinue, ccSessionId]) and
     (Fmt <> 'plain') then
   begin
-    WriteLn(StdErr, 'error: --format is only supported by analyze, doctor, session list, worktree, mcp and workflow');
+    WriteLn(StdErr, 'error: --format is only supported by analyze, version, doctor, session list, worktree, mcp and workflow');
+    Exit(1);
+  end;
+  if (Cmd = ccVersion) and (Fmt <> 'plain') and (Fmt <> 'json') then
+  begin
+    WriteLn(StdErr, 'error: version only supports --format plain|json');
     Exit(1);
   end;
   if ((AllowCls <> []) or (DenyCls <> [])) and
@@ -669,7 +704,7 @@ begin
     WriteLn(StdErr, 'error: --local is only supported by analyze');
     Exit(1);
   end;
-  if ProvSeen and not (Cmd in [ccAnalyze, ccWorkflowRun, ccServerDaemon]) then
+  if ProvSeen and not (Cmd in [ccAnalyze, ccWorkflowRun, ccServerDaemon, ccTui]) then
   begin
     WriteLn(StdErr, 'error: --provider is only supported by analyze, workflow run and server daemon');
     Exit(1);
@@ -829,7 +864,10 @@ begin
       end;
     ccVersion:
       begin
-        WriteLn(Code888VersionLine);
+        if Fmt = 'json' then
+          WriteLn(Code888VersionJson)
+        else
+          WriteLn(Code888VersionLine);
         Exit(0);
       end;
     ccTui:
@@ -841,6 +879,8 @@ begin
         LTuiResumeId := '';
         if SessMode = csmResume then
           LTuiResumeId := SessId;
+        if ProvSeen then
+          SetForcedProviderName(ReqProvider);
         if TuiHasTcp then
           Exit(LaunchTuiTcp(ttGrokNight, Cfg, TuiAddr, TuiPort,
             ReqModel, ReqEffort, LTuiResumeId));

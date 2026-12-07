@@ -12,7 +12,7 @@ unit code888.server.schema;
 interface
 
 { Loopback freeze (P01): wire protocol version, single-sourced here.
-  Independent of product version CODE888_VERSION ('0.1.0'): product may
+  Independent of product version CODE888_VERSION ('0.2.0'): product may
   bump without breaking the loopback wire; wire breaks only when this
   constant bumps. Served via code888/hello (pre-auth).
   R-G25 pin (3 elements): current value = 1 + never-silent-bump (bump only

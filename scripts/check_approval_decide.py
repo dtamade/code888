@@ -87,7 +87,7 @@ def run(bin_path: str) -> int:
             r = c.rpc("initialize")
             assert "capabilities" in r, f"initialize failed: {r[:160]}"
             r = c.rpc("code888/session/create",
-                      {"id": "ap-1", "root": "/tmp"}, want=2)
+                      {"id": "ap-1", "root": home}, want=2)
             assert '"result":{"id":"ap-1"' in r, f"create failed: {r[:160]}"
 
             # 1) 首决：approved=true 应赢并落 winner

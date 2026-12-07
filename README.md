@@ -12,7 +12,7 @@ nextpas.core.* = 唯一底层能力
 
 1. 旗舰标准，不做玩具壳  
 2. 实现只认 **nextpas.core**（**禁止 FPC RTL**；流用 **`IStream`**，不用 `Classes.TStream`）  
-3. 关键设计对照 **codex · opencode · grok-build** 择优  
+3. 关键设计对照 **codex · opencode · grok-build · deepseek-harness · t3code** 择优  
 4. **按模块开发**（一模块一边界一门测；Phase 只是验收打包）
 
 ## 当前站位
@@ -25,7 +25,7 @@ nextpas.core.* = 唯一底层能力
 |------|------|
 | [`AGENTS.md`](AGENTS.md) | **开工纪律 / 旗舰 + 对照方法论** |
 | [`docs/plans/ROADMAP.md`](docs/plans/ROADMAP.md) | 开发路线图（下一刀） |
-| [`docs/design-conventions.md`](docs/design-conventions.md) | §0 双公理 + D1–D28 |
+| [`docs/design-conventions.md`](docs/design-conventions.md) | §0 双公理 + D1–D37 |
 | [`docs/reference-codebases.md`](docs/reference-codebases.md) | codex / opencode / grok-build 对照 |
 | [`docs/nextpas-core-bridge.md`](docs/nextpas-core-bridge.md) | 如何 uses core、反哺 |
 | [`docs/module-registry.md`](docs/module-registry.md) | 模块 × core facade |

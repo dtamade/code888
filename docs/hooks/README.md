@@ -116,7 +116,7 @@ Runtime 触发点
 
 长耗时工作应在回调内自行异步化；hooks 层不提供「阻塞直到插件完成」的正式语义。
 
-> **外部执行器（预留）**：慢回调外置为可选投递目标（observe 投递即返 / 门有界等待 fail-closed / FIFO 顺序 / Shutdown 生命周期），见 [`CONTRACT.md`](./CONTRACT.md) §3.2。未实现，禁止调用；落地须重过 module-registry 审查。
+> **外部执行器（预留）**：慢回调外置为可选投递目标（observe 投递即返 / 门有界等待 fail-closed / FIFO 顺序 / Shutdown 生命周期），见 [`CONTRACT.md`](./CONTRACT.md) §3.2。已实现（2026-08-15），见 `EXECUTOR.md` 与 `CONTRACT.md` §3.2；调用前须过 module-registry 审查。
 
 ## 3. 公开入口
 

@@ -100,6 +100,26 @@ begin
   GWsRpcDispatch := ADispatch;
 end;
 
+{ LR-22a: browser origin allowlist. Empty Origin is allowed (non-browser CLI);
+  localhost/loopback origins are allowed; everything else is rejected. }
+function HttpOriginAllowed(const AOrigin: string): Boolean;
+var
+  O: string;
+begin
+  O := LowerCase(Trim(AOrigin));
+  if O = '' then
+    Exit(True);
+  if O = 'null' then
+    Exit(False);
+  Result := (Pos('http://127.0.0.1:', O) = 1) or
+    (O = 'http://127.0.0.1') or
+    (Pos('http://localhost:', O) = 1) or
+    (O = 'http://localhost') or
+    (Pos('http://[::1]', O) = 1) or
+    (Pos('https://127.0.0.1', O) = 1) or
+    (Pos('https://localhost', O) = 1);
+end;
+
 function WsRpcDispatchInstalled: Boolean;
 begin
   Result := GWsRpcDispatch <> nil;
@@ -250,10 +270,9 @@ end;
 
 class function THttpAgentBridge.ExtractAuthToken(const AReq: IHttpRequest): string;
 begin
+  { LR-22a: bearer only. Long-lived tokens in URLs leak via logs/history/proxies;
+    query-token clients must use the pairing/cookie flow (0.3) or Bearer. }
   Result := ExtractBearer(AReq.Headers);
-  if Result <> '' then
-    Exit;
-  Result := Trim(AReq.QueryParam('auth_token'));
 end;
 
 class function THttpAgentBridge.HandleRpcJson(const ABody: string;
@@ -368,7 +387,7 @@ begin
         AW.WriteHeader(HTTP_STATUS_UNAUTHORIZED);
         Exit;
       end;
-      if AReq.Headers.Get('origin') = 'null' then
+      if not HttpOriginAllowed(AReq.Headers.Get('origin')) then
       begin
         AW.WriteHeader(HTTP_STATUS_FORBIDDEN);
         Exit;

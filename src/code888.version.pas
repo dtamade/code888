@@ -14,9 +14,9 @@ interface
 const
   CODE888_NAME = 'code888';
   CODE888_VERSION_MAJOR = 0;
-  CODE888_VERSION_MINOR = 1;
+  CODE888_VERSION_MINOR = 2;
   CODE888_VERSION_PATCH = 0;
-  CODE888_VERSION = '0.1.0';
+  CODE888_VERSION = '0.2.0';
   CODE888_PHASE = 'phase6';
   // 区间钳制定量（复用单源：runner/launch/cli/statusproc 共用 1..86400 秒 = 1 日，缺省 10s 锚 grok）
   CODE888_INTERVAL_MIN_SEC = 1;
@@ -378,13 +378,44 @@ const
   // 按真实需要扩容（稳态零分配）。改值先改 pin。
   CODE888_TUI_ROWTOKEN_CACHE_CAP = 256;
 
+{$IFDEF CODE888_USE_GENERATED_BUILDINFO}
+  {$I code888.buildinfo.generated.inc}
+{$ELSE}
+  {$I code888.buildinfo.inc}
+{$ENDIF}
+
 function Code888VersionLine: string;
+function Code888VersionJson: string;
 
 implementation
 
 function Code888VersionLine: string;
 begin
-  Result := CODE888_NAME + ' ' + CODE888_VERSION + ' (' + CODE888_PHASE + ')';
+  Result := CODE888_NAME + ' ' + CODE888_VERSION + ' (' +
+    CODE888_BUILD_CHANNEL + ', ' + CODE888_BUILD_COMMIT_SHORT +
+    ', core ' + CODE888_BUILD_CORE_SHORT +
+    ', fpc ' + CODE888_BUILD_FPC +
+    ', ' + CODE888_BUILD_DATE + ')';
+end;
+
+function Code888VersionJson: string;
+begin
+  { Values are semver/hex/channel/date/fpc version; no escaping needed. Keep the
+    unit pure (no nextpas.core dependency) per docs/version/CONTRACT.md. }
+  Result := '{"name":"' + CODE888_NAME + '"' +
+    ',"version":"' + CODE888_VERSION + '"' +
+    ',"channel":"' + CODE888_BUILD_CHANNEL + '"' +
+    ',"commit":"' + CODE888_BUILD_COMMIT + '"' +
+    ',"commit_short":"' + CODE888_BUILD_COMMIT_SHORT + '"' +
+    ',"core_rev":"' + CODE888_BUILD_CORE_REV + '"' +
+    ',"core_short":"' + CODE888_BUILD_CORE_SHORT + '"' +
+    ',"fpc":"' + CODE888_BUILD_FPC + '"' +
+    ',"build_date":"' + CODE888_BUILD_DATE + '"' +
+    ',"dirty":';
+  if CODE888_BUILD_DIRTY then
+    Result := Result + 'true}'
+  else
+    Result := Result + 'false}';
 end;
 
 end.

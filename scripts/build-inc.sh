@@ -75,6 +75,16 @@ _fpc_ver() {
   command -v fpc >/dev/null 2>&1 && fpc -iV 2>/dev/null || echo "fpc-unknown"
 }
 
+_buildinfo_hash() {
+  if [ -f "$ROOT/build/generated/code888.buildinfo.generated.inc" ]; then
+    _hash_stdin < "$ROOT/build/generated/code888.buildinfo.generated.inc" | cut -d' ' -f1
+  elif [ -f "$ROOT/src/code888.buildinfo.inc" ]; then
+    _hash_stdin < "$ROOT/src/code888.buildinfo.inc" | cut -d' ' -f1
+  else
+    echo "no-buildinfo"
+  fi
+}
+
 # 快径清单哈希：路径+体积+纳秒mtime（stat，只读元数据，毫秒级；stat 命中后再验全内容哈希关窗口）
 _src_stat_hash() {
   for f in "$@"; do
@@ -97,6 +107,7 @@ if [ "${1:-}" = "--seal" ]; then
     echo "coredirty=$(_core_dirty_hash)"
     echo "coremtime=$(_core_mtime)"
     echo "core-rev=$(_core_revfile_hash)"
+    echo "buildinfo=$(_buildinfo_hash)"
     echo "srcstat=$(_src_stat_hash "$@")"
     echo "srccount=$#"
     echo "---src-full---"
@@ -118,7 +129,7 @@ for f in "$@"; do
   if [ "$f" -nt "$OUT" ]; then exit 10; fi
 done
 # 头部快比：选项/版本/HEAD/脏/mtime/core-rev 记录/清单stat/计数，任一不同即失效（毫秒级，无全内容哈希）
-S_FLAGS=""; S_FPC=""; S_CPATH=""; S_HEAD=""; S_DIRTY=""; S_MTIME=""; S_REVFILE=""; S_STAT=""; S_COUNT=""
+S_FLAGS=""; S_FPC=""; S_CPATH=""; S_HEAD=""; S_DIRTY=""; S_MTIME=""; S_REVFILE=""; S_BUILDINFO=""; S_STAT=""; S_COUNT=""
 while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in
     flags=*) S_FLAGS="${line#flags=}";;
@@ -128,6 +139,7 @@ while IFS= read -r line || [ -n "$line" ]; do
     coredirty=*) S_DIRTY="${line#coredirty=}";;
     coremtime=*) S_MTIME="${line#coremtime=}";;
     core-rev=*) S_REVFILE="${line#core-rev=}";;
+    buildinfo=*) S_BUILDINFO="${line#buildinfo=}";;
     srcstat=*) S_STAT="${line#srcstat=}";;
     srccount=*) S_COUNT="${line#srccount=}";;
     "---src-full---") break;;
@@ -140,6 +152,7 @@ done < "$FP"
 [ "$(_core_dirty_hash)" = "$S_DIRTY" ] || exit 10
 [ "$(_core_mtime)" = "$S_MTIME" ] || exit 10
 [ "$(_core_revfile_hash)" = "$S_REVFILE" ] || exit 10
+[ "$(_buildinfo_hash)" = "$S_BUILDINFO" ] || exit 10
 [ "$#" = "$S_COUNT" ] || exit 10
 [ "$(_src_stat_hash "$@")" = "$S_STAT" ] || exit 10
 # stat 命中后再验全内容哈希：同秒同体积误 SKIP 窗口关闭（纳秒 stat 只做快筛，此处为慢确证）

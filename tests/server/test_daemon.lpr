@@ -4145,7 +4145,7 @@ var
   S: string;
 begin
   S := CrashDumpText('ECore', 'boom', '2026-09-23T00:00:00Z');
-  CheckTrue(Pos('0.1.0', S) > 0, 'version line carried');
+  CheckTrue(Pos(CODE888_VERSION, S) > 0, 'version line carried');
   CheckTrue(Pos('class=ECore', S) > 0, 'class carried');
   CheckTrue(Pos('message=boom', S) > 0, 'message carried');
   CheckTrue(Pos('ts=2026-09-23', S) > 0, 'timestamp carried');
@@ -4188,7 +4188,7 @@ var
   S: string;
 begin
   S := DiagSnapshot;
-  CheckTrue(Pos('0.1.0', S) > 0, 'version in snapshot');
+  CheckTrue(Pos(CODE888_VERSION, S) > 0, 'version in snapshot');
   CheckTrue(Pos('tui=', S) > 0, 'tui error face listed');
   CheckTrue(Pos('server=', S) > 0, 'server error face listed');
   CheckTrue(Pos('otel: not implemented', S) > 0, 'otel documented out');

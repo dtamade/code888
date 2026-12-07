@@ -4,7 +4,7 @@
 >
 > **文档地图（每主题一个现行结论）**：架构 [`DESIGN.md`](./DESIGN.md) · 性能 [`PERFORMANCE.md`](./PERFORMANCE.md) · 契约 [`CONTRACT.md`](./CONTRACT.md) · 审计/进度 [`AUDIT-PROGRESS.md`](./AUDIT-PROGRESS.md) + [`STATUS.md`](./STATUS.md) · 整改卡 [`remediation.md`](./remediation.md) · 可访问性/对比度 [`ACCESSIBILITY.md`](./ACCESSIBILITY.md) · 测试 [`../testing.md`](../testing.md)。过期计数一律以 `gen-test-count.sh --check` 实算为准，本页不复制数字。
 >
-> **编辑器能力矩阵（2026-11-11 现行）**：打开/保存/编码·EOL ✅ · 补全+参数提示 ✅ · 查找/替换/增量命中 ✅ · 诊断/问题面板 ✅ · LSP（hover/签名/引用/符号/语义/动作）✅ · 选区问 agent（T7.2）✅ · agent 补丁逐 hunk 审阅 + 单撤销（T7.1）✅ · 诊断解释/修复（T7.3）✅ · 崩溃恢复 swap（T8.2）✅ · 随机编辑对拍（T8.1）✅ · 故障注入矩阵（T8.3）✅ · 可访问性对比度门（T8.6）✅ · **多文件缓冲/多文件审阅/并发队列：BLOCKED**（前置 T5.3，core `main` 工作树未清） · 编辑预测 ghost text：TODO。完整 63 卡状态见 [`STATUS.md`](./STATUS.md)。
+> **编辑器能力矩阵（2026-11-11 现行）**：打开/保存/编码·EOL ✅ · 补全+参数提示 ✅ · 查找/替换/增量命中 ✅ · 诊断/问题面板 ✅ · LSP（hover/签名/引用/符号/语义/动作）✅ · 选区问 agent（T7.2）✅ · agent 补丁逐 hunk 审阅 + 单撤销（T7.1）✅ · 诊断解释/修复（T7.3）✅ · 崩溃恢复 swap（T8.2）✅ · 随机编辑对拍（T8.1）✅ · 故障注入矩阵（T8.3）✅ · 可访问性对比度门（T8.6）✅ · **多文件缓冲/多文件审阅/并发队列：DONE**（T5.3/T7.1/T7.4，2026-12-06/07 已合 main） · 编辑预测 ghost text：非 0.2.0 目标（T7.5 后置）。完整 63 卡状态见 [`STATUS.md`](./STATUS.md)。
 > code888/tui — TUI 界面导航（Phase 6 目标面 + 编辑器深化）
 > 决策 **D10 / D21 / D27**；契约 [CONTRACT.md](CONTRACT.md)；呈现只认 **`nextpas.core.tui`**。  
 > **性能硬目标（超 grok-build）**：[PERFORMANCE.md](./PERFORMANCE.md)（对照 + 验收基准）。

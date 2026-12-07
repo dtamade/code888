@@ -250,7 +250,7 @@ def daemon_handshake(sockpath: str, home: str) -> None:
         r = c.rpc("initialize")
         assert 'capabilities' in r, f"initialize failed: {r[:120]}"
 
-        r = c.rpc("code888/session/create", {"id": "e2e-1", "root": "/tmp"},
+        r = c.rpc("code888/session/create", {"id": "e2e-1", "root": home},
                   want=2)
         assert "session_start" in r, f"create: no session_start event: {r[:120]}"
         assert '"result":{"id":"e2e-1"' in r, f"create failed: {r[:120]}"
@@ -308,7 +308,7 @@ def breakpoint_namekey(sockpath: str, home: str) -> None:
         r = c.rpc("initialize")
         assert 'capabilities' in r, f"initialize failed: {r[:120]}"
 
-        r = c.rpc("code888/session/create", {"id": "e2e-bp", "root": "/tmp"},
+        r = c.rpc("code888/session/create", {"id": "e2e-bp", "root": home},
                   want=2)
         assert '"result":{"id":"e2e-bp"' in r, f"create failed: {r[:120]}"
 
@@ -354,7 +354,7 @@ def cli_preload(sockpath: str, home: str) -> None:
     try:
         r = c.rpc("code888/auth", {"token": tok})
         assert '"result":null' in r, f"auth failed: {r[:120]}"
-        r = c.rpc("code888/session/create", {"id": "e2e-cli", "root": "/tmp"},
+        r = c.rpc("code888/session/create", {"id": "e2e-cli", "root": home},
                   want=2)
         assert '"result":{"id":"e2e-cli"' in r, f"create failed: {r[:120]}"
     finally:
@@ -408,7 +408,7 @@ def cli_turn_cancel(sockpath: str, home: str) -> None:
     try:
         r = c.rpc("code888/auth", {"token": tok})
         assert '"result":null' in r, f"auth failed: {r[:120]}"
-        r = c.rpc("code888/session/create", {"id": "e2e-cancel", "root": "/tmp"},
+        r = c.rpc("code888/session/create", {"id": "e2e-cancel", "root": home},
                   want=2)
         assert '"result":{"id":"e2e-cancel"' in r, f"create failed: {r[:120]}"
     finally:
@@ -513,7 +513,7 @@ def tcp_preload(addr: str, port: int, home: str) -> None:
     try:
         r = c.rpc("code888/auth", {"token": tok})
         assert '"result":null' in r, f"auth failed: {r[:120]}"
-        r = c.rpc("code888/session/create", {"id": "e2e-tcp-cli", "root": "/tmp"},
+        r = c.rpc("code888/session/create", {"id": "e2e-tcp-cli", "root": home},
                   want=2)
         assert '"result":{"id":"e2e-tcp-cli"' in r, f"create failed: {r[:120]}"
     finally:
@@ -565,7 +565,7 @@ def tcp_turn_cancel(addr: str, port: int, home: str) -> None:
     try:
         r = c.rpc("code888/auth", {"token": tok})
         assert '"result":null' in r, f"auth failed: {r[:120]}"
-        r = c.rpc("code888/session/create", {"id": "e2e-tcp-cancel", "root": "/tmp"},
+        r = c.rpc("code888/session/create", {"id": "e2e-tcp-cancel", "root": home},
                   want=2)
         assert '"result":{"id":"e2e-tcp-cancel"' in r, f"create failed: {r[:120]}"
     finally:

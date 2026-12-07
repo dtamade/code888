@@ -214,7 +214,6 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 | `provider.effort` | str | `""` | `""\|low\|medium\|high` | `CODE888_PROVIDER__EFFORT` |
 | `provider.base_url` | str | `""` | OpenAI 兼容端点 base URL（R-B3） | `CODE888_PROVIDER__BASE_URL` |
 | `provider.key_file` | str | `""` | key 文件路径（只存路径、0600、禁项目层） | `CODE888_PROVIDER__KEY_FILE` |
-| `provider.base_url` | str | `""` | 出站端点（**禁项目层**：H14 防凭据被引到攻击者端点） | `CODE888_PROVIDER__BASE_URL` |
 | `provider.stream` | str | `""` | `""\|0\|1` 活流出站（R-B3） | `CODE888_PROVIDER__STREAM` |
 | `context.project_instructions` | bool | `true` | — | `CODE888_CONTEXT__PROJECT_INSTRUCTIONS` |
 | `context.max_bytes` | int | `65536` | 0..1048576 | `CODE888_CONTEXT__MAX_BYTES` |

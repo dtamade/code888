@@ -15,6 +15,8 @@ uses
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.types,
+  nextpas.core.platform.env,
+  nextpas.core.fs,
   nextpas.core.platform.thread,
   nextpas.core.platform.process.base,
   nextpas.core.process,
@@ -405,7 +407,6 @@ uses
   nextpas.core.text.conv,
   nextpas.core.text.utils,
   nextpas.core.path,
-  nextpas.core.fs,
   nextpas.core.checksum.fnv64,
   nextpas.core.time.base,
   code888.config,
@@ -862,11 +863,74 @@ type
 
 function TerminalPumpProc(AData: Pointer): Pointer; cdecl; forward;
 
+function PtyLimitInt(const AName: string; const ADefault: Int64): Int64;
+var
+  S: string;
+  V: Int64;
+begin
+  S := Trim(string(platform_env_get_str(AName)));
+  V := StrToInt64Def(S, 0);
+  if V > 0 then
+    Result := V
+  else
+    Result := ADefault;
+end;
+
+function PtyPrlimitPath: string;
+var
+  P, D: string;
+  Parts: TStringArray;
+  I: Integer;
+begin
+  P := Trim(string(platform_env_get_str('CODE888_PRLIMIT')));
+  if (P <> '') and FileExists(P) then
+    Exit(P);
+  Parts := SplitString(string(platform_env_get_str('PATH')), ':');
+  for I := 0 to High(Parts) do
+  begin
+    D := Trim(Parts[I]);
+    if D = '' then
+      Continue;
+    P := PathJoin2(D, 'prlimit');
+    if FileExists(P) then
+      Exit(P);
+  end;
+  Result := '';
+end;
+
+function BuildPtySpawnArgs(const APath: string; const AArgs: array of string;
+  out AExec: string; out AOut: TStringArray): Boolean;
+var
+  P: string;
+  I, N: Integer;
+  Mem, Cpu: Int64;
+begin
+  AOut := nil;
+  AExec := APath;
+  P := PtyPrlimitPath;
+  if P = '' then
+    Exit(False);
+  Mem := PtyLimitInt('CODE888_PTY_MEM_BYTES', Int64(512) * 1024 * 1024);
+  Cpu := PtyLimitInt('CODE888_PTY_CPU_SEC', 3600);
+  N := Length(AArgs);
+  SetLength(AOut, N + 4);
+  AOut[0] := '--as=' + IntToStr(Mem);
+  AOut[1] := '--cpu=' + IntToStr(Cpu);
+  AOut[2] := '--';
+  AOut[3] := APath;
+  for I := 0 to N - 1 do
+    AOut[I + 4] := AArgs[I];
+  AExec := P;
+  Result := True;
+end;
+
 constructor TTerminalSession.Create(const AId, APath: string;
   const AArgs: array of string; const ACwd: string;
   ACols, ARows: Integer);
 var
   LArgs: PTerminalPumpArgs;
+  LExec: string;
+  LCapped: TStringArray;
 begin
   inherited Create;
   if not TerminalSizeValid(ACols, ARows) then
@@ -890,7 +954,12 @@ begin
   FCols := ACols;
   FRows := ARows;
   try
-    FPty.Spawn(APath, AArgs, ACwd, ACols, ARows);
+    begin
+      if BuildPtySpawnArgs(APath, AArgs, LExec, LCapped) then
+        FPty.Spawn(LExec, LCapped, ACwd, ACols, ARows)
+      else
+        FPty.Spawn(APath, AArgs, ACwd, ACols, ARows);
+    end;
   except
     FPty.Free;
     raise;

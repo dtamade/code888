@@ -6237,8 +6237,7 @@ G3F 能力矩阵由 7 行扩到 **9/9 行**（T6.3 七行 + T6.4 semantic/inlay 
 冻结 +1 行 / +1 方法、字段多所有者，全部精确判红。`make check-editor-structure`
 正控绿。**每搬走一个子系统就下调基线**，形成逐刀推进的硬刻度。
 
-STATUS.md 的 T3.2 状态由 `TODO` 改为 `WIP`（不虚报 DONE）：63 卡分布
-44 DONE / 3 BLOCKED / 1 WIP / 15 TODO。
+历史记录（R987 时点）：STATUS.md 的 T3.2 状态由 `TODO` 改为 `WIP`（不虚报 DONE）；当时 63 卡分布 44 DONE / 3 BLOCKED / 1 WIP / 15 TODO。当前站位以 `STATUS.md` 为准。
 
 **生产级负控（R987 补证）**：不是只用合成单元，而是往**真实**
 `session.editor.pas` 临时插入 1 行 → `check-editor-structure` 精确红

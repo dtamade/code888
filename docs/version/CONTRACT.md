@@ -12,13 +12,14 @@
 ```pascal
 const
   CODE888_NAME = 'code888';
-  CODE888_VERSION = '0.1.0';
-  CODE888_PHASE = 'phase6';
+  CODE888_VERSION = '0.2.0';
+  CODE888_PHASE = 'phase6';  // legacy phase tag; 版本线以 CODE888_VERSION/通道为准
   CODE888_* = ...;  // 完整清单见 README §2；以源码为准，本文只定规则不定值
-function Code888VersionLine: string;  // 'code888 0.1.0 (phase6)'
+function Code888VersionLine: string;  // 'code888 0.2.0 (dev, <sha>, core <sha>, fpc 3.3.1, <date>)'
+function Code888VersionJson: string;   // 同源 JSON（name/version/channel/commit/core_rev/fpc/build_date/dirty）
 ```
 
-**值权威**：具体数值以 `src/code888.version.pas` 为准；语义分组见 [README §2](./README.md#2-常量家族)。
+**值权威**：具体数值以 `src/code888.version.pas` 为准；构建身份（commit/core/FPC/日期/通道）由 `scripts/gen-build-info.sh` 生成 `code888.buildinfo.generated.inc`，源码树 `src/code888.buildinfo.inc` 是 unknown 回退。语义分组见 [README §2](./README.md#2-常量家族)。
 
 ## 3. 不变量
 

@@ -578,7 +578,7 @@ env 双命名对照（M14-L5 注记）：`CODE888_HUB__*`（双下划线）为�
   免 bearer（`HttpRpcIsHello` 单源），`/ws` 升级门保持既有 bearer（最小变更）。
 * hello 语义：`code888/hello` 参数 `{protocolVersion:int!, client?:string}`，
   结果 `{protocolVersion, serverVersion, methods}`（methods = 方法表长度，
-  现行 27，含 hello 自身）。缺失/非 int 的 `protocolVersion` 判 `-32602`
+  历史 27（现行 35，含 hello 自身））。缺失/非 int 的 `protocolVersion` 判 `-32602`
  （既有参数形）；版本失配永不判错——服务端恒报自身
   `kServerProtocolVersion=1`（单源 `code888.server.schema`，产品
   `CODE888_VERSION` 独立演进），协商是 CLIENT 的事。

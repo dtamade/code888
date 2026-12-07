@@ -1,9 +1,20 @@
 # CHANGELOG — code888
 
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
-> 本文件为离线快照（HEAD `10687391`，2026-10-30；最近 50 条，另含 G 轮基线 `3b45337` 2026-09-30 行按时间倒序并存），重新生成：
-> `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段；合并提交后重滚；滚动纪律：G28 总验收时同步滚动）。
-> fresh-until: 2026-10-30（R877 E5 编辑器智能层收口；快照收录至 `10687391`）。
+> **当前发布线**：0.2.0 Local GA，用户向 release notes 见
+> [`docs/releases/0.2.0.md`](docs/releases/0.2.0.md)；发布契约见
+> [`docs/plans/RELEASE-0.2.0.md`](docs/plans/RELEASE-0.2.0.md)。
+> 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
+> 保留为追溯；当前状态以 ROADMAP §0 为准。
+
+## 2026-12-07 — 0.2.0 Local GA 发布线（进行中）
+
+- 版本身份升级为 0.2.0：`version`/`--format json` 输出 commit/core/FPC/日期/通道；
+  构建身份由 `scripts/gen-build-info.sh` 生成，运行 `make code888`/`make dist` 自动刷新。
+- 首个发布候选整改 Plan 落盘 `docs/remediation.md`（158 问题/61 任务/G0–G4）；
+  发布契约 `docs/plans/RELEASE-0.2.0.md` 冻结 Local GA 口径。
+- 0.2.0 不做远程/手机/TLS GA；非回环 daemon 绑定直接拒绝，TLS/远程在 0.3。
+- 详细变更、迁移与校验见 `docs/releases/0.2.0.md`。
 
 
 ## 2026-11-20 — 活动会话重连附着（MC1.3 本地切片，整体未完成）

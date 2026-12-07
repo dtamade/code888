@@ -49,6 +49,9 @@ uses
   ACfg = server 装配 config（nil=无；不 owns，cli 生命周期内有效）。
   AToolsEnabled = cli --tools（M12 S5 开工具面，刀 13）。
   ASessions = daemon 段共享 owner registry；nil 保留独立 server 装配。 }
+var
+  GDaemonLocalTransport: Boolean = False;
+
 procedure ServeAgentConnection(const AConn: ITcpStream; const AHome: string;
   const AGates: TSessionGateTable; const AAuthToken: string = '';
   const ACfg: TConfig = nil; const AToolsEnabled: Boolean = False;
@@ -765,7 +768,7 @@ end;
   余量进 Pending 数；GF2WatchPeak=挂可写连接数峰值；
   GF2SweepCount/GF2SweepConns=sweep 进入数/累计刷连接数。 }
 var
-  GConnMaxConns: Integer = 0;
+  GConnMaxConns: Integer = 256;
   GAccepted, GShedSched, GShedConns, GReactorFrames, GShedInbox: Int64;
   GF2ReadBytes, GF2Wakeups, GF2DrainSubmitted, GF2DrainActive: Int64;
   GF2DrainActivePeak, GF2PumpCalls, GF2PumpPartial, GF2WatchPeak: Int64;
@@ -1774,6 +1777,8 @@ begin
   end;
   Server := TAgentServer.Create(AHome, @ConnWrite, AGates, Sink, AAuthToken, ACfg,
     AApprovals, ABreakpoints, ASessions);
+  if GDaemonLocalTransport then
+    Server.MarkLocalTransport;
   { P2-161 W4：进程级事件环（本 daemon 段共享；nil = 事件流仅快照）。 }
   Server.SetEventHub(AEventHub);
   { MC5 A 刀：writer 路连接 server 共享 daemon 域 hub。 }
@@ -2752,6 +2757,8 @@ begin
   Ctx^.PumpIdle := False;
   Ctx^.Server := TAgentServer.Create(AHome, @ReactorConnWrite, Gates, Ctx^.Sink,
     AAuthToken, ACfg, AApprovals, Ctx^.Breakpoints, ASessions);
+  if GDaemonLocalTransport then
+    Ctx^.Server.MarkLocalTransport;
   { P2-161 W4：进程级事件环（本 daemon 段共享；nil = 事件流仅快照）。 }
   Ctx^.Server.SetEventHub(AEventHub);
   { MC5 A 刀：reactor 路连接 server 共享同一 daemon 域 hub（两处 Create 点
@@ -3650,6 +3657,7 @@ begin
     跨连接不共享写。 }
   { M14-L5-⑤：段统计租户随 ATenant 落定（恒记，供本地去重统计）。 }
   GDaemonStatTenant := RelayNormalizeTenant(ATenant);
+  GDaemonLocalTransport := False;
   ServeAcceptLoop(L, AHome, AAuthToken, ACfg, AToolsEnabled);
 end;
 
@@ -3664,6 +3672,7 @@ begin
     直注保留；link 专属装配与 `RelayLinkStart/Stop` 退役。 }
   { M14-L5-⑤：段统计租户随 ATenant 落定（恒记，供本地去重统计）。 }
   GDaemonStatTenant := RelayNormalizeTenant(ATenant);
+  GDaemonLocalTransport := True;
   ServeAcceptLoop(L, AHome, AAuthToken, ACfg, AToolsEnabled);
 end;
 

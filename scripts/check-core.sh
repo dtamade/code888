@@ -122,7 +122,14 @@ else
 fi
 say "recorded rev     : ${rec_rev:-none} (${rec_date:-none})"
 if [ "$head" != "none" ] && [ -n "$rec_rev" ] && [ "$head" != "$rec_rev" ]; then
-  say "note: checkout != recorded rev (expected: record = last verified point; refresh after a green FULL run: make core-record)"
+  if [ "${CORE_PIN:-}" = "1" ]; then
+    bad "CORE_PIN=1: checkout rev $head != recorded rev $rec_rev (checkout the recorded rev or refresh with make core-record after a green FULL run)"
+  else
+    say "note: checkout != recorded rev (expected: record = last verified point; refresh after a green FULL run: make core-record)"
+  fi
+fi
+if [ "${CORE_PIN:-}" = "1" ] && [ "${dirty_src:-0}" != "0" ] && [ "$dirty_src" != "unknown" ]; then
+  bad "CORE_PIN=1: core src has $dirty_src dirty files (release build requires a clean core checkout)"
 fi
 
 # 4. 能力硬门（T-01）：本仓消费的 core 能力必须在检出里存在

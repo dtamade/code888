@@ -35,6 +35,7 @@ uses
   nextpas.core.text.conv,
   code888.session,
   code888.server.facade,
+  code888.server.agent,
   code888.server.relay.link,
   code888.cli.parse,
   code888.cli.support,
@@ -185,13 +186,9 @@ begin
   end;
   if (DUds = '') and LanBindIsNonLoopback(DAddr) then
   begin
-    if Trim(DToken) = '' then
-    begin
-      WriteLn(StdErr, ServerDaemonErrText('refusing non-loopback without token'));
-      Exit(1);
-    end;
-    WriteLn(StdErr, 'code888 daemon: listening non-loopback ' + DAddr +
-      ': auth token in ' + PathJoinN([Code888Home, 'server.auth']));
+    WriteLn(StdErr, ServerDaemonErrText('refusing non-loopback bind ' + DAddr +
+      ' (0.2.0 is loopback/UDS only; TLS and remote are 0.3)'));
+    Exit(1);
   end;
   { R-A5：--provider <name> 启动期一次注入（空 = 旧 fake 兜底，零行为变化）。
     坏名/缺密钥不在启动期判，由首轮 turn 的 EnsureProvider→
@@ -214,6 +211,12 @@ begin
     end;
     if ToolsWanted then
       WarnTrustedServerProfile(ACfg);
+    if GetCurrentDir = '/' then
+    begin
+      WriteLn(StdErr, ServerDaemonErrText('refusing to serve from /; run from a workspace'));
+      Exit(1);
+    end;
+    SetServerIdentityPolicy([GetCurrentDir, PathDir(Code888Home)], 'workspace', False, False);
     RunAgentDaemonUds(Code888Home, DUds, DToken, ACfg, ToolsWanted,
       DTenant);
   end
@@ -221,6 +224,12 @@ begin
   begin
     if ToolsWanted then
       WarnTrustedServerProfile(ACfg);
+    if GetCurrentDir = '/' then
+    begin
+      WriteLn(StdErr, ServerDaemonErrText('refusing to serve from /; run from a workspace'));
+      Exit(1);
+    end;
+    SetServerIdentityPolicy([GetCurrentDir, PathDir(Code888Home)], 'workspace', False, False);
     RunAgentDaemon(Code888Home, DAddr, DPort, DToken, ACfg, ToolsWanted,
       DTenant);
   end;

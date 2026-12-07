@@ -204,6 +204,8 @@ type
       LoadSession 等既有调用逐字不变。 }
     FReadOnlyLoad: Boolean;
     FEventFile: IFile;
+    { LR-26: short critical-section writer lock file (events.jsonl.lock). }
+    FEventLock: IFile;
     FSyncPending: Integer;
     { P0 锁外落盘：WAL 行装配队列（锁内入队，锁外批量刷盘，steal 零拷贝） }
     FPendingLines: TStringArray;
@@ -695,6 +697,21 @@ begin
   Result := code888.session.pure.SessionLifeToStr(L);
 end;
 
+{ LR-26: session events quota. Default 256 MiB; CODE888_SESSION_MAX_BYTES
+  is a test/ops override (positive integer bytes). }
+function SessionQuotaBytes: Int64;
+var
+  S: string;
+  V: Int64;
+begin
+  S := Trim(string(platform_env_get_str('CODE888_SESSION_MAX_BYTES')));
+  V := StrToInt64Def(S, 0);
+  if V > 0 then
+    Result := V
+  else
+    Result := Int64(256) * 1024 * 1024;
+end;
+
 function Code888Home: string;
 var
   Env: string;
@@ -704,7 +721,7 @@ begin
     Exit(Env);
   Result := string(platform_env_get_str('HOME'));
   if Result = '' then
-    Result := '/tmp';
+    raise ESessionOpFailed.Create('HOME is empty; set HOME or CODE888_HOME');
   Result := PathJoin2(Result, '.code888');
 end;
 
@@ -768,6 +785,7 @@ begin
   FSeq := 0;
   FHidden := False;
   FEventFile := nil;
+  FEventLock := nil;
   FSyncPending := 0;
   FLoadedLines := 0;
   FLoadedSize := 0;
@@ -829,6 +847,7 @@ begin
       ;
   end;
   FEventFile := nil;
+  FEventLock := nil;
   SetLength(FMessages, 0);
   SetLength(FEvents, 0);
   FPendingLines := nil;
@@ -849,7 +868,11 @@ procedure TSession.EnsurePersistDir;
 begin
   if FPersistDir = '' then
     Exit;
-  MkdirAll(FPersistDir);
+  if not IsDir(FPersistDir) then
+  begin
+    MkdirAll(FPersistDir);
+    Chmod(FPersistDir, TFilePermission($1C0)); { 0700 }
+  end;
 end;
 
 procedure TSession.EnablePersist(const AHome, AWorkspaceKey: string);
@@ -931,7 +954,7 @@ procedure TSession.WriteMetaOutside(const AMeta: TSessionMeta; const AMetaPath: 
 begin
   try
     { K1 原子化：WriteAtomic 经临时文件 + rename，崩溃不断半写 }
-    WriteAtomic(AMetaPath, StringToBytes(MetaToJSON(AMeta)), PermDefault);
+    WriteAtomic(AMetaPath, StringToBytes(MetaToJSON(AMeta)), TFilePermission($180));
   except
     on E: ECore do
       raise ESessionOpFailed.CreateEx(
@@ -1034,7 +1057,11 @@ begin
   FFlushMu.Acquire;
   try
     try
-      MkdirAll(ADir);
+      if not IsDir(ADir) then
+      begin
+        MkdirAll(ADir);
+        Chmod(ADir, TFilePermission($1C0)); { 0700 }
+      end;
       LineCount := Length(ALines);
       TotalLen := 0;
       AEventsOk := False;
@@ -1056,9 +1083,23 @@ begin
             Inc(Off, L);
           end;
         end;
+        if FEventLock = nil then
+        begin
+          FEventLock := Open(AEventsPath + '.lock', [fmWrite, fmCreate]);
+          Chmod(AEventsPath + '.lock', TFilePermission($180)); { 0600 }
+        end;
+        FEventLock.Lock(flkExclusive);
+        try
         if FEventFile = nil then
+        begin
           FEventFile := Open(AEventsPath, [fmWrite, fmAppend, fmCreate]);
+          Chmod(AEventsPath, TFilePermission($180)); { 0600 }
+        end;
         APreSize := FEventFile.Size;
+        if APreSize + Int64(TotalLen) > SessionQuotaBytes then
+          raise ESessionOpFailed.CreateEx('SessionOpFailed: quota',
+            'session events exceed 256 MiB; run session gc or start a new session');
+
         if TotalLen > 0 then
           AWritten := FEventFile.Write(Bytes[0], SizeUInt(TotalLen))
         else
@@ -1085,6 +1126,9 @@ begin
         begin
           FEventFile.Sync;
           FSyncPending := 0;
+        end;
+        finally
+          FEventLock.Unlock;
         end;
       end
       else if AForceSync then
@@ -1248,6 +1292,7 @@ begin
     try
       FPersist := False;
       FEventFile := nil;
+  FEventLock := nil;
       FSyncPending := 0;
       FPendingLines := nil;
       FMetaDirty := False;
@@ -2325,6 +2370,7 @@ var
       Truncate(APath, ASize - LTorn);
       ASize := ASize - LTorn;
       FEventFile := nil;
+  FEventLock := nil;
     except
       on E: Exception do
         ;

@@ -46,6 +46,8 @@ function CanonicalProviderName(const AName: string): string;
 { B193: 当前 env 配置对应的规范 provider 名（默认装配的判定单源：
   anthropic key → openai key（responses opt-in）→ fake；只读 env，
   不构造实例。TUI 记录/漂移对比与默认装配共用此判定，改优先级只改一处。） }
+procedure SetForcedProviderName(const AName: string);
+function ForcedProviderName: string;
 function ConfiguredProviderName: string;
 { R-B3 刀 1：启动期一次注入 config 层的 provider 值（配置/凭据分离）。
   cli 在 TConfig.Create 之后、任何子命令分发之前调用一次；本单元零 IO
@@ -397,8 +399,23 @@ end;
 { B193: 判定单源（B194 起为默认装配唯一判定点；优先级书面冻结：
   claude → gemini → grok → openai（responses opt-in） → fake；
   改序只改此一处）；只读 env，不注册不构造。 }
+var
+  GForcedProviderName: string = '';
+
+procedure SetForcedProviderName(const AName: string);
+begin
+  GForcedProviderName := Trim(AName);
+end;
+
+function ForcedProviderName: string;
+begin
+  Result := GForcedProviderName;
+end;
+
 function ConfiguredProviderName: string;
 begin
+  if GForcedProviderName <> '' then
+    Exit(GForcedProviderName);
   if ConfigEnv('CODE888_CLAUDE_API_KEY') <> '' then
     Exit('anthropic');
   if ConfigEnv('CODE888_GEMINI_API_KEY') <> '' then

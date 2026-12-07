@@ -98,7 +98,7 @@ end;
 procedure TestCoreFacadeLinked;
 begin
   Check(NEXTPAS_CORE_VERSION <> '', 'nextpas.core.base linked');
-  CheckEqual('0.1.0', CODE888_VERSION, 'code888 version const');
+  CheckEqual('0.2.0', CODE888_VERSION, 'code888 version const');
 end;
 
 procedure TestFakeProviderDeltas;
@@ -515,7 +515,8 @@ begin
     worktree 仅 plain，见 help --format 行）之外静默忽略（B154/B166 同族）。
     实现前以下全 0 红；阻塞命令（tui/lsp/daemon）门测内不可跑，以二进制
     复探覆盖（daemon 带被忽略旗标照常起服务是最锋利一腿） }
-  CheckEqual(Int64(1), Int64(RunCli(['version', '--format', 'json'])), 'version format -> 1');
+  CheckEqual(Int64(0), Int64(RunCli(['version', '--format', 'json'])), 'version format -> 0 (LR-01 json)');
+  CheckEqual(Int64(1), Int64(RunCli(['version', '--format', 'jsonl'])), 'version jsonl -> 1');
   CheckEqual(Int64(1), Int64(RunCli(['completion', 'bash', '--format', 'json'])), 'completion format -> 1');
   CheckEqual(Int64(1), Int64(RunCli(['server', 'schema', '--format', 'json'])), 'schema format -> 1');
   { 会话旗标族同门（隔离 HOME 零残留；-s 新建会话路径） }

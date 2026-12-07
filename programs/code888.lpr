@@ -347,10 +347,20 @@ begin
   try
     Code := RunCli(Args);
   except
-    on E: Exception do
+    on E: TObject do
     begin
-      WriteLn(StdErr, 'error: ', E.Message);
-      Code := 2;
+      { LR-31: broken pipe / closed stdout is a normal pager termination; do
+        not print a stack or a misleading error. Catch TObject because FPC's
+        EInOutError is not a nextpas.core Exception descendant. }
+      if Pos('EInOutError', E.ClassName) > 0 then
+        Code := 0
+      else if E is Exception then
+      begin
+        WriteLn(StdErr, 'error: ', Exception(E).Message);
+        Code := 2;
+      end
+      else
+        Code := 2;
     end;
   end;
   Halt(Code);
