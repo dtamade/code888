@@ -14,10 +14,11 @@ if command -v gh >/dev/null 2>&1; then
 else
   blocked="$blocked; gh missing"
 fi
-if command -v minisign >/dev/null 2>&1; then
+M="${MINISIGN:-minisign}"
+if command -v "$M" >/dev/null 2>&1 || [ -x "$M" ]; then
   :
 else
-  blocked="$blocked; minisign missing"
+  blocked="$blocked; minisign missing ($M)"
 fi
 pub="${CODE888_RELEASE_PUBKEY:-$ROOT/code888.pub}"
 [ -f "$pub" ] || blocked="$blocked; release public key missing ($pub)"

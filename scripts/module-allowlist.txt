@@ -71,6 +71,7 @@ code888.cli	code888.cli.workflow	baseline	-
 code888.cli	code888.cli.worktreeops	baseline	-
 code888.cli	code888.config	baseline	-
 code888.cli	code888.protocol	baseline	-
+code888.cli	code888.provider.assemble	baseline	-
 code888.cli	code888.provider.model	baseline	-
 code888.cli	code888.runtime	baseline	-
 code888.cli	code888.runtime.env	baseline	-
@@ -141,6 +142,7 @@ code888.cli.daemonstatus	nextpas.core.json.value	baseline	-
 code888.cli.daemonstatus	nextpas.core.text.conv	baseline	-
 code888.cli.format	code888.cli.base	baseline	-
 code888.cli.format	code888.session	baseline	-
+code888.cli.format	code888.version	baseline	-
 code888.cli.format	code888.workspace.worktree.store	baseline	-
 code888.cli.format	nextpas.core.base	baseline	-
 code888.cli.format	nextpas.core.text	baseline	-
@@ -156,6 +158,7 @@ code888.cli.parse	nextpas.core.text.conv	baseline	-
 code888.cli.serverops	code888.cli.parse	baseline	-
 code888.cli.serverops	code888.cli.support	baseline	-
 code888.cli.serverops	code888.config	baseline	-
+code888.cli.serverops	code888.server.agent	baseline	-
 code888.cli.serverops	code888.server.facade	baseline	-
 code888.cli.serverops	code888.server.relay.link	baseline	-
 code888.cli.serverops	code888.session	baseline	-
@@ -979,6 +982,7 @@ code888.server.agent	code888.provider	baseline	-
 code888.server.agent	code888.provider.assemble	baseline	-
 code888.server.agent	code888.runtime	baseline	-
 code888.server.agent	code888.runtime.activity	baseline	-
+code888.server.agent	code888.runtime.confirmctx	baseline	-
 code888.server.agent	code888.runtime.env	baseline	-
 code888.server.agent	code888.runtime.jobs	baseline	-
 code888.server.agent	code888.runtime.ops	baseline	-
@@ -1024,6 +1028,7 @@ code888.server.agent	nextpas.core.json	baseline	-
 code888.server.agent	nextpas.core.json.builder	baseline	-
 code888.server.agent	nextpas.core.json.types	baseline	-
 code888.server.agent	nextpas.core.json.value	baseline	-
+code888.server.agent	nextpas.core.path	baseline	-
 code888.server.agent	nextpas.core.process.sandbox	baseline	-
 code888.server.agent	nextpas.core.sync	baseline	-
 code888.server.agent	nextpas.core.text.builder	baseline	-
@@ -1329,6 +1334,7 @@ code888.session.core	nextpas.core.id.v7.monotonic	baseline	-
 code888.session.core	nextpas.core.io.base	baseline	-
 code888.session.core	nextpas.core.json	baseline	-
 code888.session.core	nextpas.core.json.builder	baseline	-
+code888.session.core	nextpas.core.json.types	baseline	-
 code888.session.core	nextpas.core.json.value	baseline	-
 code888.session.core	nextpas.core.platform.env	baseline	-
 code888.session.core	nextpas.core.sync	baseline	-
@@ -1551,6 +1557,7 @@ code888.tools.exec	nextpas.core.json.builder	baseline	-
 code888.tools.exec	nextpas.core.json.types	baseline	-
 code888.tools.exec	nextpas.core.json.value	baseline	-
 code888.tools.exec	nextpas.core.path	baseline	-
+code888.tools.exec	nextpas.core.platform.env	baseline	-
 code888.tools.exec	nextpas.core.platform.process.base	baseline	-
 code888.tools.exec	nextpas.core.platform.thread	baseline	-
 code888.tools.exec	nextpas.core.process	baseline	-

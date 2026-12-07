@@ -25,6 +25,7 @@ uses
   nextpas.core.json,
   nextpas.core.json.builder,
   nextpas.core.json.value,
+  nextpas.core.json.types,
   nextpas.core.platform.env,
   nextpas.core.sync,
   nextpas.core.text.builder,
@@ -100,6 +101,9 @@ type
       记一轮，grok `turn_count` 同口径；-1 = 旧档未供给，调用方省去该段）。 }
     LastUserText: string;
     Rounds: Integer;
+    { LR-44: meta format version. Missing in 0.1.x = 1; future > current is
+      refused by TryMetaFromJSON. }
+    FormatVersion: Integer;
   end;
 
   TSessionMetaArray = array of TSessionMeta;
@@ -2737,6 +2741,7 @@ begin
   { SESSION-TREE 摘要行只读面（新键；旧档缺键 → 读侧回落 '' / -1） }
   B.Key('last_user_text'); B.Str(M.LastUserText);
   B.Key('rounds'); B.Int(M.Rounds);
+  B.Key('session_format'); B.Int(1);
   B.EndObject;
   Result := B.ToString;
 end;
@@ -2744,7 +2749,7 @@ end;
 function TryMetaFromJSON(const Json: string; out M: TSessionMeta; out Err: string): Boolean;
 var
   Doc: IJsonDocument;
-  Root: TJsonValue;
+  Root, V: TJsonValue;
 begin
   M.Id := '';
   M.WorkspaceKey := '';
@@ -2763,6 +2768,7 @@ begin
     该段，不编造；last_user_text '' → 摘要行留白） }
   M.LastUserText := '';
   M.Rounds := -1;
+  M.FormatVersion := 1;
   Doc := JsonParse(Json);
   if Doc.HasError then
   begin
@@ -2774,6 +2780,18 @@ begin
   begin
     Err := 'meta root not object';
     Exit(False);
+  end;
+  if Root.ObjectHas('session_format') then
+  begin
+    V := Root.ObjectGet('session_format');
+    if (V.IsValid) and (V.Kind = jnkInt) then
+      M.FormatVersion := V.AsInt;
+    if M.FormatVersion > 1 then
+    begin
+      Err := 'unsupported session format ' + IntToStr(M.FormatVersion) +
+        ' (this build supports 1)';
+      Exit(False);
+    end;
   end;
   M.Id := ViewToStr(Root.ObjectGet('id').AsStr);
   M.WorkspaceKey := ViewToStr(Root.ObjectGet('workspace_key').AsStr);
@@ -2927,7 +2945,9 @@ begin
         Loaded.FHidden := Meta.Hidden;
         if Meta.WorkspaceKey <> '' then
           Loaded.FWorkspaceKey := Meta.WorkspaceKey;
-      end;
+      end
+      else if Pos('unsupported session format', Err) > 0 then
+        raise ESessionCorrupt.Create('SessionCorrupt: ' + Err);
     end;
     SetLength(Loaded.FEvents, 0);
     Loaded.LoadEventsFromDisk;

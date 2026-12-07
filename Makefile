@@ -1113,6 +1113,9 @@ check-hello-negotiation: code888
 check-command-receipts: code888
 	python3 scripts/check_command_receipts.py $(BIN_DIR)/code888
 
+check-migration: code888
+	python3 scripts/check_migration.py $(BIN_DIR)/code888
+
 check-session-integrity: code888
 	python3 scripts/check_session_integrity.py $(BIN_DIR)/code888
 

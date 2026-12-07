@@ -19,7 +19,7 @@ run make check-server-security
 run make check-session-integrity
 run make check-approval-loop
 run make check-pty-caps
-run python3 scripts/check_server_e2e.py "$ROOT/build/bin/code888"
+run python3 scripts/check_server_e2e.py --bin "$ROOT/build/bin/code888"
 run python3 scripts/check_real_llm_wire.py --bin "$ROOT/build/bin/code888"
 run make docs-check check-modules check-duplication check-editor-structure check-cli-contract check-test-tempdir
 run make check-release-contract check-release-identity check-docs-truth check-plan-id-graph
