@@ -18665,7 +18665,7 @@
 
 ## Phase T7.4 — 语义 diff / 三方合并 / 并发队列（2026-12-07）
 
-- 时间：开始 2026-12-07 02:10，结束 2026-12-07 07:35（+0800，任务支）
+- 时间：开始 2026-12-07 02:10，结束 2026-12-07 08:45（+0800）
 - 目标：补完 T7.4 剩余「语义 diff、外部冲突三方、多 agent 队列」；既有 git gutter/blame/冲突 diff/安全合并/异步化零回归。
 - 关键设计对照（五仓固定）：
   - opencode：`lineDiffType: "word-line"` + `packages/session-ui/src/pierre/index.ts` 删除/新增词级 emphasis → 借「行内词级高亮，不改变 diff 文本」。
@@ -18688,5 +18688,6 @@
   - `test_editor` **139/0/0**（含 `/editor.mergeDisk` 冲突标记闭环）；`test_loop` **151/0/0**；`test_editor_commands` **7/0/0**；`make test-tui` **57 套 1531/0/0 RC=0**。
   - `FULL=1 make test`：**101 套 4072/0/6 RC=0**；`FULL=1 make check`：**RC=0**。
   - `check-editor-structure`（21 严格 + 4 冻结）、`check-modules`（edges=3441）、`tui-suites-check` 75、`gen-test-count` 4222。
-- 结论：T7.4 语义 diff/三方冲突/队列收口；既有 gutter/blame/安全合并/异步化与编辑器路径零回归。待全量门与合并回填。
-- 下一步：`FULL=1 make test/check` → 合并 app main → 回填 main 哈希/全量 → 清理任务 worktree/分支。
+- 结论：T7.4 语义 diff/三方冲突/队列收口；既有 gutter/blame/安全合并/异步化与编辑器路径零回归。
+- 合后复验（2026-12-07 07:35–08:45）：app `61a52093` FF 入 main；`FULL=1 make test` **101 套 4072/0/6 RC=0**；`FULL=1 make check` **RC=0**；`test_editor_semantic_diff` 5/5、`test_editor_merge3` 6/6、`test_editor_ai_queue` 3/3、`test_editor_ai_review` 15/15、`test_editor_ai_multifile` 6/6；`check-editor-ai-patch-ui` 真 PTY 全 True；`check-core` 212/0（跟随 core 最新 main，实测检出 `5b994966aedf`）。
+- 下一步：清理任务 worktree/分支；后续 T3.2 组合层拆分（最后一个 WIP）或 T7.5 可选编辑预测。
