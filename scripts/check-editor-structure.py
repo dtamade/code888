@@ -58,6 +58,7 @@ UNITS = [
     "src/code888.tui.editor.diff.semantic.pas",          # T7.4：词级语义 diff
     "src/code888.tui.editor.merge3.pas",                 # T7.4：行级三方合并
     "src/code888.tui.editor.findbar.ui.pas",             # T3.2：查找栏控制器
+    "src/code888.tui.editor.completion.ui.pas",          # T3.2：补全弹层绘制/几何
 ]
 
 # T3.2 L0/L1/L2：遗留页面组合层的冻结基线（只许减）。
@@ -90,10 +91,14 @@ UNITS = [
 # （模型实例/note/宽度/打开关闭/重搜/提交/全部替换/粘贴/鼠标），页控只留
 # 公共门面与系统剪贴板/补全互斥副作用；-222 行 / -1 方法。
 # 基线同步到 6656L/256M，之后继续只许减。
+# 2026-12-07 T3.2：补全弹层绘制/几何下沉 `editor.completion.ui`（框宽高/
+# 可见行/滚动/边框/候选行/滚动条/命中矩形），页面只留候选状态与一个行失效
+# 回调；-135 行 / +1 方法（回调）。
+# 基线同步到 6521L/257M，之后继续只许减。
 FROZEN = {
     "src/code888.tui.session.editor.pas": {
-        "max_lines": 6656,
-        "max_methods": 256,
+        "max_lines": 6521,
+        "max_methods": 257,
     },
     # 审计 R999 L0#2：两个 >800 行的纯内核单元此前完全未被结构门覆盖。
     # 它们各自是单一职责决策单源（补全+参数提示 / 查找匹配），拆开会把

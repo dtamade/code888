@@ -1904,6 +1904,15 @@ code888.tui.editor.complete	code888.tui.lex	baseline	-
 code888.tui.editor.complete	nextpas.core.base	baseline	-
 code888.tui.editor.complete	nextpas.core.text.ascii	baseline	-
 code888.tui.editor.complete	nextpas.core.text.conv	baseline	-
+code888.tui.editor.completion.ui	code888.tui.editor.complete	baseline	-
+code888.tui.editor.completion.ui	code888.tui.layout	baseline	-
+code888.tui.editor.completion.ui	code888.tui.modal	baseline	-
+code888.tui.editor.completion.ui	code888.tui.session.view.geom	baseline	-
+code888.tui.editor.completion.ui	code888.tui.theme	baseline	-
+code888.tui.editor.completion.ui	nextpas.core.base	baseline	-
+code888.tui.editor.completion.ui	nextpas.core.tui.base	baseline	-
+code888.tui.editor.completion.ui	nextpas.core.tui.buffer	baseline	-
+code888.tui.editor.completion.ui	nextpas.core.tui.style	baseline	-
 code888.tui.editor.decor	code888.tui.editor.buffers	baseline	-
 code888.tui.editor.decor	code888.tui.editor.command	baseline	-
 code888.tui.editor.decor	code888.tui.editor.document	baseline	-
@@ -2716,6 +2725,7 @@ code888.tui.session.editor	code888.tui.cliptext	baseline	-
 code888.tui.session.editor	code888.tui.editor	baseline	-
 code888.tui.session.editor	code888.tui.editor.buffers	baseline	-
 code888.tui.session.editor	code888.tui.editor.complete	baseline	-
+code888.tui.session.editor	code888.tui.editor.completion.ui	baseline	-
 code888.tui.session.editor	code888.tui.editor.diagnostics	baseline	-
 code888.tui.session.editor	code888.tui.editor.doc	baseline	-
 code888.tui.session.editor	code888.tui.editor.find	baseline	-

@@ -53,6 +53,7 @@ uses
   code888.tui.editor.find,
   code888.tui.editor.findbar,
   code888.tui.editor.findbar.ui,
+  code888.tui.editor.completion.ui,
   code888.tui.editor,
   code888.tui.editor.options,
   code888.tui.editor.buffers,
@@ -135,9 +136,8 @@ const
 
   { E5 补全弹层：可见行上限（grok-build completion_dropdown MAX_VISIBLE_ROWS=6，
     本页 8 行以覆盖关键字面）；宽上限 60 列（右栏净宽 44 时按整栏让位）。 }
-  kEditorCompVisible = 8;
-  kEditorCompMaxW = 60;
-  kEditorCompMinW = 20;
+  { E5 弹层几何/绘制单源已下沉 `editor.completion.ui`（T3.2）；
+    kEditorCompVisible/MaxW/MinW 同源常量也在该单元。 }
   { E5 弹层在场时的页脚键提示（Tab/Enter 接受是主路径，Esc 关闭）。 }
   kEditorCompleteHint = 'Tab/Enter 接受 · ↑↓ 选择 · Esc 关闭';
 
@@ -266,7 +266,8 @@ type
     FCompIndexRev: Int64;                  { 索引已同步到的内容世代 }
     FCompIndexEditGen: Integer;            { 索引已应用的 EditSpan.Gen（T2.9） }
     FCompCaretX, FCompCaretY: Integer;
-    FCompBoxX, FCompBoxY, FCompBoxW, FCompBoxH, FCompVis, FCompTop: Integer;
+    { T3.2：弹层几何/绘制/命中矩形（候选状态仍在页面，后续切片再搬）。 }
+    FCompView: TEditorCompletionView;
     { T6.3 L2b：LSP 补全接线。请求经 TEditorLspRequests 单槽协调（能力门 +
       同 kind 覆盖），结果回来按 label 与本地候选合并；LSP 缺席（端口 null /
       能力未声明 / 超时 / 空结果）时本地补全零改。FCompLspPending 是发起时
@@ -519,6 +520,7 @@ type
       行 = label + detail 两列，溢出走 modal 滚动数学（ModalListTop/Thumb）。 }
     procedure CompRender(ABuf: TBuffer; const ALayout: TSessionLayout;
       ARows, LGutW: Integer);
+    procedure InvalidateCompRow(ARow: Integer);
     procedure OutlineBuildRows;
     function RenameVersionOf(const APath: string): Int64;
     function RenameTextOf(const APath: string): string;
@@ -1023,12 +1025,7 @@ begin
   FCompRev := -1;
   FCompCaretX := 0;
   FCompCaretY := 0;
-  FCompBoxX := 0;
-  FCompBoxY := 0;
-  FCompBoxW := 0;
-  FCompBoxH := 0;
-  FCompVis := 0;
-  FCompTop := 0;
+  FCompView := TEditorCompletionView.Create;
   { T6.3 L2b：LSP 补全接线初始态（null 端口 = 能力门全关、零请求、零开销；
     真端口与能力由 loop 在开面后注入）。 }
   FCompLsp := TEditorLspRequests.Create(
@@ -1256,6 +1253,7 @@ end;
 destructor TEditorPageCtl.Destroy;
 begin
   FBar.Free;
+  FCompView.Free;
   FHoverState.Free;
   FSigState.Free;
   FRefState.Free;
@@ -2444,9 +2442,7 @@ begin
   end;
   { E5 弹层命中优先：滚轮移动选中，左键点行 = 选中并接受；点弹层外只收
     弹层，落点照旧走正文。 }
-  if FCompOpen and (FCompBoxW > 0) and
-    (AX >= FCompBoxX) and (AX < FCompBoxX + FCompBoxW) and
-    (AY >= FCompBoxY) and (AY < FCompBoxY + FCompBoxH) then
+  if FCompOpen and FCompView.Contains(AX, AY) then
   begin
     case AKind of
       mkScrollUp:
@@ -2455,10 +2451,10 @@ begin
         CompMove(1, False);
       mkDown:
         begin
-          LY := AY - (FCompBoxY + 1);
-          if (LY >= 0) and (LY < FCompVis) then
+          LY := FCompView.RowAt(AY);
+          if LY >= 0 then
           begin
-            FCompSel := FCompTop + LY;
+            FCompSel := FCompView.Top + LY;
             if FCompSel >= System.Length(FCompItems) then
               FCompSel := System.Length(FCompItems) - 1;
             CompAccept;
@@ -4967,15 +4963,11 @@ begin
 end;
 
 procedure TEditorPageCtl.CompClose;
-var
-  LI: Integer;
 begin
   { T6.3 L2b：关弹层即撤 LSP pending，防迟到结果把旧弹层内容复活。 }
   if FCompLspRequested then
     CompLspCancel;
-  if FCompBoxW > 0 then
-    for LI := FCompBoxY to FCompBoxY + FCompBoxH - 1 do
-      FRowService.Invalidate(LI);
+  FCompView.Close(@InvalidateCompRow);
   Inc(FCompSession);                   { 关面即作废所有在飞结果 }
   FCompOpen := False;
   FCompSource := nil;
@@ -4984,12 +4976,6 @@ begin
   FCompStart := 0;
   FCompLen := 0;
   FCompPrefix := '';
-  FCompBoxX := 0;
-  FCompBoxY := 0;
-  FCompBoxW := 0;
-  FCompBoxH := 0;
-  FCompVis := 0;
-  FCompTop := 0;
 end;
 
 procedure TEditorPageCtl.SyncCompletionIndex;
@@ -5299,12 +5285,12 @@ begin
   end;
   if AEv.Code = kcPageUp then
   begin
-    CompMove(-FCompVis, False);
+    CompMove(-FCompView.Visible, False);
     Exit;
   end;
   if AEv.Code = kcPageDown then
   begin
-    CompMove(FCompVis, False);
+    CompMove(FCompView.Visible, False);
     Exit;
   end;
   if (AEv.Code = kcTab) and (not (kmShift in AEv.Modifiers)) then
@@ -5388,143 +5374,22 @@ end;
   被覆盖，下一帧必须重绘底层行）。 }
 procedure TEditorPageCtl.CompRender(ABuf: TBuffer; const ALayout: TSessionLayout;
   ARows, LGutW: Integer);
-var
-  LN, LVis, LTop, LBoxW, LBoxH, LX, LY, LI, LRowY: Integer;
-  LBodyTop, LBodyBottom, LMaxW, LContentW, LScrollX: Integer;
-  LBaseStyle, LDimStyle, LSelStyle, LBorderStyle, LTitleStyle: TStyle;
-  LLabel, LDetail, LTitle: string;
-  LCols: Integer;
-  LThumbOfs, LThumbH: Integer;
 begin
   if (not FCompOpen) or (System.Length(FCompItems) = 0) or (ARows < 3) then
   begin
-    if FCompBoxW > 0 then
-      CompClose;                         { 无空间/空列表：不留半框 }
+    if FCompView.BoxWidth > 0 then
+      CompClose;
     Exit;
   end;
-  LBodyTop := Integer(ALayout.Side.Y) + 1;
-  LBodyBottom := Integer(ALayout.Side.Bottom) - 2;   { 末行 = 页脚上一行 }
-  if LBodyBottom < LBodyTop then
-    Exit;
-  LN := System.Length(FCompItems);
-  LVis := LN;
-  if LVis > kEditorCompVisible then
-    LVis := kEditorCompVisible;
-  if LVis > LBodyBottom - LBodyTop - 1 then
-    LVis := LBodyBottom - LBodyTop - 1;              { 上下边框后至少 1 行 }
-  if LVis < 1 then
-    Exit;
-  LBoxH := LVis + 2;
-  LMaxW := Integer(ALayout.Side.Width);
-  if LMaxW < 4 then
-    Exit;
-  LBoxW := kEditorCompMaxW;
-  if LBoxW > LMaxW then
-    LBoxW := LMaxW;
-  if LBoxW < kEditorCompMinW then
-    LBoxW := LMaxW;
-  if LBoxW < 4 then
-    Exit;
-  { 水平锚点：caret 列；右侧越界左移，仍越界贴栏左。 }
-  LX := FCompCaretX;
-  if LX < Integer(ALayout.Side.X) then
-    LX := Integer(ALayout.Side.X);
-  if LX + LBoxW > Integer(ALayout.Side.X) + LMaxW then
-    LX := Integer(ALayout.Side.X) + LMaxW - LBoxW;
-  if LX < Integer(ALayout.Side.X) then
-    LX := Integer(ALayout.Side.X);
-  { 垂直锚点：caret 下一行；装不下翻上方；再不行贴正文顶。 }
-  LY := FCompCaretY + 1;
-  if (FCompCaretY < LBodyTop) or (LY + LBoxH - 1 > LBodyBottom) then
-    LY := FCompCaretY - LBoxH;
-  if LY < LBodyTop then
-    LY := LBodyTop;
-  if LY + LBoxH - 1 > LBodyBottom then
-    LY := LBodyBottom - LBoxH + 1;
-  if LY < LBodyTop then
-    Exit;
-  FCompBoxX := LX;
-  FCompBoxY := LY;
-  FCompBoxW := LBoxW;
-  FCompBoxH := LBoxH;
-  FCompVis := LVis;
-  LContentW := LBoxW - 2;
-  LBaseStyle := StyleFgBg(FTheme.Popup.Text, FTheme.Popup.Background);
-  LDimStyle := StyleFgBg(FTheme.Dim, FTheme.Popup.Background);
-  LSelStyle := ThemeStyleFocus(FTheme);
-  LBorderStyle := StyleFgBg(FTheme.Popup.Border, FTheme.Popup.Background);
-  LTitleStyle := StyleFgBg(FTheme.Popup.Title, FTheme.Popup.Background);
-  ABuf.FillRect(TRect.Make(LX, LY, LBoxW, LBoxH), ' ', LBaseStyle);
-  ABuf.FillH(LX + 1, LY, '─', LBoxW - 2, LBorderStyle);
-  ABuf.FillH(LX + 1, LY + LBoxH - 1, '─', LBoxW - 2, LBorderStyle);
-  ABuf.SetString(LX, LY, '┌', LBorderStyle);
-  ABuf.SetString(LX + LBoxW - 1, LY, '┐', LBorderStyle);
-  ABuf.SetString(LX, LY + LBoxH - 1, '└', LBorderStyle);
-  ABuf.SetString(LX + LBoxW - 1, LY + LBoxH - 1, '┘', LBorderStyle);
-  for LI := 1 to LBoxH - 2 do
-  begin
-    ABuf.SetString(LX, LY + LI, '│', LBorderStyle);
-    ABuf.SetString(LX + LBoxW - 1, LY + LI, '│', LBorderStyle);
-  end;
-  LTitle := ' completion ';
-  if LBoxW >= 18 then
-    ABuf.SetString(LX + 2, LY, ClipToWidth(LTitle, LBoxW - 4), LTitleStyle);
-  LTop := ModalListTop(FCompSel, LVis, LN);
-  FCompTop := LTop;
-  LScrollX := LX + LBoxW - 2;
-  if LN > LVis then
-    Dec(LContentW);
-  for LI := 0 to LVis - 1 do
-  begin
-    if LTop + LI >= LN then
-      Break;
-    LRowY := LY + 1 + LI;
-    LLabel := FCompItems[LTop + LI].Text;
-    LDetail := '';
-    case FCompItems[LTop + LI].Kind of
-      eckKeyword: LDetail := '关键字';
-      eckBuffer: LDetail := '本文件';
-      eckSnippet: LDetail := '片段';
-    end;
-    if LTop + LI = FCompSel then
-    begin
-      ABuf.FillRect(TRect.Make(LX + 1, LRowY, LContentW, 1), ' ', LSelStyle);
-      LCols := ABuf.SetStringN(LX + 1, LRowY, LLabel, LContentW, LSelStyle);
-      if (LDetail <> '') and (LCols + 3 <= LContentW) then
-        ABuf.SetStringN(LX + 1 + LCols + 2, LRowY, LDetail,
-          LContentW - LCols - 2, LSelStyle);
-    end
-    else
-    begin
-      LCols := ABuf.SetStringN(LX + 1, LRowY, LLabel, LContentW, LBaseStyle);
-      if (LDetail <> '') and (LCols + 3 <= LContentW) then
-        ABuf.SetStringN(LX + 1 + LCols + 2, LRowY, LDetail,
-          LContentW - LCols - 2, LDimStyle);
-    end;
-  end;
-  if LN > LVis then
-  begin
-    LThumbOfs := ModalThumbStart(LN, LVis, LVis, LTop);
-    LThumbH := ModalThumbSize(LN, LVis, LVis);
-    if LThumbH < 1 then
-      LThumbH := 1;
-    for LI := 0 to LVis - 1 do
-      if (LI >= LThumbOfs) and (LI < LThumbOfs + LThumbH) then
-        ABuf.SetString(LScrollX, LY + 1 + LI, '█',
-          StyleFgBg(FTheme.Popup.ScrollbarThumb, FTheme.Popup.Background))
-      else
-        ABuf.SetString(LScrollX, LY + 1 + LI, '│',
-          StyleFgBg(FTheme.Popup.Scrollbar, FTheme.Popup.Background));
-  end;
-  { 弹层覆盖的行：行缓存必须失效（探针格已被弹层像素顶掉；显式失效让下一帧
-    一定重绘底层行，弹层移走/关闭不留残影）。 }
-  for LI := LY to LY + LBoxH - 1 do
-    FRowService.Invalidate(LI);
+  FCompView.Render(ABuf, ALayout, ARows, LGutW, FTheme, FCompItems,
+    FCompSel, FCompCaretX, FCompCaretY, @InvalidateCompRow);
 end;
 
-{ 参数提示（页脚）：caret 在未闭合 '(' 内 → `Name(params) · i/n`。上下文按
-  (内容世代, caret) 缓存；声明参数按名字缓存（声明改动在下一次名字切换/重开
-  面时刷新——提示是辅助面，不做每次按键全篇回扫）。 }
+procedure TEditorPageCtl.InvalidateCompRow(ARow: Integer);
+begin
+  FRowService.Invalidate(ARow);
+end;
+
 function TEditorPageCtl.SignatureHint: string;
 var
   LCaret, LStart: Integer;

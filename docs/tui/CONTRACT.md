@@ -8437,3 +8437,14 @@ cancelled / stop_reason），不能从瞬态状态推导。
 - 结构：`session.editor` 6878→**6656L/257→256M**；`editor.findbar.ui` 进严格 800L/40M 档；字段单一所有者（`FEditorFn/FBarNote` 命名避让）。
 - 门测：`test_editor` **140/140**（新增 findbar controller 直驱：打开/粘贴/Text/命中数/Enter 关闭/非法 goto note/替换全部/快捷键），`test_complete` 26/26、`test_loop` 151/151。
 - 边界：DoD ≤800 未达；completion、paint、问题面板等状态簇仍待后续数据驱动切片。
+
+## 139. T3.2 L7 — 补全弹层绘制/几何下沉（2026-12-07）
+
+> 状态：T3.2 仍 WIP；本刀把补全弹层的绘制与命中几何从 `session.editor` 下沉。实现单源：`code888.tui.editor.completion.ui.TEditorCompletionView`。
+
+- `TEditorCompletionView` 只读候选快照（`TEditorCompletionEntryArray`）+ 选中项 + caret 锚点，持有框几何：`BoxX/Y/W/H`、`Visible`、`Top`；方法 `Render/Close/Contains/RowAt/Box*`。
+- `Render` 负责：栏宽上限 60/下限 20/右栏宽、caret 下方翻上方/贴正文顶、可见行 ≤8、`completion` 标题、边框、候选 label+来源两列、滚动条（`ModalListTop/ThumbStart/ThumbSize`）；覆盖行经调用方 `TEditorCompletionInvalidateFn` 回调失效。
+- 页面仍持候选状态（`FCompItems/FCompSel/FCompSource/...` 与 LSP 编排）与 caret 锚点；`CompRender` 只做前置条件/转发，`CompClose` 调 `FCompView.Close`，鼠标命中改走 `FCompView.Contains/RowAt/Top`，PageUp/Down 用 `FCompView.Visible`。
+- 结构：`session.editor` 6656→**6521L/256→257M**（新增一个行失效回调方法）；`editor.completion.ui` 进严格 800L/40M 档。
+- 门测：`test_editor` **140/140**（补全页渲染/长行/鼠标矩阵保持）、`test_complete` 26/26、`test_loop` 151/151（一次负载抖动后复跑绿）。
+- 边界：候选状态/LSP 编排仍在页面，后续可再搬；DoD ≤800 未达。

@@ -1454,6 +1454,7 @@ end;
 - **兼容/迁移**：会话装配点只改构造；外部 API 不变。
 - **完成标准**：单文件 ≤ 800 行；测试全绿。
 - **落地（2026-12-07，L6）**：新增 `editor.findbar.ui`（`TEditorFindBarCtl`）接管 `TFindBarModel` 实例/栏 note/最近帧宽度/打开关闭/重搜/提交/全部替换/粘贴/鼠标；`session.editor` 只保留 `BarKey`/`BarShortcut`/`BarOpen`/`BarClose`/`BarPasteText`/`BarKind`/`BarField`/`BarText` 门面与系统剪贴板/补全互斥副作用，删除 7 个 `FBar*` 投影字段与 `ResearchFind/SyncBarFields/BarCommit/BarReplaceAll/BarChanged`。`session.editor` 6878→**6656L/257→256M**；`test_editor` **140/140**（新增 findbar controller 直驱腿）。DoD ≤800 仍未达（completion/paint/问题面板剩余），T3.2 保持 WIP。
+- **落地（2026-12-07，L7）**：新增 `editor.completion.ui`（`TEditorCompletionView`）接管补全弹层框宽高/可见行/滚动偏移/边框/候选行/滚动条/命中矩形；页面只留候选状态、caret 锚点与行失效回调。`session.editor` 6656→**6521L/256→257M**（回调 +1 方法）；`test_editor` 140/140、`test_complete` 26/26。DoD ≤800 仍未达。
 
 > **T3.3 落地（2026-11-05，R919）**：新增 `code888.tui.lex`（纯函数、零分配、
 > 零 IO、无 UI 依赖），四份标识符谓词与三份临时扫描状态机收敛为一份。
