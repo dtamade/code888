@@ -31,7 +31,7 @@ type
 
   TEditorAiProposalQueue = class
   private
-    FItems: array of TEditorAiQueueEntry;
+    FQueueItems: array of TEditorAiQueueEntry;
     function HasPendingBefore(AIndex: Integer): Boolean;
   public
     procedure Clear;
@@ -54,12 +54,12 @@ implementation
 
 procedure TEditorAiProposalQueue.Clear;
 begin
-  SetLength(FItems, 0);
+  SetLength(FQueueItems, 0);
 end;
 
 function TEditorAiProposalQueue.Count: Integer;
 begin
-  Result := System.Length(FItems);
+  Result := System.Length(FQueueItems);
 end;
 
 function TEditorAiProposalQueue.Add(AProposalId: Int64; const APath,
@@ -67,19 +67,19 @@ function TEditorAiProposalQueue.Add(AProposalId: Int64; const APath,
 var
   LIndex: Integer;
 begin
-  LIndex := System.Length(FItems);
-  System.SetLength(FItems, LIndex + 1);
-  FItems[LIndex].ProposalId := AProposalId;
-  FItems[LIndex].Path := APath;
-  FItems[LIndex].SourceSessionId := ASourceSessionId;
-  FItems[LIndex].State := qisPending;
+  LIndex := System.Length(FQueueItems);
+  System.SetLength(FQueueItems, LIndex + 1);
+  FQueueItems[LIndex].ProposalId := AProposalId;
+  FQueueItems[LIndex].Path := APath;
+  FQueueItems[LIndex].SourceSessionId := ASourceSessionId;
+  FQueueItems[LIndex].State := qisPending;
   Result := LIndex;
 end;
 
 function TEditorAiProposalQueue.EntryAt(
   AIndex: Integer): TEditorAiQueueEntry;
 begin
-  if (AIndex < 0) or (AIndex >= System.Length(FItems)) then
+  if (AIndex < 0) or (AIndex >= System.Length(FQueueItems)) then
   begin
     Result.ProposalId := 0;
     Result.Path := '';
@@ -87,7 +87,7 @@ begin
     Result.State := qisPending;
     Exit;
   end;
-  Result := FItems[AIndex];
+  Result := FQueueItems[AIndex];
 end;
 
 function TEditorAiProposalQueue.HasPendingBefore(AIndex: Integer): Boolean;
@@ -96,17 +96,17 @@ var
 begin
   Result := False;
   for LI := 0 to AIndex - 1 do
-    if (FItems[LI].State = qisPending) and
-      (FItems[LI].Path = FItems[AIndex].Path) then
+    if (FQueueItems[LI].State = qisPending) and
+      (FQueueItems[LI].Path = FQueueItems[AIndex].Path) then
       Exit(True);
 end;
 
 function TEditorAiProposalQueue.Ready(AIndex: Integer): Boolean;
 begin
   Result := False;
-  if (AIndex < 0) or (AIndex >= System.Length(FItems)) then
+  if (AIndex < 0) or (AIndex >= System.Length(FQueueItems)) then
     Exit;
-  if FItems[AIndex].State <> qisPending then
+  if FQueueItems[AIndex].State <> qisPending then
     Exit;
   Result := not HasPendingBefore(AIndex);
 end;
@@ -116,7 +116,7 @@ var
   LI: Integer;
 begin
   Result := 0;
-  for LI := 0 to System.High(FItems) do
+  for LI := 0 to System.High(FQueueItems) do
     if Ready(LI) then
       Inc(Result);
 end;
@@ -125,7 +125,7 @@ function TEditorAiProposalQueue.NextReady: Integer;
 var
   LI: Integer;
 begin
-  for LI := 0 to System.High(FItems) do
+  for LI := 0 to System.High(FQueueItems) do
     if Ready(LI) then
       Exit(LI);
   Result := -1;
@@ -135,14 +135,14 @@ function TEditorAiProposalQueue.Resolve(AIndex: Integer;
   AApplied: Boolean): Boolean;
 begin
   Result := False;
-  if (AIndex < 0) or (AIndex >= System.Length(FItems)) then
+  if (AIndex < 0) or (AIndex >= System.Length(FQueueItems)) then
     Exit;
-  if FItems[AIndex].State <> qisPending then
+  if FQueueItems[AIndex].State <> qisPending then
     Exit;
   if AApplied then
-    FItems[AIndex].State := qisApplied
+    FQueueItems[AIndex].State := qisApplied
   else
-    FItems[AIndex].State := qisRejected;
+    FQueueItems[AIndex].State := qisRejected;
   Result := True;
 end;
 
@@ -151,8 +151,8 @@ var
   LI: Integer;
 begin
   Result := 0;
-  for LI := 0 to System.High(FItems) do
-    if FItems[LI].State = qisPending then
+  for LI := 0 to System.High(FQueueItems) do
+    if FQueueItems[LI].State = qisPending then
       Inc(Result);
 end;
 

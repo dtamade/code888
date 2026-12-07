@@ -210,7 +210,7 @@ begin
   Result[19].Name := kEditorCmdMergeDisk;
   Result[19].Group := sgView;
   Result[19].Icon := '⇉';
-  Result[19].Desc := '安全合并 · 无重叠自动采用磁盘，冲突留给你';
+  Result[19].Desc := '三方合并 · 冲突段保留标记供手工解决';
 end;
 
 function TuiIsEditorLspCommand(const AName: string): Boolean;

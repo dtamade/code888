@@ -20,6 +20,10 @@ uses
   code888.tui.loop,
   code888.tui.port,
   code888.tui.editor.ai.patch,
+  nextpas.core.tui.buffer,
+  nextpas.core.tui.cell,
+  nextpas.core.tui.base,
+  nextpas.core.tui.color,
   tuitest.fakeport;
 
 const
@@ -244,6 +248,57 @@ begin
   end;
 end;
 
+procedure TestSemanticStyleInPanel;
+var
+  Sess: TuiSession;
+  Lp: TLoopProbe;
+  Th: TTuiTheme;
+  Snap: TSessionSnapshot;
+  B: TBuffer;
+  LY, LX, LPos: Integer;
+  LRow: string;
+  LFound: Boolean;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Lp := TLoopProbe.CreateWithPorts(Sess, nil, nil, nil, nil, nil, Th);
+  try
+    OpenTwoFiles(Sess);
+    MakeSnapshot(Snap, 'sess-t71', kAgent);
+    Sess.SetSnapshot(Snap);
+    Lp.EditorAiPatchOpenForTest;
+    B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+    try
+      Lp.EditorAiPatchRenderForTest(B);
+      LFound := False;
+      LX := -1;
+      LY := -1;
+      for LY := 0 to 29 do
+      begin
+        LRow := B.RowAsString(LY);
+        LPos := Pos('-aaa', LRow);
+        if LPos > 0 then
+        begin
+          LX := LPos - 1;               { 0-based 的 '-' 列 }
+          LFound := True;
+          Break;
+        end;
+      end;
+      CheckTrue(LFound, 'rendered row contains -aaa');
+      if LFound then
+      begin
+        CheckTrue(ColorEquals(B.CellAt(LX + 1, LY)^.Fg, Th.Accent),
+          'changed word cell uses accent');
+      end;
+    finally
+      B.Free;
+    end;
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 
@@ -254,6 +309,7 @@ begin
   T.Test('session switch refuses', @TestSessionSwitchRefuses);
   T.Test('unopened target opens/applies', @TestUnopenedTargetOpensAndApplies);
   T.Test('single file through set path', @TestSingleFileThroughSetPath);
+  T.Test('semantic style in panel', @TestSemanticStyleInPanel);
   if not T.Run then
     Halt(1);
 end.

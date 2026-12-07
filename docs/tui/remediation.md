@@ -2520,6 +2520,7 @@ end;
 - **性能要求**：100 文件队列 ≤ 1s 索引；渲染增量。
 - **兼容/迁移**：git 不可用时隐藏 gutter。
 - **完成标准**：多文件矩阵绿。
+- **落地（2026-12-07）**：app-only。`editor.diff.semantic` 词级语义 diff（ASCII 词/CJK 逐字/空白不强调/256 token 帽；审阅行 accent 覆盖，1000 对预算）；`editor.merge3` 行级三方合并（单侧/不重叠自动、同改去重、重叠标准冲突标记、CRLF 保真、1000 行 ≤50ms）；`/editor.mergeDisk` 改走真三方合并→既有审阅面板 y 应用（冲突标记保留，单撤销步；F5 干净面重载/脏面安全合并不变）；`editor.ai.queue` 多 agent 同路径串行/异路径并行 + 100 条 ≤1s。证据：`test_editor_semantic_diff` 5/5、`test_editor_merge3` 6/6、`test_editor_ai_queue` 3/3、`test_editor_ai_review` 15/15、`test_editor_ai_multifile` 6/6（真 cell accent）、`test_editor` 139/139、`test_loop` 151/151、`test-tui` 57 套 1531/0/0。设计单源 = CONTRACT §137。
 
 #### T7.5 编辑预测（可选，3d）
 

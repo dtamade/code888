@@ -37,7 +37,7 @@ awk '
   /^test-tui:|^test-tui-nested:/ { inblk = 1; print; next }
   inblk && $0 !~ /^\t/ { inblk = 0 }
   inblk { print }
-' "$MK" | grep -o 'test_[a-z_]*' | sort -u > "$tmpd/make.txt"
+' "$MK" | grep -o 'test_[a-z0-9_]*' | sort -u > "$tmpd/make.txt"
 n_make=$(wc -l < "$tmpd/make.txt" | tr -d ' ')
 [ "$n_make" -gt 0 ] || bad "Makefile targets test-tui/test-tui-nested not parsed (missing suites?)"
 

@@ -537,6 +537,59 @@ begin
   end;
 end;
 
+procedure TestSemanticSpans;
+const
+  kCjk =
+    '```diff'#10 +
+    '--- a/z'#10'+++ b/z'#10 +
+    '@@ -1,1 +1,1 @@'#10'-变量甲 = 1;'#10'+变量乙 = 2;'#10 +
+    '```'#10;
+  kWs =
+    '```diff'#10 +
+    '--- a/z'#10'+++ b/z'#10 +
+    '@@ -1,1 +1,1 @@'#10'-a  b'#10'+a b'#10 +
+    '```'#10;
+var
+  C: TEditorAiReviewCtl;
+  Start, Width: Integer;
+begin
+  C := TEditorAiReviewCtl.Create;
+  try
+    CheckTrue(C.Open(kAgent, kBase, 0, 'aaa'), 'open ascii: ' + C.Reason);
+    { 行 0 = hunk 头；行 1 = -aaa；行 2 = +AAA。 }
+    CheckTrue(C.SemanticSpanCount(1) > 0, 'deleted line has semantic span');
+    CheckTrue(C.SemanticSpan(1, 0, Start, Width), 'span readable');
+    CheckEqual(Int64(6), Int64(Start), 'span starts after diff prefix');
+    CheckEqual(Int64(3), Int64(Width), 'whole aaa emphasized');
+    CheckTrue(C.SemanticSpanCount(2) > 0, 'added line has semantic span');
+    CheckEqual(Int64(0), Int64(C.SemanticSpanCount(0)), 'header has no span');
+  finally
+    C.Free;
+  end;
+
+  C := TEditorAiReviewCtl.Create;
+  try
+    CheckTrue(C.Open(kCjk, '变量甲 = 1;'#10, 0, 'z'),
+      'open cjk: ' + C.Reason);
+    CheckTrue(C.SemanticSpan(1, 0, Start, Width), 'cjk span');
+    CheckEqual(Int64(10), Int64(Start), 'cjk span after 变量 (width 4) + prefix');
+    CheckEqual(Int64(2), Int64(Width), 'cjk char width 2');
+  finally
+    C.Free;
+  end;
+
+  C := TEditorAiReviewCtl.Create;
+  try
+    CheckTrue(C.Open(kWs, 'a  b'#10, 0, 'z'), 'open ws: ' + C.Reason);
+    CheckEqual(Int64(0), Int64(C.SemanticSpanCount(1)),
+      'whitespace-only line has no emphasis');
+    CheckEqual(Int64(0), Int64(C.SemanticSpanCount(2)),
+      'whitespace-only added line has no emphasis');
+  finally
+    C.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -554,6 +607,7 @@ begin
   T.Test('multi-file fail-closed (T7.1 boundary)', @TestMultiFileFailClosedOnAutoSource);
   T.Test('multi-file accepted mapping (T7.1)', @TestMultiFileOpenAndAcceptedMapping);
   T.Test('multi-file session gate/fail-soft (T7.1)', @TestMultiFileSessionGateAndFailSoft);
+  T.Test('semantic spans (T7.4)', @TestSemanticSpans);
   T.Test('1000-line patch render cap (T7.1 perf)', @TestThousandLinePerformance);
   if not T.Run then
     Halt(1);

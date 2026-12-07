@@ -3105,18 +3105,15 @@ begin
     E.Kind := efEditorLspCommand;
     E.Payload := kEditorCmdMergeDisk;
     CheckTrue(Lp.FireEffectForTest(E), 'merge dispatches');
-    CheckTrue(PumpUntilHint(Lp, Sess, '1 安全'), 'one safe hunk');
-    CheckTrue(Pos('1 冲突', Sess.CopyHint) > 0, 'one conflicting hunk');
-    { y 只应用安全项：第 10 行取磁盘，第 1 行保留本地编辑 }
+    CheckTrue(PumpUntilHint(Lp, Sess, '三方合并已打开'), 'merge3 opens');
+    CheckTrue(Pos('1 冲突', Sess.CopyHint) > 0, 'one conflict reported');
+    { y 应用合并结果：冲突段保留标记，远端非冲突行采用磁盘 }
     Lp.FireEvent(KeyCharEvent(Ord('y'), []));
-    CheckTrue(Pos('Xl1', Sess.EditorContentText) = 1, 'conflict keeps local edit');
-    CheckTrue(Pos('L10', Sess.EditorContentText) > 0, 'safe hunk takes disk');
-    CheckTrue(Pos('L1'#10, Sess.EditorContentText) = 0, 'conflict not overwritten');
-    { F5 = 安全合并（页头提示 `外部已变更 F5 安全合并` 的同源键）：
-      只剩第 1 行冲突 → 0 安全 / 1 冲突 }
-    Lp.FireEvent(KeyFunctionEvent(5, []));
-    CheckTrue(PumpUntilHint(Lp, Sess, '0 安全'), 'F5 opens safe merge');
-    CheckTrue(Pos('1 冲突', Sess.CopyHint) > 0, 'F5 sees remaining conflict');
+    CheckTrue(Pos('<<<<<<< local', Sess.EditorContentText) > 0,
+      'conflict marker kept for manual resolution');
+    CheckTrue(Pos('Xl1', Sess.EditorContentText) > 0, 'local side preserved');
+    CheckTrue(Pos('L1'#10, Sess.EditorContentText) > 0, 'disk side preserved');
+    CheckTrue(Pos('L10', Sess.EditorContentText) > 0, 'safe remote line applied');
   finally
     Lp.Free;
     Sess.Free;

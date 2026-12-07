@@ -29,7 +29,8 @@ uses
   nextpas.core.base,
   nextpas.core.tui.event,
   code888.tui.review,
-  code888.tui.editor.ai.patch;
+  code888.tui.editor.ai.patch,
+  code888.tui.editor.diff.semantic;
 
 const
   { T7.1 L2 / R3：页脚键位提示（与命令面板 ModalRenderFooter 同款单源）。
@@ -43,12 +44,24 @@ type
   TEditorAiReviewOutcome = (earIdle, earOpen, earApplied, earRejected,
     earAborted, earStale, earApplySet);
 
+  { T7.4：审阅行内的语义（词级）高亮列。StartCol 为 0-based 显示列。 }
+  TEditorSemanticSpan = record
+    StartCol: Integer;
+    Width: Integer;
+  end;
+  TEditorSemanticSpanArray = array of TEditorSemanticSpan;
+  TEditorSemanticRow = record
+    RowIndex: Integer;
+    Spans: TEditorSemanticSpanArray;
+  end;
+
   TEditorAiReviewCtl = class
   private
     FProposal: TEditorAiProposal;
     FSet: TEditorAiProposalSet;
     FIsSet: Boolean;
     FState: TReviewState;
+    FSemanticRows: array of TEditorSemanticRow;
     FLastDecision: TReviewDecision;
     FSourceSessionId: string;
     FOutcome: TEditorAiReviewOutcome;
@@ -60,6 +73,7 @@ type
       打开审阅、切到文件 B（版本同样 0）按 y 会通过闸，用 A 的 BaseText
       算出「A 内容 + 补丁」整篇写进 B ⇒ **静默用 A 的内容覆盖 B**。 }
     FOpenPath: string;
+    procedure BuildSemanticRows;
   public
     constructor Create;
     destructor Destroy; override;
@@ -114,6 +128,10 @@ type
     function Rows: TStringArray;       { 复用 ReviewRenderRows（含 > [x]/[ ] 标） }
     function CursorRow: Integer;       { 复用 ReviewCursorRow（展平行下标） }
     function Title: string;
+    { T7.4：语义高亮（词级）行内列；无改动返回 0/False。 }
+    function SemanticSpanCount(ARow: Integer): Integer;
+    function SemanticSpan(ARow, AIndex: Integer;
+      out AStartCol, AWidth: Integer): Boolean;
   end;
 
 { TKeyEvent → TReviewKey 的纯映射（调用方在 ApplyEvent 前拦截用）。
@@ -126,7 +144,132 @@ implementation
 
 uses
   nextpas.core.text.conv,          { IntToStr }
+  nextpas.core.text.width,         { StringDisplayWidth }
   code888.tui.editor.ai.context;
+
+const
+  { T7.4：词级比较预算（t3code 同口径 1000 对）；超出后停止强调，不截行。 }
+  kEditorSemanticMaxPairs = 1000;
+
+procedure TEditorAiReviewCtl.BuildSemanticRows;
+var
+  LHunk, LI, LPair, LRow, LPairs: Integer;
+  LDelLines, LAddLines: TStringArray;
+  LDelRows, LAddRows: array of Integer;
+  LOldRanges, LNewRanges: TEditorSemanticRangeArray;
+  LRange: TEditorSemanticRange;
+  LContent: string;
+  LStartCol, LWidth: Integer;
+
+  procedure AppendSpan(ARow, AStartCol, AWidth: Integer);
+  var
+    LN, LK: Integer;
+  begin
+    if (AWidth <= 0) or (ARow < 0) or (ARow >= kReviewMaxRows) then
+      Exit;
+    for LK := 0 to System.High(FSemanticRows) do
+      if FSemanticRows[LK].RowIndex = ARow then
+      begin
+        LN := System.Length(FSemanticRows[LK].Spans);
+        System.SetLength(FSemanticRows[LK].Spans, LN + 1);
+        FSemanticRows[LK].Spans[LN].StartCol := AStartCol;
+        FSemanticRows[LK].Spans[LN].Width := AWidth;
+        Exit;
+      end;
+    LN := System.Length(FSemanticRows);
+    System.SetLength(FSemanticRows, LN + 1);
+    FSemanticRows[LN].RowIndex := ARow;
+    System.SetLength(FSemanticRows[LN].Spans, 1);
+    FSemanticRows[LN].Spans[0].StartCol := AStartCol;
+    FSemanticRows[LN].Spans[0].Width := AWidth;
+  end;
+
+  procedure AppendSide(ARow: Integer; const AContent: string;
+    const ARanges: TEditorSemanticRangeArray);
+  var
+    LK: Integer;
+  begin
+    for LK := 0 to System.High(ARanges) do
+    begin
+      LRange := ARanges[LK];
+      LContent := System.Copy(AContent, LRange.StartByte, LRange.LenBytes);
+      LWidth := Integer(StringDisplayWidth(LContent));
+      LStartCol := 6 + EditorSemanticColumnOf(AContent, LRange.StartByte);
+      AppendSpan(ARow, LStartCol, LWidth);
+    end;
+  end;
+
+  procedure PairBuffers;
+  var
+    LK, LN: Integer;
+    LOldContent, LNewContent: string;
+  begin
+    LN := System.Length(LDelLines);
+    if System.Length(LAddLines) < LN then
+      LN := System.Length(LAddLines);
+    LK := 0;
+    while (LK < LN) and (LPairs < kEditorSemanticMaxPairs) do
+    begin
+      LOldContent := System.Copy(LDelLines[LK], 2,
+        System.Length(LDelLines[LK]));
+      LNewContent := System.Copy(LAddLines[LK], 2,
+        System.Length(LAddLines[LK]));
+      if EditorSemanticWordRanges(LOldContent, LNewContent,
+        LOldRanges, LNewRanges) then
+      begin
+        AppendSide(LDelRows[LK], LOldContent, LOldRanges);
+        AppendSide(LAddRows[LK], LNewContent, LNewRanges);
+      end;
+      Inc(LK);
+      Inc(LPairs);
+    end;
+    LDelLines := nil;
+    LAddLines := nil;
+    LDelRows := nil;
+    LAddRows := nil;
+  end;
+
+begin
+  FSemanticRows := nil;
+  if not FState.Open then
+    Exit;
+  LPairs := 0;
+  LRow := 0;
+  for LHunk := 0 to System.High(FState.Hunks) do
+  begin
+    if LRow >= kReviewMaxRows then
+      Break;
+    Inc(LRow);                       { hunk header row }
+    for LI := 0 to System.High(FState.Hunks[LHunk].Lines) do
+    begin
+      if LRow >= kReviewMaxRows then
+        Break;
+      if FState.Hunks[LHunk].Lines[LI] <> '' then
+        case FState.Hunks[LHunk].Lines[LI][1] of
+          '-':
+            begin
+              System.SetLength(LDelLines, System.Length(LDelLines) + 1);
+              LDelLines[System.High(LDelLines)] :=
+                FState.Hunks[LHunk].Lines[LI];
+              System.SetLength(LDelRows, System.Length(LDelRows) + 1);
+              LDelRows[System.High(LDelRows)] := LRow;
+            end;
+          '+':
+            begin
+              System.SetLength(LAddLines, System.Length(LAddLines) + 1);
+              LAddLines[System.High(LAddLines)] :=
+                FState.Hunks[LHunk].Lines[LI];
+              System.SetLength(LAddRows, System.Length(LAddRows) + 1);
+              LAddRows[System.High(LAddRows)] := LRow;
+            end;
+        else
+          PairBuffers;
+        end;
+      Inc(LRow);
+    end;
+    PairBuffers;
+  end;
+end;
 
 constructor TEditorAiReviewCtl.Create;
 begin
@@ -155,6 +298,7 @@ begin
   FSet.Files := nil;
   FSet.Count := 0;
   FLastDecision := rdNone;
+  FSemanticRows := nil;
   ReviewClose(FState);
   FProposal.Hunks := nil;
   FProposal.Count := 0;
@@ -204,6 +348,7 @@ begin
       '请让 agent 拆分后重新提交';
     Exit;
   end;
+  BuildSemanticRows;
   FOutcome := earOpen;
   Result := True;
 end;
@@ -246,6 +391,7 @@ begin
     Exit;
   end;
   FSourceSessionId := ASourceSessionId;
+  BuildSemanticRows;
   FOutcome := earOpen;
   Result := True;
 end;
@@ -501,6 +647,35 @@ end;
 function TEditorAiReviewCtl.CursorRow: Integer;
 begin
   Result := ReviewCursorRow(FState);
+end;
+
+function TEditorAiReviewCtl.SemanticSpanCount(ARow: Integer): Integer;
+var
+  LI: Integer;
+begin
+  for LI := 0 to System.High(FSemanticRows) do
+    if FSemanticRows[LI].RowIndex = ARow then
+      Exit(System.Length(FSemanticRows[LI].Spans));
+  Result := 0;
+end;
+
+function TEditorAiReviewCtl.SemanticSpan(ARow, AIndex: Integer;
+  out AStartCol, AWidth: Integer): Boolean;
+var
+  LI: Integer;
+begin
+  AStartCol := 0;
+  AWidth := 0;
+  Result := False;
+  for LI := 0 to System.High(FSemanticRows) do
+    if FSemanticRows[LI].RowIndex = ARow then
+    begin
+      if (AIndex < 0) or (AIndex >= System.Length(FSemanticRows[LI].Spans)) then
+        Exit;
+      AStartCol := FSemanticRows[LI].Spans[AIndex].StartCol;
+      AWidth := FSemanticRows[LI].Spans[AIndex].Width;
+      Exit(True);
+    end;
 end;
 
 function TEditorAiReviewCtl.Title: string;

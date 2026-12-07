@@ -80,4 +80,6 @@ test_editor_ai_queue
 test_editor_ai_patch
 test_editor_ai_review
 test_editor_ai_multifile
+test_editor_semantic_diff
+test_editor_merge3
 test_editor_fuzz

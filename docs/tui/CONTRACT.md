@@ -8393,3 +8393,35 @@ cancelled / stop_reason），不能从瞬态状态推导。
 - `test_editor_ai_multifile` 5/5：真实 `TuiSession` + `TuiAppLoop` 开审阅/真实 `y` 键路 → 两文件应用与各自单撤销步、版本漂移 rebase 且零文件改动、会话切换 stale、未打开目标经工作区窄口读盘后自动开 buffer、单文件走集合路径。
 - `test_editor_buffers_page` 5/5（每文件 DocVersion 切换不丢）；`test_editor` 139/139；`test_loop` 151/151；`test_editor_commands` 7/7（内置 27 项）；`check-editor-ai-patch-ui` 真 PTY PASS；`make test-tui` 55 套 1517/0/0；`FULL=1 make test` 99 套 4058/0/6、`FULL=1 make check` RC=0。
 - 明确边界：多文件提交不是跨文件单撤销步；删除补丁不 unlink 磁盘；TUI 同一时刻只开一个审阅面（多 agent 同时排队提交面归 T7.4）；语义三方 diff/冲突合并仍归 T7.4。
+
+## 137. T7.4 语义 diff、三方合并与多 agent 队列（2026-12-07 落地）
+
+> 状态：app-only 落地（零 core 改动）；T7.4 L1–L3c 既有 git gutter/blame/冲突 diff/安全合并/异步化保持不变。设计单源：本节的词级区间/三方合并/队列口径；实现单源：`editor.diff.semantic`、`editor.merge3`、`editor.ai.review`（语义列）、`editor.ai.queue`、`tui.loop`（merge3 命令与 accent 渲染）。
+
+### 137.1 词级（语义）diff
+
+- `editor.diff.semantic`：`EditorSemanticWordRanges(AOldLine, ANewLine)` 把两侧切成 token（ASCII 标识符/数字/下划线成词、空白成段、其余码点逐字；CJK 逐字），用 LCS 标记未变 token，返回变更 token 的 1-based 字节区间。
+- 纯空白差异返回空区间（行级 diff 已标出，行内不再加噪）；两侧相同返回空；任一侧 token > `kEditorSemanticMaxTokens=256` 时 fail-soft 返回 False + 空区间（不因超长行卡帧）。
+- `EditorSemanticColumnOf` 用 core `text.width` 把字节偏移换算为显示列（CJK 宽 2），供渲染层使用。
+- 审阅面：`TEditorAiReviewCtl.BuildSemanticRows` 在每个 hunk 内配对相邻删除/新增行，最多 1000 对（t3code 同口径），按审阅展平行号记录 span（含 6 列 diff 前缀）；`SemanticSpanCount/SemanticSpan` 只读。loop `EditorAiPatchRender` 对非选中行 span 用 `Accent` 前景覆盖（选中行保持反色可读性），不改变文本/复制内容。
+- 边界：不做 AST/语法树语义合并；词法只区分 ASCII 词与其它码点，不做自然语言分词。
+
+### 137.2 行级三方合并（diff3）
+
+- `editor.merge3.EditorMerge3(base, local, remote)`：用 core `nextpas.core.diff` 分别求 base→local、base→remote 的替换区间；按 base 行扫描：
+  - 单侧/不重叠改动直接采用；
+  - 两侧重叠且替换文本相同 → 只保留一份；
+  - 重叠且不同 → 标准冲突块 `<<<<<<< local` / `=======` / `>>>>>>> disk`，计 `Conflicts`。
+- 行尾取 local 文本（编辑器内存恒 LF；磁盘形状由 loop 先归一），CRLF local 保真；空文本/纯插入/同点插入/边界相邻/删除对修改均有矩阵腿。1000 行合并在门测内 ≤50ms。
+- `/editor.mergeDisk` 改走 `EditorDiskMerge3Open`：读盘解码 → 三方合并 → 生成 buffer→merged 的统一补丁 → 复用 T7.1 审阅面板（y 应用，单撤销步）；冲突段以标记写入 buffer 供手工解决。`F5` 语义不变：干净面重载、脏面 L3b 安全合并（无重叠自动采用、冲突留空）。
+- 边界：行级合并，不做字符级三方；冲突不自动裁决；不 unlink/不写盘，落盘仍由用户保存。
+
+### 137.3 多 agent 队列
+
+- `editor.ai.queue`：同路径前序 pending 阻塞、异路径并行、`Resolve` 拒绝也推进；`test_editor_ai_queue` 覆盖 100 条/10 路径/3 会话（每轮每路径仅一条 ready，≤1s）。T7.1 多文件应用按该队列调度文件项；同一时刻 TUI 只开一个审阅面，多个提交面的 UI 输入留后续卡。
+- `SourceSessionId` 身份闸在 T7.1 已落：来源会话与当前会话不等 → stale 零应用。
+
+### 137.4 门测与边界
+
+- `test_editor_semantic_diff` 5/5（ASCII/CJK/标点/空白/同帽/列换算/1000 对 7ms）；`test_editor_merge3` 6/6（单侧/不重叠/同改/冲突/同点插入/相邻/删除对修改/CRLF/1000 行）；`test_editor_ai_review` 15/15（semantic span 行/列/宽 + 空白不强调）；`test_editor_ai_multifile` 6/6（真 TUI cell 断言 accent 覆盖）；`test_editor_ai_queue` 3/3；`test_editor` 139/139、`test_loop` 151/151、`test-tui` 57 套 1531/0/0。
+- 明确边界：语义高亮是审阅面板显示层，不影响 diff 文本/应用；三方合并为行级；TUI 单审阅面；不新增 core 算法。

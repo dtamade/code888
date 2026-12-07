@@ -9,6 +9,8 @@ program test_editor_ai_queue;
 uses
   nextpas.core.base,
   nextpas.core.test,
+  nextpas.core.text.conv,
+  nextpas.core.time,
   code888.tui.editor.ai.queue;
 
 var
@@ -77,10 +79,45 @@ begin
   end;
 end;
 
+procedure TestHundredFileQueueBudget;
+var
+  Q: TEditorAiProposalQueue;
+  LStart: Int64;
+  LI, LReady, LDone: Integer;
+begin
+  Q := TEditorAiProposalQueue.Create;
+  try
+    for LI := 0 to 99 do
+      Q.Add(LI, 'w/f' + IntToStr(LI mod 10) + '.pas', 'sess-' +
+        IntToStr(LI mod 3));
+    LStart := Int64(GetTickCount64);
+    { 10 路径各 10 条：每轮每路径只放行一条 → 10 轮清空。 }
+    LDone := 0;
+    while Q.PendingCount > 0 do
+    begin
+      LReady := Q.ReadyCount;
+      CheckTrue(LReady <= 10, 'at most one ready per path');
+      for LI := 0 to Q.Count - 1 do
+        if Q.Ready(LI) then
+        begin
+          CheckTrue(Q.Resolve(LI, True), 'resolve ready');
+          Inc(LDone);
+        end;
+    end;
+    LStart := Int64(GetTickCount64) - LStart;
+    CheckEqual(Int64(100), Int64(LDone), 'all 100 resolved');
+    CheckTrue(LStart <= 1000, '100-entry queue <=1s (ms=' +
+      IntToStr(LStart) + ')');
+  finally
+    Q.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('tui editor ai queue (T7.1)');
   T.Test('same path serial / different path parallel', @TestSamePathSerialDifferentPathParallel);
   T.Test('reject advances + edges', @TestRejectAdvancesAndEdges);
+  T.Test('100-entry queue budget', @TestHundredFileQueueBudget);
   if not T.Run then
     Halt(1);
 end.

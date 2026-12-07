@@ -1878,9 +1878,11 @@ code888.tui.editor.ai.patch	nextpas.core.text.conv	baseline	-
 code888.tui.editor.ai.queue	nextpas.core.base	baseline	-
 code888.tui.editor.ai.review	code888.tui.editor.ai.context	baseline	-
 code888.tui.editor.ai.review	code888.tui.editor.ai.patch	baseline	-
+code888.tui.editor.ai.review	code888.tui.editor.diff.semantic	baseline	-
 code888.tui.editor.ai.review	code888.tui.review	baseline	-
 code888.tui.editor.ai.review	nextpas.core.base	baseline	-
 code888.tui.editor.ai.review	nextpas.core.text.conv	baseline	-
+code888.tui.editor.ai.review	nextpas.core.text.width	baseline	-
 code888.tui.editor.ai.review	nextpas.core.tui.event	baseline	-
 code888.tui.editor.blame	code888.shared.textfit	baseline	-
 code888.tui.editor.blame	nextpas.core.base	baseline	-
@@ -1916,6 +1918,9 @@ code888.tui.editor.diagnostics	nextpas.core.json	baseline	-
 code888.tui.editor.diagnostics	nextpas.core.json.value	baseline	-
 code888.tui.editor.diagnostics	nextpas.core.text.buffer	baseline	-
 code888.tui.editor.diagnostics	nextpas.core.text.conv	baseline	-
+code888.tui.editor.diff.semantic	nextpas.core.base	baseline	-
+code888.tui.editor.diff.semantic	nextpas.core.text.utf8	baseline	-
+code888.tui.editor.diff.semantic	nextpas.core.text.width	baseline	-
 code888.tui.editor.diskdiff	nextpas.core.base	baseline	-
 code888.tui.editor.diskdiff	nextpas.core.diff	baseline	-
 code888.tui.editor.diskdiff	nextpas.core.diff.base	baseline	-
@@ -2024,6 +2029,11 @@ code888.tui.editor.lsp.symbols	nextpas.core.base	baseline	-
 code888.tui.editor.lsp.symbols	nextpas.core.json	baseline	-
 code888.tui.editor.lsp.symbols	nextpas.core.json.value	baseline	-
 code888.tui.editor.lsp.symbols	nextpas.core.text.conv	baseline	-
+code888.tui.editor.merge3	code888.tools.patch	baseline	-
+code888.tui.editor.merge3	nextpas.core.base	baseline	-
+code888.tui.editor.merge3	nextpas.core.diff	baseline	-
+code888.tui.editor.merge3	nextpas.core.diff.base	baseline	-
+code888.tui.editor.merge3	nextpas.core.text.conv	baseline	-
 code888.tui.editor.mouse	code888.tui.editor.command	baseline	-
 code888.tui.editor.mouse	code888.tui.editor.view	baseline	-
 code888.tui.editor.mouse	code888.tui.port	baseline	-
@@ -2192,6 +2202,7 @@ code888.tui.loop	code888.tui.editor.highlight	baseline	-
 code888.tui.loop	code888.tui.editor.lsp	baseline	-
 code888.tui.loop	code888.tui.editor.lsp.complete	baseline	-
 code888.tui.loop	code888.tui.editor.lsp.requests	baseline	-
+code888.tui.loop	code888.tui.editor.merge3	baseline	-
 code888.tui.loop	code888.tui.editor.options	baseline	-
 code888.tui.loop	code888.tui.editor.recovery	baseline	-
 code888.tui.loop	code888.tui.loop.services	baseline	-

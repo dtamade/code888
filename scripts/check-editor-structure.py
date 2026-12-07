@@ -53,6 +53,10 @@ UNITS = [
     "src/code888.tui.editor.fold.pas",                   # T5.2：折叠模型
     "src/code888.tui.editor.foldkeys.pas",               # T5.2：折叠键语义
     "src/code888.tui.editor.buffers.pas",                # T5.3：多缓冲注册/LRU
+    "src/code888.tui.editor.ai.patch.pas",               # T7.1：补丁提案集
+    "src/code888.tui.editor.ai.queue.pas",               # T7.1/T7.4：多 agent 队列
+    "src/code888.tui.editor.diff.semantic.pas",          # T7.4：词级语义 diff
+    "src/code888.tui.editor.merge3.pas",                 # T7.4：行级三方合并
 ]
 
 # T3.2 L0/L1/L2：遗留页面组合层的冻结基线（只许减）。

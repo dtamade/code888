@@ -18662,3 +18662,31 @@
 - 结论：T7.1 多文件/队列/身份/rebase/逐文件 undo 闭环；单文件与既有编辑器路径零回归。
 - 合后复验（2026-12-07 01:35–02:05）：app `9e090cc3` FF 入 main；`FULL=1 make test` **99 套 4058/0/6 RC=0**；`FULL=1 make check` **RC=0**；`test_editor_ai_patch` 12/12、`ai_queue` 2/2、`ai_review` 14/14、`ai_multifile` 5/5；`check-editor-ai-patch-ui` 真 PTY 全 True；`make check-core` 212/0（core `1a79fbf3b2`）。
 - 下一步：清理任务 worktree/分支；后续 T7.4 剩余（语义 diff/冲突、多 agent 同时提交面）或 T3.2 纯逻辑候选。
+
+## Phase T7.4 — 语义 diff / 三方合并 / 并发队列（2026-12-07）
+
+- 时间：开始 2026-12-07 02:10，结束 2026-12-07 07:35（+0800，任务支）
+- 目标：补完 T7.4 剩余「语义 diff、外部冲突三方、多 agent 队列」；既有 git gutter/blame/冲突 diff/安全合并/异步化零回归。
+- 关键设计对照（五仓固定）：
+  - opencode：`lineDiffType: "word-line"` + `packages/session-ui/src/pierre/index.ts` 删除/新增词级 emphasis → 借「行内词级高亮，不改变 diff 文本」。
+  - t3code：`nativeReviewDiffAdapter` 的 `wordDiffRanges` + 1000 对预算/超限保留行 → 借「预算内高亮、超限不截行」。
+  - codex：`diff_render.rs` 语法高亮 + added/deleted scope → 借 diff 行语义着色；拒其整屏渲染架构。
+  - grok-build：pager `DiffHunk`/`SetHunkTrackerMode` → 借 hunk 身份；deepseek-harness 无对应实现 → N/A。
+  - 三方合并：五仓均无现成 diff3 实现；本仓用 core Myers 区间 + 保守冲突标记，不造第二套 diff 引擎。
+- 改动（worktree `.worktrees/wt-t74-diff3-20261207`，分支 `task/t74-diff3-20261207`，基线 main `60dbcec0`）：
+  - 新 `src/code888.tui.editor.diff.semantic.pas`：ASCII 词/空白/CJK 逐字 token + LCS；256 token 帽 fail-soft；1-based 字节区间 + 显示列换算（core utf8/width）。
+  - `editor.ai.review`：`BuildSemanticRows` 按 hunk 配对删/增行，最多 1000 对，记录审阅展平行 span（含 6 列前缀）；`SemanticSpanCount/SemanticSpan`。
+  - `tui.loop`：审阅面板非选中行按 span 用 `Accent` 前景覆盖；新增 `EditorAiPatchRenderForTest` 供真 cell 断言。
+  - 新 `src/code888.tui.editor.merge3.pas`：base/local/remote 行级三方合并（core Myers 区间；单侧/不重叠自动、同改去重、重叠标准冲突标记、CRLF 保真）。
+  - `tui.loop`：`EditorDiskReadDecoded` 抽读取+形状解码单源；`EditorDiskMerge3Open` 走三方合并 → buffer→merged 补丁 → T7.1 审阅面板 y 应用；`/editor.mergeDisk` 改走它（命令数不变），F5 干净重载/脏面安全合并保持；`session.commands` 描述更新。
+  - 队列：`editor.ai.queue` 100 条/10 路径/3 会话预算腿（每轮每路径一条 ready）。
+  - 结构：`editor.ai.patch/ai.queue/diff.semantic/merge3` 进严格 800L/40M；`ai.queue.FItems` 改名 `FQueueItems` 守字段单一所有者；`session.editor` 6878/257 不变。
+  - 工具：`tui-suites-check.sh` 正则支持套件名数字（`test_[a-z0-9_]*`），修复 `test_editor_merge3` 被截成 `test_editor_merge` 的假红。
+  - 文档：CONTRACT §137、STATUS T7.4 DONE、remediation T7.4 落地、module-registry tui 行、ROADMAP 当前轮/工作台/下一刀、testing 计数。
+- 验证（预合并）：
+  - `test_editor_semantic_diff` **5/0/0**（1000 对 7ms）；`test_editor_merge3` **6/0/0**（1000 行 1ms）；`test_editor_ai_queue` **3/0/0**（100 条队列）；`test_editor_ai_review` **15/0/0**（语义 span）；`test_editor_ai_multifile` **6/0/0**（真 TUI cell Accent）。
+  - `test_editor` **139/0/0**（含 `/editor.mergeDisk` 冲突标记闭环）；`test_loop` **151/0/0**；`test_editor_commands` **7/0/0**；`make test-tui` **57 套 1531/0/0 RC=0**。
+  - `FULL=1 make test`：**101 套 4072/0/6 RC=0**；`FULL=1 make check`：**RC=0**。
+  - `check-editor-structure`（21 严格 + 4 冻结）、`check-modules`（edges=3441）、`tui-suites-check` 75、`gen-test-count` 4222。
+- 结论：T7.4 语义 diff/三方冲突/队列收口；既有 gutter/blame/安全合并/异步化与编辑器路径零回归。待全量门与合并回填。
+- 下一步：`FULL=1 make test/check` → 合并 app main → 回填 main 哈希/全量 → 清理任务 worktree/分支。

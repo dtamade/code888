@@ -259,6 +259,11 @@ type
       AAutoSafe=True（L3b 安全合并）按 base→buffer 本地改动预选：无重叠
       hunk 自动选中，冲突留空。 }
     procedure EditorDiskDiffOpen(AAutoSafe: Boolean);
+    { T7.4：磁盘 vs 缓冲区的行级三方合并（冲突保留标准标记）→ 审阅应用。 }
+    procedure EditorDiskMerge3Open;
+    { 读盘 + 开面同源形状解码；失败给可展示原因。 }
+    function EditorDiskReadDecoded(const APath: string;
+      out ADecoded, AReason: string): Boolean;
     { E3-T7 指纹面：注册/换绑观察 + 基线采集（同路径只重锚基线，不抖
       watcher）；注册失败按「无观察」继续（节流 stat 是兜底腿）。 }
     procedure WatchArm(const APath: string);
@@ -402,6 +407,8 @@ type
     function EditorStatCountForTest: Int64;
     { T7.1 门测：直驱 shipped 多文件开审阅（与命令分派同一实现）。 }
     procedure EditorAiPatchOpenForTest;
+    { T7.4 门测：直驱 shipped 审阅叠画（语义高亮样式断言用）。 }
+    procedure EditorAiPatchRenderForTest(var ABuf: TBuffer);
     function PumpEditorWatchForTest(ANowMs: Double): Boolean;
     { U3 启动窗只读探针（OnInit 锚定的 ElapsedMs；单测算窗用）。 }
     function StartupMsForTest: QWord;
@@ -478,6 +485,7 @@ uses
   code888.tui.editor.recovery,   { T8.2 L2：swap 原子存取 }
   code888.tui.editor.ai.context, { T7.2 L1：选区上下文打包 }
   code888.tools.patch,           { T7.1：多文件 patch 目标枚举 }
+  code888.tui.editor.merge3,     { T7.4：行级三方合并 }
   code888.tui.editor.options,    { R998：外观选项 + 开关字面量 }
   code888.tui.syntax,            { T7.2 L1：LangName / DetectLanguageByTool }
   nextpas.core.text.strings,
@@ -1365,16 +1373,51 @@ begin
   FSession.SetCopyHint('blame: 计算中…');
 end;
 
+function TuiAppLoop.EditorDiskReadDecoded(const APath: string;
+  out ADecoded, AReason: string): Boolean;
+var
+  LRaw, LNote: string;
+  LStatus: TuiFileReadStatus;
+  LByteLen: Int64;
+  LHasNul, LValidUtf8, LDecodeOk: Boolean;
+  LShape: TFileShape;
+begin
+  ADecoded := '';
+  AReason := '';
+  Result := False;
+  if FWork = nil then
+  begin
+    AReason := '不可用（无工作区窄口）';
+    Exit;
+  end;
+  LRaw := '';
+  LNote := '';
+  LStatus := FWork.ReadFileText(APath, CODE888_TUI_FILE_READONLY_MAX_BYTES,
+    LRaw, LByteLen, LHasNul, LValidUtf8, LNote);
+  if LStatus <> tfrOk then
+  begin
+    if LNote = '' then
+      LNote := '读取失败';
+    AReason := '读取磁盘失败（' + LNote + '）';
+    Exit;
+  end;
+  { 磁盘原文按开面同源形状（编码/EOL/BOM）解码到 UTF-8/LF，再与缓冲区比；
+    否则 GBK/CRLF 会被误判为整篇变更。 }
+  LShape := Default(TFileShape);
+  FileShapeDecode(LRaw, LShape, ADecoded, LDecodeOk);
+  if not LDecodeOk then
+  begin
+    ADecoded := '';
+    AReason := '不可用（磁盘文本解码失败）';
+    Exit;
+  end;
+  Result := True;
+end;
+
 procedure TuiAppLoop.EditorDiskDiffOpen(AAutoSafe: Boolean);
 var
   LEd: TEditorFile;
-  LPath, LDiskText, LDecoded: string;
-  LShape: TFileShape;
-  LDecodeOk: Boolean;
-  LStatus: TuiFileReadStatus;
-  LByteLen: Int64;
-  LHasNul, LValidUtf8: Boolean;
-  LNote: string;
+  LPath, LDecoded, LReason: string;
 begin
   if FSession = nil then
     Exit;
@@ -1405,27 +1448,9 @@ begin
     FSession.SetCopyHint('冲突 diff 不可用（未打开文件）');
     Exit;
   end;
-  LDiskText := '';
-  LNote := '';
-  LStatus := FWork.ReadFileText(LPath, CODE888_TUI_FILE_READONLY_MAX_BYTES,
-    LDiskText, LByteLen, LHasNul, LValidUtf8, LNote);
-  if LStatus <> tfrOk then
+  if not EditorDiskReadDecoded(LPath, LDecoded, LReason) then
   begin
-    if LNote = '' then
-      LNote := '读取失败';
-    FSession.SetCopyHint('冲突 diff 读取磁盘失败（' + LNote + '）');
-    Exit;
-  end;
-  { 磁盘原文按开面同源形状（编码/EOL/BOM）解码到 UTF-8/LF，再与缓冲区比；
-    否则 GBK/CRLF 会被误判为整篇变更。 }
-  LDecoded := '';
-  LShape := Default(TFileShape);
-  { FileShapeDecode 的返回值 = 「是否发生归一（BOM/CR）」，不是成功位；
-    成功判据是 LDecodeOk（与开面路径同口径）。 }
-  FileShapeDecode(LDiskText, LShape, LDecoded, LDecodeOk);
-  if not LDecodeOk then
-  begin
-    FSession.SetCopyHint('冲突 diff 不可用（磁盘文本解码失败）');
+    FSession.SetCopyHint('冲突 diff ' + LReason);
     Exit;
   end;
   { T7.4 L3c：Myers 计算移出 UI 线程（实测 50k 行/1000 处改动 1.3s）。
@@ -1442,6 +1467,73 @@ begin
     Exit;
   end;
   FSession.SetCopyHint('冲突 diff 计算中…');
+end;
+
+procedure TuiAppLoop.EditorDiskMerge3Open;
+var
+  LEd: TEditorFile;
+  LPath, LDecoded, LReason, LPatch: string;
+  R: TEditorMerge3Result;
+begin
+  if FSession = nil then
+    Exit;
+  if (FAiReview <> nil) and FAiReview.IsOpen then
+  begin
+    FSession.SetCopyHint('审阅面板已打开（空格切换 / y 应用 / n 拒绝 / Esc 中止）');
+    Exit;
+  end;
+  LEd := FSession.EditorFile;
+  if (LEd = nil) or (not LEd.IsOpen) or LEd.ReadOnly then
+  begin
+    FSession.SetCopyHint('请先打开一个可编辑的文件');
+    Exit;
+  end;
+  LPath := FSession.EditorPathText;
+  if LPath = '' then
+  begin
+    FSession.SetCopyHint('三方合并不可用（未打开文件）');
+    Exit;
+  end;
+  if FEditorBaseText = '' then
+  begin
+    FSession.SetCopyHint('三方合并不可用（缺少基线；请先保存或重开文件）');
+    Exit;
+  end;
+  if not EditorDiskReadDecoded(LPath, LDecoded, LReason) then
+  begin
+    FSession.SetCopyHint('三方合并 ' + LReason);
+    Exit;
+  end;
+  if not EditorMerge3(FEditorBaseText, LEd.EditorContent, LDecoded, R) then
+  begin
+    FSession.SetCopyHint('三方合并不可用（计算失败）');
+    Exit;
+  end;
+  if not R.Ok then
+  begin
+    FSession.SetCopyHint('三方合并不可用 · ' + R.Reason);
+    Exit;
+  end;
+  LPatch := EditorDiskDiffPatch(LPath, LEd.EditorContent, R.MergedText, 3);
+  if LPatch = '' then
+  begin
+    FSession.SetCopyHint('三方合并：无变化（本地已包含磁盘改动）');
+    Exit;
+  end;
+  if FAiReview = nil then
+    FAiReview := TEditorAiReviewCtl.Create;
+  if not FAiReview.Open(EditorDiskDiffFenced(LPatch), LEd.EditorContent,
+    FSession.EditorDocVersion, LPath) then
+  begin
+    FSession.SetCopyHint('三方合并未打开 · ' + FAiReview.Reason);
+    Exit;
+  end;
+  if R.Conflicts > 0 then
+    FSession.SetCopyHint('三方合并已打开 · ' + IntToStr(R.Conflicts) +
+      ' 冲突（冲突段含 <<<<<<< local / ======= / >>>>>>> disk；y 应用后手工解决）')
+  else
+    FSession.SetCopyHint('三方合并已打开 · 无冲突（y 应用）');
+  FCache.RequestRedraw;
 end;
 
 function TuiAppLoop.PumpDiskDiff: Boolean;
@@ -2590,6 +2682,11 @@ begin
   EditorAiPatchOpen;
 end;
 
+procedure TuiAppLoop.EditorAiPatchRenderForTest(var ABuf: TBuffer);
+begin
+  EditorAiPatchRender(ABuf);
+end;
+
 procedure TuiAppLoop.EditorAiDiag(AFix: Boolean);
 var
   LCtx: TEditorAiDiagContext;
@@ -2688,7 +2785,7 @@ procedure TuiAppLoop.EditorAiPatchRender(var ABuf: TBuffer);
 var
   LRows: TStringArray;
   LG: TModalGeom;
-  LN, LShow, LTop, LRow, LI, LSel: Integer;
+  LN, LShow, LTop, LRow, LI, LSel, LK, LSpanStart, LSpanW: Integer;
   LText: string;
 begin
   if (FAiReview = nil) or (not FAiReview.IsOpen) then
@@ -2725,6 +2822,14 @@ begin
         LText := '  (无差异)';
       SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LText, LG.ContentW,
         LI = LSel, False, FTheme);
+      { T7.4 语义 diff：非选中行把词级改动片段用强调色覆盖（选中行保持
+        反色可读性）。span 列已含审阅行 6 列前缀。 }
+      if LI <> LSel then
+        for LK := 0 to FAiReview.SemanticSpanCount(LI) - 1 do
+          if FAiReview.SemanticSpan(LI, LK, LSpanStart, LSpanW) and
+            (LSpanW > 0) then
+            ABuf.SetStyle(TRect.Make(LG.X + 1 + LSpanStart, LRow, LSpanW, 1),
+              StyleFgBg(FTheme.Accent, FTheme.Popup.Background));
       Inc(LRow);
     end;
   end;
@@ -3185,7 +3290,7 @@ begin
         else if E.Payload = kEditorCmdDiskDiff then
           EditorDiskDiffOpen(False)
         else if E.Payload = kEditorCmdMergeDisk then
-          EditorDiskDiffOpen(True)
+          EditorDiskMerge3Open
         else if E.Payload = kEditorAiDiagExplain then
           EditorAiDiag(False)
         else if E.Payload = kEditorAiDiagFix then
