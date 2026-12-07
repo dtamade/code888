@@ -1130,6 +1130,9 @@ check-pty-caps: test-pty-caps
 release-verify:
 	@sh scripts/release-verify.sh
 
+accept-0.2.0:
+	@sh e2e/accept-0.2.0.sh
+
 check-tool-writes-file: code888
 	@sh scripts/full-guard.sh e2e check-tool-writes-file
 	python3 scripts/check_tool_writes_file.py
