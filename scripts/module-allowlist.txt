@@ -1953,6 +1953,12 @@ code888.tui.editor.find	nextpas.core.text.utf8	baseline	-
 code888.tui.editor.find	nextpas.core.text.width	baseline	-
 code888.tui.editor.findbar	nextpas.core.tui.event	baseline	-
 code888.tui.editor.findbar	nextpas.core.tui.widget.lineedit	baseline	-
+code888.tui.editor.findbar.ui	code888.tui.editor	baseline	-
+code888.tui.editor.findbar.ui	code888.tui.editor.find	baseline	-
+code888.tui.editor.findbar.ui	code888.tui.editor.findbar	baseline	-
+code888.tui.editor.findbar.ui	nextpas.core.base	baseline	-
+code888.tui.editor.findbar.ui	nextpas.core.text.conv	baseline	-
+code888.tui.editor.findbar.ui	nextpas.core.tui.event	baseline	-
 code888.tui.editor.fold	code888.tui.selection	baseline	-
 code888.tui.editor.fold	nextpas.core.text.fold	baseline	-
 code888.tui.editor.fold	nextpas.core.text.view	baseline	-
@@ -2714,6 +2720,7 @@ code888.tui.session.editor	code888.tui.editor.diagnostics	baseline	-
 code888.tui.session.editor	code888.tui.editor.doc	baseline	-
 code888.tui.session.editor	code888.tui.editor.find	baseline	-
 code888.tui.session.editor	code888.tui.editor.findbar	baseline	-
+code888.tui.session.editor	code888.tui.editor.findbar.ui	baseline	-
 code888.tui.session.editor	code888.tui.editor.gitmark	baseline	-
 code888.tui.session.editor	code888.tui.editor.gutter	baseline	-
 code888.tui.session.editor	code888.tui.editor.lsp	baseline	-

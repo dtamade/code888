@@ -18691,3 +18691,22 @@
 - 结论：T7.4 语义 diff/三方冲突/队列收口；既有 gutter/blame/安全合并/异步化与编辑器路径零回归。
 - 合后复验（2026-12-07 07:35–08:45）：app `61a52093` FF 入 main；`FULL=1 make test` **101 套 4072/0/6 RC=0**；`FULL=1 make check` **RC=0**；`test_editor_semantic_diff` 5/5、`test_editor_merge3` 6/6、`test_editor_ai_queue` 3/3、`test_editor_ai_review` 15/15、`test_editor_ai_multifile` 6/6；`check-editor-ai-patch-ui` 真 PTY 全 True；`check-core` 212/0（跟随 core 最新 main，实测检出 `5b994966aedf`）。
 - 下一步：清理任务 worktree/分支；后续 T3.2 组合层拆分（最后一个 WIP）或 T7.5 可选编辑预测。
+
+## Phase T3.2 L6 — 查找栏控制器下沉（2026-12-07）
+
+- 时间：开始 2026-12-07 09:05，结束 2026-12-07 09:45（+0800，任务支）
+- 目标：按 T3.2「查找栏各自持字段」再切一个低耦合状态簇：栏型/字段/查询/替换/跳转/历史/标志与打开关闭/重搜/提交/替换/粘贴/鼠标编排从 `session.editor` 下沉；外部 API 不变。
+- 设计对照：沿用 T4.1 已定的 `TFindBarModel`（core `TLineEdit` 单源）；VS Code/Zed 查找栏状态所有权作为卡内参照；本仓不引入 context 层，控制器直接持模型 + 活动 `TEditorFile` getter。
+- 改动（worktree `.worktrees/wt-t32-findbar-20261207`，分支 `task/t32-findbar-20261207`，基线 main `ab880c09`）：
+  - 新 `src/code888.tui.editor.findbar.ui.pas`：`TEditorFindBarCtl` 持有 `TFindBarModel`/note/宽度；`Open/Close/Reset/Text/Kind/Field/Shortcut/Key/PasteText/SetNote/SelectedText/Mouse/SetWidth/Width`；提交 find 关闭、replace 留栏、goto 成功关闭/非法行号 note；`Key` 只把 WantPaste/WantCopy 交页面。
+  - `session.editor`：删除 `FBarKind/FBarField/FBarQuery/FBarReplace/FBarGoto/FBarNote/FBarWhole/FBarWidth` 8 个投影字段与 `ResearchFind/SyncBarFields/BarCommit/BarReplaceAll/BarChanged`；新增 `FBar: TEditorFindBarCtl` + `ActiveEditorForBar/OnBarOpen` 回调；公共 `Bar*` 全部改为门面转发；鼠标/粘贴/渲染宽度改走控制器。
+  - 常量从 `findbar.ui` 单源导出并在 `session.editor` 重导出（外部测试兼容）。
+  - 结构：`session.editor` 6878→**6656L/257→256M**（-222L/-1M）；`findbar.ui` 进严格 800/40 档；22 严格 + 4 冻结。
+  - 测试：`test_editor` 新增 findbar controller 直驱腿（打开/粘贴/Text/命中数/Enter 关闭/非法 goto/替换全部/快捷键）→ `test_editor` **140/0/0**。
+  - 文档：CONTRACT §138、STATUS T3.2 L6/冻结基线、remediation T3.2 落地、module-registry tui 行、ROADMAP 编辑器弧冻结行、progress。
+- 验证（预合并）：
+  - `test_editor` **140/0/0**；`test_complete` **26/0/0**；`test_loop` **151/0/0**；`make test-tui` **57 套 1532/0/0 RC=0**。
+  - `FULL=1 make test`：**101 套 4073/0/6 RC=0**（首轮 phase1 B62 负载抖动 1 failed，独立 `make test-phase1` 244/0 后复跑全量绿）；`FULL=1 make check`：**RC=0**。
+  - `check-editor-structure` PASS（6656/256 冻结；22 严格）；`check-modules` PASS（edges=3448）；`tui-suites-check` 75；`gen-test-count` 4223。
+- 结论：T3.2 再落一个真实状态所有权切片，查找栏外部行为/测试零回归；DoD ≤800 仍未达，T3.2 保持 WIP。
+- 下一步：全量门 → 合并 app main → 回填 main 哈希/全量 → 清理任务 worktree/分支；后续 completion/paint/问题面板切片或 T7.5。

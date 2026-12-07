@@ -8425,3 +8425,15 @@ cancelled / stop_reason），不能从瞬态状态推导。
 
 - `test_editor_semantic_diff` 5/5（ASCII/CJK/标点/空白/同帽/列换算/1000 对 7ms）；`test_editor_merge3` 6/6（单侧/不重叠/同改/冲突/同点插入/相邻/删除对修改/CRLF/1000 行）；`test_editor_ai_review` 15/15（semantic span 行/列/宽 + 空白不强调）；`test_editor_ai_multifile` 6/6（真 TUI cell 断言 accent 覆盖）；`test_editor_ai_queue` 3/3；`test_editor` 139/139、`test_loop` 151/151、`test-tui` 57 套 1531/0/0。
 - 明确边界：语义高亮是审阅面板显示层，不影响 diff 文本/应用；三方合并为行级；TUI 单审阅面；不新增 core 算法。
+
+## 138. T3.2 L6 — 查找栏控制器下沉（2026-12-07）
+
+> 状态：T3.2 仍 WIP（DoD ≤800 行未达）；本刀完成一个状态所有权切片。设计单源：本节的控制器边界；实现单源：`code888.tui.editor.findbar.ui.TEditorFindBarCtl`。
+
+- `TEditorFindBarCtl` 持有 `TFindBarModel` 实例、栏 note、最近帧净宽；方法 `Open/Close/Reset/Text/Kind/Field/Shortcut/Key/PasteText/SetNote/SelectedText/Mouse/SetWidth/Width`。
+- 状态所有权：栏型/字段/查询/替换/跳转/历史/标志仍在 `TFindBarModel`（T4.1 纯模型）；页面不再保留 `FBarKind/FBarField/FBarQuery/FBarReplace/FBarGoto/FBarNote/FBarWhole/FBarWidth` 投影字段，也不再有 `ResearchFind/SyncBarFields/BarCommit/BarReplaceAll/BarChanged`。
+- 页面只保留公共门面（`BarKey/BarShortcut/BarOpen/BarClose/BarPasteText/BarKind/BarField/BarText`）与跨子系统副作用：系统剪贴板读写（`ReadPasteText/FCopy`）与栏开时收补全弹层（`OnBarOpen → CompClose`）。控制器通过 `TEditorFindBarEditorFn` 取当前活动 `TEditorFile`（缓冲切换自动生效）。
+- 键路结果映射：`Key` 内部处理 Undo/Redo、关闭、提交、全部替换、重搜/字段变动；把 `WantPaste/WantCopy` 交页面做 IO。提交 find 关闭栏、replace 留栏、goto 成功关闭、非法行号/空行号写 `kEditorBarBadLine`。
+- 结构：`session.editor` 6878→**6656L/257→256M**；`editor.findbar.ui` 进严格 800L/40M 档；字段单一所有者（`FEditorFn/FBarNote` 命名避让）。
+- 门测：`test_editor` **140/140**（新增 findbar controller 直驱：打开/粘贴/Text/命中数/Enter 关闭/非法 goto note/替换全部/快捷键），`test_complete` 26/26、`test_loop` 151/151。
+- 边界：DoD ≤800 未达；completion、paint、问题面板等状态簇仍待后续数据驱动切片。

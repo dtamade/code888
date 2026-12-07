@@ -52,6 +52,7 @@ uses
   code888.tui.editor.doc,
   code888.tui.editor.find,
   code888.tui.editor.findbar,
+  code888.tui.editor.findbar.ui,
   code888.tui.editor,
   code888.tui.editor.options,
   code888.tui.editor.buffers,
@@ -149,12 +150,12 @@ const
   kEditorWheelRows = 3;
 
   { E3-T2 栏内行文（页脚栏优先于静态提示；失败不静默） }
-  kEditorBarNoHit = '无命中';
+  kEditorBarNoHit = code888.tui.editor.findbar.ui.kEditorBarNoHit;
   { T4.3：栏内 Ctrl+V 系统读链无文本时的显式态（不静默） }
-  kEditorBarNoClipText = '剪贴板无文本 · 系统读取不可用';
-  kEditorBarBadLine = '行号无效';
+  kEditorBarNoClipText = code888.tui.editor.findbar.ui.kEditorBarNoClipText;
+  kEditorBarBadLine = code888.tui.editor.findbar.ui.kEditorBarBadLine;
   { R882 T0.4：批量替换命中超上限时 fail-closed（不静默部分替换）。 }
-  kEditorBarTooManyHits = '命中达上限，请缩小范围';
+  kEditorBarTooManyHits = code888.tui.editor.findbar.ui.kEditorBarTooManyHits;
 
 { 裁决 → 行文（纯函数，门测直测面）：verdict 非 ok 按四态取文案，
   桥 note 非空即附「 · 」，ok 返回空串（调用方不写状态行）。 }
@@ -247,17 +248,9 @@ type
     FSaveHintTok: Int64;
     FFootCache, FFootNote: string;
     FFootWidth: Integer;
-    { E3-T2 页脚栏：栏型 + 字段焦点 + 三字段文本 + 行文（note 优先显示）。
-      FBarWidth = 最近一帧净宽（BarText 按宽裁剪查/替换段、保留计数）。 }
-    FBarKind: TEditorBarKind;
-    FBarField: Integer;                    { 0 = 查询/行号；1 = 替换文 }
-    FBarQuery, FBarReplace, FBarGoto: string;
-    FBarNote: string;
-    FBarWhole: Boolean;                    { 整词（Alt+W 切）——兼容读口 }
-    FBarWidth: Integer;
-    { T4.1：栏真状态源（纯模型）；FBar* 旧字段仅作 BarText/BarCommit 的
-      同步投影，避免大范围改既有读口语义。 }
-    FBarModel: TFindBarModel;
+    { E3-T2 页脚栏：状态所有权已下沉 `editor.findbar.ui`（T3.2）；页控只留
+      门面转发与系统剪贴板/补全互斥副作用。 }
+    FBar: TEditorFindBarCtl;
     { E5 补全弹层（决策纯内核 = code888.tui.editor.complete）：源快照按打开
       时内容世代一次建好，打字只过滤；候选过滤空即关。FCompPrefixLower 是
       当前 token 的小写文本（Esc 抑制键）。FCompCaretX/Y 是最近一帧光标
@@ -496,10 +489,9 @@ type
     function BarShortcut(const AEv: TKeyEvent): Boolean;
     procedure BarOpen(AKind: TEditorBarKind);
     procedure BarClose(AClearFind: Boolean);
-    procedure BarCommit;
-    procedure BarReplaceAll;
-    { 栏字段变动：AResearch 才重算命中（替换文编辑不重扫全文）。 }
-    procedure BarChanged(AResearch: Boolean);
+    { 栏控制器取当前活动面 + 栏开时收补全弹层（跨子系统回调）。 }
+    function ActiveEditorForBar: TEditorFile;
+    procedure OnBarOpen;
     { R882 T0.3：终端粘贴按焦点路由（栏开时写当前字段，不落正文）。
       True = 已被栏消费；False = 栏关，调用方走正文粘贴。 }
     function BarPasteText(const AText: string): Boolean;
@@ -860,9 +852,6 @@ type
     { E3-T2 栏状态读口（门测 + 会话探针）：栏型 / 字段焦点 / 当前栏文
       （含命中计数；行文优先；未渲染过时按不裁剪构造）。 }
     function BarKind: TEditorBarKind;
-    { T4.1 装配私有面：flags 重扫 / 模型→旧字段投影 }
-    procedure ResearchFind;
-    procedure SyncBarFields;
     function BarField: Integer;
     function BarText: string;
 
@@ -1020,15 +1009,7 @@ begin
   FFootCache := '';
   FFootNote := '';
   FFootWidth := -1;
-  FBarModel.Init;
-  FBarKind := ebkNone;
-  FBarField := 0;
-  FBarQuery := '';
-  FBarReplace := '';
-  FBarGoto := '';
-  FBarNote := '';
-  FBarWhole := False;
-  FBarWidth := 0;
+  FBar := TEditorFindBarCtl.Create(@ActiveEditorForBar, @OnBarOpen);
   FCompOpen := False;
   { E5 自动弹层开关（env 单源，构造读一次）：默认开，`0` 关。 }
   FCompAuto := GetEnv('CODE888_TUI_EDIT_COMPLETE_AUTO') <> '0';
@@ -1274,6 +1255,7 @@ end;
 
 destructor TEditorPageCtl.Destroy;
 begin
+  FBar.Free;
   FHoverState.Free;
   FSigState.Free;
   FRefState.Free;
@@ -1676,7 +1658,7 @@ begin
   FAutoSpeed := 0;
   FAutoX := 0;
   CompClose;                             { 面板与补全/栏互斥 }
-  if FBarKind <> ebkNone then
+  if FBar.Kind <> ebkNone then
     BarClose(False);
   { 面板覆盖过的正文行必须重绘（行缓存探针被模态字覆盖）。 }
   FRowService.InvalidateAll;
@@ -2046,9 +2028,7 @@ begin
   FExternalChanged := False;
   FGitMarks.Clear;
   FSaveHint := '';
-  FBarKind := ebkNone;
-  FBarField := 0;
-  FBarNote := '';
+  FBar.Reset;
   FBlockDirty := True;
   FRowService.InvalidateAll;
   FDragging := False;
@@ -2437,9 +2417,9 @@ begin
     Exit;
   { T4.1：栏开且点/拖落在页脚行 → 路由到纯模型 HandleMouse（core
     TLineEdit 单击锚定/拖选/双击词/三击全选；滚轮仍留给宿主列表滚动）。
-    ARelX 相对栏文首列（'▸' 前缀 1 列 + 文本），FBarWidth 为净宽。
+    ARelX 相对栏文首列（'▸' 前缀 1 列 + 文本），栏宽由最近帧 SetWidth 提供。
     T4.2：中键在页脚行也复用系统读链（写当前字段），不由栏模型吞掉。 }
-  if (FBarKind <> ebkNone) and
+  if (FBar.Kind <> ebkNone) and
      (AY = Integer(FRect.Y) + Integer(FRect.Height) - 1) then
   begin
     if (AKind = mkDown) and EditorGestureMiddle(AButton, LSrc) then
@@ -2447,16 +2427,15 @@ begin
       if ReadPasteText(LPasteText) then
       begin
         BarPasteText(LPasteText);
-        FBarModel.ClearNote;
+        FBar.SetNote('');
       end
       else
-        FBarModel.SetNote(kEditorBarNoClipText);
-      SyncBarFields;
+        FBar.SetNote(kEditorBarNoClipText);
       Exit;
     end;
     case AKind of
       mkDown, mkDrag, mkUp:
-        FBarModel.HandleMouse(AX - Integer(FRect.X) - 1, FBarWidth,
+        FBar.Mouse(AX - Integer(FRect.X) - 1, FBar.Width,
           Integer(GetTickCount64()), AKind);
       mkScrollUp, mkScrollDown, mkMoved:
         begin end;                       { 滚轮/悬停不消费：宿主照常 }
@@ -2943,7 +2922,7 @@ begin
   if (AEv.Code = kcChar) and (kmCtrl in AEv.Modifiers) and
      (not (kmAlt in AEv.Modifiers)) and
      ((AEv.Ch = Ord('v')) or (AEv.Ch = Ord('V'))) and
-     (FBarKind = ebkNone) then
+     (FBar.Kind = ebkNone) then
   begin
     if ReadPasteText(LPasteText) then
     begin
@@ -3224,210 +3203,49 @@ end;
 
 function TEditorPageCtl.BarKind: TEditorBarKind;
 begin
-  Result := FBarKind;
+  Result := FBar.Kind;
 end;
 
 function TEditorPageCtl.BarField: Integer;
 begin
-  Result := FBarField;
+  Result := FBar.Field;
 end;
 
 function TEditorPageCtl.BarText: string;
-var
-  LS: TEditorFindBarState;
 begin
-  { T4.1：模型 note 优先（非法正则等显式态）；FBarNote 保留兼容。 }
-  if FBarModel.NoteText <> '' then
-    Exit(FBarModel.NoteText);
-  if FBarNote <> '' then
-    Exit(FBarNote);
-  if FBarKind = ebkGoto then
-    Exit('▸:' + FBarModel.GotoText);
-  if FBarKind = ebkNone then
-    Exit('');
-  LS := Default(TEditorFindBarState);
-  LS.Query := FBarModel.QueryText;
-  LS.Replace := FBarModel.ReplaceText;
-  LS.Hits := FEd.FindHitCount;
-  LS.Cur := FEd.FindCursor;
-  LS.Field := FBarModel.Field;
-  LS.ReplaceMode := FBarKind = ebkReplace;
-  LS.WholeWord := FBarModel.WholeWord;
-  LS.Regex := FBarModel.Regex;
-  LS.ExplicitCase := FBarModel.ExplicitCase;
-  LS.UnicodeFold := FBarModel.UnicodeFold;
-  LS.Truncated := FEd.FindHitTruncated;
-  LS.Width := FBarWidth;
-  Result := EditorFindBarText(LS);
+  Result := FBar.Text;
 end;
 
 function TEditorPageCtl.BarShortcut(const AEv: TKeyEvent): Boolean;
 begin
-  Result := False;
-  if (not (kmCtrl in AEv.Modifiers)) or (AEv.Code <> kcChar) then
-    Exit;
-  case AEv.Ch of
-    Ord('f'), Ord('F'):
-      begin
-        BarOpen(ebkFind);
-        Result := True;
-      end;
-    Ord('h'), Ord('H'):
-      begin
-        BarOpen(ebkReplace);
-        Result := True;
-      end;
-    Ord('g'), Ord('G'):
-      begin
-        BarOpen(ebkGoto);
-        Result := True;
-      end;
-  else
-    begin end;
-  end;
+  Result := FBar.Shortcut(AEv);
 end;
 
 procedure TEditorPageCtl.BarOpen(AKind: TEditorBarKind);
-var
-  LSel, LPre: string;
 begin
-  CompClose;                             { 栏与弹层互斥：栏开即收弹层 }
-  FBarNote := '';
-  LPre := FEd.FindQuery;
-  { 选区预填（单行选区）：Ctrl+F 直接查选中词；多行选区留上次查询。 }
-  if (AKind <> ebkGoto) and (LPre = '') and (FEd.Editor <> nil) and
-     FEd.Editor.HasSelection then
-  begin
-    LSel := FEd.Editor.SelectedText;
-    if (LSel <> '') and (System.Pos(#10, LSel) = 0) then
-      LPre := LSel;
-  end;
-  FBarModel.Open(AKind, LPre);
-  SyncBarFields;
-  if AKind <> ebkGoto then
-    ResearchFind;                        { flags 装配单源（regex/fold/case） }
+  FBar.Open(AKind);
 end;
 
 procedure TEditorPageCtl.BarClose(AClearFind: Boolean);
 begin
-  if AClearFind then
-    FEd.FindClose;
-  FBarModel.Close;
-  SyncBarFields;
-  FBarNote := '';
+  FBar.Close(AClearFind);
 end;
 
-{ R882 T0.3：单行栏字段的粘贴归一——CR/LF 折成一个空格（不把多行字面
-  塞进单行字段），其余 UTF-8 字节原样保留。 }
-procedure TEditorPageCtl.BarChanged(AResearch: Boolean);
+function TEditorPageCtl.ActiveEditorForBar: TEditorFile;
 begin
-  FBarNote := '';
-  if AResearch and (FBarKind <> ebkGoto) then
-    ResearchFind;
+  Result := FEd;
 end;
 
-{ T4.1：栏状态 → 编辑面查找（flags 装配单源 + 非法正则 fail-soft）。
-  EditorFindTryCompile 失败 → 清空命中集 + 模型 note 显示错误，不重扫、
-  不写 buffer（显式空态，合 CONTRACT §26 借鉴的 opencode 显式态）。 }
-procedure TEditorPageCtl.ResearchFind;
-var
-  LFlags: TEditorFindFlags;
-  LErr: string;
+procedure TEditorPageCtl.OnBarOpen;
 begin
-  SyncBarFields;
-  { 形参序 = (query, wholeWord, regex, unicodeFold, explicitCase)。
-    T4.1：UnicodeFold 是**显式开关**（Alt+F），默认关——默认走既有 ASCII
-    字面量快路径，1MiB find 门零回归。regex 优先，不叠 fold。 }
-  LFlags := EditorFindFlagsOfEx(FBarModel.QueryText, FBarModel.WholeWord,
-    FBarModel.Regex, FBarModel.UnicodeFold, FBarModel.ExplicitCase);
-  if not EditorFindTryCompile(FBarModel.QueryText, LFlags, LErr) then
-  begin
-    FEd.FindClose;
-    FBarModel.SetNote('非法正则：' + LErr);
-    Exit;
-  end;
-  FBarModel.ClearNote;
-  FEd.FindBeginEx(FBarModel.QueryText, LFlags);
-end;
-
-{ 模型 → FBar* 兼容投影（BarCommit/BarReplaceAll/旧读口零改语义）。 }
-procedure TEditorPageCtl.SyncBarFields;
-begin
-  FBarKind := FBarModel.Kind;
-  FBarField := FBarModel.Field;
-  FBarQuery := FBarModel.QueryText;
-  FBarReplace := FBarModel.ReplaceText;
-  FBarGoto := FBarModel.GotoText;
-  FBarWhole := FBarModel.WholeWord;
+  CompClose;                             { 栏与弹层互斥：栏开即收弹层 }
 end;
 
 function TEditorPageCtl.BarPasteText(const AText: string): Boolean;
-var
-  LText: string;
-  LResearch: Boolean;
 begin
-  Result := FBarKind <> ebkNone;
-  if (not Result) or (AText = '') then
-    Exit;
-  { T4.1：goto 段数字过滤 + 8 位帽已在纯模型 ApplyPaste 内收口；非 goto
-    段仍走既有 EditorBarPasteSanitize（CR/LF 归一单源），由模型插光标。 }
-  if FBarKind = ebkGoto then
-    LText := AText
-  else
-    LText := EditorBarPasteSanitize(AText);
-  if LText = '' then
-    Exit;
-  FBarModel.ApplyPaste(LText);
-  LResearch := (FBarKind <> ebkGoto) and (FBarModel.Field = 0);
-  SyncBarFields;
-  BarChanged(LResearch);
-end;
-
-procedure TEditorPageCtl.BarCommit;
-var
-  LLine: Integer;
-begin
-  case FBarKind of
-    ebkFind:
-      begin
-        if FBarQuery = '' then
-          FEd.FindClose
-        else
-          FEd.FindStep(0);               { 光标落到当前命中 }
-        FBarKind := ebkNone;             { 命中保留：F3 / Ctrl+N/P 继续循环 }
-        FBarField := 0;
-      end;
-    ebkReplace:
-      if not FEd.ReplaceCurrent(FBarReplace) then
-        FBarNote := kEditorBarNoHit;
-    ebkGoto:
-      begin
-        if not EditorJumpLineOf(FBarGoto, LLine) then
-          FBarNote := kEditorBarBadLine
-        else
-        begin
-          FEd.GotoLine(LLine);
-          FBarKind := ebkNone;
-          FBarField := 0;
-        end;
-      end;
-  else
-    begin end;
-  end;
-end;
-
-procedure TEditorPageCtl.BarReplaceAll;
-var
-  LN: Integer;
-  LTruncated: Boolean;
-begin
-  LN := FEd.ReplaceAllOccurrences(FBarReplace, LTruncated);
-  if LTruncated then
-    FBarNote := kEditorBarTooManyHits
-  else if LN <= 0 then
-    FBarNote := kEditorBarNoHit
-  else
-    FBarNote := IntToStr(LN) + ' 处已替换';
+  Result := FBar.Kind <> ebkNone;
+  if Result then
+    FBar.PasteText(AText);
 end;
 
 { ---- E5 补全弹层 / 参数提示 ---- }
@@ -5763,68 +5581,28 @@ end;
 
 function TEditorPageCtl.BarKey(const AEv: TKeyEvent): Boolean;
 var
-  R: TFindBarKeyResult;
+  LWantPaste, LWantCopy: Boolean;
   LPasteText: string;
 begin
-  Result := False;
-  if FBarKind = ebkNone then
+  Result := FBar.Key(AEv, LWantPaste, LWantCopy);
+  if not Result then
     Exit;
-  Result := True;                        { 栏开：一律吞键 }
-  { T4.1：键路全权委托纯模型（core TLineEdit 编辑内核 + 元键/历史/标志）。
-    宿主只按 TFindBarKeyResult 位执行副作用。 }
-  R := FBarModel.HandleKey(AEv);
-  if R.UndoRedo then
-  begin
-    FEd.KeyOp(AEv);                      { Ctrl+Z/Y 直达编辑面撤销/重做 }
-    BarChanged(False);
-    SyncBarFields;
-    Exit;
-  end;
-  if R.WantPaste then
+  if LWantPaste then
   begin
     { T4.3：栏内 Ctrl+V 接系统剪贴板读链（与正文同一门面）。
-      成功 → 写当前字段（BarPasteText 内按 goto/find/replace 收口），
-      查询段变动触发重扫；失败 → 落显式 note（栏内无 core 内建可回退，
-      不静默、不写空串）。 }
+      成功 → 写当前字段（PasteText 内按 goto/find/replace 收口）；
+      失败 → 显式 note（栏内无 core 内建可回退，不静默、不写空串）。 }
     if ReadPasteText(LPasteText) then
-    begin
-      BarPasteText(LPasteText);
-      FBarModel.ClearNote;
-    end
+      FBar.PasteText(LPasteText)
     else
-      FBarModel.SetNote(kEditorBarNoClipText);
-    SyncBarFields;
+      FBar.SetNote(kEditorBarNoClipText);
     Exit;
   end;
-  if R.WantCopy then
+  if LWantCopy then
   begin
-    if (FCopy <> nil) and (FBarModel.SelectedText <> '') then
-      FCopy(FBarModel.SelectedText);
-    SyncBarFields;
-    Exit;
+    if (FCopy <> nil) and (FBar.SelectedText <> '') then
+      FCopy(FBar.SelectedText);
   end;
-  if R.CloseBar then
-  begin
-    BarClose(True);
-    Exit;
-  end;
-  if R.Commit then
-  begin
-    SyncBarFields;
-    BarCommit;
-    Exit;
-  end;
-  if R.ReplaceAll then
-  begin
-    SyncBarFields;
-    BarReplaceAll;
-    Exit;
-  end;
-  SyncBarFields;
-  if R.Research then
-    ResearchFind
-  else if R.Changed then
-    BarChanged(False);
 end;
 
 function TEditorPageCtl.SaveBegin(out APath, AText: string): Boolean;
@@ -5846,7 +5624,7 @@ begin
   { T4.3：焦点路由单源（session.clipboard 纯判据）。栏开 → cptField；
     正文有选区 → cptReplaceSelection、无选区 → cptInsertCaret，两者都走
     FEd.PasteAtCaret（core 写漏斗已按选区语义处理，单撤销步不变）。 }
-  case FBarKind of
+  case FBar.Kind of
     ebkGoto: LFocus := cpfGotoBar;
     ebkFind, ebkReplace: LFocus := cpfFindBar;
   else
@@ -6822,8 +6600,8 @@ begin
       ' 无操作', FTheme);
   { E3-T2 页脚栏：栏开即整行强调带 + 栏文（含命中计数；行文优先），
     并让位静态提示/备忘。 }
-  FBarWidth := LWidth;
-  if FBarKind <> ebkNone then
+  FBar.SetWidth(LWidth);
+  if FBar.Kind <> ebkNone then
   begin
     LNote := ClipToWidth(BarText, LWidth);
     ABuf.FillRect(TRect.Make(ALayout.Side.X,

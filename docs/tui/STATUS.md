@@ -54,7 +54,7 @@
 
 **干净态总验（main 上一次性重跑，全绿）**：`accept-0.1.0` 18/18；`test-tui` 65 套件；`check-editor-1m` 12/12（p50≈420µs / p99≈550µs）；G3F 9/9、异常 8/8；SIGKILL 恢复 20/20；4 个真 PTY 用户路径门；性能门 `gate_us=0 / old_us≈38000`；空闲 CPU ≤0.1%；四静态门、结构门（6217L/229M）、docs/diff 全绿。注：`accept-0.1.0` 的 case 13（worktree list）需要 `.git`，`git archive` 裸目录必然失败、真实仓库环境 18/18 PASS —— 不是产品缺陷。
 
-**仍未做完（如实）**：1 张 WIP（T3.2 组合层拆分）、0 张 BLOCKED、1 张 TODO（T7.5 可选）。**下一刀若继续**：T3.2 下一个数据驱动纯逻辑候选或 T7.5 可选编辑预测；不继续也已经是完整可用的 0.1.0。
+**仍未做完（如实）**：1 张 WIP（T3.2 组合层拆分：findbar 已下沉，completion/paint/问题面板等状态簇剩余；≤800 行 DoD 未达）、0 张 BLOCKED、1 张 TODO（T7.5 可选）。**下一刀若继续**：T3.2 下一个数据驱动纯逻辑候选或 T7.5 可选编辑预测；不继续也已经是完整可用的 0.1.0。
 
 ---
 
@@ -96,7 +96,7 @@
 | 卡 | 状态 | 证据锚 / 说明 |
 |---|---|---|
 | T3.1 filestate 拆分 | **DONE** | R901；删 3701 行，门面 + 7 层继承链，8 单元全 ≤800 行 |
-| T3.2 session.editor 拆分 | **WIP** | **R987 L0** 冻结护栏（6397L/229M 只许减，5 组负控 + 真实 +1 行生产级负控）→ **R989 L1** hover 首搬（冻结 6338）→ **R990 L2** 共享骨架（无虚函数）+ signature 复用（冻结 6288）→ **R991 L3** references 复用 + 骨架并列窄方法（2 项版本陈旧 / Activate 不增 applied，**不硬塞 4 项闸**）→ **R4 L4 纯逻辑下沉** `TrimTrailingInRange`（61L/0 字段伪方法 → `editor.doc.EditorTrimTrailingInRange`），**冻结 6154** → **R5 L5 gutter 几何/行号下沉**（`editor.gutter`），**冻结 6094**。每刀真实减量：6397→6338→6288→6217→6154→6094。L4 顺带修 2 个真缺陷：0-based `LineStart` 偏移在 1-based string 上的 **off-by-one**（整行空白漏删首字节；负控 `expected 1 actual 0` 精确红）+ 逐行 `+=` 的 **O(n²)** → `IStringBuilder` 线性。门测 `test_editor` 109/109、真实 `TrimTrailingWhitespace` 集成 9/9。范式 = 状态自持 + 门面转发 + 共享骨架 + 纯逻辑归位，零 context 层、零热路径改动。DoD「≤800 行」尚未达成（组合层 88 字段硬拆会撕裂不变量），后续只做数据驱动的低耦合真候选 |
+| T3.2 session.editor 拆分 | **WIP** | **R987 L0** 冻结护栏（6397L/229M 只许减，5 组负控 + 真实 +1 行生产级负控）→ **R989 L1** hover 首搬（冻结 6338）→ **R990 L2** 共享骨架（无虚函数）+ signature 复用（冻结 6288）→ **R991 L3** references 复用 + 骨架并列窄方法（2 项版本陈旧 / Activate 不增 applied，**不硬塞 4 项闸**）→ **R4 L4 纯逻辑下沉** `TrimTrailingInRange`（61L/0 字段伪方法 → `editor.doc.EditorTrimTrailingInRange`），**冻结 6154** → **R5 L5 gutter 几何/行号下沉**（`editor.gutter`），**冻结 6094** → **L6（2026-12-07）查找栏控制器下沉** `editor.findbar.ui`（`TFindBarModel` 实例/note/宽度/打开关闭/重搜/提交/全部替换/粘贴/鼠标；页面只留公共门面 + 系统剪贴板/补全互斥副作用），**冻结 6656L/256M**（T7.1 后基线 6878/257；本刀 -222L/-1M）。每刀真实减量：6397→6338→6288→6217→6154→6094→6878（T5.3/T7.1 接线净增）→6656。L4 顺带修 2 个真缺陷：0-based `LineStart` 偏移在 1-based string 上的 **off-by-one** + 逐行 `+=` 的 **O(n²)** → `IStringBuilder` 线性。门测 `test_editor` **140/140**（新增 findbar controller 直驱腿）、真实 `TrimTrailingWhitespace` 集成 9/9。范式 = 状态自持 + 门面转发 + 共享骨架 + 纯逻辑归位，零 context 层、零热路径改动。DoD「≤800 行」尚未达成（组合层剩余 completion/paint/问题面板等状态簇），后续只做数据驱动的低耦合真候选 |
 | T3.3 词法判据单源 | **DONE** | R919；新增 `code888.tui.lex`，删 4 份副本 |
 | T3.4 双语法引擎单源 / 16 语言 | **DONE** | R921；core `e995e31284`，`test_tui_syntax` 17/17 |
 | T3.5 死代码与双枚举清理 | **DONE** | R920；删 `editor.paste` 与 `TFileOpenVerdict` |

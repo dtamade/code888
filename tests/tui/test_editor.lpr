@@ -67,6 +67,7 @@ uses
   code888.tui.editor.options,
   code888.tui.editor.find,
   code888.tui.editor.findbar,
+  code888.tui.editor.findbar.ui,
   code888.tui.editor.diagnostics,
   code888.tui.editor.problems,
   code888.tui.editor.mouse,
@@ -4657,6 +4658,65 @@ end;
 
 { T4.1 L4 — 真装配层：TEditorPageCtl 栏键路委托模型 + flags 投影 +
   非法正则 fail-soft + 栏文 R/C 标 + 粘贴插光标 + 历史。 }
+type
+  TFindBarTestHost = class
+  public
+    Ed: TEditorFile;
+    function GetEditor: TEditorFile;
+  end;
+
+function TFindBarTestHost.GetEditor: TEditorFile;
+begin
+  Result := Ed;
+end;
+
+procedure TestFindBarControllerT32;
+var
+  H: TFindBarTestHost;
+  C: TEditorFindBarCtl;
+  Ed: TEditorFile;
+  LWantPaste, LWantCopy: Boolean;
+begin
+  Ed := TEditorFile.Create;
+  H := TFindBarTestHost.Create;
+  H.Ed := Ed;
+  C := TEditorFindBarCtl.Create(@H.GetEditor, nil);
+  try
+    CheckTrue(Ed.Open('w/t32-fb.txt', 'alpha beta alpha'#10, lgNone),
+      'editor opens');
+    C.SetWidth(40);
+    C.Open(ebkFind);
+    CheckTrue(C.Kind = ebkFind, 'controller opens find');
+    C.PasteText('alpha');
+    CheckTrue(Pos('alpha', C.Text) > 0, 'bar text carries query');
+    CheckEqual(Int64(2), Int64(Ed.FindHitCount), 'two hits');
+    CheckTrue(C.Key(KeyCodeEvent(kcEnter, []).Key, LWantPaste, LWantCopy),
+      'enter consumed');
+    CheckTrue(C.Kind = ebkNone, 'find commit closes bar');
+
+    C.Open(ebkGoto);
+    C.Key(KeyCodeEvent(kcEnter, []).Key, LWantPaste, LWantCopy);
+    CheckTrue(Pos(kEditorBarBadLine, C.Text) > 0, 'bad goto note');
+    C.Close(False);
+
+    C.Open(ebkReplace);
+    C.Key(KeyCodeEvent(kcTab, []).Key, LWantPaste, LWantCopy);
+    C.PasteText('ALPHA');
+    C.Key(KeyCodeEvent(kcEnter, [kmCtrl]).Key, LWantPaste, LWantCopy);
+    CheckEqual('ALPHA beta ALPHA'#10, Ed.EditorContent, 'replace all applied');
+    CheckTrue(Pos('2 处已替换', C.Text) > 0, 'replace-all note');
+    C.Close(True);
+
+    CheckTrue(C.Shortcut(KeyCharEvent(Ord('f'), [kmCtrl]).Key),
+      'ctrl+f shortcut opens');
+    CheckTrue(C.Kind = ebkFind, 'shortcut kind');
+  finally
+    C.Free;
+    H.Free;
+    Ed.Free;
+  end;
+end;
+
 procedure TestFindBarWiredT41;
 var
   Th: TTuiTheme;
@@ -9715,6 +9775,7 @@ begin
   T.Test('find bar model pure (T4.1)', @TestFindBarModelPure);
   T.Test('find matcher regex/fold (T4.1)', @TestFindMatcherT41);
   T.Test('find bar wired (T4.1)', @TestFindBarWiredT41);
+  T.Test('find bar controller (T3.2)', @TestFindBarControllerT32);
   T.Test('editor page diagnostics (T6.2)', @TestEditorPageDiagnostics);
   T.Test('editor page problems (T6.2)', @TestEditorPageProblems);
   T.Test('multi cursor basic (T5.1)', @TestEditorMultiBasic);
