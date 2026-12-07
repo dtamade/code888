@@ -236,6 +236,10 @@ type
       assembler; TCP/HTTP/WS stay False. Local-only policy (full-access /
       sandbox=none) checks this. }
     FLocalTransport: Boolean;
+    { LR-42: bounded command_id -> result payload receipts (mutating RPCs). }
+    FReceiptKeys: TStringArray;
+    FReceiptVals: TStringArray;
+    FReceiptNext: Integer;
     FSubKinds: TStringArray;
     { M14 R2: 跟随会话过滤表（空 = 全会话；非空 = 只收表内 sessionId，per-connection 私有）。 }
     FSubSessionIds: TStringArray;
@@ -296,6 +300,8 @@ type
     function BuildPayload(const AId, ARoot: string;
       AExplicitIdentity: Boolean): IServerSessionPayload;
     { 满表返 -1（table-full sentinel，不增长；调用方必须守卫，禁索引 FEntries[Ent]）。 }
+    function ReceiptLookup(const AKey: string; out AVal: string): Boolean;
+    procedure ReceiptStore(const AKey, AVal: string);
     function CreateOrGet(const AId, ARoot: string;
       AExplicitIdentity: Boolean = False): TAgentEntryHandle;
     function EnsureProvider: TLLMProvider;
@@ -1995,6 +2001,39 @@ begin
   if Result < 0 then Result := LeaseEntry(Sessions.AcquireExisting(AId));
 end;
 
+function TAgentServer.ReceiptLookup(const AKey: string; out AVal: string): Boolean;
+var
+  I: Integer;
+begin
+  AVal := '';
+  for I := 0 to High(FReceiptKeys) do
+    if FReceiptKeys[I] = AKey then
+    begin
+      AVal := FReceiptVals[I];
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+procedure TAgentServer.ReceiptStore(const AKey, AVal: string);
+begin
+  if (AKey = '') or (AVal = '') then
+    Exit;
+  if Length(FReceiptKeys) < 256 then
+  begin
+    SetLength(FReceiptKeys, Length(FReceiptKeys) + 1);
+    SetLength(FReceiptVals, Length(FReceiptVals) + 1);
+    FReceiptKeys[High(FReceiptKeys)] := AKey;
+    FReceiptVals[High(FReceiptVals)] := AVal;
+  end
+  else
+  begin
+    FReceiptKeys[FReceiptNext] := AKey;
+    FReceiptVals[FReceiptNext] := AVal;
+    FReceiptNext := (FReceiptNext + 1) mod 256;
+  end;
+end;
+
 function TAgentServer.CreateOrGet(const AId, ARoot: string;
   AExplicitIdentity: Boolean): TAgentEntryHandle;
 var
@@ -2363,6 +2402,14 @@ begin
       'protocolVersion is required', AResponse, AHasResponse);
     Exit;
   end;
+  if VerV.AsInt <> kServerProtocolVersion then
+  begin
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+      'unsupported protocolVersion ' + IntToStr(VerV.AsInt) +
+      ' (server ' + IntToStr(kServerProtocolVersion) + ')',
+      AResponse, AHasResponse);
+    Exit;
+  end;
   B := JsonBuilder(64);
   B.BeginObject;
   B.Key('protocolVersion');
@@ -2371,6 +2418,14 @@ begin
   B.Str(CODE888_VERSION);
   B.Key('methods');
   B.Int(kServerMethodCount);
+  B.Key('minClientProtocol');
+  B.Int(kServerProtocolVersion);
+  B.Key('capabilities');
+  B.BeginArray;
+  B.Str('approval.request');
+  B.Str('event.stream');
+  B.Str('pty.caps');
+  B.EndArray;
   B.EndObject;
   RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
 end;
@@ -3060,7 +3115,8 @@ function TAgentServer.HandleSessionCreate(const AMsg: TJsonRpcMessage;
 var
   IdV, RootV: TJsonValue;
   SessId, Root, WtId: string;
-  ReqProfile, ReqSandbox, IdErr: string;
+  ReqProfile, ReqSandbox, IdErr, CmdId, RKey, RVal: string;
+  CmdV: TJsonValue;
   Ent: Integer;
   B: IJsonBuilder;
   LTicket: Int64;
@@ -3095,6 +3151,16 @@ begin
   if not ValidateIdentityPolicy(FLocalTransport, ReqProfile, ReqSandbox, IdErr) then
   begin
     RespondError(AMsg, JSONRPC_INVALID_PARAMS, IdErr, AResponse, AHasResponse);
+    Exit;
+  end;
+  CmdId := '';
+  CmdV := P.ObjectGet('command_id');
+  if CmdV.IsValid and (CmdV.Kind = jnkString) then
+    CmdId := CmdV.AsStr.ToString;
+  RKey := FAuthToken + '|' + CmdId;
+  if (CmdId <> '') and ReceiptLookup(RKey, RVal) then
+  begin
+    RespondResult(AMsg, RVal, AResponse, AHasResponse);
     Exit;
   end;
   if SessId = '' then
@@ -3165,6 +3231,8 @@ begin
   B.Key('bound_worktree_id');
   B.Str(WtId);
   B.EndObject;
+  if CmdId <> '' then
+    ReceiptStore(RKey, B.ToString);
   RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
 end;
 

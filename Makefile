@@ -1107,6 +1107,12 @@ check-approval-loop: test-approval-loop
 check-server-security: code888
 	python3 scripts/check_server_security.py $(BIN_DIR)/code888
 
+check-hello-negotiation: code888
+	python3 scripts/check_hello_negotiation.py $(BIN_DIR)/code888
+
+check-command-receipts: code888
+	python3 scripts/check_command_receipts.py $(BIN_DIR)/code888
+
 check-session-integrity: code888
 	python3 scripts/check_session_integrity.py $(BIN_DIR)/code888
 
