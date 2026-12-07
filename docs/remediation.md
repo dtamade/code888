@@ -1,3 +1,1354 @@
+# code888 0.3.0 — 与六家同席整改 Plan（Peer Table · 2026-12-08 · 现行单源）
+
+> **适用范围（一事一主源）**：本文件自本标题起是 code888「从 0.2.0 Local GA 走到与 codex / Claude Code / grok-build / opencode / deepseek-harness / t3code 同席」的唯一现行整改 Plan。其下 0.2.0 Launch Readiness 与更早模块记录是历史证据，保留追溯，不再指导开工；两者冲突时以本 Plan 为准。
+>
+> **对照集**：用户点名 codex / Claude Code / grok-build / opencode / dsh 五家；`AGENTS.md §3` 另固定 `t3code`（多端/手机协同），故本 Plan 用**六家**。t3code 证据沿用 [`docs/reference-codebases.md`](reference-codebases.md) §1.2（2026-11-19 复核），本轮不重跑源码；其余五家为本轮 2026-12-08 实测（codex `b12ac84be`、opencode `83fffc8b53`、grok-build `2bdd1d6a`、dsh `fcc0ad46`、Claude Code `2.1.336` 可观测 CLI/状态 + 官方文档）。
+>
+> **基线**：code888 `main d617654e`（0.2.0 stable 已公开发布；工作树干净）；FPC 3.3.1；`NEXTPAS_CORE.rev = 0c1b961b`；GitHub `dtamade/code888` public，release `v0.2.0` 已发布。
+>
+> **纪律**：只消费 `nextpas.core.*` facade，禁 FPC RTL；core 缺能力走独立 worktree 反哺并登记 `scripts/core-required-symbols.txt`；一次主攻一个模块；关键设计先对照六家并写明借/拒/理由；不留 TODO/占位/半成品；文档与代码同周期同步。
+
+---
+
+## 0. 执行摘要
+
+### 0.1 当前站位（已核对源码，修正 0.2.0 快照误读）
+
+code888 0.2.0 的强项是**可验证内核**：
+
+- 会话五面 verify、确定性 replay、SIGKILL 崩溃矩阵、checkpoint/rewind/archive、脱敏导出。
+- Linux bwrap/Landlock、exec 内存/CPU/OOM 帽、审批/断点、有界事件、零 SCC、生成式协议/配置/错误文档。
+- TUI 编辑器（多缓冲/多光标/折叠/语义 diff/三方合并）、LSP 全特性、MCP（工具 + prompts/elicitation 部分）、skills、9 个 hooks 事件、workflows、worktrees、daemon/PWA、pair/IDE/relay 纯面。
+- 0.2.0 stable dist/package/SHA256/minisign/SBOM、安装/升级/卸载、公开 GitHub Release、101 套 4073/0/6。
+
+**修正后的真实缺口**（本轮审查纠正了初稿的低估/高估）：
+
+1. **安装/身份/模型**：只有 tar.gz/`install.sh`；无 `login/logout/auth status`、keyring、模型目录/能力/价格、`update`、`init` 向导。41 个 CLI 枚举成员中没有 `login/models/plugin/ide/update`；`docs/privacy.md` 引用的 `session delete/gc`/`update --check` 不存在。
+2. **表面**：无官方 IDE 扩展（只有 `design-conventions §5.1` 契约）、无 ACP、无后台会话（只有 `jobs list`）；`analyze` 是单轮，不是 `exec/run` 流式 headless；无 SDK。
+3. **远程**：已有 `server.pair.pas`（6 位配对码/TTL 纯面）、`server.ide.pas`、`server.relay.pas`、`server.web.pas`（本地 PWA）、core TLS 库；缺的是 **HTTP server TLS 接线、设备 token 持久化/吊销、远程 PWA 认证、跨端恢复**。hub codelink 仍被外部窗口阻塞。
+4. **生态**：无插件清单/安装/启用/禁用/校验/市场；MCP 已有工具 + prompts/elicitation 部分，缺 resources/tasks/deferred/manager/多传输；hooks 已有 **9** 个事件（PreToolUse/PostToolUse/SessionStart/SessionEnd/BudgetExhausted/WorkspaceEvent/PreCompact/PostCompact/TurnInterrupt），缺 matcher/rewrite/async/HTTP/MCP/Notification 等。
+5. **代理面**：权限是 3 profile；`TPermissionDecision` 已存在，但没有 6 模式/来源分层/deny>ask>allow/allow-always；工具无统一 pre/post/around/denial 流水线；`TTurnPhase` 已有 **5 态**（tmPrepare/tmInfer/tmAfterInfer/tmTools/tmDone）+ `check-turn-phase-contract`，缺 Compacting/Cancelled 等真实相位与崩溃矩阵；retry 已有 jitter 0.1，缺显式 outcome；inbox/steer 已有 admit→promote/steer 槽，缺压缩/移动安全边界；compaction 已有 `TCompactPlan` 单趟，缺事务/模型阈值/后台预取/压缩后清单；memory 默认关、关键词 JSON；子代理有 team/SendMessage，缺 list/wait/interrupt/catalog；plan/todo 有视图，缺 durable artifact/reinject。
+6. **平台/信任/规模**：Linux 单平台 GA；macOS/Windows experimental；GitHub 托管 runner 未分配（v0.2.0 由本地同输入构建手动发布）；无 telemetry/OTel（隐私优先可选）；无插件信任/签名；无 docs site/landing/i18n/examples/社区；e2e 网络出口策略是 bwrap `--unshare-net` 全有或全无（无 allowlist/proxy）。
+7. **缺失类别**（初稿 51 gap 未覆盖，本轮补）：浏览器/computer-use、GitHub/PR review + Action、通知事件、MCP server 模式、双向 headless 输入/无障碍/bare 模式、文件 checkpoint 真恢复、市场 ops/eval、定时任务/文档解析、企业代理/CA、t3code 多端证据、用户自定义命令、发布 harness/Plan-ID 门。
+
+### 0.2 目标形态与 release 边界
+
+- **0.3.0「Table Stakes」**：**Linux x86_64 GA**；macOS **beta**（有 runner/FPC darwin/公证则产资产，否则 `BLOCKED (external macOS runner)`，不冒充 GA）；Windows 归 0.4。交付：一行安装、登录/模型/首启、TUI + ACP + VS Code、后台会话、远程 TLS + 配对 + PWA、插件/技能/MCP、权限/工具/outcome/inbox/压缩/记忆/子代理/plan、headless/SDK、文档站。
+- **0.4.0「Parity」**：macOS GA、Windows、移动 App、云任务/团队、市场规模化、telemetry opt-in、模型路由、goal、浏览器、GitHub Action、sans-IO/contributor、attestation。
+- **0.5.0「Excellence」**：企业 MDM/SSO/审计、规模/性能/治理。
+- **同席判定**：0.3.0 完成 = §7 的 Linux GA 矩阵全绿或书面 waiver；0.4.0 完成 = macOS/Windows/移动/云/生态矩阵；不得用 0.4 任务冒充 0.3.0。
+
+### 0.3 六家证据快照（2026-12-08）
+
+- **codex**：Rust 156 crate；app-server daemon + TUI/exec/desktop/cloud/SDK；统一 `ToolOrchestrator`（approval→sandbox→attempt→denial retry/grants）、Guardian auto-review、Starlark exec policy、step context/world-state、多策略 compaction、AgentControl mailbox、插件 manifest/hooks 12/skills、生成 schema、SQLite thread store、`/import` Claude/Cursor。证据：`codex-rs/core/src/tools/orchestrator.rs`、`agent/api.rs`、`context/world_state/mod.rs`、`hooks/src/events/mod.rs`、`plugin/src/manifest.rs`、`app-server-protocol/`、`thread-store/src/store.rs`、`exec-server/`。
+- **Claude Code**：专有 native CLI；TUI + `-p`/stream-json + Agent SDK + VS Code/JetBrains + desktop/web/cloud + remote control + background sessions/agents + plugins/marketplace/eval + ~30 hooks + MCP 全 surface + auto memory + plan/checkpoint/rewind + 6 权限模式 + 语义 auto 分类器 + bwrap/Seatbelt/egress。证据：`claude --help`、`~/.claude/{agents,skills,commands,plugins,plans,jobs,tasks,ide,memory}`、`https://code.claude.com/docs/en/{permission-modes,auto-mode-config,sandboxing,plugins,hooks-guide,context-window,memory,sub-agents,agents,agent-teams,workflows,mcp,channels,checkpointing,sessions,costs}`。内部 IPC unknown。
+- **grok-build**：Rust 107 crate；TUI + headless `-p` + ACP + leader daemon；sampler actor、工具分类/多 toolset、来源分层权限、每命令沙箱/egress/grant、子代理 coordinator、goal + Rhai workflow、两趟压缩、hybrid memory、durable sessions/search、插件市场/更新渠道。证据：`crates/codegen/xai-grok-shell/src/leader/mod.rs`、`crates/common/xai-grok-permission-rules/src/resolution.rs`、`crates/common/xai-grok-sandbox/src/command/`、`crates/codegen/.../task/coordinator.rs`、`xai-grok-compaction/`、`xai-grok-memory/src/search.rs`、`xai-grok-update/`。hooks 16 事件（`xai-grok-hooks/src/event.rs`）。
+- **opencode**：TS/Effect 37 package；本地 HTTP server + TUI/web/desktop/Rust CLI/ACP；durable inbox/steer、step outcome 5 态、权限代数 override/fallback、cache 对齐后台压缩、instruction delta、tool transform registry/per-model policy、resumable subagent/jobs、环境/远程 workspace、插件 transform hooks；**无 OS 沙箱、LSP runtime TODO、无声明式 hooks**。证据：`packages/core/src/session/inbox.ts`、`session/runner/step.ts`、`permission/policy.ts`、`compaction.ts`、`tool.ts`、`packages/server/src/auth.ts`、`packages/client/src/mcp.ts`、`specs/v2/session.md`。
+- **dsh**：TS 370 package、everything-is-a-plugin（Cordis）；web/headless/SDK/ACP，无 TUI；三 waterfall 工具流水线、typed ToolDef、per-call sandbox/approval、事务压缩、subagent activation、Teams task DAG、background jobs、bounded parallel tools、plugin manager/market、NDJSON SDK、model catalog；**无 allow-always、无 turn budget、token 4 chars 估算、hooks 是兼容 shim、MCP partial、默认数据外发**。证据：`docs/tool-execution-pipeline.md`、`docs/subsystems/{sandbox,approval,compaction,subagent,agent-team,jobs,skills}.md`、`packages/core/tools/src/schema.ts`、`packages/sdk/protocol/README.md`、`packages/boot/plugin-manager`、`plugin-market`。
+- **t3code**：TS monorepo `apps/{server,web,mobile,desktop}`；共享客户端核心、连接 direct/relay 路由、事件投影、移动前后台生命周期。证据见 `docs/reference-codebases.md` §1.2（沿用 2026-11-19 复核；本轮未重跑）。**限定**：源码存在不等于设备体验已验收；R03/R06 的真机矩阵必须自测。
+- **code888 0.2.0**：见 §0.1；强在会话/发布/Linux 沙箱/TUI/LSP，弱在产品/生态/远程/跨平台。
+
+**判读**：六家都在产品面/生态面领先；code888 不补规模，补「桌边必备面」，并用「可验证」做差异化。
+
+---
+
+## 1. 目标、边界与书面拒绝
+
+### 1.1 0.3.0 必须达成
+
+1. **五分钟首次成功**：Linux 一行安装 → `login` → `models` → TUI/`exec` 完成真实编辑。
+2. **三个表面**：TUI + ACP（JetBrains/Zed/Neovim）+ 官方 VS Code 扩展；后台会话；远程 TLS/配对/PWA。
+3. **一个生态入口**：插件 manifest/install/enable/disable/validate/trust；技能/命令/代理/hooks/MCP 打包。
+4. **代理面同代**：权限内核、工具流水线、outcome、inbox 安全边界、压缩事务、记忆、子代理控制面、plan、hooks 12+、MCP 生产面、e2e 出口策略。
+5. **可信交付**：Linux GA、macOS beta、CI 绿或显式 runner waiver、签名/校验/SBOM、安装/升级/卸载、文档站/示例/i18n。
+
+### 1.2 0.3.0 明确不做（不是 TODO）
+
+- 不换语言/不重写内核；Pascal + nextpas.core 不变。
+- 不照搬 Effect/Cordis DI/插件运行时；声明式插件 + 显式接口。
+- 不追 provider 数量；固定 10 个注册名/约 7 个适配器 + catalog。
+- 不把语义分类器当安全边界；reviewer 超时/失败回退人工。
+- 不复制 opencode 默认全允许、grok hooks fail-open、dsh 默认外发；code888 fail-closed。
+- 0.3.0 不做 Windows GA、移动原生 App、云多租户、桌面 App、企业 MDM、浏览器自动化、GitHub App、市场规模化、插件 eval；归 0.4/0.5。
+- 不伪造 macOS GA：无 runner/FPC darwin/公证就标 `BLOCKED (external macOS runner)`。
+
+### 1.3 必须保留并加固的差异化高地
+
+1. 会话五面 verify/确定性 replay/崩溃矩阵/checkpoint。
+2. Linux bwrap/Landlock + 每命令策略/grant/egress。
+3. TUI 编辑器/LSP（六家中 opencode LSP TODO、codex 无 LSP、dsh 无 TUI）。
+4. 零 SCC/生成文档/单源契约/发布门。
+5. 本地优先隐私；远程/TLS/配对可自托管。
+
+---
+
+## 2. 完整差距、问题、机会与优先级（G00–G62）
+
+> 完整性主表：每项有任务或书面拒绝；任务卡见 §3。R=0.3.0 书面拒绝/后置；P0=0.3.0 阻断；P1=0.3.0 应做；P2=0.4/0.5。
+
+| ID | 差距/问题（证据） | 六家对照 | code888 现状 | 任务 | 优先级 |
+|---|---|---|---|---|---|
+| G00 | 0.3.0 发布契约/版本/身份/accept/Plan-ID 门未冻结 | 六家均版本化发布 | 0.2.0 契约只覆盖 0.2.0；`check_plan_id_graph.py` 只认 LR/REL；无 `accept-0.3.0` | D04/D06 | P0 |
+| G01 | 安装只有 tar.gz/install.sh；macOS/Windows 无安装器 | codex curl/PS；opencode/dsh npm；grok binary/npm/WinGet；Claude native/IDE | `install.sh` 需手工下载；README 手工解包 | D01 | P0 |
+| G02 | 无 `update`/feed/渠道/回滚；privacy 文档却承诺 `update --check` | 六家均有 auto-update/updater | CLI 无 `ccUpdate`；文档失配 | D03 | P0 |
+| G03 | 无 npm/brew/Docker 渠道 | opencode/dsh npm；codex/grok 多渠道 | 仅 tar.gz | D02 | P0/P2 |
+| G04 | 首启要手写 config/key_file | 六家登录后即用 | quickstart 4 步手工 | A04 | P0 |
+| G05 | 无 login/logout/auth status | codex/Claude/opencode/grok 有登录 | `--provider` + env；doctor 报缺 key | A01 | P0 |
+| G06 | 无 keyring/OS secret store | 六家有凭据链/安全存储 | 0.2.0 拒绝 keyring；key_file 0600 | A02/K01 | P0 |
+| G07 | 无模型目录/能力/上下文/价格/选择器 | codex/Claude/opencode/dsh 有 catalog | 10 注册名硬编码；无 `models` | A03 | P0 |
+| G08 | 无 usage/cost/limit 统一面 | Claude/codex/opencode 有 usage | 局部 token 估算/doctor 行 | A05 | P1 |
+| G09 | 无官方 IDE 扩展（只有 VSCode 契约） | codex VS Code/Cursor；Claude VS Code/JetBrains；grok/opencode/dsh ACP | `design-conventions §5.1` 仅契约 | I02 | P0 |
+| G10 | 无 ACP/编辑器无关协议 | grok/opencode/dsh ACP | 自写 server/LSP | I01 | P0 |
+| G11 | 无后台会话（attach/logs/stop/rm） | Claude `--bg/agents/attach`；codex daemon；grok leader | `jobs list` 只读 | R01 | P0 |
+| G12 | 无 `exec/run` 流式/JSONL/schema/budget/双向输入 | codex exec；Claude `-p` stream-json；opencode run；grok headless | `analyze` 单轮，无输入流/SDK | I03 | P0 |
+| G13 | 无 SDK，只有 server schema | codex TS/Python；Claude TS/Python；dsh NDJSON | `server schema` 单源但无客户端包 | I04 | P0 |
+| G14 | 远程缺 HTTP TLS/设备 token/吊销/远程 PWA；已有 pair/relay/IDE/PWA 纯面 | codex remote/cloud；Claude remote/web；grok ACP/WS；opencode server/cloud | daemon 只回环/UDS；core 有 TLS 库但 server 未接线 | R02/R03/K02 | P0 |
+| G15 | 手机/跨设备接续缺；PWA 只本地；原生 App 无 | Claude mobile/web；codex cloud；t3code mobile | codelink 手机计划被 hub 阻塞 | R03/R04/R06 | P0/P2 |
+| G16 | 无插件清单/安装/启用/禁用/校验/市场 | codex plugin manifest；Claude plugins/market；grok market；dsh plugin_manager | skills/MCP/hooks 平铺；marketplace 写“后继” | E01/E06 | P0/P2 |
+| G17 | hooks 已有 9 事件，缺 matcher/rewrite/async/HTTP/MCP/Notification | codex 12；grok 16；Claude ~30；dsh shim | `THookType` 9 值；Pre/PostToolUse 有 | E03 | P0 |
+| G18 | MCP 已有 tools+prompts/elicitation 部分，缺 resources/tasks/deferred/manager/多传输/server 模式 | Claude MCP 全 surface；codex MCP apps；dsh partial | `mcp list/status` + OAuth + wire | E04 | P0/P2 |
+| G19 | 无从 Claude/Cursor/Codex 导入配置/技能/会话 | codex `/import`；grok `/import-claude` | 无 | E05 | P2 |
+| G20 | 权限 3 profile，不是 6 模式/来源/allow-always；已有 `TPermissionDecision` | Claude 6 模式；codex Starlark/Guardian；grok provenance；opencode algebra | `shared.permissionprofile` 3 值；`permission rules` | F01 | P0 |
+| G21 | 无确定性 auto-review/Guardian 第二门 | codex Guardian；Claude auto mode | 无 | F02 | P1 |
+| G22 | 工具无统一 pre/post/around/denial/grants 流水线 | codex Orchestrator；dsh 3 waterfall；opencode transform | tools registry + hooks pre/post | F02 | P0 |
+| G23 | 无显式 step outcome；已有 jitter 0.1 | opencode 5 态；grok sampler；codex retry | 布尔分类 + 现有 jitter | F03 | P0 |
+| G24 | inbox/steer 已有 admit→promote/steer，缺压缩/移动安全边界/负控 | opencode durable inbox；codex mailbox | `runtime.inbox`/`runtime.steer` | F04 | P0 |
+| G25 | compaction 单趟（`TCompactPlan`），无事务/模型阈值/后台预取/后清单 | opencode cache-aligned；grok 两趟；Claude 保留规则；dsh 事务 | `runtime.compact` 单趟 | F05 | P0 |
+| G26 | context 无不可变快照/world-state/内容寻址 delta | codex world-state；opencode instruction delta；Claude re-inject | `context.prompt` path/size/mtime 缓存 | F06 | P0/P1 |
+| G27 | memory 默认关、关键词 JSON，无 typed/indexed/auto | grok hybrid；Claude auto memory；opencode compaction subagent | `tools.memory` 默认 off，chunks.json | F07/K04 | P1 |
+| G28 | 子代理有 team/SendMessage，缺 list/wait/interrupt/depth/budget/catalog | codex AgentControl；grok coordinator；opencode resumable；dsh activation | `runtime.subagent` 团队 | F08 | P0 |
+| G29 | plan/todo 有视图，缺 durable artifact/审批/压缩后重注入 | Claude plan mode；codex plan；grok goal | `tools.planmode` + TUI plan/todo | F09 | P0 |
+| G30 | 工具目录无预算/搜索/deferred/per-model | codex exposure/search；Claude 16+64 deferred；opencode per-model | 平铺注册；无 search | F10 | P1 |
+| G31 | 无模型路由/fallback/effort 链 | 六家均有 | `provider.routing` 局部 small 路由 | F11 | P2 |
+| G32 | 无 goal/autonomy 独立验证 | grok goal；opencode goal judge；Claude /goal | workflow 有，goal 无 | F12 | P2 |
+| G33 | 无 agent teams/task DAG/shared task list | Claude teams；dsh Teams；grok coordinator | workflow 串行；subagent team | F13 | P2 |
+| G34 | Linux GA；macOS/Windows experimental；macOS 无 runner/darwin FPC/公证 | 六家均 macOS/Windows（程度不同） | macOS/Windows CI experimental | P01/P05/K03 | P1/P2 |
+| G35 | GitHub 托管 runner 未分配；release workflow startup failure；v0.2.0 手动发布 | 六家有 CI/发布 | CI/release 文件就绪，runner 缺 | P03/D05 | P0 |
+| G36 | 无 `session delete/gc`，无状态 TTL；privacy 文档失配 | Claude/codex/grok 有会话管理/GC | 隐私文档引用不存在命令 | P02 | P0 |
+| G37 | 无 telemetry/OTel/本地 metrics | Claude/codex/grok/dsh 有 opt-in | 明确不做外发；doctor 有 | P06 | P2 |
+| G38 | 有 minisign/SBOM/可复现，无 Sigstore/SLSA/attestation | 六家程度不同 | 自签 | P07 | P2 |
+| G39 | 无 docs site/landing/i18n/示例/社区 | 六家均有 docs/discord/多语言 | docs/ 336+ 文件，repo 刚公开 | C01/C02/C03/C04 | P0/P2 |
+| G40 | 文档真值：privacy 引用不存在命令；ROADMAP 仍写 0.2.0 启动；CLI 参考未生成 | 六家 docs 有漂移但 code888 自订真值门 | `docs-check` 有，但 privacy/CLI 未对齐 | C03/P02 | P0 |
+| G41 | `TTurnPhase` 已有 5 态 + 门，缺 Compacting/Cancelled/崩溃矩阵 | dsh Phase union；opencode step outcome | `runtime.turn` 5 态；`check-turn-phase-contract` | X01 | P0 |
+| G42 | TUI 上帝对象；无 sans-IO 边界 | grok sans-IO；opencode 客户端分离 | `tui.session.editor` 6.5k | X02 | P2 |
+| G43 | hooks/MCP/skill 平铺，无 contributor 抽象 | codex extension-api；dsh plugin tree | 平铺注册 | X03 | P2 |
+| G44 | 错误恢复布尔分类；无 tagged decision table | grok RetryDecision；opencode outcome | 布尔 + jitter | X04 | P0 |
+| G45 | 无产品级性能预算/大仓/启动/远程门 | 六家有 perf/bench | bench 分散 | P04 | P1 |
+| G46 | 插件信任=用户权限，无签名/能力授权 | Claude 明示风险；codex extension 隔离；dsh 版本豁免 | 无插件模型 | E02 | P0 |
+| G47 | provider 自写但无 per-model capability（context/effort/compaction） | codex/opencode/dsh catalog | `provider.model` 有限 | A03/F11 | P0/P2 |
+| G48 | 无云端任务/共享/多租户 | codex cloud；Claude web/cloud；opencode DO | 无 | R07/P08 | P2 |
+| G49 | 无桌面 App | codex desktop；Claude desktop；opencode Electron | TUI/PWA | R08 | R |
+| G50 | README 单语；无示例库/i18n | opencode/dsh 多语言；Claude 文档 | 中文为主 | C02 | P1/P2 |
+| G51 | 无浏览器/computer-use；WebSearch 缺 | Claude Chrome；dsh browser-use/computer-use | 只有 FetchUrl；无 search | F14/R09 | P1/P2 |
+| G52 | 无 GitHub/PR review + Action | codex review；Claude GitHub Actions | 无 | I05 | P2 |
+| G53 | hooks 缺 Notification/StopFailure/Cancelled 等通知事件 | grok/Claude 有 Notification/Stop 家族 | 9 事件 | E03 | P0 |
+| G54 | 无 MCP server 模式（`mcp serve`） | Claude `mcp serve` | 只有 client | E04 | P2 |
+| G55 | headless 无双向输入/无障碍/bare/restricted 模式 | Claude `--input-format`/`--ax-screen-reader`/`--bare`；codex exec | I03 只有输出计划 | I03 | P0 |
+| G56 | checkpoint 文件真恢复未接（`fs_restored=false`）；无 CLI/TUI fork | Claude/codex/grok checkpoint/fork | `session.checkpoint` 有 marker；`ForkSession` 内部 | F15 | P1 |
+| G57 | 无市场 ops/eval/插件 configure/details | Claude plugin marketplace/eval；codex marketplace | 无 | E01/E06 | P2 |
+| G58 | 无定时任务/文档附件解析 | dsh schedule/document；Claude ScheduleWakeup | 无 | R10 | P2 |
+| G59 | 出口策略全有或全无（bwrap `--unshare-net`），无 allowlist/proxy/企业 CA | codex/grok/Claude 有 egress/proxy | 无 | F16/K05/P08 | P1/P2 |
+| G60 | t3code 多端证据未入 Plan | t3code `apps/mobile`/client-runtime | M14 手机计划 | R03/R06 | P0/P2 |
+| G61 | 用户自定义 slash/命令/插件命令未打包 | Claude commands/plugins；dsh plugin | TUI slash 25 内置 | E01 | P0 |
+| G62 | 发布 harness/accept/Plan-ID/CLI 文档未更新 | 六家有 release/CLI docs | `check_plan_id_graph.py` 只认 LR；无 accept-0.3.0 | D04/D06/C03 | P0 |
+
+**完整性声明**：G00–G62 共 63 项覆盖六家证据与 code888 现状的全部已确认差距/机会；每项有任务或书面拒绝（R）。0.4/0.5 任务在 §3/§4 标注，不阻塞 0.3.0。
+---
+
+## 3. 任务卡
+
+> 0.3.0 任务卡固定十项：问题 / 根因 / 目标形态 / 涉及范围 / API·架构 / 前置依赖 / 测试与验证 / 性能 / 兼容·迁移 / 完成标准。0.4/0.5 卡片至少含问题/目标/依赖/验收/优先级；拒绝卡只写理由与边界。任务按 §4 波次执行；标 `0.4`/`0.5`/`R` 的不阻塞 0.3.0。
+
+### D01 一行安装器（Linux 0.3.0 / macOS beta）
+
+- **问题**：用户必须手工下载 tar.gz、解包、`install.sh --from`；没有 `curl | sh` 默认路径（G01）。
+- **根因**：0.2.0 只做包内安装，没有引导下载 + 验签 + 平台检测 + PATH 的引导层；macOS 无资产/公证。
+- **目标形态**：Linux x86_64：`curl -fsSL <GitHub raw 固定 URL>/install.sh | sh` 完成平台检测、下载 release、SHA256+minisign 验签、安装到 `~/.local`、PATH 提示；macOS arm64/x86_64 为 **beta**（有 runner/公证则产资产，否则 `BLOCKED (external macOS runner)`）；`--version/--prefix/--no-modify-path/--uninstall`。
+- **涉及范围**：`install.sh`（引导层与包内层分离）、`scripts/install-channels.sh`（新）、`docs/user/install.md`、`README.md`、release 资产命名、`scripts/check-install-channels.py`（新）。
+- **API·架构**：只依赖 POSIX sh + curl/wget + sha256sum/shasum + minisign（缺失 fail-closed 或显式 `--insecure-skip-verify`）；URL 用 `https://github.com/dtamade/code888/releases/latest/download/`（不自造域名）；引导脚本自身版本化；macOS 不冒充 GA。
+- **前置依赖**：D04、D05a；D05b（macOS beta）可选。
+- **测试与验证**：Linux 容器 `curl | sh`；macOS runner（若可用）同链；正控安装/负控篡改 SHA/签名/断网/无 minisign/只读 prefix；`check-install-channels.py`；安装后 `version --format json` 身份匹配。
+- **性能**：冷启动 ≤60s（不含下载）；脚本 <500 行。
+- **兼容·迁移**：保留 `install.sh --from`；0.2.0 用户可原地升级；不删 `~/.code888`。
+- **完成标准**：Linux 干净机一条命令成功；macOS 有证据或明确 BLOCKED；负控全红；文档只留一条推荐路径。
+
+### D02 分发渠道（npm 0.3.0；brew/Docker 0.4）
+
+- **问题**：只有 tar.gz；无 npm/brew/Docker（G03）。
+- **根因**：0.2.0 把可复现包当终点；渠道需要平台二进制映射/账号。
+- **目标形态**：0.3.0 `npx @code888/cli` 薄包装（postinstall/optionalDependencies 下载平台二进制，SHA/签名校验）；0.4 `brew install dtamade/tap/code888`、`docker run ghcr.io/dtamade/code888:0.3.0`。
+- **涉及范围**：`packaging/npm/`、`packaging/homebrew/`（0.4）、`Dockerfile`、`.github/workflows/release.yml`、`docs/user/install.md`。
+- **API·架构**：npm 不含 Pascal 源码；按 platform/arch 选二进制包；shim 透传 argv/exit；Homebrew Formula 双校验；Docker 非 root/只读根/挂载 `~/.code888`。
+- **前置依赖**：D01a、D05a；D02b（brew/Docker，0.4）依赖 D02a；npm/ghcr/tap 账号为可选外部项。
+- **测试与验证**：干净 Node 20/22 `npm pack` + 本地安装；`docker build/load` 本地镜像；`brew install --build-from-source` 本地 formula；发布账号缺失时 `BLOCKED (external account)`，不阻塞 0.3.0；负控错架构/SHA/离线。
+- **性能**：npm 安装 ≤90s；镜像 ≤120MB；启动无 Node 运行时依赖。
+- **兼容·迁移**：tar.gz 继续；渠道新增；版本/tag 一致。
+- **完成标准**：0.3.0 npm 本地 e2e；0.4 brew/Docker 发布 e2e（或明确 external）。
+
+### D03 `code888 update` 与渠道/回滚
+
+- **问题**：无更新命令/feed/渠道/回滚；privacy 文档承诺 `update --check`（G02）。
+- **根因**：0.2.0 只做一次性安装；无版本 manifest/签名/回滚目录。
+- **目标形态**：`update --check`（当前/最新/渠道/URL/是否可升级）、`update`（下载、验签、原子替换、保留上一版）、`--channel dev|stable`、`--rollback`；feed 固定 `https://github.com/dtamade/code888/releases/latest/download/update.json`（签名 JSON）。
+- **涉及范围**：`src/code888.cli.updateops.pas`（新）、`cli.base/parse/format`、`scripts/gen-update-manifest.sh`（新）、release workflow、`docs/user/upgrade.md`、`docs/privacy.md`。
+- **API·架构**：manifest schema v1（version/channel/platform/url/sha256/signature/min_core/min_fpc/notes_url）；minisign；缓存到 `$XDG_CACHE_HOME/code888/updates/`；原子 rename；无写权限 fail-closed。
+- **前置依赖**：D04、D05a；D01 可并行。
+- **测试与验证**：本地 fake feed 正控/负控（坏签名/错 SHA/未来/降级/只读/断网）；`--check` 不发会话内容；更新/回滚后 version/doctor/session 正常。
+- **性能**：`--check` ≤2s（网络除外）；更新 ≤5s。
+- **兼容·迁移**：0.2.0 用安装器首升；0.3.0 起支持；不改用户数据。
+- **完成标准**：门/e2e 绿；privacy/upgrade 与命令一致。
+
+### D04 0.3.0 发布契约、版本、门与 Plan-ID/accept 接入
+
+- **问题**：0.3.0 契约未冻结；版本/身份/说明会漂移；`check_plan_id_graph.py` 只认 0.2.0 LR/REL；无 `accept-0.3.0`（G00/G62）。
+- **根因**：发布契约按版本冻结；Plan-ID gate 与 accept 脚本是 0.2.0 专用。
+- **目标形态**：`docs/plans/RELEASE-0.3.0.md` 冻结范围/平台/渠道/兼容/拒绝/签核；版本升 0.3.0；`CHANGELOG.md`/`docs/releases/0.3.0.md`；tag `v0.3.0` 自动 stable；`check-release-contract`/`release-verify`/`Makefile package` 支持 0.3.0；`check_plan_id_graph.py` 双校验 0.3.0 gap/task + 0.2.0 历史图；新增 `accept-0.3.0` target/脚本（D06）；新增 **superseded decisions** 表（LR-60/61/63/64、P3-02 等借/拒/理由/迁移）；每个新 CLI 命令同步 `docs/cli/README.md`/`CONTRACT.md`/`check_cli_contract.py`。
+- **涉及范围**：版本/契约/发布说明/CHANGELOG/签核/门；`scripts/check-release-contract.sh`、`scripts/release-verify.sh`、`Makefile`、`scripts/check_plan_id_graph.py`、`docs/cli/README.md`。
+- **API·架构**：版本语义 0.3.0；channel stable/rc/dev；tag 精确 `v0.3.0` => stable；构建身份字段不变；Plan-ID 脚本不静默跳过。
+- **前置依赖**：无（W0）；D01/D02/D03/D05/D06 依赖。
+- **测试与验证**：`check-release-contract/identity/docs-truth/plan-id-graph`；tag 干跑；契约/README/release notes 交叉；`make -n accept-0.3.0` 存在；负控（删 gap/卡/命令变红）。
+- **性能**：不适用。
+- **兼容·迁移**：0.2.0 契约保留为历史；0.2.0→0.3.0 升级写入 upgrade。
+- **完成标准**：契约/版本/身份/tag/说明/门一致；Plan-ID/accept 可执行。
+
+### D05 发布产物（Linux 0.3.0；macOS beta；Windows 0.4）
+
+- **问题**：release workflow 曾 startup failure；v0.2.0 手动发布；无 aarch64/macOS 资产（G35/G34）。
+- **根因**：托管 runner 未分配；发布矩阵/签名只覆盖 Linux x86_64。
+- **目标形态**：0.3.0 Linux x86_64（GA）aarch64（best-effort）tar.gz + SHA256 + minisign + SBOM + build-info；macOS arm64/x86_64 **beta**（有 runner/公证则产，否则 BLOCKED）；0.4 四平台正式矩阵 + Windows。
+- **涉及范围**：`.github/workflows/release.yml`、`scripts/release-verify.sh`、`Makefile package`、`docs/plans/RELEASE-0.3.0.md`。
+- **API·架构**：资产命名 `code888-<version>-<os>-<arch>.tar.gz`；包内 `build-info.json`/`core-head.txt`/`SHA256SUMS.pkg`；签名 minisign；固定 FPC 资产/runner 矩阵；`update.json` 纳入资产。
+- **前置依赖**：D04、P03a；D05a 先于 P03b/P03c；D05b（macOS beta/0.4）另需 P01a；D01/D02/D03 依赖 D05a。
+- **测试与验证**：各平台干净机安装 + version + 一次 exec；`check-artifact`/`check-dist`/`check-release-identity`；`release-verify`；发布 workflow 真跑或 `BLOCKED (external runner)` + 自托管证据。
+- **性能**：单平台冷构建 ≤10min（8 vCPU 基准）；包 ≤6MB；安装 ≤60s。
+- **兼容·迁移**：0.2.0 命名保留；新增平台；旧安装器仍可装 0.2.0。
+- **完成标准**：Linux GA 资产全绿；macOS beta 有证据/waiver；0.4 四平台。
+
+### D06 验收 harness `accept-0.3.0`
+
+- **问题**：`make accept-0.3.0`/`e2e/accept-0.3.0.sh` 不存在；§7 验收无法执行（G62）。
+- **根因**：0.2.0 只有 `accept-0.2.0.sh`；0.3.0 新表面没有验收脚本。
+- **目标形态**：新增 `e2e/accept-0.3.0.sh` + Makefile target：安装/登录/模型/首启/TUI/exec/ACP/VS Code/后台/远程 TLS+配对+PWA/插件/hooks/MCP/权限/压缩/记忆/子代理/plan/SDK/升级/卸载；**0.2.0 会话/配置/协议 golden fixtures**；每项可独立跳过并打印原因（fail-closed 默认不跳）。
+- **涉及范围**：`e2e/accept-0.3.0.sh`、`Makefile`、`docs/testing.md`、`docs/plans/RELEASE-0.3.0.md`。
+- **API·架构**：脚本只调 shipped binary/installer/CLI/daemon；fake provider 默认，真 provider 可选；每步 stdout/exit 断言；失败保留证据目录。
+- **前置依赖**：D04；各功能任务完成后接线；可先骨架。
+- **测试与验证**：`make -n accept-0.3.0`；fake 全链；缺功能时明确失败；负控（删二进制/坏签名/错版本）。
+- **性能**：≤10min（fake）。
+- **兼容·迁移**：0.2.0 accept 保留。
+- **完成标准**：0.3.0 发布前 `make accept-0.3.0` 全绿；证据归档。
+
+### A01 `login/logout/auth status`
+
+- **问题**：无登录/登出/认证状态；只能 env/key_file（G05）。
+- **根因**：认证被当配置项；没有 provider 认证抽象/交互流。
+- **目标形态**：`login [provider]` 支持 API key（隐藏输入）与官方 OAuth device code（按 provider 能力矩阵）；`logout` 清本地；`auth status --json` 显示 provider/source/scopes/expiry/healthy；TUI 首启同流程。
+- **涉及范围**：`src/code888.auth.pas`（新）、`src/code888.cli.authops.pas`（新）、`cli.base/parse/format`、`provider.assemble`、`doctor`、`docs/user/quickstart.md`。
+- **API·架构**：`TAuthProvider`（BeginDeviceCode/PollToken/Validate/Refresh/Revoke）；能力表；token 存 A02；不可用回退 0600；错误走统一 errors；不落日志。
+- **前置依赖**：A02a、A03a；A02b（keyring）可后置，A01 有 0600 回退。
+- **测试与验证**：fake OAuth server（device/poll/refresh/revoke）；负控过期/拒绝/网络/scope；`auth status` 不泄露；logout 后 fail-closed + login 提示；TUI 首启。
+- **性能**：status ≤200ms；登录轮询不阻塞 TUI。
+- **兼容·迁移**：env/key_file 继续；登录优先级可配；0.2.0 配置不迁移。
+- **完成标准**：OpenAI/Anthropic/Gemini/Grok 按能力可用（不支持 OAuth 走 API key）；无明文 token。
+
+### A02 secrets：0600 回退 + keyring
+
+- **问题**：凭据只 0600 文件；无 keyring/Keychain/Credential Manager（G06）。
+- **根因**：0.2.0 拒绝 keyring；core 无 keyring facade。
+- **目标形态**：0.3.0 `code888.secrets` 统一 Store/Load/Delete/List；Linux Secret Service + macOS Keychain；无 keyring 时 0600 回退 + 警告；`auth migrate-keyring`；Windows Credential Manager 归 0.4/P05。
+- **涉及范围**：core worktree K01、`src/code888.secrets.pas`（新）、A01、`docs/security/credentials.md`。
+- **API·架构**：`ISecretStore`（service/user/secret）；账户 `provider:<name>`；错误 unavailable/denied/locked；lazy；不写日志/导出。
+- **前置依赖**：K01（core worktree/merge）；A01 依赖。
+- **测试与验证**：Linux（secret-service 可用/不可用）、macOS Keychain runner；正控存/取/删/列；负控锁定/拒绝/不可用回退；迁移幂等；Windows mock 单测（0.4 真机）。
+- **性能**：存取 ≤50ms；启动 lazy。
+- **兼容·迁移**：key_file 继续；迁移先备份；无 keyring 不阻断。
+- **完成标准**：Linux/macOS 真实 keyring；无明文（除非显式降级）；A01 全链。
+
+### A03 模型目录 `models`（builtin 0.3.0；provider refresh 0.4）
+
+- **问题**：无模型目录/能力/上下文/价格/来源；TUI 无选择器（G07/G47）。
+- **根因**：provider 适配器硬编码模型名；`provider.model` 只是字符串。
+- **目标形态**：`models [--provider] [--json]` 列出模型、上下文、最大输出、effort、工具/图像能力、价格、来源、默认；TUI 选择器；builtin 表 0.3.0；provider `/models` 刷新 0.4；**未知模型保持 passthrough（LR-61 冻结）**，只 warn，不 fail-closed。
+- **涉及范围**：`src/code888.provider.catalog.pas`（新）、`provider.model/assemble/routing`、`cli.modelsops`（新）、TUI、`docs/config/KEYS.md`。
+- **API·架构**：catalog schema v1；builtin 静态；缓存 `~/.code888/catalog.json`；能力位驱动 compaction/tool policy；价格只展示/估算；provider 表列固定 ID。
+- **前置依赖**：A03a 无；A03b（provider 刷新，0.4）可选依赖 A01；F05/F10 消费。
+- **测试与验证**：fixture catalog + fake `/models`；正控/未知模型/能力位；TUI PTY；`models --json` schema；刷新失败回退；价格单位。
+- **性能**：`models` ≤300ms（缓存）；刷新 ≤2s。
+- **兼容·迁移**：现有 `provider.model` 继续；unknown passthrough；0.4 才评估 fail-closed（需 Dn 修订）。
+- **完成标准**：10 注册名 catalog；TUI 可选；能力位被消费；文档同步。
+
+### A04 首启向导 `code888 init`
+
+- **问题**：首启手写 config/key_file（G04）。
+- **根因**：无 onboarding 状态机/交互。
+- **目标形态**：`init` 检测 OS/终端/网络，选 provider、登录/key、拉 catalog、选模型/profile、写最小 config、跑 fake/真实 smoke、打印下一步；TUI 首启自动；`--non-interactive` 供 CI。
+- **涉及范围**：`src/code888.cli.initops.pas`（新）、A01/A02/A03、config、`docs/user/quickstart.md`、TUI launch。
+- **API·架构**：纯状态机 + 注入 IO；可跳过/重入；原子写 config；不覆盖已有（`--force`）；失败不写半配置；敏感输入不回显。
+- **前置依赖**：A01、A02a、A03a；D01a 仅验收前置。
+- **测试与验证**：pty 脚本覆盖全新 HOME/已有 config/无网/无 keyring/取消/错 key；`--non-interactive` fake；config schema 校验；doctor；无泄露。
+- **性能**：≤2min（含登录）；无网 ≤10s 可行动错误。
+- **兼容·迁移**：0.2.0 用户无需运行；已有 config 只检测建议。
+- **完成标准**：全新 Linux 机 5 分钟真实 turn；文档同步。
+
+### A05 usage/cost（0.3.0 基础；0.4 完整）
+
+- **问题**：无统一 usage/cost/limit；provider 计费/上下文能力不一致（G08）。
+- **根因**：预算/计费散在 provider/tools/doctor。
+- **目标形态**：每 turn 记录 input/output/cache/reasoning tokens、估算成本、预算余量；`usage [--session] [--json]`；TUI 状态行；超限 fail-closed；不支持 usage 显式 unknown；完整成本/限额 0.4。
+- **涉及范围**：`runtime.budget/state`、provider usage 折叠、`cli.usageops`（新）、TUI、`docs/config/KEYS.md`。
+- **API·架构**：`TUsageLedger` turn/session 累计，原子落 session 事件；价格来自 A03；单位/货币单源；估算是估算。
+- **前置依赖**：A03a；F03 可并行。
+- **测试与验证**：fake 固定 usage；多 provider 映射；缓存 token；超限；unknown；TUI；schema。
+- **性能**：记账 <1ms；状态行零请求。
+- **兼容·迁移**：既有 token 估算保留；wire 不变；0.2.0 会话可读。
+- **完成标准**：usage/cost 可查可解释；默认不联网；文档口径。
+
+### I01 ACP 服务器
+
+- **问题**：无编辑器无关协议；IDE 靠自写 server/LSP（G10）。
+- **根因**：server/LSP 是产品内部协议；无 ACP new/load/resume/prompt/cancel。
+- **目标形态**：`code888 acp` 通过 stdio（可选 WS）提供 ACP：initialize/newSession/loadSession/resumeSession/prompt/cancel/sessionUpdate/权限请求；映射现有 session/runtime/tools；冻结 ACP 版本；至少一个真实客户端（Zed/Neovim）+ golden frame。
+- **涉及范围**：`src/code888.server.acp.pas`（新）、server.rpc/session/runtime、`docs/ide/ACP.md`、`server.schema`。
+- **API·架构**：版本协商；capability 声明；session id 复用；审批走 F01/F02；事件映射单源；未知方法 fail-closed。
+- **前置依赖**：F01/F02（可接口）；I02 依赖。
+- **测试与验证**：ACP conformance（initialize/new/prompt/cancel/resume/load）；双客户端同 session；权限拒绝/超时；坏帧/未知版本；事件顺序；与 TUI session 互操作；真实客户端一家。
+- **性能**：握手 ≤200ms；事件 p95 ≤50ms；无 per-session 进程。
+- **兼容·迁移**：新增；server/LSP 不变；session 格式复用。
+- **完成标准**：ACP 客户端完成编辑+审批+取消+恢复；golden/真实证据；文档。
+
+### I02 官方 VS Code 扩展
+
+- **问题**：无官方 IDE 扩展，只有契约（G09）。
+- **根因**：0.2.0 把 IDE 当文档，无客户端/打包/测试。
+- **目标形态**：VS Code 扩展（TS）：聊天/上下文选择、diff、诊断、审批、plan/todo、session 恢复；走 ACP/server；`ide install` 本地 VSIX；Marketplace 可选外部；`@vscode/test-electron` + xvfb CI。
+- **涉及范围**：`editors/vscode/`（新）、`cli.ideops`（新）、`docs/ide/VSCode.md`、`.vsix` 资产。
+- **API·架构**：只消费 ACP/server；webview CSP；凭据由 CLI/keyring；发现 `code888`；版本协商；daemon 不在时提示。
+- **前置依赖**：I01；A01/A02 可并行。
+- **测试与验证**：test-electron 激活/命令/连接；webview 快照；diff 应用/拒绝；诊断跳转；审批；断线重连；`vsce package`；浏览器/IDE 手工补充。
+- **性能**：激活 ≤1s；1MB diff ≤500ms。
+- **兼容·迁移**：新增；无 VS Code 不影响；版本协商。
+- **完成标准**：VSIX 安装后真实编辑+审批+诊断；CI 扩展测试绿；Marketplace 外部项标注。
+
+### I03 headless `exec/run`（双向/无障碍/bare）
+
+- **问题**：只有 `analyze` 单轮；无 codex exec/Claude `-p`/opencode run 的脚本/CI 面（G12/G55）。
+- **根因**：CLI 以 TUI 为中心；`analyze` 是兼容命令。
+- **目标形态**：`exec`（或 `run`）支持 `--output-format text|json|stream-json`、`--input-format text|stream-json`、`--json-schema`、`--max-budget-usd`、`--permission-prompts host|none`、`--session/--resume/--fork`、`--bare`、`--ax-screen-reader`、`--cwd/--model`；事件含 tool/approval/usage/error；SIGTERM；退出码 0–5。
+- **涉及范围**：`cli.execops`（新）、`cli.base/parse/format`、server/runtime 事件、`docs/cli/HEADLESS.md`。
+- **API·架构**：与 TUI 共用 runtime；JSONL schema v1；stdout 只事件/结果，stderr 诊断；budget/approval fail-closed；schema 校验；输入流 acks。
+- **前置依赖**：A03a、F02/F03；A05 可后置（基础 usage 由 I03 自带）；I04 可并行。
+- **测试与验证**：golden JSONL；schema 正/负；budget；approval none；resume/fork；SIGTERM；stdout/stderr；input stream；bare/ax；CI 真跑一轮。
+- **性能**：启动 ≤1s；首 token 不显著变慢；背压有界。
+- **兼容·迁移**：`analyze` 保留；新命令推荐；0.2.0 脚本不变。
+- **完成标准**：CI 无 TUI 完成编辑+审批+预算+输入流；schema 文档冻结。
+
+### I04 SDK v1（TS；Python/Pascal 0.4）
+
+- **问题**：只有 server schema，无客户端 SDK（G13）。
+- **根因**：协议当内部实现；无生成/发布/版本化客户端。
+- **目标形态**：`@code888/sdk`：`Code888Client`（spawn/daemon）、run/stream/session/approval/cancel/resume；类型从 server schema 生成；与 I03 共用事件 schema；语义版本与 CLI 对齐。
+- **涉及范围**：`sdk/typescript/`（新）、`scripts/gen-sdk.sh`、`server.schema`、`docs/sdk/README.md`。
+- **API·架构**：UDS/TCP/stdio；认证；事件解码；错误映射；重连/取消；生成 + 薄运行时。
+- **前置依赖**：I03、I01；schema 稳定。
+- **测试与验证**：SDK conformance 20 例；与 CLI e2e；类型生成零 diff；npm 包；Node 20/22。
+- **性能**：连接 ≤500ms；事件 p95 ≤100ms。
+- **兼容·迁移**：新增；版本协商；不承诺 0.2.0 SDK。
+- **完成标准**：外部进程用 SDK 完成 turn+审批；生成零漂移。
+
+### I05 GitHub Action / PR review（0.4）
+
+- **问题**：无 GitHub/PR review + Action（G52）。
+- **根因**：0.2.0 无 CI 集成；codex/Claude 有。
+- **目标形态**：GitHub Action 运行 `code888 exec` review/diff/comment；PR 评论/检查；权限/预算；0.4。
+- **涉及范围**：`.github/actions/code888/`、docs、examples。
+- **前置依赖**：I03/I04、P03。
+- **测试与验证**：本地 act/fixture；PR 评论；权限；预算。
+- **性能**：CI 预算。
+- **兼容·迁移**：新增。
+- **完成标准**：真实 PR e2e。
+- **优先级**：P2（0.4）。
+
+### R01 后台会话 `code888 bg`
+
+- **问题**：只有 `jobs list`，无后台会话（G11）。命名避免与 subagent/agents 混淆：用 `bg`/`sessions bg`。
+- **根因**：jobs 是工具/子代理任务，不是用户 detach 会话；无 attach/logs/stop/rm/respawn。
+- **目标形态**：`bg list/start/attach/logs/stop/rm/respawn`；daemon 持有；终端退出不杀；输出有界环/落盘；attach 实时流+输入；状态/审批可见。
+- **涉及范围**：`cli.bgops`（新）、server.agent/daemon/session、runtime.jobs、`docs/cli/BG.md`。
+- **API·架构**：后台 id 复用 session id；daemon 段；控制面 RPC/CLI；stdout 环+溢出；detach/attach 不重建 turn；stop 幂等；rm 只删已停。
+- **前置依赖**：D01a（本地 daemon）、R02（认证可选）。
+- **测试与验证**：启动→终端退出→attach→输入→stop→rm；daemon 重启 resume；审批可见；10 会话；kill -9 孤儿清理。
+- **性能**：attach ≤500ms；环有界；10 会话预算。
+- **兼容·迁移**：新增；`jobs list` 保留；会话格式不变。
+- **完成标准**：CLI e2e 全生命周期；daemon 崩溃不丢已完成 turn；补全/文档。
+
+### R02 远程 TLS + 设备配对（扩展现有 pair/TLS）
+
+- **问题**：远程缺 HTTP server TLS 接线/设备 token/吊销/远程 PWA；已有 pair/relay/IDE/PWA 纯面（G14）。
+- **根因**：0.2.0 安全默认只回环；pair 是纯面；core TLS 库未接 server。
+- **目标形态**：`server daemon --listen 0.0.0.0:port --tls-cert/--tls-key`（或自签）显式开启；扩展现有 `server.pair.pas`（设备 token 持久化/吊销/TTL/一次性）；Origin/证书/主机校验；默认回环；非 TLS 远程拒绝；WSS/HTTP 同端口。
+- **涉及范围**：`server.pair.pas`（扩展，不新建 pairing）、`server.tls.pas`（新适配）、`server.daemon/http/web/auth`、core K02、`docs/server/REMOTE.md`。
+- **API·架构**：TLS 1.2+；自签/用户证书；配对短码+设备名+token；token 存 A02；吊销即时；不把 bearer 放 URL；mTLS 0.4。
+- **前置依赖**：K02、A02a；R02b（设备 token/吊销）可用 A02b；R03 依赖 R02b。
+- **测试与验证**：自签正控；无 TLS 远程拒绝；错证书/host/Origin；配对/过期/重放/吊销；WSS 回显/审批；LAN/tailnet 真机；负控 token 泄露/URL token。
+- **性能**：握手 ≤200ms；WSS p95 ≤50ms；连接帽/限流沿用。
+- **兼容·迁移**：默认回环不变；显式 `--listen`；0.2.0 客户端升级提示。
+- **完成标准**：两机配对+远程 turn+审批+吊销；安全门全绿。
+
+### R03 远程 PWA 认证/审批/中断/恢复（合并 R05）
+
+- **问题**：PWA 只本地；远程无登录/审批/中断/恢复；多端 cursor/generation 不一致（G14/G15/G60）。
+- **根因**：`/ui` 是本地静态面；无远程认证/设备会话/断线恢复。
+- **目标形态**：远程 PWA 配对/登录；看生成中内容、审批/拒绝、中断、切换会话；杀 App 重开恢复；cursor/generation reset；离线提示；t3code 共享客户端/路由证据只作对照，真机自测。
+- **涉及范围**：`server.web`、`server.eventstream/activity`、PWA 客户端、`docs/server/PWA.md`。
+- **API·架构**：复用 R02；事件 envelope（id/generation/seq）；审批/中断 RPC；CSP/Origin；service worker 版本；快照+增量；慢端有界。
+- **前置依赖**：R02b、F04、F05。
+- **测试与验证**：Playwright 桌面/移动：配对→turn→审批→中断→杀页重开→恢复；断网/重连；旧 cursor reset；慢端；XSS/CSP；多端零重复。
+- **性能**：首屏 ≤2s（LAN）；事件 p95 ≤100ms；移动内存。
+- **兼容·迁移**：本地 PWA 不变；远程显式；旧客户端提示。
+- **完成标准**：浏览器 e2e 全绿；远程审批/中断/恢复；安全门。
+
+### R04 直连 LAN/tailnet/SSH（relay 0.4）
+
+- **问题**：远程被 hub 阻塞；无自持路径（G15）。
+- **根因**：M14 codelink 交出站/路由给外部 hub；hub 五问/staging 未到。
+- **目标形态**：LAN/tailnet 直连（R02）+ SSH 隧道文档/助手；relay 0.4 可选；不阻塞 0.3.0。
+- **涉及范围**：`docs/server/REMOTE.md`、`scripts/code888-ssh-tunnel.sh`（新）、`docs/plans/codeServer888.md` §6e 更新。
+- **API·架构**：直连优先；relay 可插拔传输；断线不杀本地 turn；重连 cursor/generation；租户/设备隔离。
+- **前置依赖**：R02；relay 外部。
+- **测试与验证**：LAN/tailscale/SSH 各一条；断线重连零重复；文档命令。
+- **性能**：直连无额外跳；relay 预算另列。
+- **兼容·迁移**：回环不变；远程显式；hub 保留但非唯一。
+- **完成标准**：两条自持路径真机；hub 不阻塞 0.3.0。
+
+### R06 移动 App（0.4）
+
+- **问题**：无原生/打包 App（G15/G60）。
+- **根因**：0.3.0 PWA first；原生需应用商店/推送。
+- **目标形态**：Android/iOS App，共享客户端核心（t3code 对照），配对/审批/中断/恢复/离线草稿/推送可选。
+- **涉及范围**：移动客户端、R02/R03。
+- **前置依赖**：R02/R03；商店外部。
+- **测试与验证**：真机配对/审批/中断/杀 App 恢复；离线；推送负控。
+- **性能**：首屏/事件/内存。
+- **完成标准**：真机矩阵；侧载/商店证据。
+- **优先级**：P2（0.4）。
+
+### R07 云任务/远程 workspace（0.4）
+
+- **问题**：无云任务/远程 workspace/多租户（G48）。
+- **根因**：本地优先；无云端基础设施。
+- **目标形态**：可选自托管/托管任务执行器；远程 workspace；配额/隔离/审计；不绑云。
+- **涉及范围**：server/remote/workspace。
+- **前置依赖**：R02/R04/P06。
+- **测试与验证**：远程执行/隔离/取消/计费；安全负控。
+- **完成标准**：自托管 e2e；托管可选。
+- **优先级**：P2（0.4）。
+
+### R08 桌面 App（0.3.0 拒绝，0.4+ 评估）
+
+- **问题**：无桌面 App（G49）。
+- **拒绝理由**：TUI/PWA/IDE 已覆盖；重资产；单人维护；不是桌边必需。
+- **边界**：0.3.0 不做；0.4 后评估；不做承诺。
+
+### R09 浏览器/computer-use（0.4）
+
+- **问题**：无浏览器/computer-use（G51）。
+- **根因**：0.2.0 只有 FetchUrl；无浏览器驱动/截图。
+- **目标形态**：可选 Playwright/Chrome 工具，沙箱/审批/截图/下载边界；0.4。
+- **前置依赖**：F02/F16。
+- **测试与验证**：本地浏览器 e2e；沙箱；负控。
+- **完成标准**：可选工具；安全文档。
+- **优先级**：P2（0.4）。
+
+### R10 定时任务/文档解析（0.4）
+
+- **问题**：无 schedule/document（G58）。
+- **目标形态**：cron/at/every/event 触发；PDF/Office/图片附件解析；0.4。
+- **前置依赖**：F12/jobs。
+- **测试与验证**：调度/解析/边界。
+- **完成标准**：e2e。
+- **优先级**：P2（0.4）。
+### K01 core keyring facade（0.3.0）
+
+- **问题**：core 无 keyring/secret store facade；A02 无法跨平台（G06）。
+- **根因**：0.2.0 明确拒绝 keyring；core 只提供 env/file。
+- **目标形态**：core 新增 `nextpas.core.os.keyring`（或等价）facade：Linux Secret Service、macOS Keychain；无后端返回 typed unavailable；测试 mock；Windows Credential Manager 0.4。
+- **涉及范围**：core worktree、facade 生成/契约/测试、`scripts/core-required-symbols.txt`、`NEXTPAS_CORE.rev`。
+- **API·架构**：`ISecretStore` service/user/secret；错误分类；无 IO 旁路；不依赖 app；线程安全。
+- **前置依赖**：无；与 K02/K03/K05 **串行**（一次 core worktree）。
+- **测试与验证**：core 单测 + Linux/macOS 真机；不可用/拒绝/锁定；`make check-core`；符号登记。
+- **性能**：存取 ≤50ms。
+- **兼容·迁移**：新增 facade；0.2.0 无消费。
+- **完成标准**：core main 合并、worktree 清理、rev/符号记录；A02 可消费。
+
+### K02 core HTTP server TLS 接线（0.3.0）
+
+- **问题**：core 有 TLS 库，但 server/HTTP 无 TLS 接线；R02 无法开远程（G14）。
+- **根因**：0.2.0 只回环；server 未消费 TLS。
+- **目标形态**：core HTTP server 接受 TLS 证书/key（或提供可组合 listener），支持 TLS 1.2+、ALPN、优雅关闭；测试证书；app 侧 `server.tls` 适配。
+- **涉及范围**：core worktree、`nextpas.core.http.server`/`net.tls`、契约/测试、符号登记。
+- **API·架构**：listener 工厂/选项；不改变无 TLS 路径；错误分类；无 RTL。
+- **前置依赖**：无；core 串行。
+- **测试与验证**：core 自签正控、错证书、握手失败、关闭；app R02 e2e。
+- **性能**：握手 ≤200ms；无额外拷贝。
+- **兼容·迁移**：无 TLS 默认不变。
+- **完成标准**：core main 合并；R02 真机。
+
+### K03 core Seatbelt 沙箱（0.4 / macOS GA）
+
+- **问题**：core 无 macOS Seatbelt facade；P01 macOS GA 缺沙箱（G34）。
+- **根因**：0.2.0 Linux GA；macOS experimental。
+- **目标形态**：core `sandbox.seatbelt`（read-only/workspace）与拒绝分类；0.4 macOS GA；0.3 只做 spike/接口。
+- **涉及范围**：core worktree、tools.exec sandbox 选择、CI macOS。
+- **API·架构**：profile 生成/执行/拒绝；与 Linux 拒绝分类对齐；无沙箱 fail-closed。
+- **前置依赖**：K01/K02 完成后串行；P01。
+- **测试与验证**：macOS runner 允许/拒绝读写/网络；负控；性能。
+- **性能**：开销 ≤5%。
+- **兼容·迁移**：Linux 不变。
+- **完成标准**：macOS GA 沙箱证据。
+- **优先级**：P2（0.4）。
+
+### K04 core FTS/记忆索引 facade（0.3.0）
+
+- **问题**：memory 只有关键词 chunks.json；core 无 FTS facade（G27）。
+- **根因**：K6.2 最小闭环；没有索引抽象。
+- **目标形态**：core 提供轻量 FTS/倒排索引 facade（或明确“无 FTS，0.3 用关键词 + 质量门”的书面选择）；支持增量/删除/重建/上限。
+- **涉及范围**：core worktree 或 `docs/tools/MEMORY.md` 书面选择；`tools.memory`/F07。
+- **API·架构**：index add/search/delete/rebuild；无跨项目；持久化；损坏重建。
+- **前置依赖**：无；core 串行。
+- **测试与验证**：200 文档 fixture；precision@10；损坏/重建；上限。
+- **性能**：recall ≤100ms；加载 ≤50ms。
+- **兼容·迁移**：chunks.json 迁移。
+- **完成标准**：core facade 或书面拒绝；F07 质量门。
+- **优先级**：P1。
+
+### K05 core egress proxy/allowlist（0.4）
+
+- **问题**：bwrap `--unshare-net` 全有或全无；无网络 allowlist/proxy（G59）。
+- **根因**：0.2.0 沙箱只做 FS/进程；网络出界。
+- **目标形态**：core 或 app 层 egress proxy：域名 allowlist、端口、每命令 grant、审计；0.4；0.3 只做策略接口/负控。
+- **涉及范围**：core sandbox/net、tools.exec/fetch、docs/security。
+- **API·架构**：grant 生命周期；DNS/私网拒绝；与 F01/F16 共用。
+- **前置依赖**：F16；K01-K03 后。
+- **测试与验证**：允许/拒绝/私网/DNS rebinding；负控。
+- **性能**：代理开销。
+- **完成标准**：自托管 egress e2e。
+- **优先级**：P2（0.4）。
+
+### E01 插件清单/安装/信任入口（0.3.0；市场 0.4）
+
+- **问题**：无插件清单/安装/启停/校验；skills/MCP/hooks 平铺（G16/G57/G61）。
+- **根因**：0.2.0 按能力而非产品包；`tools.skill` 只发现 SKILL.md。
+- **目标形态**：0.3.0 `plugin list/install/remove/enable/disable/validate`；manifest `code888-plugin.json`（name/version/engines/components: skills/commands/agents/hooks/mcp/lsp）；本地目录/git；安装到 `~/.code888/plugins/<name>/<version>`；启停配置；`validate` 零执行；用户命令/slash 打包。0.4 市场 index/publish/configure/details。
+- **涉及范围**：`code888.plugins.manifest/registry/install`（新）、`cli.pluginops`（新）、`tools.skill/hooks/mcp`、`docs/plugins/CONTRACT.md`。
+- **API·架构**：manifest schema；SemVer engines；路径 realpath containment；原子安装+锁；组件只影响下次启动/重载；未知组件 fail-closed；声明式插件优先，任意代码 0.4 再议。
+- **前置依赖**：D04；E01a 先于 E02/E03/E04/E05；E01b 市场 0.4 依赖 E02。
+- **测试与验证**：本地 git fixture 安装/启停/卸载；坏 manifest/路径逃逸/版本冲突/回滚；校验零执行；skill/command/hook/MCP 组件；`list --json`。
+- **性能**：安装 ≤5s；启动发现 ≤100ms。
+- **兼容·迁移**：现有 skills/MCP/hooks 继续；插件增量；0.2.0 无插件。
+- **完成标准**：四类组件示例安装可用；信任门；文档/补全。
+
+### E02 插件信任/签名/能力
+
+- **问题**：插件以用户权限运行；无信任/签名/能力（G46）。
+- **根因**：0.2.0 无第三方包。
+- **目标形态**：manifest minisign；信任 official/verified/community/local；安装展示组件/能力/来源；能力声明（fs/net/exec/hooks/mcp）与 F01 对接；未信任禁用；吊销/隔离；声明式插件 only（0.3 拒绝任意代码）。
+- **涉及范围**：`plugins.trust`（新）、hooks/MCP/tools 注册门、`docs/security/plugins.md`。
+- **API·架构**：签名覆盖 manifest+组件哈希；trust store 0600；capability 与 permission kernel；审计。
+- **前置依赖**：E01、F01、A02。
+- **测试与验证**：签名/篡改/未知 key；未信任拒绝；越权拒绝；吊销；本地信任；审计。
+- **性能**：验签 ≤100ms；启动检查 ≤50ms。
+- **兼容·迁移**：本地开发 `--trust local`；市场默认签名。
+- **完成标准**：负控全红；文档明示“插件=用户权限”。
+
+### E03 hooks 12+ 事件与处理器（0.3.0）
+
+- **问题**：已有 9 事件，缺 matcher/rewrite/async/HTTP/MCP/Notification（G17/G53）。
+- **根因**：M10 只做内部生命周期最小面；无生态面。
+- **目标形态**：在 9 事件（Pre/PostToolUse、SessionStart/End、BudgetExhausted、WorkspaceEvent、Pre/PostCompact、TurnInterrupt）上补齐：Notification、PermissionRequest/Denied、PostToolUseFailure、SubagentStart/Stop、StopFailure/StopCancelled；matcher（tool/name/regex）；updatedInput/updatedOutput/additionalContext/decision；command/HTTP/MCP handler；async/超时；per-event 失败策略（permission 事件 deny-wins/fail-closed，非安全事件隔离）。
+- **涉及范围**：`hooks.pas`、`hooks.executor/runner`、config schema、`docs/hooks/CONTRACT.md`、`docs/config/KEYS.md`。
+- **API·架构**：payload JSON schema；stdin/stdout/exit；matcher 编译 fail-closed；deny-wins；超时分级；hook 失败不拖 turn（安全事件除外）；插件 bundled 同注册。
+- **前置依赖**：E01、F01/F02、X04。
+- **测试与验证**：逐事件表；matcher；rewrite；block；超时/崩溃；async；HTTP/MCP；安全 fail-closed；负控。
+- **性能**：dispatch ≤5ms/tool；async 有界。
+- **兼容·迁移**：9 事件保留；配置 additive；未知事件 warn。
+- **完成标准**：12+ 事件；3 个真实示例；文档/负控。
+
+### E04 MCP 生产面（0.3.0 manager/transports；0.4 resources/tasks/server）
+
+- **问题**：MCP 已有 tools+prompts/elicitation 部分，缺 resources/tasks/deferred/manager/多传输/server 模式（G18/G54）。
+- **根因**：K6.1 最小工具面；OAuth/配置/状态有，协议面不全。
+- **目标形态**：0.3.0 manager（status/restart/probe/health）、stdio/Streamable HTTP/SSE（WS 作为 HTTP 升级或 unsupported）、OAuth refresh、project trust、output spill、deferred 接口；0.4 resources/tasks/elicitation 完整、MCP server 模式、client-hosted MCP。
+- **涉及范围**：`tools.mcp.*`、`server`/TUI、`docs/tools/CONTRACT.md`、`docs/config/KEYS.md`。
+- **API·架构**：能力协商；工具 schema；deferred 与 F10 共用；token 走 A02；trust 与 F01；3 传输冻结（stdio/Streamable HTTP/SSE）。
+- **前置依赖**：A02a、E01a；E04a manager/transports 不依赖 F10；E04b resources/deferred/0.4 依赖 F10 接口。
+- **测试与验证**：3 传输；OAuth 过期；project pending trust；坏 inputSchema fail-closed；重启/探活；deferred 召回；8MB 帧帽；0.4 resources/tasks。
+- **性能**：工具 schema token 降 ≥50%；连接池。
+- **兼容·迁移**：现有工具继续；新能力 opt-in；unsupported 文档。
+- **完成标准**：0.3 manager/3 传输/deferred；0.4 全 surface。
+
+### E05 从 Claude/Cursor/Codex 导入（0.4）
+
+- **问题**：无导入（G19）。
+- **目标形态**：`import --from claude|cursor|codex [--dry-run]` 导入 settings/MCP/skills/commands/agents/hooks/permissions/sessions（只读/复制）；dry-run；幂等；不导入原始 secret。
+- **前置依赖**：E01/E03/E04、A01/A02。
+- **测试与验证**：三家 fixture；dry-run；幂等；冲突；secret 不入库。
+- **完成标准**：三家 e2e；文档。
+- **优先级**：P2（0.4）。
+
+### E06 插件市场/评估（0.4）
+
+- **问题**：无市场 ops/eval（G57）。
+- **目标形态**：index add/update/remove、签名、pinning、search、publish、configure/details；eval harness（case/prompt/grader/with-without/cost/CI）；0.4。
+- **前置依赖**：E01/E02。
+- **测试与验证**：本地 index；签名/篡改；eval 3 次；CI。
+- **完成标准**：市场/eval e2e。
+- **优先级**：P2（0.4）。
+
+### F01 权限内核（扩展现有 `TPermissionDecision`）
+
+- **问题**：3 profile，无 6 模式/来源/allow-always；已有 `TPermissionDecision` 但无模式/来源（G20）。
+- **根因**：0.2.0 权限是剖面+规则最小面。
+- **目标形态**：模式 manual/acceptEdits/plan/dontAsk/bypass（auto 可选 reviewer，默认关）；规则 allow/ask/deny；来源 requirements/managed/user/project/session；deny>ask>allow，bypass 仍拒 deny；allow-always 指纹持久化；symlink/realpath/受保护路径；`permission explain`；plan 模式策略归 F01，F09 只消费。
+- **涉及范围**：`workspace.permission`（扩展现有 record）、`shared.permissionprofile`、新 `permission.policy/store`、`runtime.confirmctx`、CLI/TUI、`docs/workspace/permission/CONTRACT.md`。
+- **API·架构**：扩展现有 `TPermissionDecision` 字段（effect/source/rule id）而非同名新类型；`TPermissionGrant` session/project/global TTL；evaluate 纯函数；store 原子；审计。
+- **前置依赖**：X04、A02a（grant store）；F02 依赖 F01，F01 不依赖 F02。
+- **测试与验证**：6 模式 × allow/ask/deny × sandbox 表；property deny 不被覆盖；allow-always 重启/撤销；symlink；headless none；explain。
+- **性能**：≤1ms；无每次解析。
+- **兼容·迁移**：3 profile 映射；0.2.0 配置继续；默认 workspace。
+- **完成标准**：矩阵/负控；explain；文档/迁移。
+
+### F02 工具流水线 + 可选 reviewer
+
+- **问题**：无统一 pre/post/around/denial/grants；审批/沙箱/重试散（G22/G21）。
+- **根因**：tools registry 平铺；hooks 只在 turn 外侧。
+- **目标形态**：每个工具调用 pre-policy→guards→around（timeout/retry/metrics）→execute→post→finalize；typed denial（FsRead/FsWrite/Net/Capability）；grant/retry/ask；决策收据；可选 reviewer（结构化 verdict、超时、重试、熔断，超时回退人工）。
+- **涉及范围**：`tools.base/registry`、`tools.pipeline`（新）、`runtime.turn`、`hooks`、`workspace.permission`、sandbox、`docs/tools/CONTRACT.md`。
+- **API·架构**：`TToolInvocation/Decision/Denial/Grant`；所有工具（内置/MCP/插件）同入口；收据落 session；reviewer 独立子调用；retry 决策由 F03/X04 提供，F02 只消费。
+- **前置依赖**：F01、F03、X04；E03a 提供事件 schema，E03b 依赖 F02（不由 F02 依赖 E03b）。
+- **测试与验证**：24 案例矩阵；1000 fuzz 无非白名单字段；denial 分类；grant 过期；reviewer 超时；负控绕过。
+- **性能**：≤2ms/tool。
+- **兼容·迁移**：工具 API 保留；内置迁移；MCP/插件接入。
+- **完成标准**：全工具走流水线；收据/denial；reviewer 可选；负控。
+
+### F03 step outcome（复用现有 jitter）
+
+- **问题**：无显式 outcome；重试是布尔分类（已有 jitter 0.1）（G23）。
+- **根因**：turn 循环条件分支；没有 opencode 5 态代数。
+- **目标形态**：`TTurnOutcome`（Completed/Retry/RecoverFull/Compacted/OutputLimit）；重试分类 rate-limit/provider-internal/transport/truncated；≤4 次现有 jitter；一次 full rebuild；一次 overflow compaction；output-limit；事件/指标。
+- **涉及范围**：`runtime.turn`、`runtime.outcome`（新）、`runtime.retry`、provider error map、`docs/runtime/CONTRACT.md`。
+- **API·架构**：outcome 纯函数 + 显式转移；retry 决策由 X04 表；工具幂等/副作用账本；预算/超时。
+- **前置依赖**：X01a、F05a 接口。
+- **测试与验证**：429/500/断流/溢出/output-limit；精确 outcome；0 挂起；重试/抖动；full rebuild 一次；compaction 一次。
+- **性能**：无额外请求；退避有界。
+- **兼容·迁移**：现有 retry 配置映射；行为写 release notes。
+- **完成标准**：outcome 矩阵；负控；指标。
+
+### F04 inbox/steer 安全边界
+
+- **问题**：已有 admit→promote/steer 槽，缺压缩/移动安全边界/负控（G24）。
+- **根因**：内部面，无对外契约。
+- **目标形态**：durable inbox；输入在安全步骤边界交付；queue vs steer；压缩/移动不吞；kill -9 不重复工具副作用；事件/ACK。
+- **涉及范围**：`runtime.inbox/steer/queue`、`runtime.turn`、session events、TUI/CLI、`docs/runtime/CONTRACT.md`。
+- **API·架构**：`TInboxItem`（input/steer/queue）；边界谓词；ack；replay；与 F05 互锁；与 F08 消息共用。
+- **前置依赖**：F05a、X01a、F02。
+- **测试与验证**：20 条 mid-turn 顺序；压缩边界；移动；kill -9 五阶段；重复/丢失；取消；负控。
+- **性能**：入队 ≤1ms；无忙轮询。
+- **兼容·迁移**：现有输入；语义文档。
+- **完成标准**：顺序/去重/边界 e2e；负控。
+
+### F05 compaction 事务（复用 `TCompactPlan`）
+
+- **问题**：单趟 `TCompactPlan`，无事务/模型阈值/后台预取/后清单（G25）。
+- **根因**：`runtime.compact` 单函数；无 session 事务/能力目录。
+- **目标形态**：压力/overflow 触发；`compaction/start|summary|end` 事务；模型目录阈值；后台预取（缓存对齐）；保留尾部；工具结果修剪；压缩后 checklist（根指令/plan/memory/skills/git status/最近文件）；失败分类。F05 拥有 reinject；F06 提供快照；F09 提供 plan artifact。
+- **涉及范围**：`runtime.compact`（扩展 `TCompactPlan`）、`runtime.budget`、`provider.catalog`、session events、hooks Pre/PostCompact、`docs/runtime/CONTRACT.md`。
+- **API·架构**：扩展 `TCompactPlan` 事务字段（不另立同名 `TCompactionPlan`）；事务事件；摘要 provider；模型能力；reinject 接口；指标。
+- **前置依赖**：A03a、F06a、F09 schema、E03a。
+- **测试与验证**：200k synthetic；overflow；工具对；CJK ±5%；缓存；失败三类；后清单；零 turn 丢失；中断恢复。
+- **性能**：p95 ≤2s（fake provider）；后台不阻塞 UI。
+- **兼容·迁移**：session 格式 additive；旧会话；provider-specific 隔离。
+- **完成标准**：e2e/指标；压缩后继续任务。
+
+### F06 context 不可变快照（0.3.0；full delta 0.4）
+
+- **问题**：`context.prompt` path/size/mtime 缓存；无可变请求快照/world-state（G26）。
+- **根因**：字符串拼接；无请求级快照/差分。
+- **目标形态**：0.3.0 每次请求捕获不可变 `TContextSnapshot`（指令/工具/环境/权限）+ source hash；压缩后 epoch/重注入接口。0.4 内容寻址 delta/world-state diff/稳定前缀/缓存指标。
+- **涉及范围**：`context.prompt`、`context.worldstate`（新）、`runtime.request`、provider request、`docs/context/CONTRACT.md`。
+- **API·架构**：`TContextSnapshot`；source blob；epoch；hash；budget；render 一次；不复制 codex world-state 全量。
+- **前置依赖**：A03a；F05a（接口）。
+- **测试与验证**：无变更请求字节相同；hash；压缩 epoch；预算；无重复注入；0.4 delta 测试。
+- **性能**：装配 ≤5ms；无重复读盘。
+- **兼容·迁移**：现有指令；wire 不变；旧会话。
+- **完成标准**：快照/hash；0.4 delta。
+
+### F07 memory v1（typed/indexed/bounded）
+
+- **问题**：默认关、关键词 chunks.json，无 typed/indexed/auto（G27）。
+- **根因**：K6.2 最小闭环。
+- **目标形态**：typed entries（user/feedback/project/reference）；`MEMORY.md` ≤200 行/25KB；FTS（K04）或书面关键词降级；per-project；auto capture/recall；stale audit；删除/重建；隐私本地。
+- **涉及范围**：`tools.memory`、`memory.store/index`（新）、`context.prompt`、TUI、`docs/tools/MEMORY.md`。
+- **API·架构**：`TMemoryEntry`；store/index；recall(query,scope,limit)；consolidation；caps；originSessionId；no cross-project。
+- **前置依赖**：F06a、K04。
+- **测试与验证**：200 文档 fixture + query 集；precision@10 超关键词基线（定义公式/baseline）；cap；cross-project=0；delete/rebuild；FTS 缺失回退；secret。
+- **性能**：recall ≤100ms；加载 ≤50ms。
+- **兼容·迁移**：chunks.json 迁移；默认对新项目开启、旧项目 opt-in；隐私。
+- **完成标准**：跨会话召回；质量门；文档/设置。
+- **优先级**：P1。
+
+### F08 子代理控制面
+
+- **问题**：有 team/SendMessage，缺 list/wait/interrupt/depth/budget/catalog（G28）。
+- **根因**：子代理是内部团队，不是模型/用户控制面。
+- **目标形态**：`list_agents/send_message/wait_agent/interrupt_agent`；depth cap（默认 2）；预算/并发帽；durable child catalog；resume；parent cancel 收尸；output schema；TUI 视图。
+- **涉及范围**：`runtime.subagent`、`tools.subagent.control`（新）、session events、TUI、`docs/runtime/SUBAGENT.md`。
+- **API·架构**：`TAgentControl`；mailbox（queue-only/trigger-turn）；wait/interrupt/depth/budget/catalog；权限动作 `subagent`。
+- **前置依赖**：F02/F03/F04。
+- **测试与验证**：3 层树；depth 拒绝；wait 终态；interrupt；parent cancel；50 并发；fd/内存；孤儿；resume。
+- **性能**：spawn ≤500ms；无 fd 泄漏。
+- **兼容·迁移**：现有 team；additive；默认 depth 写文档。
+- **完成标准**：控制面 e2e；TUI；文档。
+
+### F09 plan/todo durable
+
+- **问题**：有视图/工具，缺 durable artifact/审批/压缩后重注入（G29）。
+- **根因**：plan 只是工具/事件。
+- **目标形态**：Enter/ExitPlanMode；plan artifact（draft/approved/rejected/version/steps）；显式审批；压缩/恢复后重注入根指令+plan+memory；plan 只读门由 F01 策略提供，F09 只消费；TUI。
+- **涉及范围**：`tools.planmode`、`plan.store`（新）、session events、TUI、F05。
+- **API·架构**：`TPlanArtifact`；状态机；approval event；reinject 接口；plan 写拒绝（含子代理）。
+- **前置依赖**：F05a、F01。
+- **测试与验证**：plan→approve→execute；reject；压缩存活；resume；plan 写拒绝；子代理不绕过；TUI。
+- **性能**：渲染 ≤16ms；store 原子。
+- **兼容·迁移**：现有 plan_approved/denied；additive。
+- **完成标准**：durable/approved/reinject；负控。
+
+### F10 工具目录预算/搜索/per-model（0.3.0 接口；0.4 全量）
+
+- **问题**：平铺注册，无 token 预算/搜索/deferred/per-model（G30）。
+- **根因**：工具定义全量进请求。
+- **目标形态**：0.3.0 exposure 接口（direct/deferred/hidden）+ F10 owner；0.4 完整 `tool_search`/per-model policy/deferred 默认。E04 消费 F10，不重复实现。
+- **涉及范围**：`tools.registry/meta`、`tools.catalog`（新）、provider request、TUI、`docs/tools/CATALOG.md`。
+- **API·架构**：`TToolExposure`；catalog；search；snapshot；policy；**默认 additive direct，deferred opt-in**（保持 0.2.0 行为）。
+- **前置依赖**：F02、A03a；E04a 接口（E04b 依赖 F10，F10 不依赖 E04b）。
+- **测试与验证**：200 工具 token 降 ≥60%；recall@5 ≥95%（fixture/query 集）；per-model 金表；增删下请求生效；快照。
+- **性能**：catalog ≤20ms；search ≤10ms。
+- **兼容·迁移**：现有 direct；deferred opt-in。
+- **完成标准**：预算/搜索/策略；文档。
+- **优先级**：P1。
+
+### F11 模型路由/fallback/effort（0.4）
+
+- **问题**：只有局部 small 路由（G31）。
+- **目标形态**：任务/能力路由；子任务 small；fallback 链；effort 能力位；unsupported fail-closed；成本/延迟。
+- **前置依赖**：A03、F03。
+- **测试与验证**：路由矩阵；fallback；effort；无静默降级。
+- **完成标准**：e2e；文档。
+- **优先级**：P2（0.4）。
+
+### F12 goal/autonomy（0.4）
+
+- **问题**：无 goal/独立验证（G32）。
+- **目标形态**：planner/executor/verifier；停止/预算/stall；resume；验证 artifact；journal。
+- **前置依赖**：F03/F08/F09。
+- **测试与验证**：goal 循环/验证/stall/恢复/预算/负控。
+- **完成标准**：goal e2e；验证 artifact。
+- **优先级**：P2（0.4）。
+
+### F13 agent teams/task DAG（0.4）
+
+- **问题**：无 teams/shared task list/DAG（G33）。
+- **目标形态**：team sessions；DAG（blockedBy/writeScopes/owner/revision CAS）；shared task；messaging；file-lock claims；worktree 隔离。
+- **前置依赖**：F08/F12、worktrees。
+- **测试与验证**：DAG 无环；claim；blocked；3 worker；cancel；持久化。
+- **完成标准**：team e2e。
+- **优先级**：P2（0.4）。
+
+### F14 WebSearch/WebFetch（0.3.0 search；browser 0.4）
+
+- **问题**：只有 FetchUrl；无 WebSearch/browser（G51）。
+- **根因**：tools.fetch 是 HTTP GET；无搜索 provider/浏览器。
+- **目标形态**：0.3.0 provider-agnostic `WebSearch`（可配 API/内置）与现有 `WebFetch` 硬化（DNS/allowlist/重定向/字节帽）；0.4 浏览器（R09）。
+- **涉及范围**：`tools.websearch`（新）、`tools.fetch`、config、`docs/tools/CONTRACT.md`。
+- **API·架构**：search 输入 query/count/domain；输出 title/url/snippet；网络策略复用 F16/Fetch；无 key 时 fail-closed/提示；不抓取私网。
+- **前置依赖**：F02/F16。
+- **测试与验证**：fake search server；正/负（私网/DNS/重定向/超限）；无 key；fetch 回归。
+- **性能**：search ≤2s；fetch 现有。
+- **兼容·迁移**：fetch 不变；search 新增。
+- **完成标准**：搜索/抓取 e2e；文档。
+- **优先级**：P1。
+
+### F15 文件 checkpoint/rewind + session fork
+
+- **问题**：checkpoint `fs_restored=false`；无 CLI/TUI fork（G56）。
+- **根因**：T-32 只接轨迹 rewind；FS/git host 诚实 nil。
+- **目标形态**：checkpoint 真恢复 FS/git（或显式 `--no-fs`）；`session fork` CLI/TUI（复用内部 ForkSession）；100 checkpoint 帽；大输出 spill。
+- **涉及范围**：`session.checkpoint`、`workspace.restore`、`cli.sessionops`、TUI、`docs/session/CONTRACT.md`。
+- **API·架构**：checkpoint host 实现 FS/git 快照/恢复；fork 命名/标题/父链；回滚 marker 不改写历史。
+- **前置依赖**：P02、F09。
+- **测试与验证**：文件快照/恢复 hash；git 恢复；fork 父链/前缀字节；100 帽；负控。
+- **性能**：checkpoint ≤500ms；恢复 ≤1s。
+- **兼容·迁移**：旧 checkpoint `fs_restored=false` 保持诚实；新 checkpoint 真恢复。
+- **完成标准**：FS/git 真恢复；fork e2e；文档。
+- **优先级**：P1。
+
+### F16 egress 策略（0.3.0 接口；0.4 代理）
+
+- **问题**：bwrap `--unshare-net` 全有或全无；无 allowlist/grant/proxy（G59）。
+- **根因**：0.2.0 沙箱只做 FS/进程。
+- **目标形态**：0.3.0 策略接口/负控（每命令网络 grant、域名 allowlist、私网拒绝）；0.4 K05 代理/企业 CA。
+- **涉及范围**：`tools.exec/fetch`、`runtime.config`、F01、`docs/security/EGRESS.md`。
+- **API·架构**：grant 生命周期；DNS 后验；私网拒绝；与 Fetch 共用；无 grant 默认拒绝（除显式 full-access）。
+- **前置依赖**：F01/F02。
+- **测试与验证**：允许/拒绝/私网/DNS rebinding/过期；负控。
+- **性能**：判定 ≤1ms。
+- **兼容·迁移**：默认行为收紧需迁移文档。
+- **完成标准**：接口/负控；0.4 代理。
+- **优先级**：P1。
+
+### P01 macOS：0.3.0 beta；0.4 GA
+
+- **问题**：macOS 无 runner/FPC darwin/Seatbelt/公证（G34）。
+- **根因**：0.2.0 Linux GA；环境无 macOS 工具链/runner。
+- **目标形态**：0.3.0 macOS beta（有 runner/工具链/公证则产资产；否则 `BLOCKED (external macOS runner)`，不冒充 GA）；0.4 macOS GA（K03 Seatbelt、安装、CI、公证）。
+- **涉及范围**：K03、tools.exec、install、CI、`docs/release/macos.md`。
+- **API·架构**：Seatbelt profile；沙箱拒绝分类；无沙箱 fail-closed；签名/公证外部。
+- **前置依赖**：0.3 P01a（macOS beta）只依赖 D05a/P03a，无 Seatbelt 时明确 beta 限制；0.4 P01b（macOS GA）依赖 K03/D05b/P03b。
+- **测试与验证**：macOS runner 安装/TUI/PTY/LSP/daemon/沙箱；公证；负控。
+- **性能**：与 Linux 同量级；沙箱 ≤5%。
+- **兼容·迁移**：Linux 不变；macOS beta→GA。
+- **完成标准**：0.3 beta 证据/waiver；0.4 GA。
+- **优先级**：P1（0.4 GA/P2）。
+
+### P02 会话/状态 GC
+
+- **问题**：privacy 文档引用不存在命令；状态无 TTL（G36/G40）。
+- **根因**：0.2.0 只 TUI 删除/保留。
+- **目标形态**：`session delete <id>`、`session gc [--dry-run] [--older-than] [--max-size]`；plan/job/plugin/update cache TTL；活跃保护；审计；privacy/upgrade 真值。
+- **涉及范围**：`cli.sessionops`、`cli.base/parse/format`、session/index、TUI、docs。
+- **API·架构**：GC 纯计划+执行；软删除可选；原子删除；策略。
+- **前置依赖**：D04（枚举冻结）。
+- **测试与验证**：删除/GC；活跃拒绝；dry-run；边界；索引/checkpoint 清理；配置/凭据保留；文档命令真实。
+- **性能**：10k 会话 GC ≤30s；不阻塞 turn。
+- **兼容·迁移**：0.2.0 会话可删；默认不自动 GC。
+- **完成标准**：CLI/TUI 一致；文档真值；负控。
+
+### P03 CI/runner（a 骨架 0.3.0；b 绿 0.3.0；c release 0.3.0/0.4）
+
+- **问题**：托管 runner 未分配；release startup failure；v0.2.0 手动（G35）。
+- **根因**：账号/计费/runner；workflow 无自托管兜底。
+- **目标形态**：0.3.0 P03a 自托管 runner 脚本/文档 + CI 骨架；P03b Linux CI 真跑/绿；P03c release workflow 真跑（或 `BLOCKED (external runner)` + 自托管证据）；0.4 托管/多平台。
+- **涉及范围**：`.github/workflows`、`scripts/self-hosted-runner.sh`（新）、branch protection、docs/testing。
+- **API·架构**：`runs-on` 变量/矩阵；自托管标签；FPC/core/部署 key/签名 secrets；失败可见。
+- **前置依赖**：D04；P03a 先于 D05a；P03b 依赖 D05a；P03c 依赖 D05b。
+- **测试与验证**：干净 commit；release tag；自托管冒烟；负控缺 secret/runner。
+- **性能**：CI ≤60min Linux；release ≤120min。
+- **兼容·迁移**：本地门不变。
+- **完成标准**：0.3.0 CI 绿/waiver；release 自动或等价证据。
+
+### P04 产品级性能预算
+
+- **问题**：bench 分散；无启动/大仓/远程/压缩产品预算（G45）。
+- **根因**：模块 bench，无端到端。
+- **目标形态**：绝对预算：冷启动 ≤500ms、TUI 首帧 ≤90ms、1MiB 编辑/查找不回归、10k 会话 p95 ≤200ms、事件 p95 ≤100ms、compaction p95 ≤2s（fake）、插件安装/发现、TUI RSS ≤150MB、daemon ≤200MB；`check-perf` target/CI；负载留痕。
+- **涉及范围**：`benchmarks/`、`scripts/bench-check.sh`、`Makefile`、`docs/PERFORMANCE.md`。
+- **API·架构**：预算单源；中位/最坏；环境记录；负控。
+- **前置依赖**：P03b；F05/F10/R03。
+- **测试与验证**：每预算正/负控；共享机负载；专用 runner；CI。
+- **性能**：预算。
+- **兼容·迁移**：现有 bench 保留。
+- **完成标准**：预算绿/负载证据；文档。
+- **优先级**：P1。
+
+### P05 Windows（0.4）
+
+- **问题**：Windows experimental；无 ConPTY/Job Objects/Credential Manager/安装器（G34）。
+- **目标形态**：Windows 11 x64 安装（winget/scoop/ps1）、ConPTY、Job Objects、Credential Manager、daemon、CI；签名外部。
+- **前置依赖**：P01/P03/D02。
+- **测试与验证**：Windows runner 安装/TUI/PTY/exec/凭据；负控；签名。
+- **完成标准**：Windows 全链；签名 external。
+- **优先级**：P2（0.4）。
+
+### P06 telemetry/OTel（0.4）
+
+- **问题**：无 telemetry/OTel（G37）。
+- **目标形态**：默认关；opt-in OTLP；traces/metrics/logs；内容默认不采集；本地 dashboard/doctor；session/tool/cost；导出前脱敏。
+- **前置依赖**：F03/P04。
+- **测试与验证**：默认零外发；开启 trace；内容关闭；secret；断开不阻塞。
+- **完成标准**：opt-in e2e；隐私门。
+- **优先级**：P2（0.4）。
+
+### P07 Sigstore/SLSA（0.4/0.5）
+
+- **问题**：有 minisign/SBOM/可复现，无 attestation（G38）。
+- **目标形态**：cosign/Sigstore、SLSA provenance、GitHub attestation；安装器可验；双构建。
+- **前置依赖**：P03/D05。
+- **测试与验证**：attestation；篡改负控；双构建。
+- **完成标准**：可验。
+- **优先级**：P2（0.4/0.5）。
+
+### P08 企业 MDM/SSO/审计（0.5）
+
+- **问题**：无 managed policy/MDM/SSO/多用户（G48）。
+- **目标形态**：requirements/MDM 来源、策略锁、审计导出、SSO、团队配额、企业代理/CA。
+- **前置依赖**：F01/A01/P06。
+- **测试与验证**：策略不可放宽；MDM fixture；审计。
+- **完成标准**：企业矩阵。
+- **优先级**：P2（0.5）。
+
+### C01 文档站/landing
+
+- **问题**：无 docs site/landing/搜索（G39）。
+- **根因**：仓库 Markdown 为主；无发布面。
+- **目标形态**：**MkDocs Material**（Python 已在环境；冻结选型）静态站：安装/quickstart/配置/CLI/协议/插件/远程/安全/迁移；landing/GIF；搜索；版本化；GitHub Pages；链接/构建门。
+- **涉及范围**：`site/`、`mkdocs.yml`、CI、README、品牌。
+- **API·架构**：静态生成；版本从 release tag；搜索索引；无后端；可离线。
+- **前置依赖**：D01a、A04、C03a；可并行。
+- **测试与验证**：`mkdocs build --strict`；链接；Lighthouse performance ≥90；桌面/移动浏览器；命令可复制。
+- **性能**：首屏 ≤2s。
+- **兼容·迁移**：仓库 Markdown 仍主源；站点生成不复制。
+- **完成标准**：站点上线；链接/示例/安装一致。
+
+### C02 多语言 README/示例库（0.3.0 最小；0.4 全量）
+
+- **问题**：README 单语；无示例（G50）。
+- **根因**：0.2.0 面向作者。
+- **目标形态**：0.3.0 en/zh README + 6 个可运行 examples（修 bug、review PR、生成测试、迁移、插件、远程）；0.4 全量 i18n/视频。
+- **涉及范围**：`README*.md`、`examples/`、CI、`docs/user/recipes.md`。
+- **API·架构**：示例 fake 默认/真 provider 可选；每条 README/命令/期望输出。
+- **前置依赖**：C01、I03；A04 可并行。
+- **测试与验证**：示例 CI；链接；语言一致；截图。
+- **性能**：≤2min/示例。
+- **兼容·迁移**：新增；主 README 语言切换。
+- **完成标准**：6 示例；en/zh；CI。
+- **优先级**：P1。
+
+### C03 文档真值/CLI 参考（a 生成器 0.3.0；b 真值 0.3.0）
+
+- **问题**：privacy 引用不存在命令；ROADMAP 仍 0.2.0；CLI 参考未生成（G40）。
+- **根因**：docs-check 覆盖链接/真值，但 CLI/隐私承诺未进生成链。
+- **目标形态**：`gen-cli-docs` 从 CLI 枚举/help 生成 `docs/cli/REFERENCE.md`；privacy/upgrade/README 只引用真实命令；ROADMAP 指向 0.3.0；`check-docs-truth` 扩展；ENUM-DRIFT/`check_cli_contract.py` 更新。
+- **涉及范围**：`scripts/gen-cli-docs.py`（新）、`docs/cli/REFERENCE.md`、`docs/cli/README.md`/`CONTRACT.md`、`docs/privacy.md`、`docs/plans/ROADMAP.md`、Makefile。
+- **API·架构**：CLI 枚举→文档；负控（删命令/加未文档命令变红）；链接/退出码。
+- **前置依赖**：无（W0a）；C03b 在 P02/D03 后。
+- **测试与验证**：`gen-cli-docs --check`；docs-check；privacy 命令真实；ROADMAP 版本；负控。
+- **性能**：<1s。
+- **兼容·迁移**：文档真值；历史保留。
+- **完成标准**：零漂移；CI 门。
+
+### C04 社区/公开路线图（0.4）
+
+- **问题**：无 issue templates/discussions/公开 roadmap/cadence（G39）。
+- **目标形态**：模板、Discussions、CONTRIBUTING/SECURITY、release cadence、公开 roadmap、社区入口；不承诺 SLA。
+- **前置依赖**：C01/C02。
+- **测试与验证**：模板/链接/安全路径。
+- **完成标准**：社区面可用。
+- **优先级**：P2（0.4）。
+
+### X01 扩展现有 `TTurnPhase`
+
+- **问题**：已有 5 态 + `check-turn-phase-contract`；缺 Compacting/Cancelled/Finishing/崩溃矩阵（G41）。
+- **根因**：0.2.0 FSM 只覆盖推理/工具主干；压缩/取消/收尾未入相位。
+- **目标形态**：扩展现有 `TTurnPhase`（不新建第二套）：增加 Compacting/Cancelled/Finishing/Failed 等真实相位；更新迁移表/门/崩溃矩阵；与 F03/F04/F05 互锁。
+- **涉及范围**：`runtime.turn`、`docs/runtime/CONTRACT.md`、`scripts/check_turn_phase_contract.py`、session events。
+- **API·架构**：additive 枚举/迁移表；非法转移 fail-closed；取消令牌；持久化点；不破坏现有 5 态消费者。
+- **前置依赖**：无（W0a）；F03/F04/F05 完成后 X01b。
+- **测试与验证**：全转移矩阵；非法转移；取消/崩溃每相位；压缩/工具边界；负控。
+- **性能**：≤1µs。
+- **兼容·迁移**：现有相位语义保留；消费者同步；wire additive。
+- **完成标准**：扩展 FSM/门/崩溃矩阵；负控。
+
+### X02 sans-IO 前端（0.4）
+
+- **问题**：TUI 上帝对象（G42）。
+- **目标形态**：Action→Effect→TaskResult；IO 只在薄 loop；headless 一轮；编辑器继续 ≤800 行。
+- **前置依赖**：X01、I01。
+- **测试与验证**：dispatch 无 IO；headless；结构门。
+- **完成标准**：sans-IO 边界。
+- **优先级**：P2（0.4）。
+
+### X03 扩展 contributor（0.4）
+
+- **问题**：hooks/MCP/skill/plugin 平铺（G43）。
+- **目标形态**：`IContributor`（turn/tool/session/mcp/skill/hook）；注册/释放/优先级/隔离；插件与内置同源；0.3 先在 E01 留薄 seam，0.4 完整。
+- **前置依赖**：E01/E03/X02。
+- **测试与验证**：新增扩展点不改内核；释放；优先级；负控。
+- **完成标准**：contributor 契约。
+- **优先级**：P2（0.4）。
+
+### X04 错误/恢复决策表
+
+- **问题**：布尔分类；无 tagged decision（G44）。
+- **根因**：0.2.0 的 retry 只有可重试/不可重试；错误恢复动作散在调用方。
+- **目标形态**：`TRecoveryDecision`（Retry/Rebuild/Compact/Ask/Abort/Cancel）；错误→决策表；F02/F03 共用；负控。
+- **涉及范围**：`runtime.retry`、provider error map、tools、docs/errors。
+- **API·架构**：tagged record/枚举（冻结一种）；纯函数；不新增 wire。
+- **前置依赖**：无（W0）。
+- **测试与验证**：错误矩阵；每行；负控；无无限重试。
+- **性能**：≤1µs。
+- **兼容·迁移**：现有 retry 配置映射；code 稳定。
+- **完成标准**：决策表门；文档。
+
+### 0.4/0.5 归置
+
+- 0.4：P05 Windows、P06 telemetry、P07 attestation、F11 routing、F12 goal、F13 teams、R06 mobile、R07 cloud、R09 browser、R10 schedule/document、E05 import、E06 market/eval、I05 GitHub Action、X02 sans-IO、X03 contributor、P01b macOS GA、C04 community、D02b brew/Docker、K03/K05。
+- 0.5：P08 enterprise、P07 收口、规模/治理。
+- R：R08 desktop（0.3 拒绝）、0.3 任意代码插件、云多租户、provider 数量竞赛、换语言/重写内核、语义分类器作为安全边界。
+---
+
+## 4. 实施顺序、依赖与并发（无环版）
+
+### 4.1 波次（依赖顺序，不是日历承诺）
+
+| 波次 | 运行时 | 身份/产品 | 表面 | 生态 | 平台/文档/集成 |
+|---|---|---|---|---|---|
+| **W0 契约** | X04；X01a；F06a；F05a 接口；F09 schema | D04→D06 骨架；A03a；A02a；D01a；P02 | — | E01a；E03a | C03a；P03a；K01/K02/K04 开工；外部前置清单（runner/Apple/npm/ghcr） |
+| **W1 运行时+身份** | F01→F05a→F03→F02→F04→F06b；F05b/F09b 起步 | A01→A04；A05；D05a→D01b；R01；I01a | R02a（K02 合并后）；I01a | E02；E04a | K01 合并；P03b |
+| **W2 表面+生态** | F05b/F09b；F07；F08；F10；F14；F15；F16 | D02a；D03 | I01b/I03；I02；I04；R02b；R03；R04（SSH/文档） | E03b；E04b | K02/K04 合并；C01 |
+| **W3 发布** | — | D05b/D06 终验；P04 | — | — | P03c；D05b/P01a；C02/C03b；release |
+| **0.4** | F11/F12/F13 | P05/P06/P07；D02b；E05/E06 | R06/R07/R09/R10/I05 | X02/X03；P01b macOS GA；C04 | 四平台/移动/云/telemetry/attestation |
+| **0.5** | — | P08 | — | — | 企业/规模/治理 |
+
+**出口门**：W0 契约/骨架绿；W1 运行时/身份门 + Linux 安装；W2 表面/生态门；W3 0.3.0 §7 全验收；0.4/0.5 各自 release contract。
+
+### 4.2 关键路径（唯一依赖源是 §4.4）
+
+`D04 → X04 → F01 → (A03a/F06a/E03a) → F05a → F03 → F02 → F04 → F06b/F09 → R03 → P04 → 0.3.0 release`
+
+并行硬链：
+
+`D04 → P03a → K02 → R02 → R03 → D05b/P01a → D01b → D06`（远程/平台）
+`D04 → A02a → K01 → A01 → A04 → accept`（身份）
+`D04 → E01a → E02/E03a/E04a → E03b/E04b`（生态）
+
+### 4.3 车道与写者边界
+
+| 车道 | 任务域 | 共享写文件（**集成写者唯一**） |
+|---|---|---|
+| **集成** | D04/D06、最终合并 | `src/code888.cli.pas`、`cli.base/parse/format`、`config.pas`、`server.schema.pas`、`hooks.pas`、`Makefile`、`README.md`、`docs/cli/README.md`/`CONTRACT.md`/`REFERENCE.md`、`docs/config/KEYS.md`、`docs/server/PROTOCOL.md`、`docs/errors.md`、`docs/privacy.md`（P02 owner）、`scripts/check_cli_contract.py`、`scripts/module-allowlist.txt`、`scripts/core-required-symbols.txt`、`NEXTPAS_CORE.rev` |
+| **运行时** | F/X | `runtime.turn.pas`、`runtime.compact.pas`、`runtime.pipeline.pas`、`docs/runtime/CONTRACT.md` |
+| **身份** | D/A | `provider.catalog.pas`、`auth/secrets`、`cli.authops/modelsops/initops/updateops` |
+| **表面-IDE** | I/R | `server.acp`、`editors/vscode/`、`server.web` |
+| **表面-远程** | R | `server.pair.pas`、`server.tls.pas`、`server.daemon/http`、`docs/server/REMOTE.md` |
+| **生态** | E | `plugins.*`、`tools.skill/mcp.*`、`docs/plugins`、`docs/tools` |
+| **平台/文档** | P/C/K | `install.sh`、`.github/workflows`、`site/`、`benchmarks/`、`docs/user` |
+
+**规则**：一个 worktree 一个车道；**每条车道同一时刻只主攻一个模块**（车道并行是模块间并行，不是同一模块摊半成品）；集成写者只接受 lane 的 registration patch；每波合并顺序 = 契约 → core pin → 身份 → 运行时 → 表面 → 生态 → 文档；core worktree（K01→K02→K03→K05）严格串行，合并后一次刷新 `NEXTPAS_CORE.rev` + `core-required-symbols.txt`，app 分支 rebase；新 CLI 命令的任务必须同时改 `docs/cli/README.md`/`CONTRACT.md`/`check_cli_contract.py`（C03a 生成 REFERENCE），否则 `check-cli-contract` 红。
+
+### 4.4 依赖表（唯一来源；无环）
+
+> 字母后缀（D01a/D01b、A02a/A02b、E01a/E01b、F05a/F05b 等）是同一父任务卡的**交付切片**，不新增任务卡；验收仍以父卡为准。父卡未列前缀时以切片行为准。
+
+| 任务 | 前置 |
+|---|---|
+| D04 | — |
+| D06 | D04（骨架）；功能任务完成后接线 |
+| D01a/D03/D05a | D04、P03a |
+| D01b | D05a |
+| D05b | D05a、P01a（macOS beta/0.4） |
+| D02a/D02b | D05a；0.4 切片 |
+| A02a | — |
+| K01 | —（core 串行 1） |
+| K02 | —（core 串行 2） |
+| K04 | —（core 串行 3） |
+| K03/K05 | 0.4；前置 K01/K02 |
+| A03a | — |
+| A03b | A01；0.4 |
+| A01 | A02a、A03a |
+| A02b | K01、A01 |
+| A04 | A01/A02a/A03a |
+| A05 | A03a；F03 可并行 |
+| I01a | F01/F02 接口；W1 |
+| I01b | I01a |
+| I02 | I01b |
+| I03 | A03a、F02/F03 |
+| I04 | I03、I01b |
+| I05 | I03/I04、P03；0.4 |
+| R01 | D01a |
+| R02a | K02、A02a；W1 |
+| R02b | R02a、A02b；W2 |
+| R03 | R02b、F04/F05 |
+| R04 | R02b；0.3 SSH/文档，relay 0.4 |
+| R06/R07/R08/R09/R10 | 0.4/R |
+| E01a | D04 |
+| E01b | E01a、E02 |
+| E02 | E01a、F01、A02a |
+| E03a | E01a、F01 |
+| E03b | E03a、F02 |
+| E04a | E01a、A02a |
+| E04b | E04a、F10 |
+| E05/E06 | 0.4 |
+| F01 | X04 |
+| F02 | F01、F03 |
+| F03 | F05a、X01a |
+| F04 | F05a、X01a、F02 |
+| F05a | A03a、F06a、E03a；plan schema 由 W0 冻结（仅 schema） |
+| F05b | F05a、F06b、F09 |
+| F06a | A03a |
+| F06b | F05a；0.4 全量 |
+| F07 | F06a、K04 |
+| F08 | F02/F03/F04 |
+| F09 | F05a、F01 |
+| F10 | F02、A03a；E04a 接口 |
+| F11/F12/F13 | 0.4 |
+| F14 | F02、F16 |
+| F15 | P02、F09 |
+| F16 | F01/F02 |
+| P01a | D05a、P03a；0.3 beta（无 Seatbelt 则限制） |
+| P01b | P01a、K03；0.4 GA |
+| P02 | D04 |
+| P03a | D04 |
+| P03b | D05a |
+| P03c | D05b |
+| P04 | P03b、F05、F10、R03 |
+| P05/P06/P07/P08 | 0.4/0.5 |
+| C01 | D01a、A04、C03a |
+| C02 | C01、I03；A04 可并行 |
+| C03a | — |
+| C03b | P02、D03 |
+| C04 | 0.4 |
+| X01a | — |
+| X01b | F03/F04/F05；0.4 |
+| X02/X03 | 0.4 |
+| X04 | — |
+
+### 4.5 并发优化结论（已吸收审查）
+
+1. **先冻结契约/接口**：D04/X04/X01a/F01/F05a/F06a/F09 schema/E01a/E03a 在 W0；下游只依赖接口，不等实现。
+2. **A03a 提前**：catalog 是 compaction/memory/tool policy/usage 的共同输入；A03a 不依赖 A01。
+3. **E01a 先于 E02/E03/E04**：manifest/registry 是组件入口；E03a 只做 event schema/matcher，E03b 才接 F02。
+4. **F05a/F06a/F09 schema 先于 F03/F04**：事务/快照/plan schema 是 outcome/inbox 的接口，避免环。
+5. **P03/D05 拆门**：P03a 骨架、D05a 资产、P03b CI、D05b 发布、P03c release；不再互相等待。
+6. **core worktree 串行**：K01 → K02 → K04 →（0.4）K03/K05；每次合并后刷新 rev/符号，app 分支 rebase。
+7. **集成写者单点**：`cli.pas`、`cli.*`、`config`、`server.schema`、`hooks`、`Makefile`、生成文档、allowlist 只由集成写者改；lane 交 registration patch。
+8. **0.4 不阻塞 0.3**：F11/F12/F13/P05/P06/P07/P08/R06/R07/R09/R10/I05/E05/E06/X02/X03/C04/D02b/K03/K05/P01b 明确 0.4/0.5。
+
+---
+
+## 5. 测试、门、性能与证据
+
+### 5.1 新门（由任务创建并接入 `release-verify`/`check`）
+
+| 域 | 门 |
+|---|---|
+| 安装/更新 | `check-install-channels`、`check-update`、`check-artifact` |
+| 认证/模型 | `check-auth`、`check-models`、`check-cli-contract`（新命令/格式/退出码） |
+| IDE/ACP | `check-acp`、`check-vscode`、`check-ide-contract` |
+| 后台/远程 | `check-bg`、`check-remote`、`check-pwa`（Playwright 桌面/移动） |
+| 插件/hooks/MCP | `check-plugins`、`check-hooks-parity`、`check-mcp` |
+| 运行时 | `check-permission-kernel`、`check-tool-pipeline`、`check-outcome`、`check-inbox`、`check-compaction`、`check-context`、`check-memory`、`check-subagent`、`check-plan`（与现有 `check-permission-sources` 合并/扩展，不重复） |
+| 平台/发布 | `check-macos`（beta）、`check-ci`、`check-gc`、`check-perf`、`check-plan-id-graph`（双版本）、`check-release-contract` |
+| 文档 | `gen-cli-docs --check`、`docs-check`、`check-docs-truth` |
+
+> 每个新门由创建它的任务接入 `Makefile`/`check`/`release-verify`；D06 运行全部；不新增没有 owner 的空门。
+
+### 5.2 全量门
+
+- `FULL=1 make test`：0 failed；新套件计入 `gen-test-count`。
+- `FULL=1 make check`：SCC 0、modules、duplication、editor structure、docs truth、config/protocol/error docs、CLI docs。
+- `FULL=1 make release-verify`：dist/identity/package/artifact/install/server security/accept/SDK/ACP/PWA。
+- `make accept-0.3.0`（D06）：真实用户路径；fake 默认，真 provider 可选。
+- 跨平台：Linux x86_64/aarch64；macOS beta（有 runner）；Windows 0.4。
+- 浏览器：PWA/VS Code webview/docs site 用 Playwright/真实浏览器，桌面+移动 viewport；行为验证，不只截图。
+- 安全：token/TLS/Origin/插件篡改/沙箱逃逸/权限绕过负控全红。
+- 兼容：0.2.0 会话/配置/协议 golden fixtures；CLI 退出码；wire additive。
+
+### 5.3 性能预算（绝对，fake provider）
+
+| 指标 | 预算 |
+|---|---|
+| 冷启动 `version`/`--help` | ≤500ms / ≤100ms |
+| TUI 首帧 | ≤90ms |
+| 1MiB 编辑/查找 | 现有门不回归 |
+| 10k 会话列表 p95 | ≤200ms |
+| 事件流 p95（LAN） | ≤100ms |
+| compaction p95（fake） | ≤2s |
+| TUI RSS / daemon RSS | ≤150MB / ≤200MB |
+| 插件安装/启动发现 | ≤5s / ≤100ms |
+| 远程并发/慢端 | 有界/隔离 |
+
+共享机抖动按 0.2.0 口径：记录 load/频率，不取平均/不挑跑；优先专用 runner。
+
+### 5.4 证据
+
+- 每任务 focused gate 日志；`build/logs/` 仅存必要快照；`progress.md` 每波摘要；`findings.md` 结论。
+- 发布物：Linux/macOS beta 资产 + SHA256 + minisign + SBOM + build-info + `code888.pub` + `update.json`。
+- 外部阻断：Apple runner/公证、npm/ghcr/tap 账号、GitHub runner、provider OAuth 批准——逐项证据/waiver。
+
+---
+
+## 6. 兼容性与迁移
+
+- **会话**：0.2.0 只读；0.3.0 事件 additive；`session_format` 版本化；未来拒绝；迁移 dry-run/write；checkpoint 旧 `fs_restored=false` 保持诚实。
+- **配置**：`schema_version` 升级；旧键继续；`config migrate` 写 `.bak`；permission profile→mode 映射迁移；未知键 warn/严格 deny。
+- **协议**：JSON-RPC 1 加性；ACP 新；`server schema` 生成；旧客户端/新 daemon 协商；未来拒绝。
+- **CLI**：新命令/子命令 additive；退出码 0–5 不变；`analyze` 保留；`exec` 新；help/补全/CLI 参考同步。
+- **插件**：0.2.0 skills/MCP/hooks 直接配置继续；插件增量；manifest 版本/引擎范围；任意代码插件 0.4。
+- **平台**：Linux 不变；macOS beta→GA（0.4）；Windows 0.4；用户数据路径不变。
+- **权限**：默认 workspace/read-only 语义保留；新模 opt-in；bypass 仍拒 deny；迁移文档。
+- **遥测**：默认关；0.4 opt-in。
+
+---
+
+## 7. 最终验收
+
+### 7.1 0.3.0 发布门（clean tree，Linux GA）
+
+```bash
+make check-toolchain check-release-contract check-release-identity \
+     check-docs-truth check-plan-id-graph check-cli-contract
+make CORE_PIN=1 dist
+sh scripts/check-dist.sh
+sh scripts/check-artifact.sh
+sh scripts/check-install-lifecycle.sh
+FULL=1 make test
+FULL=1 make check
+FULL=1 make release-verify
+make accept-0.3.0
+```
+
+- 版本 `0.3.0`，channel stable，tag `v0.3.0`，commit/core/FPC 一致，dirty=false。
+- Linux x86_64 GA 资产 + npm 本地 e2e + update/rollback；macOS beta 有证据或 `BLOCKED (external macOS runner)`；不冒充 GA。
+- CI 绿或 `BLOCKED (external runner)` + 自托管证据；release workflow 真跑或等价。
+- `check_plan_id_graph` 双校验 0.3.0 gap/task + 0.2.0 历史；`accept-0.3.0` 真实可执行。
+
+### 7.2 Peer Table 矩阵（0.3.0；全绿或书面 waiver）
+
+| 维度 | 0.3.0 验收 |
+|---|---|
+| 安装 | Linux 一行安装；npm 本地；update/rollback；macOS beta |
+| 认证/模型 | login/logout/auth status；keyring/0600；models/capabilities/picker；usage |
+| 首启 | `init` 5 分钟真实 turn；doctor |
+| IDE | ACP（至少一个真实客户端）+ VS Code VSIX；diff/诊断/审批/plan |
+| 后台 | `bg` list/start/attach/logs/stop/rm/respawn；daemon 持有 |
+| 远程 | TLS/WSS + 设备配对/吊销；PWA 审批/中断/恢复；LAN/tailnet/SSH |
+| 插件 | manifest/install/enable/disable/validate/trust；skills/commands/agents/hooks/MCP 组件 |
+| hooks | 12+ 事件（9 现有 + 新增）；matcher/rewrite/async/HTTP/MCP/Notification；per-event 失败策略 |
+| MCP | manager + stdio/Streamable HTTP/SSE；deferred 接口；0.4 全 surface |
+| 权限 | 6 模式 + 来源 + deny>ask>allow + allow-always + explain |
+| 工具 | 统一 pipeline + 收据/denial/grant + 可选 reviewer |
+| outcome | 5 态 + 重试代数 + 故障注入 |
+| inbox | 安全边界 + kill -9 去重 + 压缩互锁 |
+| compaction | 事务 + 模型阈值 + 后台预取 + 后清单 |
+| context | 不可变快照/hash；0.4 delta |
+| memory | typed/indexed/质量门/隐私（或 K04 书面降级） |
+| 子代理 | list/send/wait/interrupt/depth/budget/catalog |
+| plan | durable/approve/reinject/只读门 |
+| SDK/headless | exec 双向/stream-json/schema/budget；TS SDK |
+| 平台 | Linux GA；macOS beta；CI/waiver |
+| 文档/社区 | docs site/landing/en-zh/6 examples/CLI 真值 |
+| 安全/性能 | 沙箱/TLS/插件/凭据负控；§5.3 预算 |
+
+> **waiver 规则**：P0 行不得 waiver（外部平台 runner/账号/公证除外）；P1 行可为 0.3.x waiver，但必须在 `docs/plans/RELEASE-0.3.0.md` 记录 owner、原因、证据与补做版本；任何 waiver 不得把未实现写成可用。
+
+### 7.3 0.4/0.5 程序门
+
+- 0.4：macOS GA、Windows、移动 App、云任务/团队、市场规模化、telemetry、模型路由、goal、浏览器、GitHub Action、sans-IO/contributor、attestation。
+- 0.5：企业 MDM/SSO/审计、规模/性能/治理。
+- 每个 release 独立 `RELEASE-0.4.0.md`/`RELEASE-0.5.0.md`；未过门不得宣称「全面同席」。
+
+### 7.4 证据
+
+- `docs/plans/RELEASE-0.3.0.md` 签核；`progress.md` 波次；`build/logs` 门日志；Release 资产；CI run URL；PWA/IDE 浏览器证据；跨平台真机/waiver。
+
+---
+
+## 8. 风险、外部前置与书面拒绝
+
+| 风险 | 缓解 |
+|---|---|
+| 0.3.0 范围大 | 波次门；P0 先于 P1；0.4 明确后置；不并行摊半成品 |
+| core keyring/TLS/Seatbelt/egress 缺失 | K01/K02/K04 串行反哺；0.3 只做接口/降级；登记符号/rev；不绕 RTL |
+| macOS runner/FPC darwin/公证缺失 | 0.3 macOS beta；`BLOCKED (external macOS runner)`；0.4 GA；不伪造 |
+| GitHub runner 不可用 | P03a 自托管脚本/文档；`BLOCKED (external runner)` + 证据；手工发布仅过渡 |
+| npm/ghcr/tap 账号缺失 | 本地 pack/build/load 验收；外部发布 `BLOCKED (external account)` |
+| Provider OAuth 差异 | 能力矩阵；API key 兜底；unsupported 文档 |
+| 远程/插件安全 | TLS/配对/吊销/Origin/负控；声明式插件/签名/能力；默认回环 |
+| egress 全有或全无 | F16 策略接口/负控；0.4 代理/企业 CA |
+| 性能回退 | §5.3 绝对预算；专用 runner；不取平均 |
+| 单人维护/社区 | 0.3 官方示例/文档；0.4 社区；不承诺 SLA |
+| 文档漂移 | gen-cli-docs/docs truth/Plan-ID 双校验；发布前审计 |
+
+**书面拒绝（0.3.0）**：
+
+- 桌面 App（R08）：TUI/PWA/IDE 覆盖；0.4+ 评估。
+- 任意代码插件：0.3 只声明式；0.4 再议沙箱/签名。
+- 云多租户/企业 MDM：0.3 自持直连；0.4/0.5。
+- 追 provider 数量；不做 100+。
+- 换语言/重写内核/照搬 Effect/Cordis。
+- 语义分类器作为安全边界；只做可选 reviewer。
+- 浏览器/computer-use、GitHub App、定时任务/文档解析、MCP server 模式：0.4（R09/I05/R10/E04）。
+
+---
+
+## 9. 自审与三轮独立审查 + 并发优化（已执行）
+
+> 四路独立只读子代理分别审查完整性、一致性、可执行性、并发/依赖；发现全部修入本 v2，受影响章节复检。下面记录问题→修复→复检，不留「待填」。
+
+### 9.1 第 1 轮：完整性审查
+
+- **发现（BLOCKER/MAJOR）**：依赖环使波次不可执行；初稿 51 gap 漏浏览器/computer-use、GitHub/PR+Action、通知事件、MCP server 模式、双向 headless/无障碍/bare、文件 checkpoint 真恢复、市场 ops/eval、定时/文档解析、企业代理/CA、t3code 多端、用户命令、发布 harness/Plan-ID；`check-dist/artifact/install-lifecycle/accept-0.3.0` 不是现有 Makefile target；Windows 既非 0.3 也非明确拒绝；market v1 无任务；core worktree 无任务；egress 策略缺失；hooks 实际 9 不是 5–6；MCP 已有 prompts/elicitation 部分；Appendix 路径前缀错；SDK 仅输出无输入流；E03 事件目标漏 Notification/Stop 家族；§9 是占位；兼容 golden fixture 无 owner。
+- **修复**：新增 G51–G62（浏览器、GitHub Action、通知、MCP server、双向 headless、checkpoint/fork、market/eval、schedule/document、egress/代理、t3code、用户命令、发布 harness）；新增 K01–K05、D06、E05/E06、F14/F15/F16、I05、R09/R10；修正 hooks/MCP/pair/TLS/FSM/retry/CLI/checkpoint 基线；D04/D06 补 Makefile/Plan-ID/accept；Windows/macOS 明确 0.4/0.3 beta；§9 填实。
+- **复检**：G00–G62 63 项全部有任务或 R；56+ 任务卡全部被 gap 引用；0.4/0.5 无静默消失；`accept-0.3.0` 有 D06 owner。
+
+### 9.2 第 2 轮：一致性审查
+
+- **发现**：强制 peer 集漏 t3code；F01↔F02、F05↔F06/F09、E01↔E02/E03/E04/E05、E04↔F10、A01↔A03、D05↔P03 的环；X01 与现有 5 态 FSM/门冲突；A03 未知模型 passthrough 被误写 fail-closed；最终验收 target 不存在；market 无 owner；§4.3 多车道违反“一次一模块”；冻结决策（LR-60/61/63/64、P3-02）静默反转；P0/P1 前置矛盾；release 标签矛盾；R05/D05/P03/P02/C03 重复 ownership；F05/F06/F09 三处 reinject；F01/F09 plan 双实现；F02/F03/X04 三套 retry；E04/F10 双 catalog；core 无任务；新门未接线；0.3 过载；外部 blocker 与矩阵无 waiver；hooks 9/路径错；hook 失败策略与 fail-closed 矛盾；Plan 仍在 scratch/§9 占位。
+- **修复**：peer 集改为六家（含 t3code）；§4 重排无环并拆分 F05a/b、F06a/b、E01a/b、E03a/b、E04a/b、A02a/b、A03a/b、D05a/b、P03a/b/c、X01a/b；X01 改为扩展现有 FSM；A03 保持 passthrough；D04/D06 建 target/脚本/Plan-ID 双校验；E01 加 market 0.4；集成写者单点；D04 加 superseded-decisions 表；P0/P1 重新标；release 标签唯一；R05 并入 R03；F05 拥有 reinject/F06 快照/F09 artifact；F01 拥有 plan 策略；F03 拥有 retry 决策/X04 表/F02 消费；F10 拥有 catalog/E04 消费，默认 direct/deferred opt-in；K01–K05 任务；新门接入 release-verify；0.4 后置；外部 waiver；hooks 9 基线/事件表；per-event 失败策略；Plan 落 `docs/remediation.md`。
+- **复检**：依赖表无环；波次无跨波逆向边；task ID/gap ID/优先级/标签一致；0.3/0.4 唯一归属；无重复 owner；冻结决策有 supersession 记录。
+
+### 9.3 第 3 轮：可执行性审查
+
+- **发现**：macOS GA 当前无 runner/FPC darwin/Seatbelt/公证，四平台资产不可构建；X01 与现有 FSM 冲突；依赖环；P03/§7.1 的 `BLOCKED` 与“CI 绿”矛盾；`accept-0.3.0`/`check-dist` 等 target 不存在；A02 要求 Windows Credential Manager 但 Windows 0.4；hooks 9/retry jitter/R02 pair/TLS/IDE/relay/PWA 基线错；F01/F05 与现有 `TPermissionDecision`/`TCompactPlan` 同名；ACP 无具名客户端；D02 外部账号无本地替代；D03 无 feed URL；A03 provider 数量/价格源未定；F07/F10 质量指标无 fixture/公式；C01 选型/阈值未定；P04 预算依赖模型/网络不可测；I02 GUI 测试无 xvfb；§9 占位；§4.2 与 §4.4 矛盾；新 CLI 命令未同步 docs/cli/README/check_cli_contract；E04 文档路径/传输数矛盾；D04/D05 未列 0.2.0 硬编码 release 文件。
+- **修复**：0.3.0 只承诺 Linux x86_64 GA，macOS beta/0.4 GA；X01 扩展现有；§4 重排；P03 拆 a/b/c，§7.1 允许 runner waiver；D06/accept/Makefile/Plan-ID；A02 0.3 Linux/macOS，Windows 0.4；修正 hooks 9/retry jitter/R02 现有面；F01 扩展现有 record、F05 扩展现有 `TCompactPlan`；ACP 冻结版本+至少一个真实客户端；D02 本地 pack/load 验收+账号 waiver；D03 固定 GitHub feed；A03 固定注册名/适配器/价格来源；F07/F10 提交 fixture/query/公式/baseline；C01 选 MkDocs Material+GitHub Pages+Lighthouse ≥90；P04 绝对预算；I02 `@vscode/test-electron`+xvfb；§9 填实；§4.2 以 §4.4 为准；新 CLI 任务同步 docs/cli/check_cli_contract；E04 改 `docs/tools/CONTRACT.md`，冻结 3 传输；D04/D05 更新 check-release-contract/Makefile package/release-verify。
+- **复检**：0.3.0 每个 P0 有可运行命令/脚本/替代证据；macOS/Windows/账号外部项有 waiver；关键路径与依赖表一致；§7 命令存在或由 D06/D04 创建。
+
+### 9.4 第 4 轮：并发优化审查
+
+- **发现**：波次拓扑无效（8 个硬环）；关键路径与依赖表矛盾；core worktree 未命名/未串行；P03/D05 双任务双门；C03/X01 在 W0 完成标准超出能力；W1 的 F05/F06 需 W2 的 E03/F09；I03 需 W3 的 A05；共享写文件未列全（`cli.pas`、`config.pas`、`hooks.pas`、`server.daemon/sessions`、`tools.registry`、`Makefile`、README、生成文档、allowlist、core symbols、runtime.budget、provider.catalog/routing）；E02/E04 与 F10 边界冲突；R05 幽灵任务；0.4 enabler 缺失；E05/F11/C02/brew/Docker/relay 拖长 0.3；A01/A02、D02/D03 硬等待过紧；A03 自相矛盾；P04 需 R03 同波；模块规则与多车道冲突。
+- **修复**：采用本 §4 的 W0–W3 优化波次；D04→P03a→D05a→P03b→D05b→P03c；A03a 独立；A02a/A02b 拆分；E01a/b、E03a/b、E04a/b、F05a/b、F06a/b、X01a/b、D01a/b、D05a/b、P03a/b/c 拆分；core 串行 K01→K02→K04→K03/K05；集成写者单点；R05 并入 R03；E05/F11/C02 全量/brew/Docker/relay 归 0.4；0.3 只保留 P0/P1 必要面；§4.4 为唯一依赖源。
+- **复检**：无环；无跨波逆向边；共享文件有唯一 owner；关键路径与依赖表一致；0.3 的 P0 可交付。
+
+### 9.5 最终自检
+
+- G00–G62 共 63 项全部映射；任务卡全部被引用；0.3/0.4/0.5 唯一归属；依赖表无环；每任务有验收/负控（或 0.4 卡的目标/验收）；无 TODO/占位/「待定」；§7 命令有 owner；macOS/Windows/账号/runner 有 waiver；审查发现全部关闭。
+
+---
+
+## 附录 A：六家证据索引（只读对照）
+
+| 家 | 关键证据路径 |
+|---|---|
+| codex | `codex-rs/core/src/tools/orchestrator.rs`（统一工具流水线/审批/沙箱/denial）；`core/src/agent/api.rs`（AgentControl/mailbox）；`core/src/context/world_state/mod.rs`（world-state）；`codex-rs/hooks/src/events/mod.rs`（12 事件）；`plugin/src/manifest.rs`（插件清单）；`app-server-protocol/`（typed RPC/生成 schema）；`thread-store/src/store.rs`（SQLite 会话）；`exec-server/`（远程执行）；`cli/src/main.rs`（exec/app-server/remote-control/plugin/import） |
+| opencode | `packages/core/src/session/inbox.ts`（durable inbox/steer）；`packages/core/src/session/runner/step.ts`（step outcome）；`packages/core/src/permission/policy.ts`（权限代数）；`packages/core/src/compaction.ts`（cache 对齐压缩）；`packages/core/src/tool.ts`（transform registry/per-model）；`packages/core/src/plugin/hooks.ts`（transform/runtime hooks）；`packages/server/src/auth.ts`（本地 server/pairing）；`packages/client/src/mcp.ts`（client-hosted MCP）；`specs/v2/session.md` |
+| grok-build | `crates/codegen/xai-grok-shell/src/leader/mod.rs`（leader/ACP）；`crates/common/xai-grok-permission-rules/src/resolution.rs`（来源/deny>ask>allow）；`crates/common/xai-grok-sandbox/src/command/`（每命令沙箱/egress/grant）；`crates/codegen/.../task/coordinator.rs`（子代理 coordinator）；`xai-grok-compaction/`（两趟）；`xai-grok-memory/src/search.rs`（hybrid）；`xai-grok-update/`（渠道/updater）；`xai-grok-hooks/src/event.rs`（16 事件） |
+| deepseek-harness | `docs/tool-execution-pipeline.md`；`docs/subsystems/{sandbox,approval,compaction,subagent,agent-team,jobs,skills}.md`；`packages/core/tools/src/schema.ts`（typed ToolDef）；`packages/sdk/protocol/README.md`（NDJSON）；`packages/boot/plugin-manager`/`plugin-market`；`docs/subsystems/mcp.md`（limits） |
+| Claude Code | `claude --help`（`-p/--bg/--agents/--remote-control/--json-schema/--max-budget-usd/--permission-prompts/--input-format/--ax-screen-reader/--bare`）；`~/.claude/{agents,skills,commands,plugins,plans,jobs,tasks,ide,memory}`；官方文档 `https://code.claude.com/docs/en/{permission-modes,auto-mode-config,sandboxing,plugins,plugins-reference,hooks-guide,context-window,memory,sub-agents,agents,agent-teams,workflows,mcp,channels,checkpointing,sessions,costs}`；内部 IPC unknown |
+| t3code | `docs/reference-codebases.md` §1.2（2026-11-19 复核）：`apps/server/src/orchestration-v2/{ProjectionStore,RunExecutionService}.ts`、`packages/client-runtime/src/connection/{driver,model,resolver}.ts`、`packages/client-runtime/README.md`、`apps/mobile/src/state/remote-environment-projections.ts`、`apps/mobile/src/lib/appState.ts`、`apps/mobile/src/widgets/AgentActivity.tsx`。本轮未重跑；真机验收必须自测 |
+
+> 证据日期 2026-12-08；codex/opencode/grok/dsh 源码级；Claude 可观测+官方；t3code 沿用 2026-11-19 复核。对照仓只读，不 `uses`。
+
+## 附录 B：code888 0.2.0 基线（已修正）
+
+- 415 个 `src` 文件；101 套 4073/0/6；模块 registry 34 行；CLI 枚举 41 成员（含 ccNone/ccUnknown，不等于 41 个用户命令）。
+- 已有：session verify/replay/recover/checkpoint/rewind/archive；pair（6 位码/TTL）/IDE context/relay/本地 PWA；`TTurnPhase` 5 态 + `check-turn-phase-contract`；hooks 9 事件；MCP 工具 + prompts/elicitation 部分；retry jitter 0.1；`TPermissionDecision`；`TCompactPlan`；`ForkSession` 内部；jobs list；LSP/编辑器/工作流/worktree/零 SCC/生成文档/发布信任。
+- 缺：login/models/plugin/ide/update/agents(bg)/SDK/ACP/VS Code；keyring；模型 catalog；6 权限模式/allow-always；统一工具流水线/outcome；压缩事务/模型阈值/后台预取；memory typed/indexed；子代理控制面；plan durable/reinject；hooks matcher/rewrite/async/HTTP/MCP/Notification；MCP resources/tasks/deferred/manager/多传输；远程 HTTP TLS/设备 token/吊销/远程 PWA；egress allowlist/proxy；文件 checkpoint 真恢复；macOS/Windows GA；CI runner；telemetry；docs site/i18n/examples/community；accept-0.3.0/Plan-ID 双校验。
+- 发布：0.2.0 stable public release；GitHub runner 未分配，v0.2.0 由本地同输入构建手动发布；0.3.0 必须解决或自托管/waiver。
+
+## 附录 C：优先级清单
+
+**P0（0.3.0 阻断）**：D01a、D03、D04、D05a、D06、A01、A02a、A03a、A04、I01、I02、I03、I04、R01、R02、R03、R04、E01a、E02、E03、E04a、F01、F02、F03、F04、F05、F06a、F08、F09、F14、F16、P02、P03a/b、C01、C03、X01a、X04、K01、K02。
+
+**P1（0.3.0 应做）**：A05、A02b、E01b、F07、F10、F15、P01a、P04、C02、K04。
+
+**P2（0.4/0.5）**：D02b、E05、E06、F11、F12、F13、I05、P01b、P05、P06、P07、P08、R06、R07、R09、R10、X02、X03、C04、K03、K05。
+
+**R（明确拒绝/后置）**：R08 桌面 App、0.3 任意代码插件、云多租户/企业 MDM、provider 数量竞赛、换语言/重写内核、语义分类器作为安全边界。
+
+---
+
+## 历史：0.2.0 Local GA 与更早记录
+
+> **历史**：以下内容保留为 0.2.0 Local GA 与更早模块整改的证据与追溯；其标题中的“现行单源”仅指 0.2.0 当时。0.3.0 现行单源见本文件顶部。两者冲突时以顶部 0.3.0 Plan 为准。
+
 # code888 完整上线整改 Plan（Launch Readiness · 2026-12-07 · 现行单源）
 
 > **适用范围（一事一主源）**：本文件自本标题起是 code888「从当前 main 走到可公开上线」的**唯一整改 Plan**。其下既有章节（以 `# M14-L5-⑤ …` 开头）是历史模块整改记录，保留为证据与追溯，不再指导上线工作；两者冲突时以本章为准。

@@ -191,6 +191,7 @@ check-docs-truth:
 
 check-plan-id-graph:
 	@python3 scripts/check_plan_id_graph.py
+	@python3 scripts/check_plan_graph_030.py
 
 # R944：core 检出解析单源门（禁 release-check / check-core-negatives 私有链）
 check-core-resolve-single:

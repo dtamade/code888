@@ -21,11 +21,16 @@ FIELDS = [
 
 def main() -> int:
     text = DOC.read_text(encoding="utf-8")
+    old_title = "# code888 完整上线整改 Plan"
+    old_start = text.find(old_title)
+    if old_start < 0:
+        print("FAIL: cannot find 0.2.0 historical plan title")
+        return 1
     m = re.search(r"^# M14-L5-⑤", text, re.M)
     if not m:
         print("FAIL: cannot find historical chapter boundary")
         return 1
-    head = text[: m.start()]
+    head = text[old_start : m.start()]
     if "## 附录 A" not in head:
         print("FAIL: new chapter has no appendix A")
         return 1

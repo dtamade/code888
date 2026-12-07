@@ -18796,3 +18796,12 @@
 - 验证：`gh release download v0.2.0` 全部资产；`sha256sum -c`、`minisign -Vm`、包内 `SHA256SUMS.pkg`、`install.sh` 安装、`version --format json` 均通过；release 为 latest，commit `8b2af42faf29` / core `0c1b961b6b3c` / stable / dirty=false。
 - 结论：GitHub Release `v0.2.0` 已发布并验收。GitHub-hosted runner 未分配（job 无 runner），release workflow 失败后由同一 pinned 输入的本地构建手动发布；CI/release workflow 保留，runner 可用后可复跑。
 - 下一步：配置 self-hosted/付费 runner 后复跑 CI/release workflow。仓库已切为 public，Release 资产匿名下载已验证（200 / 3,366,335 bytes）。
+
+## Phase PLAN-0.3.0 — 六家 Peer Table Plan + 三轮回审（2026-12-08）
+
+- 时间：开始 2026-12-08 03:20，结束 2026-12-08 04:35（+0800）
+- 目标：对标 codex / Claude Code / grok-build / opencode / dsh（+ 仓规固定 t3code），形成 0.3.0–0.5.0 可执行整改 Plan，落盘 `docs/remediation.md`，完成 3 轮独立审查 + 并发优化。
+- 改动：`docs/remediation.md` 顶部新增 0.3.0 Plan（63 gaps G00–G62、68 task cards、W0–W3 无环波次、0.3.0 Linux GA + macOS beta、0.4 parity、0.5 excellence）；0.2.0 计划降为历史；`scripts/check_plan_graph_030.py` 新增、`scripts/check_plan_id_graph.py` 改为只校验 0.2.0 历史段、`Makefile check-plan-id-graph` 双跑；`ROADMAP` §0/下一刀/北极星同步；本日志。
+- 验证：四路独立只读审查（完整性/一致性/可执行性/并发）全部返回，BLOCKER/MAJOR 已修入 v2（t3code peer、依赖环、X01 现有 FSM、hooks 9、MCP 部分已有、R02 现有 pair/TLS、macOS beta/0.4、accept-0.3.0/Plan-ID、0.3 范围收缩/0.4 后置）；`make check-plan-id-graph` PASS（0.3: 63 gaps/68 tasks；0.2: 158 IDs/61 tasks）；`make docs-check check-docs-truth` PASS。
+- 结论：Plan 已落盘为现行单源；0.3.0 不以未实现的 macOS/Windows/账号/runner 冒充 GA，外部项有 waiver 规则。
+- 下一步：按 Plan §4.1 W0 开工 D04 → P03a → K01；并行 A03a/A02a/D01a/C03a。
