@@ -1116,6 +1116,18 @@ check-command-receipts: code888
 check-migration: code888
 	python3 scripts/check_migration.py $(BIN_DIR)/code888
 
+check-public-api:
+	@python3 scripts/check_public_api.py
+
+check-scc:
+	@python3 scripts/check_scc.py
+
+check-test-quality:
+	@python3 scripts/check_test_quality.py
+
+check-audit-residual:
+	@sh scripts/check_audit_residual.sh
+
 check-session-integrity: code888
 	python3 scripts/check_session_integrity.py $(BIN_DIR)/code888
 

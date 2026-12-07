@@ -1,0 +1,5 @@
+# Accepted 0.x SCCs; each line is one component (space-separated units).
+# These are debt for LR-49/LR-50 (server contract + provider split), not
+# permission for new cycles.
+code888.server.agent code888.server.daemon code888.server.http
+code888.provider code888.provider.sampling

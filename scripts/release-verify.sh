@@ -23,6 +23,7 @@ run python3 scripts/check_server_e2e.py --bin "$ROOT/build/bin/code888"
 run python3 scripts/check_real_llm_wire.py --bin "$ROOT/build/bin/code888"
 run make docs-check check-modules check-duplication check-editor-structure check-cli-contract check-test-tempdir
 run make check-release-contract check-release-identity check-docs-truth check-plan-id-graph
+run make check-hello-negotiation check-command-receipts check-migration check-public-api check-scc check-test-quality check-audit-residual
 run make accept-0.2.0
 
 if [ "${RELEASE_VERIFY_HEAVY:-1}" = "1" ]; then
