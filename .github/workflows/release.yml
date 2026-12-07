@@ -20,26 +20,38 @@ jobs:
         with:
           fetch-depth: 0
       - name: Fetch pinned nextPas core
+        env:
+          NEXTPAS_DEPLOY_KEY: ${{ secrets.NEXTPAS_DEPLOY_KEY }}
         run: |
           set -eu
+          mkdir -p ~/.ssh
+          printf '%s\n' "$NEXTPAS_DEPLOY_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
           origin=$(sed -n 's/^origin=//p' NEXTPAS_CORE.rev)
           rev=$(sed -n 's/^rev=//p' NEXTPAS_CORE.rev)
-          git clone "$origin" ../nextPas
+          case "$origin" in
+            https://github.com/*) origin="git@github.com:${origin#https://github.com/}";;
+          esac
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes" \
+            git clone "$origin" ../nextPas
           git -C ../nextPas checkout --detach "$rev"
-      - name: Install FPC 3.3.1 (pinned URL/sha)
+      - name: Install FPC 3.3.1 (pinned release asset)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FPC331_SHA256: ${{ vars.FPC331_SHA256 }}
         run: |
           set -eu
-          if [ -n "${FPC331_URL:-}" ]; then
-            sh scripts/install-fpc-3.3.1.sh --url "$FPC331_URL" \
+          if [ -n "${FPC331_SHA256:-}" ]; then
+            gh release download toolchain-fpc-3.3.1 -R "$GITHUB_REPOSITORY" \
+              -p fpc-3.3.1-x86_64-linux.tar.gz -O "$RUNNER_TEMP/fpc331.tar.gz" --clobber
+            sh scripts/install-fpc-3.3.1.sh --from "$RUNNER_TEMP/fpc331.tar.gz" \
               --sha256 "$FPC331_SHA256" --prefix "$HOME/fpc331"
             echo "$HOME/fpc331/bin" >> "$GITHUB_PATH"
+            "$HOME/fpc331/bin/fpc" -iV
           else
             sh scripts/install-fpc-3.3.1.sh --check
           fi
-          fpc -iV
-        env:
-          FPC331_URL: ${{ vars.FPC331_URL }}
-          FPC331_SHA256: ${{ vars.FPC331_SHA256 }}
       - name: Install minisign
         run: sudo apt-get update -y && sudo apt-get install -y minisign
       - name: Build + verify + package
@@ -63,10 +75,11 @@ jobs:
           [ -n "$MINISIGN_SECKEY" ] || { echo "FAIL: MINISIGN_SECKEY secret missing" >&2; exit 1; }
           [ -n "$CODE888_RELEASE_PUBKEY" ] || { echo "FAIL: CODE888_RELEASE_PUBKEY variable missing" >&2; exit 1; }
           printf '%s' "$MINISIGN_SECKEY" > "$RUNNER_TEMP/code888.key"
+          printf '%s\n' "$CODE888_RELEASE_PUBKEY" > "$RUNNER_TEMP/code888.pub"
           chmod 600 "$RUNNER_TEMP/code888.key"
           pkg=$(ls build/code888-*.tar.gz | head -n 1)
           minisign -S -s "$RUNNER_TEMP/code888.key" -m "$pkg" -x "$pkg.minisig" -t "code888 $(basename "$pkg")"
-          minisign -Vm "$pkg" -p "$CODE888_RELEASE_PUBKEY" -x "$pkg.minisig"
+          minisign -Vm "$pkg" -p "$RUNNER_TEMP/code888.pub" -x "$pkg.minisig"
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -78,4 +91,5 @@ jobs:
             build/code888-*.tar.gz.minisig
             build/code888-*.tar.gz.sbom.json
             build/dist/build-info.json
+            code888.pub
           body_path: docs/releases/0.2.0.md

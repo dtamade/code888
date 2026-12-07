@@ -5,17 +5,18 @@ part of the 0.2.0 GA promise.
 
 ## From a release package
 
-1. Download `code888-0.2.0.tar.gz`, `code888-0.2.0.tar.gz.sha256`,
-   `code888-0.2.0.tar.gz.minisig`, and `code888.pub` from the project release
-   page (published by the release workflow).
-2. Verify and install:
-
 ```bash
-sha256sum -c code888-0.2.0.tar.gz.sha256
-minisign -Vm code888-0.2.0.tar.gz -p code888.pub -x code888-0.2.0.tar.gz.minisig
-tar -xzf code888-0.2.0.tar.gz -C /tmp/code888-pkg
-/tmp/code888-pkg/install.sh --from code888-0.2.0.tar.gz --prefix "$HOME/.local" \
-  --pubkey code888.pub
+VER=0.2.0
+BASE="https://github.com/dtamade/code888/releases/download/v$VER"
+curl -fsSLO "$BASE/code888-$VER.tar.gz"
+curl -fsSLO "$BASE/code888-$VER.tar.gz.sha256"
+curl -fsSLO "$BASE/code888-$VER.tar.gz.minisig"
+curl -fsSLO "$BASE/code888.pub"
+sha256sum -c "code888-$VER.tar.gz.sha256"
+minisign -Vm "code888-$VER.tar.gz" -p code888.pub
+FRESH=$(mktemp -d)
+tar -xzf "code888-$VER.tar.gz" -C "$FRESH"
+"$FRESH/install.sh" --from "$FRESH" --prefix "$HOME/.local"
 ```
 
 `install.sh` extracts to `$PREFIX/lib/code888/0.2.0` and links

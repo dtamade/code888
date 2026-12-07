@@ -1,7 +1,10 @@
 name: ci
 on:
   push:
+    branches: [main]
+    tags-ignore: ["toolchain-*"]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,33 +16,45 @@ concurrency:
 jobs:
   ci:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - name: Fetch pinned nextPas core
+        env:
+          NEXTPAS_DEPLOY_KEY: ${{ secrets.NEXTPAS_DEPLOY_KEY }}
         run: |
           set -eu
+          mkdir -p ~/.ssh
+          printf '%s\n' "$NEXTPAS_DEPLOY_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
           origin=$(sed -n 's/^origin=//p' NEXTPAS_CORE.rev)
           rev=$(sed -n 's/^rev=//p' NEXTPAS_CORE.rev)
-          git clone "$origin" ../nextPas
+          case "$origin" in
+            https://github.com/*) origin="git@github.com:${origin#https://github.com/}";;
+          esac
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes" \
+            git clone "$origin" ../nextPas
           git -C ../nextPas checkout --detach "$rev"
           git -C ../nextPas status --porcelain
           export NEXTPAS_CORE="$PWD/../nextPas/core"
           make CORE_PIN=1 NEXTPAS_CORE="$NEXTPAS_CORE" check-core
-      - name: Install FPC 3.3.1 (pinned URL/sha or verified runner)
+      - name: Install FPC 3.3.1 (pinned release asset)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FPC331_SHA256: ${{ vars.FPC331_SHA256 }}
         run: |
           set -eu
-          if [ -n "${FPC331_URL:-}" ]; then
-            sh scripts/install-fpc-3.3.1.sh --url "$FPC331_URL" \
+          if [ -n "${FPC331_SHA256:-}" ]; then
+            gh release download toolchain-fpc-3.3.1 -R "$GITHUB_REPOSITORY" \
+              -p fpc-3.3.1-x86_64-linux.tar.gz -O "$RUNNER_TEMP/fpc331.tar.gz" --clobber
+            sh scripts/install-fpc-3.3.1.sh --from "$RUNNER_TEMP/fpc331.tar.gz" \
               --sha256 "$FPC331_SHA256" --prefix "$HOME/fpc331"
             echo "$HOME/fpc331/bin" >> "$GITHUB_PATH"
+            "$HOME/fpc331/bin/fpc" -iV
           else
             sh scripts/install-fpc-3.3.1.sh --check
           fi
-          fpc -iV
-        env:
-          FPC331_URL: ${{ vars.FPC331_URL }}
-          FPC331_SHA256: ${{ vars.FPC331_SHA256 }}
       - name: Toolchain + static gates
         run: |
           set -eu

@@ -18778,3 +18778,12 @@
   - `TMPDIR=/dev/shm/code888-core0c1b FULL=1 make check`：rc=0（475s）；`check-config-docs` 87 键、`check-protocol-schema` 35 方法、`check-error-catalog` 22 码、`check-daemon-lifecycle` PASS。
 - 结论：core 记录已刷新，且全量测试/检查在该检出上通过；发布物按本提交重建，聚合发布链复跑证据归档在 goal scratch。
 - 下一步：以干净树重建发布物并跑 `FULL=1 make release-verify`（预期 LOCAL PASS；远端发布仍 `BLOCKED (external release)`）。
+
+## Phase GH-0.2.0 — GitHub 发布上线（2026-12-08）
+
+- 时间：开始 2026-12-08 02:55，结束 2026-12-08 03:20（+0800）
+- 目标：把 0.2.0 Local GA 推到 GitHub，打通远端 CI/release 前提并发布 `v0.2.0`。
+- 改动：`.github/workflows/{ci,release}.yml`（nextPas 只读 deploy key、FPC 3.3.1 固定资产、minisign 公钥文件化、CI 超时/手动触发）；`code888.pub`；`docs/releases/0.2.0.md`、`README.md`、`docs/user/install.md`、`docs/plans/RELEASE-0.2.0.md`。
+- 验证：`main` 已推到 `dtamade/code888`；nextPas `code888-core-0c1b961b` 标签可 shallow clone；FPC 3.3.1 资产 99MB `sha256=46e4889b...` 解包后 hello 编译通过；workflow YAML 静态检查。
+- 结论：远端发布链路已具备；`v0.2.0` tag/build/Release 见下一步。
+- 下一步：提交 → 打 `v0.2.0` → stable dist/package → push tag → GitHub Release 验收。

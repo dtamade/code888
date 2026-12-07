@@ -109,6 +109,10 @@ FULL=1 make release-verify
   签名 → GitHub Release/容器推送。
 - **远程证据**：`check-release-env` 检查 remote/gh auth/minisign 公钥；
   缺一项标 `BLOCKED (external release)`，不得用本地代理替代 stable 发布。
+- **2026-12-08 GitHub 发布**：release/ci workflow 使用 nextPas 只读 deploy key
+  与固定 FPC 3.3.1 资产 `fpc-3.3.1-x86_64-linux.tar.gz`
+  （sha256 `46e4889b8045490c718c0da5d98eb23c26c4d9bebbcec0e96921865040ab176d`）；
+  minisign 公钥随仓 `code888.pub`。
 - **签核**：release_owner / backup / security_reviewer 在
   `docs/plans/RELEASE-0.2.0.md` 末尾记录；任何一项无证据不得签 stable。
 

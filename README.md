@@ -17,8 +17,24 @@ nextpas.core.* = 唯一底层能力
 
 ## Quickstart（0.2.0 Local GA）
 
+**从 GitHub Release 安装**（Linux x86_64）：
+
 ```bash
-# 从发布包（release workflow 产出）安装，或源码构建：
+VER=0.2.0
+BASE="https://github.com/dtamade/code888/releases/download/v$VER"
+curl -fsSLO "$BASE/code888-$VER.tar.gz"
+curl -fsSLO "$BASE/code888-$VER.tar.gz.sha256"
+curl -fsSLO "$BASE/code888-$VER.tar.gz.minisig"
+curl -fsSLO "$BASE/code888.pub"
+sha256sum -c "code888-$VER.tar.gz.sha256"
+minisign -Vm "code888-$VER.tar.gz" -p code888.pub
+FRESH=$(mktemp -d) && tar -xzf "code888-$VER.tar.gz" -C "$FRESH"
+"$FRESH/install.sh" --from "$FRESH" --prefix "$HOME/.local"
+```
+
+**源码构建**：
+
+```bash
 make code888
 ./build/bin/code888 version
 ./build/bin/code888 analyze "hello"
