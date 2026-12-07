@@ -4,7 +4,13 @@
 > **设计方法**：关键决策对照 **codex · opencode · grok-build · deepseek-harness · t3code** 择优（[`design-conventions.md`](./design-conventions.md) §0）。  
 > **进度 / 下一刀：** [`plans/ROADMAP.md`](./plans/ROADMAP.md)。
 
-## 先读顺序
+## 用户入口（0.2.0 Local GA）
+
+- [快速开始](./user/quickstart.md) · [安装](./user/install.md) · [升级](./user/upgrade.md) · [排障](./user/troubleshooting.md)
+- [隐私](./privacy.md) · [安全策略](../SECURITY.md)
+- 当前发布契约：[RELEASE-0.2.0](./plans/RELEASE-0.2.0.md)
+
+## 先读顺序（开发者）
 
 1. [`../AGENTS.md`](../AGENTS.md) — 开工纪律  
 2. [`plans/ROADMAP.md`](./plans/ROADMAP.md) — 现在做到哪、下一刀  

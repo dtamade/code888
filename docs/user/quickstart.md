@@ -1,0 +1,70 @@
+# Quickstart (10 minutes)
+
+## 1. Verify the binary
+
+```bash
+code888 version
+code888 version --format json
+code888 doctor --format json
+```
+
+## 2. First fake turn (no network/key)
+
+```bash
+code888 analyze "hello"
+```
+
+The default provider is `fake` until a real provider key/config exists. Use
+`--provider fake` to force it.
+
+## 3. Configure a real provider
+
+```toml
+# ~/.code888/config.toml
+provider.model = "gpt-4o-mini"
+provider.key_file = "/home/you/.code888/openai.key"   # chmod 600
+permission.profile = "workspace"
+```
+
+```bash
+chmod 600 ~/.code888/openai.key
+printf '%s' 'sk-...' > ~/.code888/openai.key
+code888 analyze --provider openai_compat "hello"
+```
+
+`provider.key_file` must be `0600`; the project layer cannot set
+`provider.key_file` or `provider.base_url`.
+
+## 4. First agent edit in the TUI
+
+```bash
+code888 tui
+```
+
+- `Alt+PgUp/PgDn` focuses the file pane; `Enter` opens a file.
+- Edit and `Ctrl+S` to save.
+- `/palette` opens the command palette in any terminal.
+- Ask the agent to change the file; a diff review panel appears. Use the
+  review keys shown in the panel to accept/reject hunks.
+- If writes are denied, set `permission.profile = "workspace"` in the **user**
+  config (project-layer `permission.profile` is refused).
+
+The TUI asks `y/N` once when a trust profile is configured; answering `N` falls
+back to read-only for that run.
+
+## 5. Verify the session
+
+```bash
+code888 session list
+code888 session verify --session <id>
+code888 session replay <id> --verify
+```
+
+`session verify` checks events/meta/index/flightrec/journal/tool-ledger;
+`session replay --verify` re-folds the recorded model stream offline.
+
+## Need help?
+
+- `code888 --help`
+- `code888 doctor`
+- `docs/user/troubleshooting.md`

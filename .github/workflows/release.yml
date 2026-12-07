@@ -1,0 +1,81 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch pinned nextPas core
+        run: |
+          set -eu
+          origin=$(sed -n 's/^origin=//p' NEXTPAS_CORE.rev)
+          rev=$(sed -n 's/^rev=//p' NEXTPAS_CORE.rev)
+          git clone "$origin" ../nextPas
+          git -C ../nextPas checkout --detach "$rev"
+      - name: Install FPC 3.3.1 (pinned URL/sha)
+        run: |
+          set -eu
+          if [ -n "${FPC331_URL:-}" ]; then
+            sh scripts/install-fpc-3.3.1.sh --url "$FPC331_URL" \
+              --sha256 "$FPC331_SHA256" --prefix "$HOME/fpc331"
+            echo "$HOME/fpc331/bin" >> "$GITHUB_PATH"
+          else
+            sh scripts/install-fpc-3.3.1.sh --check
+          fi
+          fpc -iV
+        env:
+          FPC331_URL: ${{ vars.FPC331_URL }}
+          FPC331_SHA256: ${{ vars.FPC331_SHA256 }}
+      - name: Install minisign
+        run: sudo apt-get update -y && sudo apt-get install -y minisign
+      - name: Build + verify + package
+        env:
+          NEXTPAS_CORE: ${{ github.workspace }}/../nextPas/core
+          CODE888_RELEASE_PUBKEY: ${{ vars.CODE888_RELEASE_PUBKEY }}
+        run: |
+          set -eu
+          export SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)
+          export CODE888_BUILD_ROOT="/src"
+          make CORE_PIN=1 check-toolchain check-core
+          make CORE_PIN=1 dist
+          make check-dist check-release-identity BIN=build/dist/code888
+          make package
+      - name: Sign package (offline/KMS key via secret)
+        env:
+          MINISIGN_SECKEY: ${{ secrets.MINISIGN_SECKEY }}
+          CODE888_RELEASE_PUBKEY: ${{ vars.CODE888_RELEASE_PUBKEY }}
+        run: |
+          set -eu
+          [ -n "$MINISIGN_SECKEY" ] || { echo "FAIL: MINISIGN_SECKEY secret missing" >&2; exit 1; }
+          [ -n "$CODE888_RELEASE_PUBKEY" ] || { echo "FAIL: CODE888_RELEASE_PUBKEY variable missing" >&2; exit 1; }
+          printf '%s' "$MINISIGN_SECKEY" > "$RUNNER_TEMP/code888.key"
+          chmod 600 "$RUNNER_TEMP/code888.key"
+          pkg=$(ls build/code888-*.tar.gz | head -n 1)
+          minisign -S -s "$RUNNER_TEMP/code888.key" -m "$pkg" -x "$pkg.minisig" -t "code888 $(basename "$pkg")"
+          minisign -Vm "$pkg" -p "$CODE888_RELEASE_PUBKEY" -x "$pkg.minisig"
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          generate_release_notes: false
+          files: |
+            build/code888-*.tar.gz
+            build/code888-*.tar.gz.sha256
+            build/code888-*.tar.gz.minisig
+            build/code888-*.tar.gz.sbom.json
+            build/dist/build-info.json
+          body_path: docs/releases/0.2.0.md

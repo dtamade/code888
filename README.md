@@ -15,6 +15,23 @@ nextpas.core.* = 唯一底层能力
 3. 关键设计对照 **codex · opencode · grok-build · deepseek-harness · t3code** 择优  
 4. **按模块开发**（一模块一边界一门测；Phase 只是验收打包）
 
+## Quickstart（0.2.0 Local GA）
+
+```bash
+# 从发布包（release workflow 产出）安装，或源码构建：
+make code888
+./build/bin/code888 version
+./build/bin/code888 analyze "hello"
+./build/bin/code888 doctor --format json
+./build/bin/code888 tui
+```
+
+首次真 provider 配置、TUI 打开文件/审阅补丁、升级/排障步骤见
+[`docs/user/quickstart.md`](docs/user/quickstart.md) ·
+[`docs/user/install.md`](docs/user/install.md) ·
+[`docs/user/upgrade.md`](docs/user/upgrade.md) ·
+[`docs/user/troubleshooting.md`](docs/user/troubleshooting.md)。
+
 ## 当前站位
 
 **进度 / 下一刀**：见 [`docs/plans/ROADMAP.md`](docs/plans/ROADMAP.md) **§1.3**（当前站位）/ **§4**（推荐下一刀）；本页不复述模块状态、套件数与 Phase 数字。

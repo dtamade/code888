@@ -1,0 +1,10 @@
+.git
+.gitignore
+build
+binary
+logs
+worktrees
+.worktrees
+node_modules
+*.log
+*.tgz

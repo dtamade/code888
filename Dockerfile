@@ -1,28 +1,54 @@
-# code888 发布镜像（FPC 3.3.1+；core 默认取最新 nextpas.core main，禁 sibling 死路径；
-# 需要复现历史镜像时传 --build-arg CORE_REV=<40hex> 锁定该 rev）
-# 构建示例：docker build -t code888:<VERSION> .（上下文为仓库根；<VERSION> 以 src/code888.version.pas CODE888_VERSION 为准，此处仅占位不硬编码）
-# 取码口径见 docs/nextpas-core-bridge.md §2.4；版本单源见 src/code888.version.pas。
-ARG CORE_REV=
-FROM ubuntu:24.04
+# code888 0.2.0 release image (multi-stage, non-root, pinned FPC/core).
+#
+# Build:
+#   docker build \
+#     --build-arg FPC331_URL=https://.../fpc-3.3.1.tar.gz \
+#     --build-arg FPC331_SHA256=<sha256> \
+#     --build-arg CORE_REV=$(sed -n 's/^rev=//p' NEXTPAS_CORE.rev) \
+#     -t code888:0.2.0 .
+ARG BUILD_IMAGE=ubuntu:24.04
+FROM ${BUILD_IMAGE} AS build
+ARG FPC331_URL
+ARG FPC331_SHA256
 ARG CORE_REV
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update -y \
-  && apt-get install -y --no-install-recommends fpc git make ca-certificates \
+  && apt-get install -y --no-install-recommends git make ca-certificates curl xz-utils \
   && rm -rf /var/lib/apt/lists/*
-WORKDIR /work
-COPY NEXTPAS_CORE.rev /work/code888/NEXTPAS_CORE.rev
+WORKDIR /src
+COPY scripts/install-fpc-3.3.1.sh /src/scripts/install-fpc-3.3.1.sh
 RUN set -eu; \
-  origin=$(sed -n 's/^origin=//p' /work/code888/NEXTPAS_CORE.rev); \
-  rec_rev=$(sed -n 's/^rev=//p' /work/code888/NEXTPAS_CORE.rev); \
-  git clone "$origin" /work/nextPas; \
-  if [ -n "$CORE_REV" ]; then \
-    git -C /work/nextPas checkout --detach "$CORE_REV"; \
+  if [ -n "$FPC331_URL" ]; then \
+    sh /src/scripts/install-fpc-3.3.1.sh --url "$FPC331_URL" --sha256 "$FPC331_SHA256" --prefix /opt/fpc-3.3.1; \
   else \
-    git -C /work/nextPas checkout --detach origin/main; \
-    echo "core follow: latest main (recorded last-verified rev: $rec_rev)"; \
+    echo "FAIL: FPC331_URL/FPC331_SHA256 build args are required for a reproducible image" >&2; exit 1; \
   fi; \
-  git -C /work/nextPas rev-parse HEAD | tee /work/core-head.txt
-COPY . /work/code888
-RUN make -C /work/code888 NEXTPAS_CORE=/work/nextPas/core code888 \
-  && /work/code888/build/bin/code888 version
-ENTRYPOINT ["/work/code888/build/bin/code888"]
+  echo "/opt/fpc-3.3.1/bin" > /etc/profile.d/fpc.sh
+ENV PATH=/opt/fpc-3.3.1/bin:$PATH
+COPY NEXTPAS_CORE.rev /src/NEXTPAS_CORE.rev
+RUN set -eu; \
+  origin=$(sed -n 's/^origin=//p' /src/NEXTPAS_CORE.rev); \
+  rev=${CORE_REV:-$(sed -n 's/^rev=//p' /src/NEXTPAS_CORE.rev)}; \
+  git clone "$origin" /src/nextPas; \
+  git -C /src/nextPas checkout --detach "$rev"; \
+  git -C /src/nextPas status --porcelain
+COPY . /src
+RUN set -eu; \
+  export NEXTPAS_CORE=/src/nextPas/core; \
+  export SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD); \
+  export CODE888_BUILD_ROOT=/src; \
+  make CORE_PIN=1 check-toolchain check-core; \
+  make CORE_PIN=1 dist; \
+  ./build/dist/code888 version --format json
+
+FROM ubuntu:24.04
+RUN apt-get update -y \
+  && apt-get install -y --no-install-recommends ca-certificates git \
+  && rm -rf /var/lib/apt/lists/* \
+  && useradd --create-home --uid 10001 code888
+COPY --from=build /src/build/dist/code888 /usr/local/bin/code888
+COPY --from=build /src/docs/user-guide.md /usr/share/doc/code888/user-guide.md
+COPY --from=build /src/SECURITY.md /usr/share/doc/code888/SECURITY.md
+USER 10001
+WORKDIR /home/code888
+ENTRYPOINT ["/usr/local/bin/code888"]
