@@ -18714,7 +18714,7 @@
 
 ## Phase T3.2 L7 — 补全弹层绘制/几何下沉（2026-12-07）
 
-- 时间：开始 2026-12-07 10:55，结束 2026-12-07 12:00（+0800，任务支）
+- 时间：开始 2026-12-07 10:55，结束 2026-12-07 13:10（+0800）
 - 目标：把补全弹层框几何/绘制/命中矩形从 `session.editor` 下沉到 `editor.completion.ui`；候选状态/LSP 暂时留页，外部行为与渲染快照不变。
 - 改动（worktree `.worktrees/wt-t32-completion-20261207`，分支 `task/t32-completion-20261207`，基线 main `a4b34ef9`）：
   - 新 `src/code888.tui.editor.completion.ui.pas`：`TEditorCompletionView` 持框宽高/可见行/滚动偏移；`Render` 复用 `TTuiLayout`/主题/`ModalListTop`/`ModalThumb*`/`ClipToWidth`，画边框/候选 label+来源/滚动条；`Contains/RowAt/Box*/Visible/Top` 提供鼠标命中；覆盖行经回调失效。
@@ -18726,4 +18726,5 @@
   - `FULL=1 make test`：**101 套 4073/0/6 RC=0**（首跑 test-session 在共享机负载下 600s 超时；独立跑 259/0 后复跑全量绿）；`FULL=1 make check`：**RC=0**。
   - `check-editor-structure` PASS（6521/257；23 严格）；`check-modules` PASS（edges=3458）；`gen-test-count` 4223。
 - 结论：T3.2 再落一个真实绘制/几何切片，补全渲染与鼠标行为零回归；DoD ≤800 仍未达。
-- 下一步：`FULL=1 make test/check` → 合并 app main → 回填 → 清理任务 worktree/分支。
+- 合后复验（2026-12-07 12:00–13:10）：app `ec37f2c3` FF 入 main；`FULL=1 make test` **101 套 4073/0/6 RC=0**；`FULL=1 make check` **RC=0**；`test_editor` 140/140、`test_complete` 26/26；`check-tui-pty-fast` 4/4 PASS（L6 后基线）。
+- 下一步：清理任务 worktree/分支；后续 completion 候选状态/LSP 编排、paint、问题面板切片或 T7.5。
