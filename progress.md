@@ -18762,4 +18762,8 @@
   - `make package` + `check-artifact`（SHA256/minisign/SBOM）+ `check-install-lifecycle`（0.1.0→0.2.0→uninstall）PASS；`make accept-0.2.0` PASS（含 crash matrix 四阶段、real LLM wire 正控+三负控）。
   - `make release-verify` 本地门链执行中；远端发布因无 git remote/gh/minisign 公钥为 `BLOCKED (external release)`。
 - 结论：G0–G4 的代码/门禁主体已绿；剩余为远端发布环境（不可本地伪造）与 bench_tui 共享机抖动证据。
-- 下一步：收口 release-verify 日志、提交文档收尾、归档 worktree/分支状态。
+- 收口验证（HEAD `2371cc1b`，干净树）：
+  - `FULL=1 make release-verify`（`RELEASE_VERIFY_HEAVY=1`）：**LOCAL PASS**；dist/identity 2371cc1b / core 610fae49 / fpc 3.3.1；artifact/install/accept 全过；远端 `BLOCKED (external release)`，exit 2。
+  - `FULL=1 make test`：101 套 4073/0/6；`FULL=1 make check`：rc=0；`accept-0.2.0` PASS；`check-tui-pty-fast` 4/4；phase1 bench 32 pass/1 warn/0 fail；bench_tui round2 单例 3.33s vs 3.20s（load≈11–18）。
+  - `docs-check`/`check-docs-truth`/`check-plan-id-graph`/`check-scc`（0 cycles）/`check-config-docs`（87 键）/`check-protocol-schema`（35 方法）/`check-error-catalog`（22 码）/`check-daemon-lifecycle` 全 PASS。
+- 下一步：远端发布环境就绪后重跑 `make release-verify`（预期 exit 0）；bench_tui 在空闲专用 runner 复跑。
