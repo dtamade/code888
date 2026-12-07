@@ -51,7 +51,7 @@
 | LR-13 安装/升级/卸载 | DONE | `install.sh` + `make install/uninstall`；`check-install-lifecycle`。 |
 | LR-14 容器镜像 | DONE | 多阶段、FPC 3.3.1 固定、非 root；Docker smoke 需宿主 Docker（本地无 Docker 时 recorded `BLOCKED (external)`）。 |
 | LR-15 CI 修复 | DONE | `.github/workflows/ci.yml` 固定 core/FPC、FULL=1、dist 上传；远程托管 runner 未在本机执行。 |
-| LR-16 tag 发布自动化 | DONE | `.github/workflows/release.yml` + minisign 边界；本地 rc 干跑；远端发布 `BLOCKED (external)`。 |
+| LR-16 tag 发布自动化 | DONE | `.github/workflows/release.yml` + minisign；2026-12-08 GitHub Release `v0.2.0` 已发布并完成下载/验签/安装验收（pinned core 干净构建）。 |
 | LR-17 制品验收 | DONE | `e2e/accept-0.2.0.sh`；`make accept-0.2.0`。 |
 | LR-18 测试可移植/确定性 | DONE | `check-test-tempdir`；`TMPDIR` 任意目录；会话套件在 tmpfs 259/0/0。 |
 | LR-19 发布门接线 | DONE | `scripts/release-verify.sh`；本地 `make release-verify` 分段执行，远端环节 exit 2 `BLOCKED`。 |
