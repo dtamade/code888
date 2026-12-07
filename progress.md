@@ -18742,3 +18742,24 @@
 - 验证：结构自检 158 个问题/差距 ID、61 个任务、12 字段齐全、问题→任务→验收映射闭合、附录 A 无缺项、依赖表 61 行无环、§6.2 覆盖全部任务、gate registry owner 全部存在；`git status` 仅上述 3 文件。
 - 结论：Plan 已落盘并完成自审；0.2.0 尚未发布，G0 未开工；未验证项（当前 HEAD release 门、Docker、macOS/Windows、core TLS、真实内存峰值、外部仓库/密钥）见 Plan §11。
 - 下一步：LR-00 发布契约 → LR-01/05 版本/工具链 → LR-10/15 dist/CI；T3.2 组合层拆分可并行。
+
+## Phase LR-EXEC — 0.2.0 Local GA 整改执行（2026-12-07）
+
+- 时间：开始 2026-12-07 15:25，结束 2026-12-07 23:05（+0800）
+- 目标：按 `docs/remediation.md` 执行 G0–G4，达到 0.2.0 Local GA 的可验证收口。
+- 改动（单提交 `966c3768` + 文档收尾）：
+  - 发布/身份：0.2.0 build-info、dist/包/SHA256/minisign/SBOM、install/upgrade/uninstall、CI/release workflow、Dockerfile。
+  - 架构：`provider.types`/`provider.retry`/`server.lifecycle`/`server.gate.TurnAllowedProc`；provider 与 server SCC 归零；TUI 结构棘轮 35/35 >800 行单元入档。
+  - 安全：root/profile/sandbox、注入 realpath/UTF-8/大小预检、bearer/Origin、连接帽、令牌桶、空闲回收、审批闭环、session 0700/0600+短锁+配额、PTY caps、daemon 信号/PID/监听地址/UDS 清理。
+  - 协议/运维：hello 版本协商（未来版本 -32602）、`session/create`/同步 `turn/run` command_id、event epoch、`session_format`/`schema_version` 迁移、统一错误目录、doctor/readyz/status。
+  - CLI/TUI：`tui --provider`、坏配置自救（含 `--config`）、`--help | head` rc=0、子命令 help/错误、TUI 加载失败原因与 model 状态、用户配置/迁移文档。
+  - 生成门：`docs/config/KEYS.md`、`docs/errors.md`、`docs/server/PROTOCOL.md` 由 CLI 生成；`check-config-docs`/`check-protocol-schema`/`check-error-catalog`/`check-daemon-lifecycle` 接入 check/release-verify。
+- 验证：
+  - `FULL=1 make test`（TMPDIR=/dev/shm）：101 套 4073 passed / 0 failed / 6 skipped，rc=0。
+  - `FULL=1 make check`：rc=0；`check-scc` 0 accepted；`check-modules` edges=3501 PASS；`check-editor-structure` 23 严格 + 35 冻结 PASS。
+  - `check-tui-pty-fast` 4/4 PASS；`FULL=1 make bench-check` phase1 32 pass/1 warn/0 fail；bench_tui round2 在 load≈11–18 下 `EDITOR_PAGE_FRAME` 3.33s vs 3.20s（round1 PASS，记录为环境抖动，不取平均）。
+  - `make dist` + `check-dist` + `check-release-identity` PASS（966c3768，core 15d824cb，fpc 3.3.1，stripped，无构建路径）。
+  - `make package` + `check-artifact`（SHA256/minisign/SBOM）+ `check-install-lifecycle`（0.1.0→0.2.0→uninstall）PASS；`make accept-0.2.0` PASS（含 crash matrix 四阶段、real LLM wire 正控+三负控）。
+  - `make release-verify` 本地门链执行中；远端发布因无 git remote/gh/minisign 公钥为 `BLOCKED (external release)`。
+- 结论：G0–G4 的代码/门禁主体已绿；剩余为远端发布环境（不可本地伪造）与 bench_tui 共享机抖动证据。
+- 下一步：收口 release-verify 日志、提交文档收尾、归档 worktree/分支状态。

@@ -14,6 +14,19 @@
 - 首个发布候选整改 Plan 落盘 `docs/remediation.md`（158 问题/61 任务/G0–G4）；
   发布契约 `docs/plans/RELEASE-0.2.0.md` 冻结 Local GA 口径。
 - 0.2.0 不做远程/手机/TLS GA；非回环 daemon 绑定直接拒绝，TLS/远程在 0.3。
+- 架构：provider 与 server 的循环依赖全部拆解（`check-scc` 0 accepted）——
+  `provider.types`/`provider.retry` 叶子，`server.gate.TurnAllowedProc` 注册表，
+  agent 不再 uses daemon；TUI 结构棘轮覆盖全部 35 个 >800 行单元。
+- 服务端：SIGTERM/SIGINT 优雅关停、PID 0600、真实监听地址、残留 UDS 清理；
+  入站令牌桶（2000/s burst 4000）与 1800s 空闲回收；限流错误带稳定
+  `data.code=rate-limited`。
+- 协议/运维：hello 版本失配结构化 `-32602`；`session/create` + 同步
+  `turn/run` 的 `command_id` 幂等；`config schema/migrate`、`session migrate`、
+  `errors list`；`docs/config/KEYS.md`、`docs/errors.md`、
+  `docs/server/PROTOCOL.md` 由 CLI 生成并由门禁校验。
+- 安全/完整性：`file://` 注入缺失文件/非法 UTF-8 fail-closed（不再把
+  realpath 异常带进 turn）；会话格式 `session_format=1`、配置
+  `schema_version=1`、未来版本拒绝。
 - 详细变更、迁移与校验见 `docs/releases/0.2.0.md`。
 
 
