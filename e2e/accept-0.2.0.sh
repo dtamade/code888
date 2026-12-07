@@ -21,6 +21,8 @@ run python3 scripts/check_approval_decide.py --bin "$ROOT/build/bin/code888"
 run python3 scripts/check_hello_negotiation.py "$ROOT/build/bin/code888"
 run python3 scripts/check_command_receipts.py "$ROOT/build/bin/code888"
 run python3 scripts/check_migration.py "$ROOT/build/bin/code888"
+run python3 scripts/check_readyz.py "$ROOT/build/bin/code888"
+run python3 scripts/check_permission_sources.py "$ROOT/build/bin/code888"
 run python3 scripts/check_crash_matrix.py
 run python3 scripts/check_real_llm_wire.py --bin "$ROOT/build/bin/code888"
 

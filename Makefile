@@ -1128,6 +1128,12 @@ check-test-quality:
 check-audit-residual:
 	@sh scripts/check_audit_residual.sh
 
+check-readyz: code888
+	python3 scripts/check_readyz.py $(BIN_DIR)/code888
+
+check-permission-sources: code888
+	python3 scripts/check_permission_sources.py $(BIN_DIR)/code888
+
 check-session-integrity: code888
 	python3 scripts/check_session_integrity.py $(BIN_DIR)/code888
 

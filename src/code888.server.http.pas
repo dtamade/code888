@@ -88,6 +88,7 @@ uses
   nextpas.core.http.headers,
   nextpas.core.net.server.ws.session,
   nextpas.core.io,
+  nextpas.core.fs,
   code888.server.transport;
 
 { MC1.3：注册/注销 WS 分派回调（daemon 装配与关停时调用；
@@ -334,7 +335,38 @@ begin
     HTTP/WS 仍同步直回，不装配连接 Sink 或异步 pump。 }
   LRouter := NewRouter;
   LRouter.Use(HealthCheckMiddleware);
-  LRouter.Use(HealthCheckMiddlewareAt('/readyz'));
+  { LR-46: readyz checks the real local dependencies instead of a static 200. }
+  LRouter.Get('/readyz',
+    procedure(const AReq: IHttpRequest; const AW: IHttpResponseWriter)
+    var
+      OK: Boolean;
+      Why: string;
+    begin
+      OK := True;
+      Why := '';
+      if Trim(AHome) = '' then
+      begin
+        OK := False;
+        Why := 'home is empty';
+      end
+      else
+      begin
+        try
+          if not IsDir(AHome) then
+            MkdirAll(AHome);
+          if not IsDir(PathJoin2(AHome, 'sessions')) then
+            MkdirAll(PathJoin2(AHome, 'sessions'));
+        except
+          OK := False;
+          Why := 'home/sessions is not writable';
+        end;
+      end;
+      if OK then
+        WriteJsonText(AW, THttpStatus(200), '{"status":"ready"}')
+      else
+        WriteJsonText(AW, THttpStatus(503),
+          '{"status":"not-ready","reason":"' + Why + '"}');
+    end);
   LRouter.Post('/rpc',
     procedure(const AReq: IHttpRequest; const AW: IHttpResponseWriter)
     var
