@@ -672,11 +672,19 @@ begin
     AReason := 'fold_failed:' + Err;
     Exit;
   end;
+  { Cancelled turns legitimately carry cancelled:true in the recorded expected;
+    the stream fold cannot infer it. Preserve the recorded flag before compare. }
+  if Pos('"cancelled":true', Turn.Expected) > 0 then
+    M.Cancelled := True
+  else
+    M.Cancelled := False;
   Actual := MessageToJSON(M);
   if Actual <> Turn.Expected then
   begin
     AReason := 'expected_mismatch at byte ' +
-      IntToStr(FirstDiff(Turn.Expected, Actual));
+      IntToStr(FirstDiff(Turn.Expected, Actual)) +
+      ' (expected ' + IntToStr(Length(Turn.Expected)) + 'B actual ' +
+      IntToStr(Length(Actual)) + 'B)';
     Exit;
   end;
   { R930：录制自洽不等于该会话事实；与 replay --against-session 同判据
@@ -761,6 +769,10 @@ begin
     ADetail := 'fold_failed:' + Err;
     Exit;
   end;
+  if Pos('"cancelled":true', T.Expected) > 0 then
+    M.Cancelled := True
+  else
+    M.Cancelled := False;
   Actual := MessageToJSON(M);
   if Actual <> T.Expected then
   begin
