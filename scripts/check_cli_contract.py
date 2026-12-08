@@ -36,6 +36,8 @@ import subprocess
 import sys
 import tempfile
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
 # 声明矩阵（单源 = docs/cli/CONTRACT.md §5 表 + `--help` Options 段）。
 # 值 = 支持的格式集合；不在集合内即必须被具名拒绝（rc=1）。
 FORMAT_MATRIX = {
@@ -88,7 +90,7 @@ def run(binary, args, home):
     env.pop("CODE888_SERVER_PASSWORD", None)
     return subprocess.run(
         [binary] + list(args),
-        capture_output=True, text=True, env=env, timeout=120,
+        capture_output=True, text=True, env=env, timeout=120, cwd=ROOT,
     )
 
 
