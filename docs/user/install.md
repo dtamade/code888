@@ -39,14 +39,19 @@ page. `make uninstall` removes the program and keeps `~/.code888`.
 
 ```bash
 docker build \
-  --build-arg FPC331_URL=https://.../fpc-3.3.1.tar.gz \
-  --build-arg FPC331_SHA256=<sha256> \
+  --build-arg FPC331_URL=https://github.com/dtamade/code888/releases/download/toolchain-fpc-3.3.1/fpc-3.3.1-x86_64-linux.tar.gz \
+  --build-arg FPC331_SHA256=46e4889b8045490c718c0da5d98eb23c26c4d9bebbcec0e96921865040ab176d \
   --build-arg CORE_REV=$(sed -n 's/^rev=//p' NEXTPAS_CORE.rev) \
-  -t code888:0.2.0 .
-docker run --rm -it -v "$HOME/.code888:/home/code888/.code888" code888:0.2.0 version
+  --build-arg CODE888_COMMIT=$(git rev-parse HEAD) \
+  --build-arg SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD) \
+  --secret id=core_deploy_key,src=$HOME/.ssh/nextPas_deploy \
+  -t code888:0.3.0 .
+docker run --rm -it -v "$HOME/.code888:/home/code888/.code888" code888:0.3.0 version
 ```
 
-The release image runs as UID 10001. Mount `~/.code888` for sessions/config.
+The release image runs as UID 10001. Mount `~/.code888` for sessions/config. `nextPas` is private: pass the read-only deploy key as the `core_deploy_key` BuildKit secret (or override `CORE_ORIGIN` for a public mirror).
+`CODE888_COMMIT` / `SOURCE_DATE_EPOCH` are required so the image identity is
+reproducible; FPC3.3.1 comes from the pinned `toolchain-fpc-3.3.1` asset.
 
 ## Uninstall
 

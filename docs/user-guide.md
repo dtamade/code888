@@ -208,14 +208,23 @@ inlay 虚拟文本默认关（零进程），可在 TUI 里直接打开，无需
 - `mcp.servers` 配置的 MCP server 是用户显式授权的 stdio 子进程，以当前用户权限执行 `command`；默认空 = 零进程。
   单 server 启动/重连失败只标记该 server（dead + 退避），不影响其它工具与回合
 
-## 7. 容器（默认取最新 core main）
+## 7. 容器（默认取 `NEXTPAS_CORE.rev` 固定的 core）
 
-构建口径见 [`../Dockerfile`](../Dockerfile)（默认 `origin/main`；`--build-arg CORE_REV=<40hex>` 复现历史镜像）：
+构建口径见 [`../Dockerfile`](../Dockerfile)（默认 `NEXTPAS_CORE.rev` 的 `rev=`；`CORE_REV` 可覆盖，`CODE888_COMMIT`/`SOURCE_DATE_EPOCH` 固定镜像身份）。FPC 3.3.1 必须用仓库 `toolchain-fpc-3.3.1` release 资产（URL + SHA256 双钉）；`nextPas` 为私有仓，默认用 `core_deploy_key` BuildKit secret 做只读 clone（也可 `--build-arg CORE_ORIGIN=https://...` 指向公开镜像源）：
 
 ```bash
-docker build -t code888:0.3.0 .
-docker build --build-arg CORE_REV=$(sed -n 's/^rev=//p' NEXTPAS_CORE.rev) -t code888:0.3.0-repro .
+docker build \
+  --build-arg FPC331_URL=https://github.com/dtamade/code888/releases/download/toolchain-fpc-3.3.1/fpc-3.3.1-x86_64-linux.tar.gz \
+  --build-arg FPC331_SHA256=46e4889b8045490c718c0da5d98eb23c26c4d9bebbcec0e96921865040ab176d \
+  --build-arg CORE_REV=$(sed -n 's/^rev=//p' NEXTPAS_CORE.rev) \
+  --build-arg CODE888_COMMIT=$(git rev-parse HEAD) \
+  --build-arg SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD) \
+  --secret id=core_deploy_key,src=$HOME/.ssh/nextPas_deploy \
+  -t code888:0.3.0 .
+docker run --rm -it -v "$HOME/.code888:/home/code888/.code888" code888:0.3.0 version
 ```
+
+镜像以 UID 10001 运行；`CODE888_COMMIT` 与 `SOURCE_DATE_EPOCH` 缺失会在 build 阶段 fail-closed。
 
 ## 8. 离线包（可复现 tar）
 

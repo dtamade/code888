@@ -17,6 +17,7 @@
 set -eu
 
 VERSION="${LIBGIT2_VERSION:-1.9.0}"
+URL="${LIBGIT2_URL:-https://github.com/libgit2/libgit2/archive/refs/tags/v${VERSION}.tar.gz}"
 SHA256="${LIBGIT2_SHA256:-75b27d4d6df44bd34e2f70663cfd998f5ec41e680e1e593238bbe517a84c7ed2}"
 PREFIX="${LIBGIT2_PREFIX:-/usr/local}"
 BASE="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
@@ -31,8 +32,7 @@ need cmake
 need sha256sum
 
 if [ ! -f "$ARCHIVE" ]; then
-  curl -fsSL --retry 3 --retry-delay 2 -o "$ARCHIVE" \
-    "https://github.com/libgit2/libgit2/archive/refs/tags/v${VERSION}.tar.gz"
+  curl -fsSL --retry 3 --retry-delay 2 -o "$ARCHIVE" "$URL"
 fi
 echo "${SHA256}  ${ARCHIVE}" | sha256sum -c -
 

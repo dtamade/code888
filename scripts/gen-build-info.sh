@@ -40,12 +40,28 @@ fi
 commit="unknown"
 short="unknown"
 dirty="False"
-if [ "$git_ok" = "1" ]; then
-  commit=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)
-  short=$(git -C "$ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+if [ -n "${CODE888_BUILD_COMMIT:-}" ]; then
+  commit="${CODE888_BUILD_COMMIT}"
+  short="${CODE888_BUILD_COMMIT_SHORT:-${commit}}"
+else
+  if [ "$git_ok" = "1" ]; then
+    commit=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)
+    short=$(git -C "$ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+  fi
+fi
+if [ -n "${CODE888_BUILD_DIRTY:-}" ]; then
+  case "$(printf '%s' "$CODE888_BUILD_DIRTY" | tr '[:upper:]' '[:lower:]')" in
+    true|1|yes) dirty="True";;
+    false|0|no) dirty="False";;
+    *) echo "gen-build-info: invalid CODE888_BUILD_DIRTY: $CODE888_BUILD_DIRTY" >&2; exit 2;;
+  esac
+elif [ "$git_ok" = "1" ]; then
   if [ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null | head -n 1)" ]; then
     dirty="True"
-  fi
+fi
+fi
+if [ "$commit" != "unknown" ] && [ "$short" = "$commit" ]; then
+  short=$(printf '%s' "$commit" | cut -c1-12)
 fi
 
 if [ -z "$CHANNEL" ]; then
