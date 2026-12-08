@@ -83,14 +83,15 @@ def note(msg, verbose):
         print(msg)
 
 
-def run(binary, args, home):
+def run(binary, args, home, cwd=ROOT):
     env = dict(os.environ)
     env["HOME"] = home
     env["CODE888_HOME"] = os.path.join(home, ".code888")
     env.pop("CODE888_SERVER_PASSWORD", None)
+    bin_path = binary if os.path.isabs(binary) else os.path.join(ROOT, binary)
     return subprocess.run(
-        [binary] + list(args),
-        capture_output=True, text=True, env=env, timeout=120, cwd=ROOT,
+        [bin_path] + list(args),
+        capture_output=True, text=True, env=env, timeout=120, cwd=cwd,
     )
 
 
@@ -103,10 +104,16 @@ def check(cond, desc, detail=""):
 
 
 def probe_formats(binary, home, verbose):
+    # worktree list 是 git 仓库命令：不依赖 CI checkout 的 .git（runner 上可能
+    # 不可发现），在临时仓库里跑 shipped binary，断言 --format 行为。
+    wt_repo = os.path.join(home, "wt-repo")
+    os.makedirs(wt_repo, exist_ok=True)
+    subprocess.run(["git", "init", "-q"], cwd=wt_repo, check=True)
     for cmd, supported in FORMAT_MATRIX.items():
+        cwd = wt_repo if cmd == ("worktree", "list") else ROOT
         for fmt in ("plain", "json", "jsonl"):
             args = list(cmd) + ["--format", fmt]
-            r = run(binary, args, home)
+            r = run(binary, args, home, cwd)
             joined = (r.stdout or "") + (r.stderr or "")
             if fmt in supported:
                 if not check(r.returncode == 0,
