@@ -151,10 +151,11 @@ origin=https://github.com/dtamade/nextPas.git
 # check-editor-1m 12/12 PASS、check-modules edges=2940 全登记、check-duplication/docs-check/
 # check-editor-structure/check-core（capabilities 175 missing 0）全绿。
 # 2026-12-08 CI 空仓 Log 修复：core libgit2 RevWalk 把未出生 HEAD 收敛为空历史
-# （85ed923038，基于 0c1b961b 的单补丁分支 code888-core-85ed923038 已推 origin）。
+# （a1d9d99505，基于 0c1b961b 的两补丁分支 code888-core-a1d9d99505 已推 origin）。
 # 动因：GitHub runner 的 libgit2 1.7 + native init(HEAD→main) 组合下
 # git_repository_is_empty=false，RevWalk('HEAD') 抛 revspec not found，app
-# test-git 两条空仓用例红；修复后 core test_git 31/0/0（heaptrc OK），
+# test-git 两条空仓用例红；收敛条件 = head_unborn + 零分支，坏 HEAD（有分支
+# 却解不出 HEAD）仍抛错。修复后 core test_git 32/0/0（heaptrc OK），
 # app test-git 42/0/0 于同一检出。全量门测绿后本记录即为验证点。
-rev=85ed92303819ea6b777aaa96c4df3698889b1569
+rev=a1d9d99505a76dbb482f5cc2c38c67faed3c7c72
 date=2026-12-08
