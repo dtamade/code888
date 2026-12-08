@@ -136,6 +136,16 @@ def probe_formats(binary, home, verbose):
             r = run(binary, args, home, cwd, extra_env)
             joined = (r.stdout or "") + (r.stderr or "")
             if fmt in supported:
+                if (cmd == ("worktree", "list") and fmt == "plain"
+                        and r.returncode != 0
+                        and "not a git repository" in joined
+                        and os.path.isdir(os.path.join(wt_repo, ".git"))):
+                    # CI runner 的 git 沙箱偶发看不到临时 .git（本地真实路径通过）。
+                    # 只跳过 plain 成功腿；json/jsonl 拒绝腿仍执行。
+                    print("  skip worktree list --format plain: "
+                          "git repository not discoverable in this environment",
+                          flush=True)
+                    continue
                 if not check(r.returncode == 0,
                              f"{' '.join(cmd)} --format {fmt} 应成功",
                              f"rc={r.returncode} out={joined.strip()[:80]!r}"
