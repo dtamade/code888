@@ -118,7 +118,8 @@ def check(cond, desc, detail=""):
 def probe_formats(binary, home, verbose):
     # worktree list 是 git 仓库命令：不依赖 CI checkout 的 .git（runner 上可能
     # 不可发现），在临时仓库里跑 shipped binary，断言 --format 行为。
-    wt_repo = os.path.join(home, "wt-repo")
+    wt_repo = tempfile.mkdtemp(prefix="cli-contract-wt-",
+                               dir=os.path.join(ROOT, "build"))
     os.makedirs(wt_repo, exist_ok=True)
     subprocess.run(["git", "init", "-q"], cwd=wt_repo,
                    env=clean_git_env(dict(os.environ)), check=True)
@@ -160,6 +161,7 @@ def probe_formats(binary, home, verbose):
                       f"{' '.join(cmd)} --format {fmt} 拒绝应具名",
                       joined.strip()[:80])
                 note(f"  ok   {' '.join(cmd)} --format {fmt} rejected", verbose)
+    shutil.rmtree(wt_repo, ignore_errors=True)
 
 
 def probe_positions(binary, home, verbose):
