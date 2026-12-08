@@ -243,3 +243,18 @@ UndoBytes	-	撤销/重做史驻留字节（E3-T7 页脚可用性反馈）
 ReadFile	-	整文件字节读取（E3-T7 保存前备份侧写）
 unit nextpas.core.id.v7.monotonic;	-	单调 UUIDv7 生成（RB59 会话 id 唯一性；同毫秒靠计数器，超 4096/ms 推进逻辑时间戳）
 UuidV7MonotonicRaw	-	单调 UUIDv7 取 TUuid（RB59 NewSessionId 消费；配 ToStringNoDash 出 32 位十六进制）
+unit nextpas.core.os.keyring;	-	OS secret store facade（K01；A02 凭据链消费）
+unit nextpas.core.os.keyring.base;	-	secret store 类型/错误/键校验
+unit nextpas.core.os.keyring.intf;	-	ISecretStore 契约
+unit nextpas.core.os.keyring.memory;	-	memory 测试/临时后端
+unit nextpas.core.os.keyring.process;	-	secret-tool / security 子进程后端
+unit nextpas.core.os.keyring.unavailable;	-	typed-unavailable 后端
+ISecretStore	-	Store/Load/Delete/List 接口（A02）
+TSecretStoreBackend	-	后端枚举
+TSecretStoreErrorKind	-	错误分类 unavailable/denied/locked/invalid/backend
+ESecretStoreError	-	typed 异常
+TSecretEntry	-	service/user 列表项
+NewSecretStore	-	OS 自动选择（Linux/macOS/typed unavailable）
+NewMemorySecretStore	-	测试/临时内存后端
+NewSecretServiceStore	-	Linux Secret Service 后端
+NewMacKeychainStore	-	macOS Keychain 后端

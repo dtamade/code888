@@ -157,5 +157,11 @@ origin=https://github.com/dtamade/nextPas.git
 # test-git 两条空仓用例红；收敛条件 = head_unborn + 零分支，坏 HEAD（有分支
 # 却解不出 HEAD）仍抛错。修复后 core test_git 32/0/0（heaptrc OK），
 # app test-git 42/0/0 于同一检出。全量门测绿后本记录即为验证点。
-rev=a1d9d99505a76dbb482f5cc2c38c67faed3c7c72
+# 2026-12-08 K01 core keyring：新增 nextpas.core.os.keyring 六单元（base/intf/
+# memory/process/unavailable/门面）+ test_keyring；Linux `secret-tool`
+# （Secret Service/D-Bus）、macOS `/usr/bin/security`（Keychain），secret 只经
+# 子进程 stdin，typed-unavailable 后端；core test_keyring 6/0/0 + HEAPTRC OK。
+# pin 6ddde041c5 = a1d9d995（revwalk 两补丁）+ keyring；分支
+# code888-core-6ddde041c5 已推 origin。
+rev=6ddde041c509efbacfa5543f21802eede0825d00
 date=2026-12-08
