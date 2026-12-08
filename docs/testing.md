@@ -111,7 +111,7 @@ T.ExpectTrue(Pred, '描述');             // 谓词
 - **默认**：`.github/workflows/ci.yml` 的 `ci` job 跑 `ubuntu-latest`；`tools-cross`（macOS/Windows）实验、`continue-on-error`，不阻断 Linux GA。`perf` job 仅在仓库变量 `PERF_RUNNER=true` 时进入 `[self-hosted, linux, perf]`。
 - **自托管切换**：仓库变量 `CI_RUNNER`（CI 主 job）与 `RELEASE_RUNNER`（release job）填自托管标签串（如 `self-hosted,linux,code888`）；留空即托管 runner。`runs-on` 只读变量，不改 workflow 逻辑。
 - **runner 引导**：`scripts/self-hosted-runner.sh configure --url https://github.com/<owner>/<repo> --token <registration-token> --sha256 <tarball-sha256> [--labels self-hosted,linux,code888] [--service]`。脚本要求 Linux x86_64，tarball 版本与 SHA256 双钉；`verify --dir <dir>` 检查已解包/已配置状态。registration token 只经 `--token`/`RUNNER_TOKEN` 输入，不打日志。
-- **runner 主机前置**：`git`、`curl`、`tar`、C 工具链；FPC 3.3.1 由 workflow 从 `toolchain-fpc-3.3.1` release 资产安装；运行时需 `libgit2` 动态库（core 支持矩阵 1.8–1.10，Ubuntu 24.04 自带的 1.7 低于矩阵，建议主机装 1.8+ 并在预检记录 `git2` 版本）。
+- **runner 主机前置**：`git`、`curl`、`tar`、C 工具链；FPC 3.3.1 由 workflow 从 `toolchain-fpc-3.3.1` release 资产安装；运行时需 `libgit2` 动态库。core 支持矩阵为 1.8–1.10（FFI 结构按 1.9 ABI 钉死），Ubuntu 24.04 自带的 1.7 低于矩阵，故 `ci`/`release` 统一用 `scripts/install-libgit2.sh` 从源码构建并安装 pinned 1.9.0（tarball SHA256 双钉，关闭 SSH/HTTPS 传输；远端 git 属 0.4 面）。
 - **必需 secrets/vars**：`NEXTPAS_DEPLOY_KEY`（私有 core 只读部署 key）、`FPC331_SHA256`（FPC 资产 SHA256）、`MINISIGN_SECKEY` + `CODE888_RELEASE_PUBKEY`（release 签名）；`PERF_RUNNER`/`CI_RUNNER`/`RELEASE_RUNNER` 控制 runner 选择。
 - **失败可见**：runner 缺失/secret 缺失时 job 直接红，不静默跳过；发布 workflow 无可用 runner 时以 `BLOCKED (external runner)` 记录并附自托管冒烟证据，不以手工发布冒充自动发布。
 - **本地门不变**：自托管只替换 `runs-on`，`FULL=1 make test/check`、`release-verify`、`accept-0.3.0` 的本地口径与阈值不变。

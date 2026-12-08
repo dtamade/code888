@@ -65,10 +65,10 @@ jobs:
           else
             sh scripts/install-fpc-3.3.1.sh --check
           fi
-      - name: Install minisign (and libgit2 runtime)
-        run: |
-          sudo apt-get update -y
-          sudo apt-get install -y minisign libgit2-dev
+      - name: Install minisign
+        run: sudo apt-get update -y && sudo apt-get install -y minisign
+      - name: Install libgit2 1.9 (core support matrix)
+        run: sh scripts/install-libgit2.sh
       - name: Build + verify + package
         env:
           NEXTPAS_CORE: ${{ github.workspace }}/../nextPas/core
