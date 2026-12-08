@@ -96,7 +96,9 @@ jobs:
 
   tools-cross:
     # Experimental until macOS/Windows FPC 3.3.1 + PTY/daemon are separately
-    # verified; it must not gate the Linux GA.
+    # verified; default off so runner cancellation cannot gate Linux GA.
+    # Enable with repository variable TOOLS_CROSS=true.
+    if: vars.TOOLS_CROSS == 'true'
     continue-on-error: true
     strategy:
       fail-fast: false
