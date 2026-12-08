@@ -37,6 +37,16 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GIT_ENV_KEYS = (
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR",
+)
+
+
+def clean_git_env(env):
+    for key in GIT_ENV_KEYS:
+        env.pop(key, None)
+    return env
 
 # 声明矩阵（单源 = docs/cli/CONTRACT.md §5 表 + `--help` Options 段）。
 # 值 = 支持的格式集合；不在集合内即必须被具名拒绝（rc=1）。
@@ -84,7 +94,7 @@ def note(msg, verbose):
 
 
 def run(binary, args, home, cwd=ROOT):
-    env = dict(os.environ)
+    env = clean_git_env(dict(os.environ))
     env["HOME"] = home
     env["CODE888_HOME"] = os.path.join(home, ".code888")
     env.pop("CODE888_SERVER_PASSWORD", None)
@@ -108,7 +118,8 @@ def probe_formats(binary, home, verbose):
     # 不可发现），在临时仓库里跑 shipped binary，断言 --format 行为。
     wt_repo = os.path.join(home, "wt-repo")
     os.makedirs(wt_repo, exist_ok=True)
-    subprocess.run(["git", "init", "-q"], cwd=wt_repo, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=wt_repo,
+                   env=clean_git_env(dict(os.environ)), check=True)
     for cmd, supported in FORMAT_MATRIX.items():
         cwd = wt_repo if cmd == ("worktree", "list") else ROOT
         for fmt in ("plain", "json", "jsonl"):
