@@ -73,3 +73,16 @@
 - 61/61 均为 DONE 或 REJECTED；无 pending/TODO/占位。
 - DONE 项的发布级证据：`FULL=1 make test`、`FULL=1 make check`、`make dist/package`、`check-artifact`、`check-install-lifecycle`、`accept-0.2.0`、`FULL=1 make release-verify`（远端 `BLOCKED (external release)`）。
 - REJECTED 项均在证据列写明理由与边界（keyring/OAuth/向导/全量模型目录/sans-IO/FSM/插件/OTLP/跨平台 GA/容器 smoke 外部项）。
+
+## 复跑门与证据（2026-12-08）
+
+| 门 | 结果 | 日志（goal scratch） |
+|---|---|---|
+| `FULL=1 make test` | RC=0，103 套件 0 failed | `full-test-030-final.log` |
+| `FULL=1 make check` | RC=0 | `full-check-030-final.log` |
+| `accept-0.2.0`（v0.2.0 tag 树 + 签名包） | PASS / RC=0 | `accept-020-final.log` |
+| `FULL=1 RELEASE_VERIFY_HEAVY=0 make release-verify` | PASS / RC=0（heavy 两段已单独跑） | `release-verify-030-final.log` |
+| CLI `version/doctor/models` 双跑 | 一致；identity 0.3.0 / `0094ff06` / core `6ddde041` / FPC 3.3.1 | `cli-launch-final.log` |
+| 干净树 `dist/identity/package/artifact` | PASS；dirty=False | `clean-identity-final.log` |
+| `FULL=1 make tui-load-gate` | **FAIL 3**（echo-in-load p50 24.9/30.2/30.6ms vs 16ms，load 13.48；其余项 PASS） | `tui-load-gate-final.log` |
+| GitHub Actions | `48094197298` success（ci success，tools-cross/perf skipped） | — |
