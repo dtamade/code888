@@ -84,6 +84,7 @@
 | `FULL=1 RELEASE_VERIFY_HEAVY=0 make release-verify` | PASS / RC=0（heavy 两段已单独跑） | `release-verify-030-final.log` |
 | CLI `version/doctor/models` 双跑 | 一致；identity 0.3.0 / `0094ff06` / core `6ddde041` / FPC 3.3.1 | `cli-launch-final.log` |
 | 干净树 `dist/identity/package/artifact` | PASS；dirty=False | `clean-identity-final.log` |
-| `FULL=1 make tui-load-gate`（pinned CPU 2-7） | **PASS 9/9**；echo p50 10.2/10.7/13.0ms（≤16ms），首帧/load/资源全 PASS（修复 commit `f6169707`） | `tui-load-gate-final-pass.log` |
+| `FULL=1 make tui-load-gate`（pinned CPU 2-7） | **PASS 9/9**；echo p50 10.2/10.7/13.0ms（≤16ms），首帧/load/资源全 PASS（修复 commit `f6169707` + `c08105ea` + `4bfe36dd`） | `tui-load-gate-final4.log` |
 | `FULL=1 make bench-check`（pinned CPU 2-7） | **RC=0**；bench_tui 0 fail，tui-load 9/9 PASS | `bench-check-pinned.log` |
+| GitHub Actions `48140877697` | **success**（`ci` success，tools-cross/perf skipped） | — |
 | GitHub Actions | `48094197298` success（ci success，tools-cross/perf skipped） | — |

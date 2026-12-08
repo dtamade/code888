@@ -18887,3 +18887,4 @@
   - `make check-tui-pty-fast` 4/4 PASS；`check-modules` PASS；`docs-check` rc=0；`gen-test-count` PASS。
 - 结论：`tui.*.echo-in-load` 从共享机 ~24ms 降到 10–13ms，真实门槛通过；`tui.F.VIEWPORT_200R` 在按 CPU 集隔离后 bench_tui 0 fail。不再以负载为由挂账。
 - 下一步：提交并跑 CI；之后继续 0.3.0 W1 A01。
+- 最终回显修复收口：`4bfe36dd`（条件化装载节拍 + 结构棘轮 4477 行）；`FULL=1 make tui-load-gate` 9/9 PASS（echo p50 9.5–11.7ms），`FULL=1 make bench-check` pinned CPU 2-7 RC=0；GitHub Actions `48140877697` **success**。
