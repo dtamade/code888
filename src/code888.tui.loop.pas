@@ -1077,7 +1077,7 @@ var
 begin
   inherited OnInit;
   { T-14：首帧前压装载轮询窗（4ms），输入批次后不再等默认空闲窗。 }
-  TickInterval := CODE888_TUI_TICK_LOAD_MS; IdleTickInterval := CODE888_TUI_TICK_LOAD_MS;
+  if LoadingActive then begin TickInterval := CODE888_TUI_TICK_LOAD_MS; IdleTickInterval := CODE888_TUI_TICK_LOAD_MS; end;
   { t13d 动画节拍：core AnimTickInterval 默认 33ms（≈30fps），与本仓动画
     标称 15fps 不匹配。单一取 1000 div CODE888_MOTION_FPS（66ms）——节拍
     ≥ 标称 fps 的不变式，且不多画（grok AnimationConfig::tick_interval
