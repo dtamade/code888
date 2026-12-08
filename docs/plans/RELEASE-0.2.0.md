@@ -1,4 +1,7 @@
-# code888 0.2.0 — 发布契约（Local GA · 冻结）
+# code888 0.2.0 — 发布契约（Local GA · 历史）
+
+> **历史**：0.2.0 已发布（tag `v0.2.0`，`8b2af42f`）。现行 0.3.0 发布契约见
+> [`RELEASE-0.3.0.md`](./RELEASE-0.3.0.md)；本文件仅保留 0.2.0 口径追溯。
 
 > **本文件是 0.2.0 对外发布口径的唯一判据**。整改任务单源见
 > [`../remediation.md`](../remediation.md) 顶部「Launch Readiness」；历史 0.1.0

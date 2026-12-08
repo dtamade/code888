@@ -1,13 +1,24 @@
 # CHANGELOG — code888
 
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
-> **当前发布线**：0.2.0 Local GA，用户向 release notes 见
-> [`docs/releases/0.2.0.md`](docs/releases/0.2.0.md)；发布契约见
-> [`docs/plans/RELEASE-0.2.0.md`](docs/plans/RELEASE-0.2.0.md)。
+> **当前发布线**：0.2.0 Local GA 已发布；0.3.0 为开发线（Peer Table），
+> 用户向目标见 [`docs/releases/0.3.0.md`](docs/releases/0.3.0.md)，发布契约见
+> [`docs/plans/RELEASE-0.3.0.md`](docs/plans/RELEASE-0.3.0.md)。0.2.0 稳定版
+> notes 见 [`docs/releases/0.2.0.md`](docs/releases/0.2.0.md)。
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
-## 2026-12-07 — 0.2.0 Local GA 发布线（进行中）
+## 2026-12-08 — 0.3.0 开发线（Unreleased）
+
+- D04：版本从 0.2.0 升到 0.3.0；新增 `docs/plans/RELEASE-0.3.0.md` 与
+  `docs/releases/0.3.0.md`；发布契约/身份/Plan-ID/accept 门版本化（0.3.0）。
+- 0.3.0 目标：Linux x86_64 GA + macOS beta；安装/登录/模型/IDE+ACP/后台/
+  远程 TLS+配对/PWA/插件/hooks/MCP/权限/压缩/记忆/子代理/plan/SDK/文档站；
+  0.4 再做 macOS GA/Windows/移动/云/团队/telemetry/goal/市场规模化。
+- 0.2.0 发布物与 tag `v0.2.0`（`8b2af42f`）保持不变；0.3.0 开发线不覆盖
+  已发布资产。
+
+## 2026-12-07 — 0.2.0 Local GA 发布线
 
 - 版本身份升级为 0.2.0：`version`/`--format json` 输出 commit/core/FPC/日期/通道；
   构建身份由 `scripts/gen-build-info.sh` 生成，运行 `make code888`/`make dist` 自动刷新。

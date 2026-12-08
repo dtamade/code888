@@ -1,0 +1,39 @@
+#!/usr/bin/env sh
+# accept-0.3.0.sh — 0.3.0 W0 baseline artifact acceptance aggregate.
+# Drives the shipped package/daemon through the release gates. Feature-specific
+# 0.3.0 checks (login/models/ACP/VS Code/remote/plugins) are added by their
+# owning tasks; this baseline must stay green after every cut.
+set -u
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT" || exit 2
+VERSION=$(sed -n "s/.*CODE888_VERSION *= *'\([^']*\)'.*/\1/p" "$ROOT/src/code888.version.pas" | head -n 1)
+PKG="${1:-$ROOT/build/code888-$VERSION.tar.gz}"
+export REQUIRE_SIGNATURE="${REQUIRE_SIGNATURE:-1}"
+export CODE888_RELEASE_PUBKEY="${CODE888_RELEASE_PUBKEY:-$ROOT/code888.pub}"
+export PREV_PACKAGE="${PREV_PACKAGE:-$ROOT/build/code888-0.2.0.tar.gz}"
+MINISIGN="${MINISIGN:-minisign}"
+export MINISIGN
+fail=0
+run() { printf '\n== %s\n' "$*"; "$@" || { echo "FAIL: $*" >&2; fail=1; }; }
+
+run sh scripts/check-release-contract.sh
+run sh scripts/check-dist.sh "$ROOT/build/dist/code888"
+run sh scripts/check-release-identity.sh --bin "$ROOT/build/dist/code888"
+run sh scripts/check-artifact.sh "$PKG"
+run sh scripts/check-install-lifecycle.sh "$PKG"
+run python3 scripts/check_server_security.py "$ROOT/build/bin/code888"
+run python3 scripts/check_session_integrity.py "$ROOT/build/bin/code888"
+run python3 scripts/check_approval_decide.py --bin "$ROOT/build/bin/code888"
+run python3 scripts/check_hello_negotiation.py "$ROOT/build/bin/code888"
+run python3 scripts/check_command_receipts.py "$ROOT/build/bin/code888"
+run python3 scripts/check_migration.py "$ROOT/build/bin/code888"
+run python3 scripts/check_readyz.py "$ROOT/build/bin/code888"
+run python3 scripts/check_permission_sources.py "$ROOT/build/bin/code888"
+run python3 scripts/check_crash_matrix.py
+run python3 scripts/check_real_llm_wire.py --bin "$ROOT/build/bin/code888"
+
+if [ "$fail" -ne 0 ]; then
+  echo "accept-0.3.0: FAILED" >&2
+  exit 1
+fi
+echo "PASS: accept-0.3.0 ($VERSION baseline)"

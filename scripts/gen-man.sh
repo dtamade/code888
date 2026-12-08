@@ -36,7 +36,7 @@ Environment self-check. Use \fB--format json\fR.
 Inspect and maintain sessions.
 .TP
 .B server daemon [--uds PATH]
-Run the local daemon. 0.2.0 binds loopback/UDS only.
+Run the local daemon. 0.3.0 binds loopback/UDS by default; remote requires explicit TLS + pairing.
 .TP
 .B completion bash|zsh
 Print shell completion.
@@ -61,7 +61,7 @@ Session data.
 .I ~/.code888/server.auth
 Daemon bearer token (0600).
 .SH SECURITY
-0.2.0 binds loopback/UDS only; non-loopback binds are refused. See
+0.3.0 binds loopback/UDS by default; non-loopback binds require explicit TLS + pairing. See
 \fBSECURITY.md\fR and \fBdocs/privacy.md\fR in the distribution.
 .SH SEE ALSO
 .BR code888 (1),

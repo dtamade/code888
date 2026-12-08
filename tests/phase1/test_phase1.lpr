@@ -98,7 +98,7 @@ end;
 procedure TestCoreFacadeLinked;
 begin
   Check(NEXTPAS_CORE_VERSION <> '', 'nextpas.core.base linked');
-  CheckEqual('0.2.0', CODE888_VERSION, 'code888 version const');
+  CheckEqual('0.3.0', CODE888_VERSION, 'code888 version const');
 end;
 
 procedure TestFakeProviderDeltas;

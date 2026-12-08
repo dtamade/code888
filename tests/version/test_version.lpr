@@ -9,14 +9,14 @@ uses
 procedure TestIdentity;
 begin
   CheckEqual('code888', CODE888_NAME, 'product name');
-  CheckEqual('0.2.0', CODE888_VERSION, 'version string');
+  CheckEqual('0.3.0', CODE888_VERSION, 'version string');
   CheckEqual('phase6', CODE888_PHASE, 'phase tag');
-  CheckTrue(Pos('code888 0.2.0 (', Code888VersionLine) = 1, 'version line prefix');
+  CheckTrue(Pos('code888 0.3.0 (', Code888VersionLine) = 1, 'version line prefix');
   CheckTrue(Pos(CODE888_BUILD_COMMIT_SHORT, Code888VersionLine) > 0,
     'version line commit');
   CheckTrue(Pos(CODE888_BUILD_CORE_SHORT, Code888VersionLine) > 0,
     'version line core');
-  CheckTrue(Pos('"version":"0.2.0"', Code888VersionJson) > 0, 'json version');
+  CheckTrue(Pos('"version":"0.3.0"', Code888VersionJson) > 0, 'json version');
   CheckTrue(Pos('"commit":"' + CODE888_BUILD_COMMIT + '"', Code888VersionJson) > 0,
     'json commit');
   CheckTrue(Pos('"core_rev":"' + CODE888_BUILD_CORE_REV + '"', Code888VersionJson) > 0,

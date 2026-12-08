@@ -28,7 +28,7 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 tar -xzf "$PKG" -C "$tmp"
-for m in code888 install.sh README.md LICENSE THIRD-PARTY-NOTICES CHANGELOG.md docs/user-guide.md docs/releases/0.2.0.md NEXTPAS_CORE.rev build-info.json core-head.txt completions/code888.bash completions/code888.zsh man/code888.1 LICENSES/nextpas.core-MIT.txt SHA256SUMS.pkg; do
+for m in code888 install.sh README.md LICENSE THIRD-PARTY-NOTICES CHANGELOG.md docs/user-guide.md "docs/releases/$VERSION.md" NEXTPAS_CORE.rev build-info.json core-head.txt completions/code888.bash completions/code888.zsh man/code888.1 LICENSES/nextpas.core-MIT.txt SHA256SUMS.pkg; do
   [ -e "$tmp/$m" ] || bad "package member missing: $m"
 done
 ( cd "$tmp" && sha256sum -c SHA256SUMS.pkg ) >/dev/null 2>&1 || bad "in-package SHA256SUMS.pkg mismatch"

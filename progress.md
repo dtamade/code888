@@ -18805,3 +18805,12 @@
 - 验证：四路独立只读审查（完整性/一致性/可执行性/并发）全部返回，BLOCKER/MAJOR 已修入 v2（t3code peer、依赖环、X01 现有 FSM、hooks 9、MCP 部分已有、R02 现有 pair/TLS、macOS beta/0.4、accept-0.3.0/Plan-ID、0.3 范围收缩/0.4 后置）；`make check-plan-id-graph` PASS（0.3: 63 gaps/68 tasks；0.2: 158 IDs/61 tasks）；`make docs-check check-docs-truth` PASS。
 - 结论：Plan 已落盘为现行单源；0.3.0 不以未实现的 macOS/Windows/账号/runner 冒充 GA，外部项有 waiver 规则。
 - 下一步：按 Plan §4.1 W0 开工 D04 → P03a → K01；并行 A03a/A02a/D01a/C03a。
+
+## Phase 0.3.0-D04 — 0.3.0 发布契约/版本/门禁/accept 基线（2026-12-08）
+
+- 时间：开始 2026-12-08 08:10，结束 2026-12-08 08:45（+0800）
+- 目标：D04 + D06 基线：版本 0.3.0；`RELEASE-0.3.0`/release notes；发布门版本化；`accept-0.3.0` 基线。
+- 改动：`src/code888.version.pas` 0.3.0；`tests/version`、`tests/phase1` 版本断言；`check_hello_negotiation.py` 从二进制读版本；`check-release-contract.sh` 版本化；`check-artifact.sh` 包成员按版本；`Makefile` package/accept-0.3.0；`release-verify.sh` accept 0.3.0；`e2e/accept-0.3.0.sh`；`docs/plans/RELEASE-0.3.0.md`、`docs/releases/0.3.0.md`、`docs/testing.md`、`docs/version/CONTRACT.md`、`docs/user-guide.md`、`docs/user/upgrade.md`、`CHANGELOG.md`、`scripts/gen-man.sh`；0.2.0 契约标历史。
+- 验证：`make code888` 0.3.0；`test-version` 21/0/0；`test-phase1` rc0；`check-cli-contract` 119；`check-release-contract (0.3.0)`；docs/Plan-ID PASS；预检 dist/package + `accept-0.3.0` PASS。提交后以干净树重建并复跑身份/制品/accept/full test/check。
+- 结论：D04 完成；0.2.0 发布物保持 tag `v0.2.0` 不变，0.3.0 开发线身份独立。
+- 下一步：P03a（runner/CI 骨架）→ K01（core keyring）；并行 A03a/A02a/D01a/C03a。

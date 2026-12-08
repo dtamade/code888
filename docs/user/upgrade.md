@@ -1,4 +1,41 @@
-# Upgrade 0.1.0 → 0.2.0
+# Upgrade 0.2.0 → 0.3.0（开发线）
+
+> 0.3.0 尚未发布；以下为发布后的迁移路径。0.3.0 目前没有破坏性变更。
+
+## Package upgrade
+
+```bash
+install.sh --from code888-0.3.0.tar.gz --prefix "$HOME/.local" --pubkey code888.pub
+code888 version
+```
+
+Upgrading keeps `~/.code888/config.toml`, sessions and credentials.
+
+## Migration checks
+
+```bash
+code888 config migrate --dry-run
+code888 config migrate --write
+code888 session migrate --session <id>
+code888 session migrate --session <id> --write
+code888 doctor --format json
+code888 session verify --session <id>
+```
+
+0.2.0 会话/配置可读；`session_format=1` 继续；未来格式拒绝。
+`permission.profile` 继续有效并映射到 0.3.0 权限模式。
+0.3.0 的远程/TLS/配对为显式开启；默认仍只绑 loopback/UDS。
+
+## Rollback
+
+0.3.0 未改变 0.2.0 会话格式；回滚用 0.2.0 包重装。若已使用 0.3.0 新事件，
+旧版本可能忽略未知事件；先备份 `~/.code888`。
+
+---
+
+# Upgrade 0.1.0 → 0.2.0（历史）
+
+> 0.2.0 已发布（tag `v0.2.0`）；保留本节追溯。
 
 0.2.0 is a **Local GA** release. Back up `~/.code888` before upgrading.
 

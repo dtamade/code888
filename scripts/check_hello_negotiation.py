@@ -30,8 +30,15 @@ try:
     body = r.split("\r\n\r\n", 1)[-1]
     obj = json.loads(body)
     res = obj.get("result") or {}
-    if res.get("serverVersion") != "0.2.0":
-        fail.append(f"serverVersion {res.get('serverVersion')!r}")
+    try:
+        expected_version = json.loads(
+            subprocess.check_output([BIN, "version", "--format", "json"], text=True)
+        )["version"]
+    except Exception as exc:
+        fail.append(f"cannot read binary version: {exc}")
+        expected_version = None
+    if expected_version is not None and res.get("serverVersion") != expected_version:
+        fail.append(f"serverVersion {res.get('serverVersion')!r} != {expected_version!r}")
     if res.get("minClientProtocol") != 1:
         fail.append(f"minClientProtocol {res.get('minClientProtocol')!r}")
     caps = res.get("capabilities") or []

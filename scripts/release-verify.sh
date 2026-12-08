@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# release-verify.sh — 0.2.0 发布聚合门（LR-19）。
+# release-verify.sh — 当前版本发布聚合门（0.3.0 起版本化；LR-19 延续）。
 # 本地门链 + 干净 dist/包/安装；远端发布环境缺失时明确 BLOCKED（exit 2）。
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -25,7 +25,7 @@ run make docs-check check-modules check-duplication check-editor-structure check
 run make check-release-contract check-release-identity check-docs-truth check-plan-id-graph
 run make check-config-docs check-protocol-schema check-error-catalog
 run make check-hello-negotiation check-command-receipts check-migration check-readyz check-public-api check-scc check-test-quality check-audit-residual check-permission-sources
-run make accept-0.2.0
+run make accept-0.3.0
 
 if [ "${RELEASE_VERIFY_HEAVY:-1}" = "1" ]; then
   run make FULL=1 test
