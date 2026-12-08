@@ -55,6 +55,8 @@ jobs:
           else
             sh scripts/install-fpc-3.3.1.sh --check
           fi
+      - name: Install runtime dependencies
+        run: sudo apt-get update -y && sudo apt-get install -y libgit2-dev
       - name: Toolchain + static gates
         run: |
           set -eu
@@ -98,11 +100,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Fetch pinned nextPas core
+        env:
+          NEXTPAS_DEPLOY_KEY: ${{ secrets.NEXTPAS_DEPLOY_KEY }}
         run: |
           set -eu
+          mkdir -p ~/.ssh
+          printf '%s\n' "$NEXTPAS_DEPLOY_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
           origin=$(sed -n 's/^origin=//p' NEXTPAS_CORE.rev)
           rev=$(sed -n 's/^rev=//p' NEXTPAS_CORE.rev)
-          git clone "$origin" ../nextPas
+          case "$origin" in
+            https://github.com/*) origin="git@github.com:${origin#https://github.com/}";;
+          esac
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes" \
+            git clone "$origin" ../nextPas
           git -C ../nextPas checkout --detach "$rev"
         shell: bash
       - name: tools subset (experimental)
