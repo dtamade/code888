@@ -18889,3 +18889,4 @@
 - 下一步：提交并跑 CI；之后继续 0.3.0 W1 A01。
 - 最终回显修复收口：`4bfe36dd`（条件化装载节拍 + 结构棘轮 4477 行）；`FULL=1 make tui-load-gate` 9/9 PASS（echo p50 9.5–11.7ms），`FULL=1 make bench-check` pinned CPU 2-7 RC=0；GitHub Actions `48140877697` **success**。
 - 最终发布门复跑（`eaeaa2ed`）：`FULL=1 RELEASE_VERIFY_HEAVY=0 make release-verify` **PASS / RC=0**；`check-release-identity` = 0.3.0 dev `eaeaa2ed` / core `6ddde041` / FPC 3.3.1；`accept-0.3.0` PASS；`release-verify-echo-fix.log`。CI `48144456722` **success**；工作区干净。
+- CLI 最终双跑（`e3649400`，强制重建）：`version --format json` / `doctor --format json` / `models --format json` 各两次，输出一致；identity **commit `e3649400` = git HEAD、core `6ddde041` = pin 检出、FPC 3.3.1、dirty=false**；RESULT PASS；`{SCRATCH}/cli-launch.log`。
