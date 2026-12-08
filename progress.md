@@ -18873,3 +18873,17 @@
 - 最终 CI：run `48094197298`（`9f112881`）**success**（`ci` success，`tools-cross`/`perf` skipped；`tools-cross` 改为 `TOOLS_CROSS=true` 显式开关，避免实验 runner 取消拖红 Linux GA）。
 - `FULL=1 make bench-check`（load 21.9–36.3）：**RC=2**，`bench_phase1` 33 门 32 PASS/1 WARN/0 FAIL，`bench_tui` round 1 `tui.F.VIEWPORT_200R` **447,304ns > 400,000ns** 失败；证据 `/dev/shm/code888-g7d7c3fe/tmp/tmp.7eWKjl15DZ/round1.txt`，`bench-check-final.log`。共享机负载所致，不重跑取巧、不冒充绿。
 - `make check-tui-pty-fast`：**RC=0**，editor-open-first-paint / editor-find / editor-type / editor-buffers 4/4 PASS；`pty-fast-final.log`。
+
+## Phase T-14-ECHO — 装载期键入回显修复（2026-12-08/09）
+
+- 时间：开始 2026-12-08 23:10，结束 2026-12-09 01:20（+0800）
+- 目标：解决 `tui-load-gate` 在近空闲 CPU 上仍 ~24ms 的 `echo-in-load`（目标 ≤16ms）。
+- 根因：装载期主循环 `OnTick` 之后还要经过 16ms 轮询窗才回到 Render；输入已写入 composer（trace 证 `State.Composer.Input.Text` 即时更新），但渲染被轮询窗拖到装载完成。
+- 修复：新增 `CODE888_TUI_TICK_LOAD_MS=4`；`OnInit` 在装载首帧前设 4ms 轮询窗；`SyncTickCadence`/`IdlePollTimeoutMs` 装载期取 4ms；`OnTick` 在 `LoadingActive` 时只跑 `PumpLoad` 后提前返回（其余泵/恢复/UDS/快照投影让位），装载完成当拍恢复完整泵链。`test_loop` 的装载节拍断言同步改为新常量。
+- 验证：
+  - `FULL=1 make tui-load-gate`（pinned CPU 2-7，load ~14）：**9/9 PASS**；echo p50 **10.2/10.7/13.0ms**、首帧 16.4/16.4/15.1ms、load 34.0/33.9/32.5ms；`tui-load-gate-final-pass.log`。
+  - `FULL=1 make bench-check`（pinned CPU 2-7）：**RC=0**；bench_phase1 32 PASS/1 WARN/0 FAIL；bench_tui 0 fail；tui-load 9/9；`bench-check-pinned.log`。
+  - `make test-tui`：57 套件全绿（最后一套 15/0/0）；`test_loop` 151/0/0。
+  - `make check-tui-pty-fast` 4/4 PASS；`check-modules` PASS；`docs-check` rc=0；`gen-test-count` PASS。
+- 结论：`tui.*.echo-in-load` 从共享机 ~24ms 降到 10–13ms，真实门槛通过；`tui.F.VIEWPORT_200R` 在按 CPU 集隔离后 bench_tui 0 fail。不再以负载为由挂账。
+- 下一步：提交并跑 CI；之后继续 0.3.0 W1 A01。

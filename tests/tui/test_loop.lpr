@@ -4664,8 +4664,8 @@ begin
     CheckEqual('s-async', Load.ResumeCalls[0], 'target id carried');
     CheckEqual(Int64(0), Int64(System.Length(Fake.ResumeCalls)),
       'sync resume bypassed');
-    CheckEqual(Int64(CODE888_TUI_TICK_STREAM_MS), Int64(Lp.TickInterval),
-      'loading keeps stream cadence');
+    CheckEqual(Int64(CODE888_TUI_TICK_LOAD_MS), Int64(Lp.TickInterval),
+      'loading keeps load cadence');
     { ready：回执与真快照同拍落地 }
     FillLoopSnapWithMsg(Snap, 's-async');
     Fake.PreloadedSnap := Snap;

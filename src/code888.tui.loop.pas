@@ -1047,7 +1047,7 @@ begin
   { T-14：装载在飞必须保持流节拍（首帧 loading 态可见 + 键入回显不等
     装载）；否则双闲才放长。 }
   if LoadingActive then
-    Exit(CODE888_TUI_TICK_STREAM_MS);
+    Exit(CODE888_TUI_TICK_LOAD_MS);
   { 双闲才放长：任一活跃（滚动流/重试倒计时）即回落 core 默认仲裁，
     16/250ms 节律不受影响；FSession=nil（启动瞬态）同样回落。
     独立命名（不叫 NextPollTimeout）：core 同名非 virtual，子类同名会被
@@ -1076,6 +1076,14 @@ var
   LHome, LRoot: string;
 begin
   inherited OnInit;
+  { T-14：装载在构造期已发起（bridge BeginAsyncBound），首帧前就把轮询窗
+    压到装载节拍；否则 core 主循环在输入批次后仍按默认空闲窗等待，键入
+    要等装载完成才回显。 }
+  if LoadingActive then
+  begin
+    TickInterval := CODE888_TUI_TICK_LOAD_MS;
+    IdleTickInterval := CODE888_TUI_TICK_LOAD_MS;
+  end;
   { t13d 动画节拍：core AnimTickInterval 默认 33ms（≈30fps），与本仓动画
     标称 15fps 不匹配。单一取 1000 div CODE888_MOTION_FPS（66ms）——节拍
     ≥ 标称 fps 的不变式，且不多画（grok AnimationConfig::tick_interval
@@ -1218,10 +1226,10 @@ var
 begin
   if FSession = nil then
     Exit;
-  { T-14：装载在飞固定流节拍（覆盖输入后的旧档结局）。 }
+  { T-14：装载在飞固定装载节拍（覆盖输入后的旧档结局）。 }
   if LoadingActive then
   begin
-    TickInterval := CODE888_TUI_TICK_STREAM_MS;
+    TickInterval := CODE888_TUI_TICK_LOAD_MS;
     Exit;
   end;
   LNext := LoopArbitrateTick(FSession.ScrollStreamActive or
@@ -4311,6 +4319,15 @@ begin
   end;
   { T-14：先取装载回执（就绪那拍立刻让同拍快照泵换装；失败回显提示）。 }
   LNeed := PumpLoad;
+  { T-14：装载在飞只做装载回执；其余泵（含 UDS 跟随/恢复扫描/快照投影）
+    全部让位，主线程尽快回到输入/渲染，键入回显不等装载。装载完成那拍
+    LoadingActive=False，下面的完整泵链在同拍换装真快照。 }
+  if LoadingActive then
+  begin
+    TickInterval := CODE888_TUI_TICK_LOAD_MS;
+    IdleTickInterval := CODE888_TUI_TICK_LOAD_MS;
+    Exit;
+  end;
   { P2-162：后台 mermaid 渲染轮询（非阻塞 TryWait；完成即重投影并重排）。 }
   FSession.Model.PumpMermaid(Int64(ElapsedMs));
   if FWork <> nil then

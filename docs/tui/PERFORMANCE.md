@@ -134,9 +134,10 @@
 - bench 行：`tui.LoadGate.<size>.{first-frame,load,echo-in-load}` 共 9 行；WARN 线 = 目标 ×0.625（首帧 56.25 ms、load 62.5/156.25 ms、回显 10 ms）。
 - 负向红证：`--negative`（SIGSTOP 300 ms + 120 ms，不改产品码）→ 309.8/467.7/125.1 ms，首帧/加载/回显 3 项 FAIL，探针 exit 0。
 - 证据：`build/logs/tui-load-gate-20261021.log`、`tui-load-bench.txt`、`tui-load-gate.json`、`tui-load-negative.txt`。
+- **2026-12-08 回写（装载期回显修复）**：装载相位改用 `CODE888_TUI_TICK_LOAD_MS=4` 的轮询节拍（首帧前 `OnInit` 生效），`OnTick` 在 `LoadingActive` 时只跑 `PumpLoad` 后提前返回，避免输入批次后被 16ms 轮询窗拖到装载完成才重渲。`FULL=1 make tui-load-gate` **9/9 PASS**：首帧 16.4/16.4/15.1ms，加载 34.0/33.9/32.5ms，**加载期回显 10.2/10.7/13.0ms**（目标 ≤16ms）；3 档 5 轮。证据 `{SCRATCH}/tui-load-gate-final-pass.log`。
 
 **加载态与交互**：`ILoadPort` 窄口（`tui.port.pas`）由 `TRuntimeBridge` 实现；首帧只渲染
-`[loading] … ws=loading`，装配在后台 worker 完成，UI 线程每 16 ms 泵完成回执并换绑，
+`[loading] … ws=loading`，装配在后台 worker 完成，UI 线程每 4 ms 泵完成回执并换绑，
 就绪后一次提交快照（会话/运行时/工作区/折叠整组换出，旧绑定延迟回收）；加载期键入
 走同一键路，不被装载阻塞。非法 CLI 模型/强度从「进终端前 exit 1」改为「失败装载相位 +
 `session load failed: …` 提示」（见 `docs/remediation.md` Deviations D10）。

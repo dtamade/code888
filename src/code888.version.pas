@@ -184,6 +184,10 @@ const
   CODE888_TUI_TAB_WIDTH_MAX = 16;
   // TUI 循环与渲染几何（复用单源：流式 16ms / 倒计时 250ms / mermaid 列距 3 / 行距 2 / 序列间隙 2 / 内边 1 / token 千分位 1K/1M/1B/1T，锚 EVENTLOOP + LAYOUT + S42）
   CODE888_TUI_TICK_STREAM_MS = 16;
+  { T-14 装载期输入回显：core 主循环在输入批次后要再 poll 一次才回到
+    Render；装载期把该 poll 窗压到 4ms，端到端回显（poll 窗 + 帧）
+    才能守住 16ms 预算。装载完成即回正常节拍。 }
+  CODE888_TUI_TICK_LOAD_MS = 4;
   CODE888_TUI_TICK_RETRY_MS = 250;
   { 空闲轮询超时（关闸 0.1%）：双闲时事件等待从 core 默认 200ms 放到此值；
     输入仍由 PollEvent 阻塞等待即时唤醒，延迟不变；2000ms 下 15s 窗量子
