@@ -81,10 +81,11 @@
 | `FULL=1 make test` | RC=0，103 套件 0 failed | `full-test-030-final.log` |
 | `FULL=1 make check` | RC=0 | `full-check-030-final.log` |
 | `accept-0.2.0`（v0.2.0 tag 树 + 签名包） | PASS / RC=0 | `accept-020-final.log` |
-| `FULL=1 RELEASE_VERIFY_HEAVY=0 make release-verify` | PASS / RC=0（heavy 两段已单独跑） | `release-verify-030-final.log` |
+| `FULL=1 RELEASE_VERIFY_HEAVY=0 make release-verify`（最终 `eaeaa2ed`） | PASS / RC=0；identity `eaeaa2ed` / core `6ddde041` / FPC 3.3.1；accept-0.3.0 PASS | `release-verify-echo-fix.log` |
 | CLI `version/doctor/models` 双跑 | 一致；identity 0.3.0 / `0094ff06` / core `6ddde041` / FPC 3.3.1 | `cli-launch-final.log` |
 | 干净树 `dist/identity/package/artifact` | PASS；dirty=False | `clean-identity-final.log` |
 | `FULL=1 make tui-load-gate`（pinned CPU 2-7） | **PASS 9/9**；echo p50 10.2/10.7/13.0ms（≤16ms），首帧/load/资源全 PASS（修复 commit `f6169707` + `c08105ea` + `4bfe36dd`） | `tui-load-gate-final4.log` |
 | `FULL=1 make bench-check`（pinned CPU 2-7） | **RC=0**；bench_tui 0 fail，tui-load 9/9 PASS | `bench-check-pinned.log` |
 | GitHub Actions `48140877697` | **success**（`ci` success，tools-cross/perf skipped） | — |
+| GitHub Actions `48144456722`（最终 docs/evidence HEAD） | **success** | — |
 | GitHub Actions | `48094197298` success（ci success，tools-cross/perf skipped） | — |
