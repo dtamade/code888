@@ -60,6 +60,7 @@ FORMAT_MATRIX = {
     ("session", "list"): {"plain", "json"},
     ("config", "schema"): {"plain", "json"},
     ("errors", "list"): {"plain", "json"},
+    ("models",): {"plain", "json"},
 }
 
 # 只测「拒绝形态」的用例（命令 → 期望退出码）。全部零副作用。
@@ -459,6 +460,46 @@ def probe_self_rescue(binary, home, verbose):
               f"rc={r.returncode} stderr={r.stderr[:160]}")
 
 
+
+def probe_models(binary, home, verbose):
+    """A03a：models 真机路径（builtin 目录 / JSON schema / 未知 provider 拒绝）。"""
+    r = run(binary, ["models"], home)
+    joined = (r.stdout or "") + (r.stderr or "")
+    check(r.returncode == 0, "models plain 应成功", f"rc={r.returncode} {joined[:100]!r}")
+    check("provider\tmodel" in (r.stdout or ""), "models plain 应有表头",
+          (r.stdout or "")[:100])
+    check("claude-sonnet-4-20250514" in (r.stdout or ""), "models plain 含 claude 默认",
+          (r.stdout or "")[:100])
+
+    r = run(binary, ["models", "--format", "json"], home)
+    check(r.returncode == 0, "models json 应成功", f"rc={r.returncode}")
+    try:
+        doc = json.loads(r.stdout)
+    except Exception as exc:  # noqa: BLE001
+        check(False, "models json 输出非 JSON", f"{exc}; {r.stdout[:100]!r}")
+        return
+    check(doc.get("schema_version") == 1, "models schema_version=1",
+          str(doc.get("schema_version")))
+    check(doc.get("unknown_passthrough") is True, "models unknown_passthrough",
+          str(doc.get("unknown_passthrough")))
+    check(len(doc.get("models", [])) == 10, "models 表 10 条",
+          str(len(doc.get("models", []))))
+
+    r = run(binary, ["models", "--provider", "claude"], home)
+    check(r.returncode == 0 and "anthropic" in (r.stdout or ""),
+          "models --provider claude 走别名", (r.stdout or "")[:100])
+    r = run(binary, ["models", "--provider", "openai"], home)
+    check(r.returncode == 0 and "openai_compat" in (r.stdout or ""),
+          "models --provider openai 走别名", (r.stdout or "")[:100])
+    r = run(binary, ["models", "--provider", "no-such-provider"], home)
+    check(r.returncode == 1 and "unknown provider" in (r.stderr or ""),
+          "models 未知 provider 拒绝", f"rc={r.returncode} {r.stderr[:100]!r}")
+    r = run(binary, ["models", "--format", "jsonl"], home)
+    check(r.returncode == 1 and "only supports" in (r.stderr or ""),
+          "models 拒绝 jsonl", f"rc={r.returncode} {r.stderr[:100]!r}")
+    note("  ok   models catalog paths", verbose)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", default="build/bin/code888")
@@ -490,6 +531,8 @@ def main():
         probe_config_strarray_type(binary, home, args.verbose)
         print("check_cli_contract: 坏配置自救（LR-31）")
         probe_self_rescue(binary, home, args.verbose)
+        print("check_cli_contract: models 目录（A03a）")
+        probe_models(binary, home, args.verbose)
     finally:
         shutil.rmtree(home, ignore_errors=True)
 

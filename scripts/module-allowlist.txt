@@ -65,6 +65,7 @@ code888.cli	code888.cli.daemon	baseline	-
 code888.cli	code888.cli.errorsops	baseline	-
 code888.cli	code888.cli.format	baseline	-
 code888.cli	code888.cli.mcp	baseline	-
+code888.cli	code888.cli.modelsops	baseline	-
 code888.cli	code888.cli.parse	baseline	-
 code888.cli	code888.cli.serverops	baseline	-
 code888.cli	code888.cli.sessionops	baseline	-
@@ -167,6 +168,11 @@ code888.cli.mcp	code888.config	baseline	-
 code888.cli.mcp	code888.tools.mcp.runtime	baseline	-
 code888.cli.mcp	code888.tools.mcp.store	baseline	-
 code888.cli.mcp	nextpas.core.base	baseline	-
+code888.cli.modelsops	code888.cli.base	baseline	-
+code888.cli.modelsops	code888.provider.catalog	baseline	-
+code888.cli.modelsops	code888.provider.model	baseline	-
+code888.cli.modelsops	nextpas.core.base	baseline	-
+code888.cli.modelsops	nextpas.core.text.conv	baseline	-
 code888.cli.parse	code888.cli.base	baseline	-
 code888.cli.parse	code888.workspace.core	baseline	-
 code888.cli.parse	nextpas.core.text.conv	baseline	-
@@ -449,6 +455,11 @@ code888.provider.assemble	nextpas.core.http.base	baseline	-
 code888.provider.assemble	nextpas.core.http.impl.h1.client	baseline	-
 code888.provider.assemble	nextpas.core.os.env	baseline	-
 code888.provider.assemble	nextpas.core.text.conv	baseline	-
+code888.provider.catalog	code888.provider.model	baseline	-
+code888.provider.catalog	code888.version	baseline	-
+code888.provider.catalog	nextpas.core.base	baseline	-
+code888.provider.catalog	nextpas.core.json.builder	baseline	-
+code888.provider.catalog	nextpas.core.text.conv	baseline	-
 code888.provider.coremapping	code888.protocol	baseline	-
 code888.provider.coremapping	code888.provider	baseline	-
 code888.provider.coremapping	nextpas.core.agent.base	baseline	-

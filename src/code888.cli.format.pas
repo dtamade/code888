@@ -218,7 +218,7 @@ end;
 
 function CompletionCommandWords: string;
 begin
-  Result := 'version help analyze session worktree tui server doctor completion export permission breakpoint jobs turn mcp workflow';
+  Result := 'version help analyze session worktree tui server doctor models completion export permission breakpoint jobs turn mcp workflow';
 end;
 
 function CompletionOptionWords: string;
@@ -331,6 +331,8 @@ begin
   WriteLn('  server schema    Print server JSON-RPC schema (--out <file>)');
   WriteLn('  config schema    Print the effective config key table (--format plain|json)');
   WriteLn('  config migrate   Add schema_version=1 to a config file (--path <f> [--write])');
+  WriteLn('  models [--provider <name>] [--format plain|json]');
+  WriteLn('                   List the builtin model catalog (unknown models stay passthrough)');
   WriteLn('  errors list      Print the stable error catalog (--format plain|json)');
   WriteLn;
   WriteLn('Options:');

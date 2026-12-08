@@ -51,6 +51,7 @@ type
     ccWorkflowList,
     ccWorkflowRun,
     ccWorkflowStatus,
+    ccModels,
     ccUnknown
   );
 

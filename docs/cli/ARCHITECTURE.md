@@ -54,6 +54,7 @@ type
     ccContinue,        // -c
     ccSessionId,       // -s <id>
     ccDoctor,          // code888 doctor
+    ccModels,          // code888 models [--provider] [--format plain|json]
     ccCompletion,      // code888 completion <shell>
     ccSessionList,     // code888 session list（L2：RPC 优先、本地兜底；daemon 可达走 state/get 列表形，JSON 信封带 source=daemon，不可达回退 D19 本地直读）
     ccSessionState,    // code888 session state --session <id>（L2-3：RPC 优先、本地兜底；daemon 可达走 state/get 单快照形 source=daemon，不可达回退跨 key 本地直读 source=local）

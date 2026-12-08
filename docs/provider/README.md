@@ -14,6 +14,7 @@
   - grok 走 `openai_compat` 换址（不新开映射文件；见 `vendor-protocols` R7 注记）
 - 工具 JSON **在适配器内**按 index 拼装  
 - Fake/Replay 与真适配同一形状；默认 mock、无公网 CI  
+- `code888 models [--provider] [--format plain|json]`（A03a）读 `code888.provider.catalog` 的 builtin 表（10 注册名→7 canonical 族；context/max output/effort/能力/USD 价格/来源/默认）；**未知模型继续透传（LR-61）**，catalog 只做展示/能力位，不做路由门；provider `/models` 刷新归 0.4（A03b）。
 
 ## 先读
 

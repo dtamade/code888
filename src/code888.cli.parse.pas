@@ -992,6 +992,16 @@ begin
       Rest[I - 1] := Positional[I];
     Exit;
   end;
+
+  if A = 'models' then
+  begin
+    Cmd := ccModels;
+    N := PCount - 1;
+    SetLength(Rest, N);
+    for I := 1 to PCount - 1 do
+      Rest[I - 1] := Positional[I];
+    Exit;
+  end;
   if A = 'config' then
   begin
     { LR-44：配置面工具。schema=键表机器可读出口；migrate=格式版本迁移。

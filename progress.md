@@ -18830,3 +18830,27 @@
   - `scripts/install-libgit2.sh` 本地 scratch prefix 安装 `libgit2.so.1.9` 成功（SHA256 校验）。
 - 结论：P03a/P03b 完成；0.3.0 W0 的发布/CI 基线可复跑。`tools-cross` macOS/Windows 仍实验性失败（`continue-on-error`，不阻断 Linux GA）；Docker 为 0.4 面，本轮只保证镜像内 libgit2 1.9。
 - 下一步：K01（core keyring）为主攻；并行 A03a/A02a/D01a/C03a。core 任务 worktree 待用户确认后删除。
+
+## Phase 0.3.0-K01/A02a — core keyring + app secrets 统一存储（2026-12-08）
+
+- 时间：开始 2026-12-08 14:40，结束 2026-12-08 17:05（+0800）
+- 目标：K01（core OS secret store facade）与 A02a（app 统一凭据存储 + 0600 回退）。
+- 改动：
+  - core（worktree `os-keyring-20261208`，pin 分支 `code888-core-6ddde041c5`）：新增 `nextpas.core.os.keyring` 六单元（`base/intf/memory/process/unavailable/门面`）——Linux `secret-tool`（Secret Service/D-Bus）、macOS `/usr/bin/security`（Keychain）、typed-unavailable、memory 测试后端；secret 只经子进程 stdin；`test_keyring` 6 用例（含假工具真子进程、locked/denied/unavailable/missing、argv 泄漏断言）+ HEAPTRC；core docs/CONTRACT §8 + module registry。已 FF local core main（47d9af38），pin 分支已推 origin。
+  - app：`NEXTPAS_CORE.rev -> 6ddde041c5`；`scripts/core-required-symbols.txt` 登记 6 单元 + 9 符号；新增 `src/code888.secrets.pas`（Store/Load/Delete/List、keyring 优先、`~/.code888/secrets` 0600 回退、unavailable warning、denied/locked 硬错、结果文本不含 secret、`SecretFileReadChecked` 与 CLI `provider.key_file` 共用）；`tests/secrets/test_secrets.lpr` + `test-secrets` target；`docs/security/credentials.md`；module registry/layer mapping/allowlist/test-count 同步。
+- 验证：
+  - core `test_keyring` 6/0/0 + HEAPTRC OK；core `test_git` 32/0/0（同检出）。
+  - app `test-secrets` 6/0/0；`test-git` 42/0/0；`CORE_PIN=1 check-core` PASS（227 能力 missing 0，pin 6ddde041c5）。
+  - `check-modules` PASS（edges=3513，registry coverage/allowlist fresh）；`docs-check` rc=0；`check-duplication` rc=0；`gen-test-count` PASS（21 targets/122 binaries/4232 entries）。
+  - GitHub Actions run `48060828078`（K01 pin）：**success**（Full tests/Full static/dist/package/upload）。
+- 结论：K01 完成；A02a 完成（keyring 消费面 + 0600 回退）；A02b（CLI 登录/迁移）随 A01。`secret-tool`/`security` 真后端在无 D-Bus/无登录 Keychain 的 CI 上以 typed-unavailable + 假工具门测覆盖；真机正控待在桌面 Linux/macOS 上补（记录为环境限制，不冒充已验证）。
+- 下一步：A03a 模型目录（`models`）→ A01 登录/登出/迁移；D01a/C03a 可并行。
+
+## Phase 0.3.0-A03a — 模型目录 `models`（2026-12-08）
+
+- 时间：开始 2026-12-08 17:10，结束 2026-12-08 19:05（+0800）
+- 目标：A03a builtin 模型目录 + `models` CLI（plain/json、provider 别名、未知透传）。
+- 改动：新增 `src/code888.provider.catalog.pas`（schema v1、10 注册名→7 canonical 族、context/max output/efforts/capabilities/USD price/source/default、未知模型透传、JSON 单源）；`src/code888.cli.modelsops.pas` + `ccModels` 解析/分发/help/format 矩阵；`tests/provider/test_catalog.lpr` + `test-catalog` target；`scripts/check_cli_contract.py` 增 models 真机 16 腿；`docs/provider/README.md`、`docs/cli/{README,ARCHITECTURE,CONTRACT}.md`、`docs/user-guide.md`、`docs/testing.md` 计数；module-allowlist 重建。
+- 验证：`test-catalog` 5/0/0；`check-cli-contract` **PASS 135 项**（含 models plain/json/别名/未知 provider/jsonl）；`check-modules` PASS（edges=3524）；`docs-check`/`check-duplication` rc=0；`gen-test-count` PASS（22 targets/123 binaries/4237 entries）；真二进制 `models` plain/json/`--provider claude|openai|openai_responses|nope` 全路径手验。
+- 结论：A03a 完成；catalog 为展示/能力位，不做路由门（未知模型继续透传，LR-61）；provider `/models` 刷新/TUI 目录展示归 0.4 A03b（当前 `/model` 选择器保留）。
+- 下一步：A01（登录/登出/auth status + keyring 迁移）→ A04；D01a/C03a/P02 可并行。

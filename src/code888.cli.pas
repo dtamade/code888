@@ -132,6 +132,7 @@ uses
   code888.cli.sessionops,
   code888.cli.configops,
   code888.cli.errorsops,
+  code888.cli.modelsops,
   code888.cli.mcp,
   code888.cli.daemon,
   { P2-164：doctor --json 的终端面（env→caps 单源 + 纯 JSON 编解码）。 }
@@ -717,12 +718,18 @@ begin
     ccServerSchema, ccResume, ccContinue, ccSessionId]) and
     (Fmt <> 'plain') then
   begin
-    WriteLn(StdErr, 'error: --format is only supported by analyze, version, doctor, session list, worktree, mcp and workflow');
+    WriteLn(StdErr, 'error: --format is only supported by analyze, version, doctor, models, session list, worktree, mcp and workflow');
     Exit(1);
   end;
   if (Cmd = ccVersion) and (Fmt <> 'plain') and (Fmt <> 'json') then
   begin
     WriteLn(StdErr, 'error: version only supports --format plain|json');
+    Exit(1);
+  end;
+
+  if (Cmd = ccModels) and (Fmt <> 'plain') and (Fmt <> 'json') then
+  begin
+    WriteLn(StdErr, 'error: models only supports --format plain|json');
     Exit(1);
   end;
   if ((AllowCls <> []) or (DenyCls <> [])) and
@@ -746,7 +753,7 @@ begin
     WriteLn(StdErr, 'error: --local is only supported by analyze');
     Exit(1);
   end;
-  if ProvSeen and not (Cmd in [ccAnalyze, ccWorkflowRun, ccServerDaemon, ccTui]) then
+  if ProvSeen and not (Cmd in [ccAnalyze, ccWorkflowRun, ccServerDaemon, ccTui, ccModels]) then
   begin
     WriteLn(StdErr, 'error: --provider is only supported by analyze, workflow run and server daemon');
     Exit(1);
@@ -904,6 +911,8 @@ begin
         PrintHelp;
         Exit(0);
       end;
+    ccModels:
+      Exit(CliModels(ReqProvider, Rest, Fmt));
     ccVersion:
       begin
         if Fmt = 'json' then
