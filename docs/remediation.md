@@ -1435,7 +1435,7 @@ make accept-0.3.0
 | LR-52 重复 helper 收敛/门 | DONE | `make check-duplication` 绿（用量/路径/token/Retry-After 等单源）。 |
 | LR-53 TUI 结构棘轮 | DONE | 35/35 个 >800 行 TUI 单元入档（23 严格 + 35 冻结只许减），未登记即红；`check-editor-structure --self-test`。 |
 | LR-54 provider SCC 清理 | DONE | sampling 只依赖 `provider.types/retry`；SCC 0。 |
-| LR-55 allowlist 到期/死代码 | PARTIAL→DONE（可执行部分） | SCC allowlist 已清空；模块 allowlist 保留 `tui.runtimeport→workspace.git` 等到期例外（2026-12-31），到期前移除会破 TUI 恢复路径；死代码审计由 `check-audit-residual` 守住。 |
+| LR-55 allowlist 到期/死代码 | DONE（可执行部分；到期例外有记录） | SCC allowlist 已清空；模块 allowlist 保留 `tui.runtimeport→workspace.git` 等到期例外（2026-12-31），到期前移除会破 TUI 恢复路径；死代码审计由 `check-audit-residual` 守住。 |
 | LR-56 测试质量/直接覆盖 | DONE | `check-test-quality` baseline（无新增占位/Skip）。 |
 | LR-57 深度审计收口 | DONE（风险基） | `AUDIT-STATUS.md` 记录已修/接受/延后；`check-audit-residual` 禁止未标注残余。 |
 | LR-58 仓库/文档卫生 | DONE | `docs-check`、链接检查、构建产物忽略、临时目录门。 |

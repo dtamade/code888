@@ -18854,3 +18854,18 @@
 - 验证：`test-catalog` 5/0/0；`check-cli-contract` **PASS 135 项**（含 models plain/json/别名/未知 provider/jsonl）；`check-modules` PASS（edges=3524）；`docs-check`/`check-duplication` rc=0；`gen-test-count` PASS（22 targets/123 binaries/4237 entries）；真二进制 `models` plain/json/`--provider claude|openai|openai_responses|nope` 全路径手验。
 - 结论：A03a 完成；catalog 为展示/能力位，不做路由门（未知模型继续透传，LR-61）；provider `/models` 刷新/TUI 目录展示归 0.4 A03b（当前 `/model` 选择器保留）。
 - 下一步：A01（登录/登出/auth status + keyring 迁移）→ A04；D01a/C03a/P02 可并行。
+
+## Phase 0.2.0-GATE — 最终验收复跑（2026-12-08）
+
+- 时间：开始 2026-12-08 21:55，结束 2026-12-08 22:45（+0800）
+- 目标：按 goal plan 复跑 0.2.0 全量门/发布门/61 任务审计，并复现 bench 痕迹。
+- 验证（日志均在 `/home/dtamade/.cache/gotmp/grok-goal-7d7c3fe15428/implementer/`）：
+  - `FULL=1 make test`（HEAD `0094ff06`，pin core `6ddde041`，短 TMPDIR）：**RC=0**，103 套件全过、0 failed；`full-test-030-final.log`。
+  - `FULL=1 make check`：**RC=0**；`full-check-030-final.log`。
+  - `accept-0.2.0`（`v0.2.0` tag 解包树 + 签名包 + minisign 验证）：**PASS / RC=0**；`accept-020-final.log`。
+  - `FULL=1 RELEASE_VERIFY_HEAVY=0 make release-verify`（scratch minisign 密钥 + pubkey；heavy 两段已单独跑）：**PASS / RC=0**；`release-verify-030-final.log`。`accept-0.3.0`、dist/package/check-artifact/install-lifecycle/server-security/LLM wire 全 PASS。
+  - CLI 双跑：`version --format json`、`doctor --format json`、`models --format json` 各两次一致；identity 0.3.0 / commit `0094ff06` / core `6ddde041` / FPC 3.3.1；`cli-launch-final.log`（文档提交前 dirty=true）。
+  - `FULL=1 make tui-load-gate`（load 13.48）：**FAIL 3** —— empty/12/63k `echo-in-load` p50 **24.9 / 30.2 / 30.6ms** vs 16ms；首帧/load/RSS/线程/watch/clean-exit 全 PASS；`tui-load-gate-final.log`。共享机外部负载导致的探针失败，按 goal 规则如实记录，不用均值/挑轮掩盖；无代码回归证据。
+  - 0.2.0 任务审计：`docs/remediation.md` §0.1 **61 行全部 DONE/REJECTED**（DONE 52 / REJECTED 9 / pending 0）；逐条表 `docs/plans/verify/audit-0.2.0-20261208.md`。
+- 结论：本地全量门与发布门 PASS；0.2.0 发布物/tag 验收可复跑；bench `echo-in-load` 在共享负载下红，已记录负载与原始 p50，不冒充绿。当前树为 0.3.0 开发线，现行发布门为 `accept-0.3.0`。
+- 下一步：提交本证据页并做干净树身份复核；之后继续 0.3.0 W1 A01（登录/登出/auth status）。
