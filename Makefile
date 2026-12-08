@@ -183,6 +183,11 @@ check-release-contract:
 check-release-identity:
 	@sh scripts/check-release-identity.sh $(if $(BIN),--bin $(BIN),)
 
+# LR-10 dist 形状门：stripped/无构建机路径/依赖白名单/version JSON 与 build-info 一致
+.PHONY: check-dist
+check-dist:
+	@sh scripts/check-dist.sh $(DIST_DIR)/code888
+
 check-release-env:
 	@sh scripts/check-release-env.sh
 
