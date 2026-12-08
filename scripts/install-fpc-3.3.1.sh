@@ -65,6 +65,23 @@ got=$(sha256sum "$tmp/fpc.tar.gz" | cut -d' ' -f1)
 mkdir -p "$PREFIX"
 tar -xzf "$tmp/fpc.tar.gz" -C "$PREFIX" --strip-components=1 2>/dev/null || \
   tar -xzf "$tmp/fpc.tar.gz" -C "$PREFIX"
+
+# Portable archive uses $FPCDIR/../.. in fpc.cfg.  Non-interactive builds
+# (CI, daemons, scripts) do not reliably discover that config, so freeze the
+# extracted prefix and make the fpc wrapper load the config explicitly.
+cfg="$PREFIX/bin/x86_64-linux/fpc.cfg"
+if [ -f "$cfg" ]; then
+  tmpcfg="$cfg.tmp.$$"
+  sed "s|\$FPCDIR/../..|$PREFIX|g" "$cfg" > "$tmpcfg"
+  mv "$tmpcfg" "$cfg"
+  cat > "$PREFIX/bin/fpc" <<'SH'
+#!/bin/sh
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec "$DIR/x86_64-linux/ppcx64" -n "@$DIR/x86_64-linux/fpc.cfg" "$@"
+SH
+  chmod +x "$PREFIX/bin/fpc"
+fi
+
 fpcbin=""
 for cand in "$PREFIX/bin/fpc" "$PREFIX/fpc/bin/fpc" "$PREFIX/lib/fpc/3.3.1/ppcx64"; do
   [ -x "$cand" ] && { fpcbin="$cand"; break; }
