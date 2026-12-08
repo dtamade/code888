@@ -18869,5 +18869,5 @@
   - 0.2.0 任务审计：`docs/remediation.md` §0.1 **61 行全部 DONE/REJECTED**（DONE 52 / REJECTED 9 / pending 0）；逐条表 `docs/plans/verify/audit-0.2.0-20261208.md`。
 - 结论：本地全量门与发布门 PASS；0.2.0 发布物/tag 验收可复跑；bench `echo-in-load` 在共享负载下红，已记录负载与原始 p50，不冒充绿。当前树为 0.3.0 开发线，现行发布门为 `accept-0.3.0`。
 - 下一步：提交本证据页并做干净树身份复核；之后继续 0.3.0 W1 A01（登录/登出/auth status）。
-- 干净树复核（`39e10508`，docs commit 后）：`make dist` → `check-dist` PASS（9,291,616 bytes，stripped，无构建路径）；`check-release-identity` PASS（0.3.0 dev `39e10508` / core `6ddde041` / FPC 3.3.1）；`package` 签名 + `check-artifact` PASS；`version --format json` dirty=**False**；`clean-identity-final.log`。
+- 干净树复核（`b33b6fd8`，docs commit 后）：`make dist` → `check-dist` PASS（9,291,616 bytes，stripped，无构建路径）；`check-release-identity` PASS（0.3.0 dev `b33b6fd8` / core `6ddde041` / FPC 3.3.1）；`package` 签名 + `check-artifact` PASS；`version --format json` dirty=**False**；`clean-identity-final2.log`。
 - 最终 CI：run `48094197298`（`9f112881`）**success**（`ci` success，`tools-cross`/`perf` skipped；`tools-cross` 改为 `TOOLS_CROSS=true` 显式开关，避免实验 runner 取消拖红 Linux GA）。
