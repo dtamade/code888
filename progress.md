@@ -18890,3 +18890,20 @@
 - 最终回显修复收口：`4bfe36dd`（条件化装载节拍 + 结构棘轮 4477 行）；`FULL=1 make tui-load-gate` 9/9 PASS（echo p50 9.5–11.7ms），`FULL=1 make bench-check` pinned CPU 2-7 RC=0；GitHub Actions `48140877697` **success**。
 - 最终发布门复跑（`eaeaa2ed`）：`FULL=1 RELEASE_VERIFY_HEAVY=0 make release-verify` **PASS / RC=0**；`check-release-identity` = 0.3.0 dev `eaeaa2ed` / core `6ddde041` / FPC 3.3.1；`accept-0.3.0` PASS；`release-verify-echo-fix.log`。CI `48144456722` **success**；工作区干净。
 - CLI 最终双跑（`e3649400`，强制重建）：`version --format json` / `doctor --format json` / `models --format json` 各两次，输出一致；identity **commit `e3649400` = git HEAD、core `6ddde041` = pin 检出、FPC 3.3.1、dirty=false**；RESULT PASS；`{SCRATCH}/cli-launch.log`。
+
+## Phase 0.3.0-DOCKER — LR-14 容器镜像实证（2026-12-09）
+
+- 时间：开始 2026-12-09 06:00，结束 2026-12-09 07:05（+0800）
+- 目标：补齐 LR-14 卡片要求的真实 Docker build/run smoke（此前 DONE 无镜像证据）；同时修复 `.dockerignore` 排除 `.git` 导致的 `commit=unknown` 身份退化。
+- 改动：
+  - `Dockerfile`：运行时改为 scratch 组装的精简 Debian 12 rootfs（保留 shell/coreutils/git/ca-certificates/UTF-8，裁掉 perl、apt/dpkg、PAM/e2fs、未用 git server helpers、`right` 时区与多余 gconv）；`HEALTHCHECK`、OCI labels；FPC331_URL/SHA256、CORE_REV、CODE888_COMMIT、SOURCE_DATE_EPOCH 全为必填 build args（缺任一 fail-closed）。
+  - `scripts/gen-build-info.sh`：支持 `CODE888_BUILD_COMMIT/COMMIT_SHORT/DIRTY` 覆盖，镜像身份不依赖 build context 的 `.git`。
+  - `scripts/install-libgit2.sh`：支持 `LIBGIT2_URL` 覆盖（镜像/CI 用钉住的 1.9.0 资产）。
+  - `scripts/docker-smoke.sh`：新增镜像 smoke 门（version 身份、doctor JSON、fake analyze、uid 10001、libgit2 1.9、git、uncompressed `.Size` ≤120 MiB）。
+  - `docs/user-guide.md` §7、`docs/user/install.md`：同步 0.3.0 构建参数、私有 core deploy-key、distroless 运行时与 digest 固定说明。
+- 验证：
+  - `docker build`（`BUILD_IMAGE=ubuntu:24.04`、`RUNTIME_IMAGE=debian:bookworm-slim`、FPC331_URL/SHA256、LIBGIT2_URL/SHA256、`CORE_REV=6ddde041c509efbacfa5543f21802eede0825d00`、`CODE888_COMMIT=1ba140e3`、`SOURCE_DATE_EPOCH=1796767806`，BuildKit `core_deploy_key` secret）：**rc=0**；构建内 `version --format json` = 0.3.0 / commit `1ba140e3` / core `6ddde041` / FPC 3.3.1 / build_date 2026-12-08 / dirty=false。证据落盘 `docs/plans/verify/docker-0.3.0-20261209.md`（含构建命令、version JSON、smoke 全量输出）。
+  - `sh scripts/docker-smoke.sh code888:0.3.0`：**PASS**——identity、doctor 9 items、fake analyze、uid 10001、libgit2 1.9、git 2.39.5、uncompressed **104,756,884 bytes（99.9 MiB）≤120 MiB**、compressed 29,618,172 bytes。证据 `docs/plans/verify/docker-0.3.0-20261209.md`。
+  - 运行时实测：`id -u`=10001；`git init/commit/log` 正常；gconv 仅保留 UTF-8/ISO8859-1；healthcheck 存在。
+- 结论：LR-14 的 build/run smoke、非 root、身份可复现与 ≤120 MiB 全部有真实镜像证据；旧“本地无 Docker”豁免不再成立。镜像为 scratch+精简 Debian rootfs，README/文档已同步。
+- 下一步：提交本证据并跑 docs-check/CI；之后继续 0.3.0 W1 A01（登录/登出/auth status + keyring 迁移）。

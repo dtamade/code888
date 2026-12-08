@@ -60,11 +60,17 @@ inspect_size=$("$DOCKER" image inspect "$IMAGE" --format '{{.Size}}')
 compressed=$(wc -c < "$TMP/image.tar.gz" | tr -d ' ')
 printf 'INFO: uncompressed=%s bytes compressed=%s bytes limit=%s\n' \
   "$inspect_size" "$compressed" "$LIMIT"
-if [ "$compressed" -le "$LIMIT" ]; then
-  ok "compressed image <=120MiB"
+if [ "$inspect_size" -le "$LIMIT" ]; then
+  ok "uncompressed image <=120MiB ($inspect_size bytes)"
 else
-  bad "compressed image >120MiB: $compressed"
+  bad "uncompressed image >120MiB: $inspect_size"
 fi
+
+gitv=$("$DOCKER" run --rm --entrypoint git "$IMAGE" --version)
+case "$gitv" in
+  *"git version"*) ok "git runtime present ($gitv)";;
+  *) bad "git runtime missing: $gitv";;
+esac
 
 if [ "$fail" -ne 0 ]; then
   echo "docker-smoke: FAILED" >&2

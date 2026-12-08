@@ -49,9 +49,17 @@ docker build \
 docker run --rm -it -v "$HOME/.code888:/home/code888/.code888" code888:0.3.0 version
 ```
 
-The release image runs as UID 10001. Mount `~/.code888` for sessions/config. `nextPas` is private: pass the read-only deploy key as the `core_deploy_key` BuildKit secret (or override `CORE_ORIGIN` for a public mirror).
-`CODE888_COMMIT` / `SOURCE_DATE_EPOCH` are required so the image identity is
-reproducible; FPC3.3.1 comes from the pinned `toolchain-fpc-3.3.1` asset.
+The release image runs as UID 10001 and is a scratch-assembled, pruned Debian
+12 rootfs (about 105 MB): it keeps the shell, coreutils, git,
+ca-certificates and UTF-8 conversion, and ships no apt/dpkg/perl or git server
+helpers. Its healthcheck runs `code888 version`. Mount `~/.code888` for
+sessions/config. `nextPas` is private: pass the read-only deploy key as the
+`core_deploy_key` BuildKit secret (or override `CORE_ORIGIN` for a public
+mirror). `CODE888_COMMIT` / `SOURCE_DATE_EPOCH` are required so the image
+identity is reproducible; FPC 3.3.1 comes from the pinned
+`toolchain-fpc-3.3.1` asset. For a digest-pinned release build, pass
+`--build-arg RUNTIME_IMAGE=debian:bookworm-slim@sha256:<digest>` and the same
+form for `BUILD_IMAGE`.
 
 ## Uninstall
 

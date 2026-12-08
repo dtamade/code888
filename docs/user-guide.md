@@ -224,7 +224,7 @@ docker build \
 docker run --rm -it -v "$HOME/.code888:/home/code888/.code888" code888:0.3.0 version
 ```
 
-镜像以 UID 10001 运行；`CODE888_COMMIT` 与 `SOURCE_DATE_EPOCH` 缺失会在 build 阶段 fail-closed。
+镜像以 UID 10001 运行；运行时是 scratch 组装的精简 Debian 12 rootfs（约 105 MB，保留 shell/coreutils/git/ca-certificates，无 apt/dpkg/perl），`HEALTHCHECK` 跑 `code888 version`。`CODE888_COMMIT` 与 `SOURCE_DATE_EPOCH` 缺失会在 build 阶段 fail-closed；发布构建可用 `--build-arg RUNTIME_IMAGE=debian:bookworm-slim@sha256:<digest>` 固定 base。
 
 ## 8. 离线包（可复现 tar）
 

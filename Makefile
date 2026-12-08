@@ -185,9 +185,13 @@ check-release-identity:
 	@sh scripts/check-release-identity.sh $(if $(BIN),--bin $(BIN),)
 
 # LR-10 dist 形状门：stripped/无构建机路径/依赖白名单/version JSON 与 build-info 一致
-.PHONY: check-dist
+.PHONY: check-dist docker-smoke
 check-dist:
 	@sh scripts/check-dist.sh $(DIST_DIR)/code888
+
+# LR-14 容器镜像 smoke（需本机 Docker；镜像构建见 docs/user/install.md）
+docker-smoke:
+	@sh scripts/docker-smoke.sh $(DOCKER_IMAGE)
 
 check-release-env:
 	@sh scripts/check-release-env.sh
@@ -1446,6 +1450,7 @@ test-examples: hello
 # 版本单源：src/code888.version.pas CODE888_VERSION（见 docs/version/CONTRACT.md）
 # 注：check-core 门（存在性/完整性 + 记录 + 检出事实报告）归 core 跟随口径所有（bridge §2.4），本任务只新增 install/package。
 VERSION    := $(shell sed -n "s/.*CODE888_VERSION *= *'\([^']*\)'.*/\1/p" $(SRC_DIR)/code888.version.pas | head -n 1)
+DOCKER_IMAGE ?= code888:$(VERSION)
 PREFIX     ?= /usr/local
 DESTDIR    ?=
 INSTBINDIR := $(DESTDIR)$(PREFIX)/bin

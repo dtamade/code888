@@ -1400,7 +1400,7 @@ make accept-0.3.0
 | LR-11 core provenance | DONE | `NEXTPAS_CORE.rev` = 构建 core rev；`check-core`。 |
 | LR-12 包/校验和/签名/SBOM | DONE | tar.gz + 外层 SHA256 + minisign + CycloneDX SBOM + 包内 `SHA256SUMS.pkg`；`check-artifact`。 |
 | LR-13 安装/升级/卸载 | DONE | `install.sh` + `make install/uninstall`；`check-install-lifecycle`。 |
-| LR-14 容器镜像 | DONE | 多阶段、FPC 3.3.1 固定、非 root；Docker smoke 需宿主 Docker（本地无 Docker 时 recorded `BLOCKED (external)`）。 |
+| LR-14 容器镜像 | DONE | 0.3.0 distroless scratch 运行时（`1ba140e3`）：多阶段、FPC 3.3.1 URL+SHA256 固定、`CORE_REV` 固定、UID 10001；`scripts/docker-smoke.sh` PASS（version/doctor/fake analyze/uid/libgit2 1.9/git，uncompressed 104,756,884 B = 99.9 MiB ≤120 MiB）。证据 `docs/plans/verify/docker-0.3.0-20261209.md`。 |
 | LR-15 CI 修复 | DONE | `.github/workflows/ci.yml` 固定 core/FPC、FULL=1、dist 上传；远程托管 runner 未在本机执行。 |
 | LR-16 tag 发布自动化 | DONE | `.github/workflows/release.yml` + minisign；2026-12-08 GitHub Release `v0.2.0` 已发布并完成下载/验签/安装验收（pinned core 干净构建）。 |
 | LR-17 制品验收 | DONE | `e2e/accept-0.2.0.sh`；`make accept-0.2.0`。 |
