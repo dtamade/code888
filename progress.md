@@ -18814,3 +18814,19 @@
 - 验证：`make code888` 0.3.0；`test-version` 21/0/0；`test-phase1` rc0；`check-cli-contract` 119；`check-release-contract (0.3.0)`；docs/Plan-ID PASS；预检 dist/package + `accept-0.3.0` PASS。提交后以干净树重建并复跑身份/制品/accept/full test/check。
 - 结论：D04 完成；0.2.0 发布物保持 tag `v0.2.0` 不变，0.3.0 开发线身份独立。
 - 下一步：P03a（runner/CI 骨架）→ K01（core keyring）；并行 A03a/A02a/D01a/C03a。
+
+## Phase 0.3.0-P03 — Linux CI 真跑绿 + 自托管 runner 兜底（2026-12-08）
+
+- 时间：开始 2026-12-08 13:20，结束 2026-12-08 14:05（+0800）
+- 目标：P03a（自托管 runner 脚本/文档 + CI 骨架）与 P03b（Linux hosted CI 真跑绿）；修复 CI 暴露的空仓 Log/坏 HEAD 语义与 dist 门缺口。
+- 改动：
+  - core 反哺（worktree `git-revwalk-unborn-20261208`，分支 `code888-core-a1d9d99505` 已推 origin）：`BackendTransportRevWalk` 对未出生 HEAD 返回空历史（`git_repository_head_unborn=1` 且零分支），有分支的坏 HEAD（transplant/ghost）仍报错；core `test_git` 增两条回归（unborn 空、broken HEAD 仍抛）。
+  - app：`NEXTPAS_CORE.rev -> a1d9d995`；`src/code888.workspace.git.pas` 跨后端口径注释；`Dockerfile` 运行时 libgit2；`.github/workflows/ci.yml` 用 `scripts/install-libgit2.sh` 装 pinned 1.9、`runs-on: vars.CI_RUNNER || ubuntu-latest`；`release.yml` 动态 release notes/版本 + 动态 `RELEASE_RUNNER`；`docs/testing.md` §9；`scripts/self-hosted-runner.sh`；`scripts/install-libgit2.sh`；Makefile 补 `check-dist` 目标。
+- 验证：
+  - core `test_git` 32/0/0 + HEAPTRC OK（本地 libgit2 1.9）。
+  - app `make test-git` 42/0/0（pin 检出）；`CORE_PIN=1 make check-core` PASS（212 能力，missing 0）。
+  - GitHub Actions run `47994577577`（`e03b3c9f`）：**success**；`ci` job Full tests / Full static gates / Reproducible dist / Upload 全过。前序 run `47991635760` 已证 Full tests 绿，仅 `check-dist` 目标缺失红；补目标后绿。
+  - `make check-dist` 本地 PASS（9,283,008 bytes、stripped、无构建路径）。
+  - `scripts/install-libgit2.sh` 本地 scratch prefix 安装 `libgit2.so.1.9` 成功（SHA256 校验）。
+- 结论：P03a/P03b 完成；0.3.0 W0 的发布/CI 基线可复跑。`tools-cross` macOS/Windows 仍实验性失败（`continue-on-error`，不阻断 Linux GA）；Docker 为 0.4 面，本轮只保证镜像内 libgit2 1.9。
+- 下一步：K01（core keyring）为主攻；并行 A03a/A02a/D01a/C03a。core 任务 worktree 待用户确认后删除。
