@@ -1,4 +1,4 @@
-# code888 0.2.0 release image (multi-stage, non-root, pinned FPC/core).
+# code888 0.3.0 development image (multi-stage, non-root, pinned FPC/core).
 #
 # Build:
 #   docker build \
@@ -43,7 +43,7 @@ RUN set -eu; \
 
 FROM ubuntu:24.04
 RUN apt-get update -y \
-  && apt-get install -y --no-install-recommends ca-certificates git \
+  && apt-get install -y --no-install-recommends ca-certificates git libgit2-dev \
   && rm -rf /var/lib/apt/lists/* \
   && useradd --create-home --uid 10001 code888
 COPY --from=build /src/build/dist/code888 /usr/local/bin/code888

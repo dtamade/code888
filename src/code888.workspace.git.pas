@@ -556,10 +556,10 @@ begin
     begin
       if Pos('backend:', E.Message) = 1 then
         raise;
-      { 空仓 RevWalk 返空不抛（libgit2 push_head 空仓返回 GIT_ITEROVER；
-        native 无 HEAD 抛错但 IsEmpty=True 可验）：此处 EGitError 须二分。
-        IsEmpty 探针自错（坏 HEAD）→ 直转 backend；IsEmpty=True → 返空；
-        否则抛 backend。 }
+      { 空仓 RevWalk 返空不抛：core libgit2 后端已按 head_unborn 收敛为空
+        历史（跨 libgit2 1.7/1.9）；native 后端无 HEAD 抛错但 IsEmpty=True
+        可验：此处 EGitError 仍须二分。IsEmpty 探针自错（坏 HEAD）→ 直转
+        backend；IsEmpty=True → 返空；否则抛 backend。 }
       try
         if FCoreRepo.IsEmpty then
           Exit;
