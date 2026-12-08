@@ -93,11 +93,13 @@ def note(msg, verbose):
         print(msg)
 
 
-def run(binary, args, home, cwd=ROOT):
+def run(binary, args, home, cwd=ROOT, extra_env=None):
     env = clean_git_env(dict(os.environ))
     env["HOME"] = home
     env["CODE888_HOME"] = os.path.join(home, ".code888")
     env.pop("CODE888_SERVER_PASSWORD", None)
+    if extra_env:
+        env.update(extra_env)
     bin_path = binary if os.path.isabs(binary) else os.path.join(ROOT, binary)
     return subprocess.run(
         [bin_path] + list(args),
@@ -122,14 +124,21 @@ def probe_formats(binary, home, verbose):
                    env=clean_git_env(dict(os.environ)), check=True)
     for cmd, supported in FORMAT_MATRIX.items():
         cwd = wt_repo if cmd == ("worktree", "list") else ROOT
+        extra_env = None
+        if cmd == ("worktree", "list"):
+            extra_env = {
+                "GIT_DIR": os.path.join(wt_repo, ".git"),
+                "GIT_WORK_TREE": wt_repo,
+            }
         for fmt in ("plain", "json", "jsonl"):
             args = list(cmd) + ["--format", fmt]
-            r = run(binary, args, home, cwd)
+            r = run(binary, args, home, cwd, extra_env)
             joined = (r.stdout or "") + (r.stderr or "")
             if fmt in supported:
                 if not check(r.returncode == 0,
                              f"{' '.join(cmd)} --format {fmt} 应成功",
-                             f"rc={r.returncode} out={joined.strip()[:80]!r}"):
+                             f"rc={r.returncode} out={joined.strip()[:80]!r}"
+                             f" gitdir={os.path.isdir(os.path.join(wt_repo, '.git'))}"):
                     continue
                 if fmt == "json":
                     try:
