@@ -105,3 +105,13 @@ T.ExpectTrue(Pred, '描述');             // 谓词
 - 已冻隔离：每场景独立 HOME（成功删失败留）+ TCP 一律 `bind 127.0.0.1:0` 取空闲端口 + UDS tick 唯一 sock + 每 turn 独立会话 + run-id 唯一防复用 home 撞 stale 快照 + 无外部 DB（真相为每 HOME `events.jsonl`）+ 输出 8MB 截断失败留证 + `FULL=1` 节流。
 - 缺席标记：无容器网络命名空间/Compose 编排（`Dockerfile` 仅发布构建镜像）；无 `tc qdisc/iptables/toxiproxy` 故障注入 harness；真断线手段由环境提供，门测只验时序不造断线。
 - CI 腿定义：CI 现行 hermetic（tools-cross + ci），不新增跨机/混沌 job；缺席全 Skip + 套件绿 + 零加时；在场手动重入（`CODE888_TEST_CROSS_HOST`/`CODE888_TEST_CHAOS` 透传）+ 落盘 `docs/plans/verify/cross-host-<date>.log`（格式以 `cross-host-TEMPLATE.log` 为准）；`cross-host.log` 缺席不得标 DONE。
+
+## 9. CI runner（托管默认，自托管兜底；P03a）
+
+- **默认**：`.github/workflows/ci.yml` 的 `ci` job 跑 `ubuntu-latest`；`tools-cross`（macOS/Windows）实验、`continue-on-error`，不阻断 Linux GA。`perf` job 仅在仓库变量 `PERF_RUNNER=true` 时进入 `[self-hosted, linux, perf]`。
+- **自托管切换**：仓库变量 `CI_RUNNER`（CI 主 job）与 `RELEASE_RUNNER`（release job）填自托管标签串（如 `self-hosted,linux,code888`）；留空即托管 runner。`runs-on` 只读变量，不改 workflow 逻辑。
+- **runner 引导**：`scripts/self-hosted-runner.sh configure --url https://github.com/<owner>/<repo> --token <registration-token> --sha256 <tarball-sha256> [--labels self-hosted,linux,code888] [--service]`。脚本要求 Linux x86_64，tarball 版本与 SHA256 双钉；`verify --dir <dir>` 检查已解包/已配置状态。registration token 只经 `--token`/`RUNNER_TOKEN` 输入，不打日志。
+- **runner 主机前置**：`git`、`curl`、`tar`、C 工具链；FPC 3.3.1 由 workflow 从 `toolchain-fpc-3.3.1` release 资产安装；运行时需 `libgit2` 动态库（core 支持矩阵 1.8–1.10，Ubuntu 24.04 自带的 1.7 低于矩阵，建议主机装 1.8+ 并在预检记录 `git2` 版本）。
+- **必需 secrets/vars**：`NEXTPAS_DEPLOY_KEY`（私有 core 只读部署 key）、`FPC331_SHA256`（FPC 资产 SHA256）、`MINISIGN_SECKEY` + `CODE888_RELEASE_PUBKEY`（release 签名）；`PERF_RUNNER`/`CI_RUNNER`/`RELEASE_RUNNER` 控制 runner 选择。
+- **失败可见**：runner 缺失/secret 缺失时 job 直接红，不静默跳过；发布 workflow 无可用 runner 时以 `BLOCKED (external runner)` 记录并附自托管冒烟证据，不以手工发布冒充自动发布。
+- **本地门不变**：自托管只替换 `runs-on`，`FULL=1 make test/check`、`release-verify`、`accept-0.3.0` 的本地口径与阈值不变。

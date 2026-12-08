@@ -13,12 +13,25 @@ permissions:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    # Repo variable RELEASE_RUNNER can point at a self-hosted Linux runner;
+    # empty falls back to the hosted runner.
+    runs-on: ${{ vars.RELEASE_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Resolve release metadata
+        id: meta
+        run: |
+          set -eu
+          version=$(sed -n "s/.*CODE888_VERSION = '\([^']*\)'.*/\1/p" src/code888.version.pas | head -n 1)
+          [ -n "$version" ] || { echo "FAIL: cannot read CODE888_VERSION" >&2; exit 1; }
+          notes="docs/releases/${version}.md"
+          [ -f "$notes" ] || { echo "FAIL: release notes missing: $notes" >&2; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "notes=$notes" >> "$GITHUB_OUTPUT"
+          echo "release version: $version ($notes)"
       - name: Fetch pinned nextPas core
         env:
           NEXTPAS_DEPLOY_KEY: ${{ secrets.NEXTPAS_DEPLOY_KEY }}
@@ -52,8 +65,10 @@ jobs:
           else
             sh scripts/install-fpc-3.3.1.sh --check
           fi
-      - name: Install minisign
-        run: sudo apt-get update -y && sudo apt-get install -y minisign
+      - name: Install minisign (and libgit2 runtime)
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y minisign libgit2-dev
       - name: Build + verify + package
         env:
           NEXTPAS_CORE: ${{ github.workspace }}/../nextPas/core
@@ -92,4 +107,4 @@ jobs:
             build/code888-*.tar.gz.sbom.json
             build/dist/build-info.json
             code888.pub
-          body_path: docs/releases/0.2.0.md
+          body_path: ${{ steps.meta.outputs.notes }}

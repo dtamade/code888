@@ -15,7 +15,9 @@ concurrency:
 
 jobs:
   ci:
-    runs-on: ubuntu-latest
+    # Repo variable CI_RUNNER can point at a self-hosted Linux runner
+    # (scripts/self-hosted-runner.sh); empty falls back to the hosted runner.
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
