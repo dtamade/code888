@@ -18871,3 +18871,5 @@
 - 下一步：提交本证据页并做干净树身份复核；之后继续 0.3.0 W1 A01（登录/登出/auth status）。
 - 干净树复核（`b33b6fd8`，docs commit 后）：`make dist` → `check-dist` PASS（9,291,616 bytes，stripped，无构建路径）；`check-release-identity` PASS（0.3.0 dev `b33b6fd8` / core `6ddde041` / FPC 3.3.1）；`package` 签名 + `check-artifact` PASS；`version --format json` dirty=**False**；`clean-identity-final2.log`。
 - 最终 CI：run `48094197298`（`9f112881`）**success**（`ci` success，`tools-cross`/`perf` skipped；`tools-cross` 改为 `TOOLS_CROSS=true` 显式开关，避免实验 runner 取消拖红 Linux GA）。
+- `FULL=1 make bench-check`（load 21.9–36.3）：**RC=2**，`bench_phase1` 33 门 32 PASS/1 WARN/0 FAIL，`bench_tui` round 1 `tui.F.VIEWPORT_200R` **447,304ns > 400,000ns** 失败；证据 `/dev/shm/code888-g7d7c3fe/tmp/tmp.7eWKjl15DZ/round1.txt`，`bench-check-final.log`。共享机负载所致，不重跑取巧、不冒充绿。
+- `make check-tui-pty-fast`：**RC=0**，editor-open-first-paint / editor-find / editor-type / editor-buffers 4/4 PASS；`pty-fast-final.log`。
