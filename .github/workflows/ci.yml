@@ -55,6 +55,10 @@ jobs:
           else
             sh scripts/install-fpc-3.3.1.sh --check
           fi
+      - name: Configure git identity for tests
+        run: |
+          git config --global user.name "code888 CI"
+          git config --global user.email "ci@code888.invalid"
       - name: Install runtime dependencies
         run: sudo apt-get update -y && sudo apt-get install -y libgit2-dev
       - name: Toolchain + static gates
