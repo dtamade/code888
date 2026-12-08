@@ -82,6 +82,7 @@ uses
   code888.provider.assemble,
   code888.cli.format,
   code888.cli.parse,
+  code888.secrets,
   { C 刀：doctor 的 daemon 行——探测与投影单源复用既有纯层/拨号层。 }
   code888.cli.daemonstatus,
   code888.server.discover,
@@ -827,8 +828,7 @@ end;
 
 function ApplyProviderConfig(ACfg: TConfig): string;
 var
-  Base, KeyFile, Model, Stream, Key, Info: string;
-  FInfo: TFileInfo;
+  Base, KeyFile, Model, Stream, Key, LKeyError: string;
 begin
   Result := '';
   if ACfg = nil then
@@ -840,14 +840,8 @@ begin
   Key := '';
   if KeyFile <> '' then
   begin
-    if not FileExists(KeyFile) then
-      Exit('config: provider.key_file not found: ' + KeyFile);
-    FInfo := Stat(KeyFile);
-    if not CliProviderKeyFilePermOk(Integer(FInfo.Permission)) then
-      Exit('config: provider.key_file must be 0600: ' + KeyFile);
-    Key := Trim(ReadFileText(KeyFile));
-    if Key = '' then
-      Exit('config: provider.key_file is empty: ' + KeyFile);
+    if not SecretFileReadChecked(KeyFile, 'config: provider.key_file', Key, LKeyError) then
+      Exit(LKeyError);
   end;
   { 全空 = 未配置，逐字回落 env/装配缺省（旧行为零变）。 }
   if (Base = '') and (Key = '') and (Model = '') and (Stream = '') then

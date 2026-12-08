@@ -20,6 +20,7 @@ SESS_TEST_DIR := $(ROOT)/tests/session
 PROV_TEST_DIR := $(ROOT)/tests/provider
 PERM_TEST_DIR := $(ROOT)/tests/workspace/permission
 GIT_TEST_DIR := $(ROOT)/tests/workspace/git
+SECRETS_TEST_DIR := $(ROOT)/tests/secrets
 WS_TEST_DIR := $(ROOT)/tests/workspace
 TOOLS_TEST_DIR := $(ROOT)/tests/tools
 RUNTIME_TEST_DIR := $(ROOT)/tests/runtime
@@ -80,7 +81,7 @@ JOBS ?=
 ROUNDS ?=
 BUILD_LOCK := $(BUILD)/.build.lock
 TEST_ONLY ?=
-TEST_ALL := test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
+TEST_ALL := test-protocol test-session test-provider test-permission test-git test-secrets test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
 .PHONY: buildinfo dist release-verify package-assets install uninstall check-release-contract check-release-identity check-release-env check-docs-truth check-plan-id-graph
@@ -268,6 +269,12 @@ test-git: dirs check-core $(BIN_DIR)/test_git
 	timeout 600 $(BIN_DIR)/test_git
 $(BIN_DIR)/test_git: $(call CLOSURE,test_git)
 	sh scripts/compile-pas.sh test_git $(BIN_DIR)/test_git $(GIT_TEST_DIR)/test_git.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_git)
+
+# A02a secrets 统一凭据存储（keyring + 0600 fallback）
+test-secrets: dirs check-core $(BIN_DIR)/test_secrets
+	timeout 600 $(BIN_DIR)/test_secrets
+$(BIN_DIR)/test_secrets: $(call CLOSURE,test_secrets)
+	sh scripts/compile-pas.sh test_secrets $(BIN_DIR)/test_secrets $(SECRETS_TEST_DIR)/test_secrets.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_secrets)
 
 # M7 workspace 父模块门测（Command/Event 总线 + 状态机 + 逻辑根）
 test-workspace: dirs check-core $(BIN_DIR)/test_workspace

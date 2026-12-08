@@ -223,6 +223,7 @@ code888.cli.support	code888.config	baseline	-
 code888.cli.support	code888.provider.assemble	R-B3 config→装配注入（ApplyProviderConfig 调 SetOpenAIProviderConfig）	-
 code888.cli.support	code888.runtime	baseline	-
 code888.cli.support	code888.runtime.env	baseline	-
+code888.cli.support	code888.secrets	baseline	-
 code888.cli.support	code888.server.discover	baseline	-
 code888.cli.support	code888.server.facade	baseline	-
 code888.cli.support	code888.server.udsrpc	baseline	-
@@ -993,6 +994,17 @@ code888.runtime.workflow.spec	nextpas.core.json	baseline	-
 code888.runtime.workflow.spec	nextpas.core.json.value	baseline	-
 code888.runtime.workflow.spec	nextpas.core.path	baseline	-
 code888.runtime.workflow.spec	nextpas.core.text.conv	baseline	-
+code888.secrets	nextpas.core.base	baseline	-
+code888.secrets	nextpas.core.bytes.ops	baseline	-
+code888.secrets	nextpas.core.fs	baseline	-
+code888.secrets	nextpas.core.fs.base	baseline	-
+code888.secrets	nextpas.core.os.env	baseline	-
+code888.secrets	nextpas.core.os.keyring	baseline	-
+code888.secrets	nextpas.core.os.keyring.base	baseline	-
+code888.secrets	nextpas.core.os.keyring.intf	baseline	-
+code888.secrets	nextpas.core.path	baseline	-
+code888.secrets	nextpas.core.sync	baseline	-
+code888.secrets	nextpas.core.text.conv	baseline	-
 code888.server.activity	code888.runtime.activity	baseline	-
 code888.server.activity	nextpas.core.base	baseline	-
 code888.server.activity	nextpas.core.json	baseline	-
