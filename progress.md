@@ -18921,7 +18921,7 @@
   - `v0.2.0`（`8b2af42f`）独立 worktree + 已发布签名包：`accept-0.2.0` **PASS**。
   - `make check-tui-pty-fast`（taskset 2-7）：**4/4 PASS**。
   - `make docs-check check-docs-truth check-plan-id-graph`：**rc=0**（plan graph 158 IDs/61 tasks；0.3.0 graph 63 gaps/68 tasks）。
-  - `FULL=1 make bench-check`（pinned core，taskset 2-7，shared host loadavg 21.9–36.3）：**rc=2**；`session.open.append-reopen/63k` 20,263µs > 20,000µs（+1.3%），其余段 `pass=2/2`、`pass=1/1`、`pass=3/3`；另一次 TUI 轮 `VIEWPORT_200R` 472,795ns > 400,000ns。同期独立 `bench_tui`（2-7）`VIEWPORT_200R` **242,752ns PASS**、其余 TUI 门全 PASS，另一 CPU 集 438µs。按 Plan 规则保留原始失败与负载，不重跑择优、不以均值掩盖。
+  - `FULL=1 make bench-check`（pinned core，taskset 2-7，shared host loadavg 21.9–36.3）：**rc=2**；`session.open.append-reopen/63k` 两次复跑（2-7 / 0-4,6-9）20,263µs / 21,107µs > 20,000µs（+1.3% / +5.5%），其余段 `pass=2/2`、`pass=1/1`、`pass=3/3`；另一次 TUI 轮 `VIEWPORT_200R` 472,795ns > 400,000ns。同期独立 `bench_tui`（2-7）`VIEWPORT_200R` **242,752ns PASS**、其余 TUI 门全 PASS，另一 CPU 集 438µs。按 Plan 规则保留原始失败与负载，不重跑择优、不以均值掩盖。
 - 证据单源：[`docs/plans/verify/final-rerun-20261209.md`](docs/plans/verify/final-rerun-20261209.md)；Docker：[`docs/plans/verify/docker-0.3.0-20261209.md`](docs/plans/verify/docker-0.3.0-20261209.md)。
 - 结论：Local GA 全部门与发布链在最新树有可复跑证据；唯一未绿为共享宿主性能门边界抖动，已按 Plan 允许方式记录，专用 runner 上应复跑 `bench-check`。
 - 下一步：提交证据并跑 CI；CI 绿后完成。

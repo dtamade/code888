@@ -37,10 +37,11 @@
 
 ## 性能门（共享宿主，如实记录）
 
-- `FULL=1 make bench-check`（pinned core + `taskset -c 2-7`，loadavg 21.9–36.3）：
+- `FULL=1 make bench-check`（pinned core；loadavg 21.9–36.3）：
   - `bench_phase1` 各段通过；TUI 轮 1 曾在 CPU 竞争下 `VIEWPORT_200R` 472,795ns > 400,000ns；
-  - 最终复跑在 `session.open.append-reopen/63k` **20,263µs > 20,000µs**（+1.3%），其余段
-    `pass=2/2`、`pass=1/1`、`pass=3/3`；`bench-check` rc=2。
+  - 两次完整复跑（`taskset -c 2-7` 与 `taskset -c 0-4,6-9`）均在
+    `session.open.append-reopen/63k` 失败：**20,263µs / 21,107µs > 20,000µs**（+1.3% / +5.5%），
+    其余段 `pass=2/2`、`pass=1/1`、`pass=3/3`；`bench-check` rc=2。
   - 同期独立 `bench_tui`（`taskset -c 2-7`）`VIEWPORT_200R` **242,752ns PASS**，其余 TUI 门全 PASS；
     `bench_tui` 另一 CPU 集测得 438µs，说明单 op 计时受外部负载影响。
 - 结论：性能门在共享宿主上出现边界抖动（非代码回归证据）；按 goal 规则保留原始失败与负载，不重跑择优、
