@@ -40,6 +40,16 @@ function PermissionProfileToStr(const p: PermissionProfile): string;
 
 function Decide(const spec: ToolSpec; const ctx: PermissionContext): PermissionDecision;
 function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPermissionContext
+
+{ F01 增量（additive；旧字段/旧调用语义保持） }
+type PermissionMode = (pmUnspecified, pmManual, pmAcceptEdits, pmPlan,
+                       pmDontAsk, pmBypass, pmAuto);
+type PermRuleSource = (prsUnspecified, prsSession, prsProject,
+                       prsUser, prsManaged, prsRequirements);
+
+// PermissionContext.Mode: PermissionMode（0 值=未配置，保持 0.2.0 profile 行为）
+// PermRule.Source: PermRuleSource（0 值=旧配置，按 user 参与解释/排序）
+// PermissionDecision.Source/Rule: 命中规则来源与原文（explain/审计）
 ```
 
 ## 3. 目录映射（D25，供人读；裁决仍只看 class）
@@ -203,6 +213,28 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
   `StrategyExec` 语义不变（`case` 标签用全限定 `gitrisk.gr*`——typed const 不可作 case 标签，
   故本单元不设值别名，值引用仍为 `gr*`/`gcs*` 全局标识）。
 - 保留/拆分：签名恒同；21 只读动词表 + 危险选项表随实现下沉 gitrisk 叶；门测定点不变。
+
+### 4.5 F01 模式/来源/优先级（2026-12-09）
+
+- **规则优先级**：`deny > confirm(ask) > allow` 恒定（不再单纯 last-match-wins）。
+  同效果内来源优先级 `requirements > managed > user > project > session`；
+  同来源按表序后写覆盖（兼容旧 last-match 行为）。`unset` 来源按 user 参与排序。
+- **模式**（`permission.mode`；未配置 = 0 值保持 0.2.0 profile 行为）：
+  | 模式 | 语义 |
+  |---|---|
+  | `manual` | 默认人工确认（同旧行为） |
+  | `accept-edits` | 根内且非 `.git`/`.code888` 的 Write 命中确认时自动放行；根外/受保护路径仍确认 |
+  | `plan` | Write/Exec/Net 整类拒绝（规则 allow 不放宽），Read/Pure/Meta 按原裁决 |
+  | `dont-ask` | 任何需要确认的裁决直接拒绝（fail-closed） |
+  | `bypass` | 除 deny 规则与策略硬拒（受保护元数据/越界等）外放行且免确认；可越过旧 read-only 档 |
+  | `auto` | manual + 可选 reviewer；reviewer 默认关，本版不自动放行 |
+- **来源**：配置行支持可选前缀 `requirements|managed|user|project|session`；
+  项目层规则由 `ClassifyProjectRules` 标为 `project`（allow 仍须已接受）；
+  `LearnPermRule` 标 `session`。`PermRuleToStr` 输出保持不变（来源只进 explain/审计）。
+- **explain**：`PermissionDecision.Source/Rule` 回填命中规则；
+  `code888 permission explain` 输出 `allowed/need_confirm/trusted/source/rule/reason`。
+- **grant 持久化**：本版 persist 设计为后续切片（当前 always 键仍为会话级审批表）；
+  explain/规则矩阵与模式已落地，持久化不得绕过 deny 规则。
 
 ## 5. 错误契约
 

@@ -1299,6 +1299,16 @@ begin
         Rest[I - 2] := Positional[I];
       Exit;
     end;
+    if (PCount >= 2) and (Positional[1] = 'explain') then
+    begin
+      { F01：权限解释（纯裁决；--tool/--class/--input/--mode）。 }
+      Cmd := ccPermissionExplain;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
     Cmd := ccUnknown;
     Result := 1;
     Exit;

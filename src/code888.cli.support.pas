@@ -10,6 +10,7 @@ interface
 
 uses
   code888.config,
+  code888.protocol.types,
   code888.session,
   code888.workspace.core,
   code888.workspace.permission,
@@ -29,6 +30,11 @@ function CliSessionCorruptText(const AMsg: string): string;
 function CliSessionErrText(const AMsg: string): string;
 
 function BuildCliConfigSchema: TConfigSchema;
+{ F01：`code888 permission explain --tool <name> [--class C] [--input S]
+  [--profile P] [--mode M]`——纯裁决解释，零执行零落盘。退出 1=用法，0=成功。 }
+function CliPermissionExplain(const ARest: array of string;
+  ACfg: TConfig; AProfileOverride: TPermissionProfile;
+  AHasProfileOverride: Boolean; AAllowClasses, ADenyClasses: TPClassSet): Integer;
 function BuildAnalyzePermissionContext(const AAllowCls, ADenyCls: TPClassSet;
   const AProfile: TPermissionProfile; const ACfg: TConfig): TPermissionContext;
 function DoctorBinaryPresent(const AExePath: string): Boolean;
@@ -81,6 +87,7 @@ uses
   code888.workspace.restore,
   code888.provider.assemble,
   code888.auth,
+  code888.permission.policy,
   code888.cli.format,
   code888.cli.parse,
   code888.secrets,
@@ -131,7 +138,7 @@ begin
     'provider.rate_per_second', 'provider.rate_burst',
     'provider.throttle_max_wait_ms', 'provider.fallback',
     'provider.hedge_delay_ms', 'model.small_provider',
-    'permission.profile', 'permission.rules', 'tools.exec_timeout_ms',
+    'permission.profile', 'permission.mode', 'permission.rules', 'tools.exec_timeout_ms',
     'tools.fetch_timeout_ms', 'tools.fetch_max_bytes',
     'tools.exec_allowlist', 'tools.write_allowlist',
     'tools.net_allowed_domains',
@@ -176,6 +183,17 @@ begin
       R.Enum[0] := 'read-only';
       R.Enum[1] := 'workspace';
       R.Enum[2] := 'full-access';
+    end
+    else if Keys[I] = 'permission.mode' then
+    begin
+      R := SchemaRule(Keys[I], cvStr);
+      SetLength(R.Enum, 6);
+      R.Enum[0] := 'manual';
+      R.Enum[1] := 'accept-edits';
+      R.Enum[2] := 'plan';
+      R.Enum[3] := 'dont-ask';
+      R.Enum[4] := 'bypass';
+      R.Enum[5] := 'auto';
     end
     else if Keys[I] = 'tools.sandbox' then
     begin
@@ -409,6 +427,178 @@ begin
     end;
     Result[I] := R;
   end;
+end;
+
+function ExplainClassName(const S: string; out AClass: TPermissionClass): Boolean;
+var
+  L: string;
+begin
+  Result := False;
+  L := LowerCase(Trim(S));
+  if L = 'pure' then AClass := pcPure
+  else if L = 'read' then AClass := pcRead
+  else if L = 'write' then AClass := pcWrite
+  else if L = 'exec' then AClass := pcExec
+  else if L = 'net' then AClass := pcNet
+  else if L = 'meta' then AClass := pcMeta
+  else Exit;
+  Result := True;
+end;
+
+function InferToolClass(const AName: string): TPermissionClass;
+var
+  L: string;
+begin
+  L := LowerCase(Trim(AName));
+  if (L = 'write') or (L = 'edit') or (L = 'patch') or (L = 'multiedit') then
+    Result := pcWrite
+  else if (L = 'read') or (L = 'glob') or (L = 'grep') or (L = 'list') then
+    Result := pcRead
+  else if (L = 'bash') or (L = 'exec') or (L = 'shell') then
+    Result := pcExec
+  else if (L = 'fetchurl') or (L = 'fetch') or (L = 'webfetch') then
+    Result := pcNet
+  else if (L = 'plan') or (L = 'todo') or (L = 'question') then
+    Result := pcMeta
+  else
+    Result := pcPure;
+end;
+
+function CliPermissionExplain(const ARest: array of string;
+  ACfg: TConfig; AProfileOverride: TPermissionProfile;
+  AHasProfileOverride: Boolean; AAllowClasses, ADenyClasses: TPClassSet): Integer;
+var
+  I: Integer;
+  ToolName, InputS, ClassS, ProfileS, ModeS: string;
+  HasTool, HasInput, HasClass, HasProfile, HasMode: Boolean;
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  D: TPermissionDecision;
+  AClass: TPermissionClass;
+  AProfile: TPermissionProfile;
+
+  procedure Usage(const AMsg: string);
+  begin
+    WriteLn(StdErr, 'error: permission explain: ', AMsg);
+  end;
+
+  function NeedValue(const AFlag: string; out AValue: string): Boolean;
+  begin
+    AValue := '';
+    Result := False;
+    if I + 1 > High(ARest) then
+    begin
+      Usage(AFlag + ' requires a value');
+      Exit;
+    end;
+    AValue := ARest[I + 1];
+    if AValue = '' then
+    begin
+      Usage(AFlag + ' requires a non-empty value');
+      Exit;
+    end;
+    Inc(I);
+    Result := True;
+  end;
+
+begin
+  ToolName := '';
+  InputS := '';
+  ClassS := '';
+  ProfileS := '';
+  ModeS := '';
+  HasTool := False;
+  HasInput := False;
+  HasClass := False;
+  HasProfile := False;
+  HasMode := False;
+  Result := 0;
+  I := 0;
+  while I <= High(ARest) do
+  begin
+    if ARest[I] = '--tool' then
+    begin
+      if HasTool then begin Usage('duplicate --tool'); Exit(1); end;
+      if not NeedValue('--tool', ToolName) then Exit(1);
+      HasTool := True;
+    end
+    else if ARest[I] = '--input' then
+    begin
+      if HasInput then begin Usage('duplicate --input'); Exit(1); end;
+      if I + 1 > High(ARest) then begin Usage('--input requires a value'); Exit(1); end;
+      InputS := ARest[I + 1];
+      Inc(I);
+      HasInput := True;
+    end
+    else if ARest[I] = '--class' then
+    begin
+      if HasClass then begin Usage('duplicate --class'); Exit(1); end;
+      if not NeedValue('--class', ClassS) then Exit(1);
+      HasClass := True;
+    end
+    else if ARest[I] = '--profile' then
+    begin
+      if HasProfile then begin Usage('duplicate --profile'); Exit(1); end;
+      if not NeedValue('--profile', ProfileS) then Exit(1);
+      HasProfile := True;
+    end
+    else if ARest[I] = '--mode' then
+    begin
+      if HasMode then begin Usage('duplicate --mode'); Exit(1); end;
+      if not NeedValue('--mode', ModeS) then Exit(1);
+      HasMode := True;
+    end
+    else
+    begin
+      Usage('unknown option: ' + ARest[I]);
+      Exit(1);
+    end;
+    Inc(I);
+  end;
+  if not HasTool then
+  begin
+    Usage('--tool is required');
+    Exit(1);
+  end;
+  if HasClass then
+  begin
+    if not ExplainClassName(ClassS, AClass) then
+    begin
+      Usage('invalid --class (pure|read|write|exec|net|meta)');
+      Exit(1);
+    end;
+  end
+  else
+    AClass := InferToolClass(ToolName);
+  AProfile := PermissionProfileFromConfig(ACfg);
+  if AHasProfileOverride then
+    AProfile := AProfileOverride
+  else if HasProfile then
+    AProfile := ParsePermissionProfile(ProfileS);
+  Ctx := BuildDefaultPermissionContext(AProfile, ACfg);
+  if HasMode then
+    Ctx.Mode := ParsePermissionMode(ModeS);
+  Ctx.LogicalRoot := GetCwd;
+  Ctx.CanonicalRoot := '';
+  Ctx.CallInput := InputS;
+  Ctx.AllowClasses := AAllowClasses;
+  Ctx.DenyClasses := ADenyClasses;
+  Spec := Default(TToolSpec);
+  Spec.Name := ToolName;
+  Spec.Class_ := AClass;
+  D := Decide(Spec, Ctx);
+  WriteLn('tool=', ToolName, ' class=', PermissionClassToStr(AClass),
+    ' mode=', PermissionModeToStr(Ctx.Mode),
+    ' profile=', PermissionProfileToStr(AProfile));
+  WriteLn('allowed=', BoolToStr(D.Allowed, 'true', 'false'),
+    ' need_confirm=', BoolToStr(D.NeedConfirm, 'true', 'false'),
+    ' trusted=', BoolToStr(D.Trusted, 'true', 'false'));
+  if D.Source <> prsUnspecified then
+    WriteLn('source=', PermRuleSourceName(D.Rule),
+      ' rule="', PermRuleToStr(D.Rule), '"')
+  else
+    WriteLn('source=builtin rule=""');
+  WriteLn('reason=', D.Reason);
 end;
 
 function BuildAnalyzePermissionContext(const AAllowCls, ADenyCls: TPClassSet;

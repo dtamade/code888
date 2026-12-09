@@ -27,6 +27,7 @@ uses
   code888.protocol,
   code888.shared.jsonscalar,
   code888.shared.permissionprofile,
+  code888.permission.policy,
   code888.workspace.permission.gitrisk,
   code888.version;
 
@@ -48,6 +49,21 @@ const
   ppReadOnly = code888.shared.permissionprofile.ppReadOnly;
   ppWorkspace = code888.shared.permissionprofile.ppWorkspace;
   ppFullAccess = code888.shared.permissionprofile.ppFullAccess;
+
+  { F01：模式/来源词面 re-export（untyped const 保 case 标签兼容）。 }
+  pmUnspecified = code888.permission.policy.pmUnspecified;
+  pmManual = code888.permission.policy.pmManual;
+  pmAcceptEdits = code888.permission.policy.pmAcceptEdits;
+  pmPlan = code888.permission.policy.pmPlan;
+  pmDontAsk = code888.permission.policy.pmDontAsk;
+  pmBypass = code888.permission.policy.pmBypass;
+  pmAuto = code888.permission.policy.pmAuto;
+  prsUnspecified = code888.permission.policy.prsUnspecified;
+  prsSession = code888.permission.policy.prsSession;
+  prsProject = code888.permission.policy.prsProject;
+  prsUser = code888.permission.policy.prsUser;
+  prsManaged = code888.permission.policy.prsManaged;
+  prsRequirements = code888.permission.policy.prsRequirements;
 
 type
   { D-Deep8: git 风险类型下沉 gitrisk 叶（本单元仅别名；枚举值透传见下 const 节） }
@@ -75,10 +91,18 @@ type
       其余=工具名；'' = 任意；大小写敏感，路径在大小写敏感文件系统上有意义）。
     评估：静态 Rules 在先、Learned 在后拼接，last-match-wins；无命中走旧路径。 }
   TPermRuleDecision = (prdAllow, prdDeny, prdConfirm);
+  { F01：模式/来源别名（词面单源 permission.policy）。 }
+  TPermissionMode = code888.permission.policy.TPermissionMode;
+  TPermRuleSource = code888.permission.policy.TPermRuleSource;
+
   TPermRule = record
     Tool: string;
     Match: string;
     Decision: TPermRuleDecision;
+    { F01：来源（requirements/managed/user/project/session）。旧配置/旧构造
+      0 值 = Unspecified，按 user 参与解释与同效果排序，序列化零变化。 }
+    Source: TPermRuleSource;
+    RuleId: string;  { 可选稳定 id（配置未写即空；explain 回显） }
   end;
   TPermRuleArray = array of TPermRule;
 
@@ -94,6 +118,10 @@ type
       True = Ctx.Profile 为 ppUnspecified（兼容旧语义，迁移期满收紧，
       见 PermissionProfileWarning/CODE888_PERMISSION_DEPRECATION_DUE）。 }
     ProfileDeprecated: Boolean;
+    { F01：命中规则的来源与原文（无规则命中 = Unspecified / 空）；
+      供 `permission explain` 与审计。 }
+    Source: TPermRuleSource;
+    Rule: TPermRule;
   end;
 
   TPermissionContext = record
@@ -126,6 +154,8 @@ type
     { D33: 会话内学习规则（always/never；LearnPermRule 追加，排在静态之后，
       用户显式意图优先；once = 放行不 Learn；reject-always = Learn deny） }
     Learned: TPermRuleArray;
+    { F01：显式权限模式。pmUnspecified = 保持 0.2.0 profile 行为。 }
+    Mode: TPermissionMode;
     { D33: 越界门（对照 opencode external_directory）：开时根外路径由拒绝
       转为放行待确认；关时保持拒绝（默认关，零行为变化）。 }
     ExternalAsk: Boolean;
@@ -150,6 +180,9 @@ function DefaultPermissionContext: TPermissionContext;
 { D33: 规则层纯函数（Decide 内部复用，亦可直测） }
 function MakePermRule(const ATool, AMatch: string;
   ADecision: TPermRuleDecision): TPermRule;
+function MakePermRuleSource(const ATool, AMatch: string;
+  ADecision: TPermRuleDecision; ASource: TPermRuleSource): TPermRule;
+function PermRuleSourceName(const R: TPermRule): string;
 function PermRuleDecisionToStr(ADecision: TPermRuleDecision): string;
 function PermRuleToStr(const R: TPermRule): string;
 { R-B38：配置文本 `permission.rules` 单行解析（纯函数、零 IO）。
@@ -212,12 +245,20 @@ function PermSubjectText(const Spec: TToolSpec; const ACallInput: string): strin
 function PermSubjectTextRoot(const Spec: TToolSpec; const ACallInput,
   ALogicalRoot: string): string;
 function PermCallKey(const Spec: TToolSpec; const ACallInput: string): string;
-{ 静态 + Learned 拼接 last-match-wins；命中=True + 决策，无命中=False }
+{ F01：规则评估——deny > confirm(ask) > allow（全局优先级），同效果内
+  来源优先级高者胜、同来源后写覆盖（保持旧 last-match 兼容）；无命中=False。 }
 function EvalPermRules(const Spec: TToolSpec; const Ctx: TPermissionContext;
   out ADecision: TPermRuleDecision): Boolean;
+{ F01 可解释版：额外返回胜出来源/规则（explain/审计）。 }
+function EvalPermRulesEx(const Spec: TToolSpec; const Ctx: TPermissionContext;
+  out ADecision: TPermRuleDecision; out ASource: TPermRuleSource;
+  out ARule: TPermRule): Boolean;
 { 会话内学习：同 Tool+Match 去重覆盖（once=放行不 Learn） }
 procedure LearnPermRule(var Ctx: TPermissionContext;
   const ATool, AMatch: string; ADecision: TPermRuleDecision);
+procedure LearnPermRuleSource(var Ctx: TPermissionContext;
+  const ATool, AMatch: string; ADecision: TPermRuleDecision;
+  ASource: TPermRuleSource);
 procedure ClearPermLearned(var Ctx: TPermissionContext);
 { doom 计数维护：同 key 累加，否则重置为 1 }
 procedure NotePermCall(var Ctx: TPermissionContext;
@@ -660,6 +701,8 @@ begin
   Result.Reason := 'PermissionDenied tool=' + Spec.Name +
     ' class=' + ClassStr + ': ' + Detail;
   Result.ProfileDeprecated := False;
+  Result.Source := prsUnspecified;
+  Result.Rule := Default(TPermRule);
 end;
 
 function AllowedOk: TPermissionDecision;
@@ -669,6 +712,8 @@ begin
   Result.Trusted := False;
   Result.Reason := '';
   Result.ProfileDeprecated := False;
+  Result.Source := prsUnspecified;
+  Result.Rule := Default(TPermRule);
 end;
 
 { ---- path ---- }
@@ -1482,6 +1527,20 @@ begin
   Result.Tool := ATool;
   Result.Match := AMatch;
   Result.Decision := ADecision;
+  Result.Source := prsUnspecified;
+  Result.RuleId := '';
+end;
+
+function MakePermRuleSource(const ATool, AMatch: string;
+  ADecision: TPermRuleDecision; ASource: TPermRuleSource): TPermRule;
+begin
+  Result := MakePermRule(ATool, AMatch, ADecision);
+  Result.Source := ASource;
+end;
+
+function PermRuleSourceName(const R: TPermRule): string;
+begin
+  Result := code888.permission.policy.PermRuleSourceToStr(R.Source);
 end;
 
 function PermRuleDecisionToStr(ADecision: TPermRuleDecision): string;
@@ -1504,17 +1563,34 @@ function TryParsePermRuleText(const ALine: string;
 var
   L, LDecision, LTool, LRest, LMatch: string;
   LP: Integer;
+  LSrc: TPermRuleSource;
 begin
   ARule := Default(TPermRule);
+  ARule.Source := prsUser;
   L := Trim(ALine);
   if L = '' then
     Exit(False);
-  { decision }
+  { F01: 可选来源前缀（requirements/managed/user/project/session） }
   LP := Pos(' ', L);
   if LP = 0 then
     Exit(False);
-  LDecision := Copy(L, 1, LP - 1);
-  L := Trim(Copy(L, LP + 1, MaxInt));
+  LSrc := code888.permission.policy.ParsePermRuleSource(Copy(L, 1, LP - 1));
+  if LSrc <> prsUnspecified then
+  begin
+    ARule.Source := LSrc;
+    L := Trim(Copy(L, LP + 1, MaxInt));
+    LP := Pos(' ', L);
+    if LP = 0 then
+      Exit(False);
+    LDecision := Copy(L, 1, LP - 1);
+    L := Trim(Copy(L, LP + 1, MaxInt));
+  end
+  else
+  begin
+    LDecision := Copy(L, 1, LP - 1);
+    L := Trim(Copy(L, LP + 1, MaxInt));
+  end;
+  { decision }
   if LDecision = 'allow' then
     ARule.Decision := prdAllow
   else if LDecision = 'deny' then
@@ -1631,9 +1707,10 @@ begin
   begin
     if ARules[I].Decision <> prdAllow then
     begin
-      { 收紧：无条件生效。 }
+      { 收紧：无条件生效（来源固定 project，供 explain/审计）。 }
       System.SetLength(AEffective, System.Length(AEffective) + 1);
       AEffective[System.Length(AEffective) - 1] := ARules[I];
+      AEffective[System.Length(AEffective) - 1].Source := prsProject;
       Continue;
     end;
     { 放宽：只有用户已接受过同一条（Tool+Match 精确）才生效。 }
@@ -1649,11 +1726,13 @@ begin
     begin
       System.SetLength(AEffective, System.Length(AEffective) + 1);
       AEffective[System.Length(AEffective) - 1] := ARules[I];
+      AEffective[System.Length(AEffective) - 1].Source := prsProject;
     end
     else
     begin
       System.SetLength(ANeedAccept, System.Length(ANeedAccept) + 1);
       ANeedAccept[System.Length(ANeedAccept) - 1] := ARules[I];
+      ANeedAccept[System.Length(ANeedAccept) - 1].Source := prsProject;
     end;
   end;
 end;
@@ -1852,33 +1931,71 @@ begin
   Result := (LMatch <> R.Match) and PermWildcardMatch(LMatch, Subject, True);
 end;
 
-function EvalPermRules(const Spec: TToolSpec; const Ctx: TPermissionContext;
-  out ADecision: TPermRuleDecision): Boolean;
+function RuleRank(ADecision: TPermRuleDecision): Integer;
+begin
+  case ADecision of
+    prdDeny: Result := 3;
+    prdConfirm: Result := 2;
+    prdAllow: Result := 1;
+    else Result := 0;
+  end;
+end;
+
+function EvalPermRulesEx(const Spec: TToolSpec; const Ctx: TPermissionContext;
+  out ADecision: TPermRuleDecision; out ASource: TPermRuleSource;
+  out ARule: TPermRule): Boolean;
 var
-  I: Integer;
+  I, LRank, LBest, LPri, LBestPri: Integer;
   Subject: string;
+
+  procedure Consider(const R: TPermRule);
+  var
+    Rank, Pri: Integer;
+  begin
+    Rank := RuleRank(R.Decision);
+    Pri := code888.permission.policy.PermRuleSourcePriority(R.Source);
+    if (not Result) or (Rank > LBest) or
+       ((Rank = LBest) and (Pri >= LBestPri)) then
+    begin
+      Result := True;
+      LBest := Rank;
+      LBestPri := Pri;
+      ADecision := R.Decision;
+      ASource := R.Source;
+      ARule := R;
+    end;
+  end;
+
 begin
   Result := False;
   ADecision := prdDeny;
+  ASource := prsUnspecified;
+  ARule := Default(TPermRule);
+  LBest := 0;
+  LBestPri := 0;
   if (Length(Ctx.Rules) = 0) and (Length(Ctx.Learned) = 0) then
     Exit;
   Subject := PermSubjectTextRoot(Spec, Ctx.CallInput, Ctx.LogicalRoot);
   for I := 0 to High(Ctx.Rules) do
     if RuleMatchesRoot(Ctx.Rules[I], Spec, Subject, Ctx.LogicalRoot) then
-    begin
-      ADecision := Ctx.Rules[I].Decision;
-      Result := True;
-    end;
+      Consider(Ctx.Rules[I]);
   for I := 0 to High(Ctx.Learned) do
     if RuleMatchesRoot(Ctx.Learned[I], Spec, Subject, Ctx.LogicalRoot) then
-    begin
-      ADecision := Ctx.Learned[I].Decision;
-      Result := True;
-    end;
+      Consider(Ctx.Learned[I]);
 end;
 
-procedure LearnPermRule(var Ctx: TPermissionContext;
-  const ATool, AMatch: string; ADecision: TPermRuleDecision);
+function EvalPermRules(const Spec: TToolSpec; const Ctx: TPermissionContext;
+  out ADecision: TPermRuleDecision): Boolean;
+var
+  LSrc: TPermRuleSource;
+  LRule: TPermRule;
+begin
+  Result := EvalPermRulesEx(Spec, Ctx, ADecision, LSrc, LRule);
+end;
+
+procedure LearnPermRuleSource(var Ctx: TPermissionContext;
+  const ATool, AMatch: string; ADecision: TPermRuleDecision;
+  ASource: TPermRuleSource);
 var
   I: Integer;
 begin
@@ -1887,10 +2004,18 @@ begin
        (Ctx.Learned[I].Match = AMatch) then
     begin
       Ctx.Learned[I].Decision := ADecision;
+      Ctx.Learned[I].Source := ASource;
       Exit;
     end;
   SetLength(Ctx.Learned, Length(Ctx.Learned) + 1);
-  Ctx.Learned[High(Ctx.Learned)] := MakePermRule(ATool, AMatch, ADecision);
+  Ctx.Learned[High(Ctx.Learned)] :=
+    MakePermRuleSource(ATool, AMatch, ADecision, ASource);
+end;
+
+procedure LearnPermRule(var Ctx: TPermissionContext;
+  const ATool, AMatch: string; ADecision: TPermRuleDecision);
+begin
+  LearnPermRuleSource(Ctx, ATool, AMatch, ADecision, prsSession);
 end;
 
 procedure ClearPermLearned(var Ctx: TPermissionContext);
@@ -2177,17 +2302,21 @@ begin
   Result.Func := nil;
 end;
 
-function Decide(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
+function DecideCore(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
 var
   S: TStrategy;
   Bad: Boolean;
   RDec: TPermRuleDecision;
+  RSrc: TPermRuleSource;
+  RRule: TPermRule;
   { D-Deep7: profile 派生后的生效上下文（记录拷贝：profile 主导 Trusted） }
   C: TPermissionContext;
 begin
   Result.Allowed := False;
   Result.NeedConfirm := False;
   Result.Reason := '';
+  Result.Source := prsUnspecified;
+  Result.Rule := Default(TPermRule);
   { K1.1: 缺键告警纯标志（裁决零变化；全 Exit 路径携带，全记录覆写点回填） }
   Result.ProfileDeprecated := Ctx.Profile = ppUnspecified;
   Result.Trusted := Ctx.Trusted;
@@ -2238,7 +2367,7 @@ begin
     （read-only 档 Write/Exec/Net 不得被规则放宽），过线即放行。
     顺序在 M11 override 之后、档位之前：显式 --allow/--deny 最高，
     规则高于 class 策略，档位是不可放宽的底。 }
-  if EvalPermRules(Spec, C, RDec) then
+  if EvalPermRulesEx(Spec, C, RDec, RSrc, RRule) then
   begin
     case RDec of
       prdDeny:
@@ -2246,6 +2375,8 @@ begin
           Result := Denied(Spec, PermissionClassToStr(Spec.Class_),
             'matched deny rule');
           Result.ProfileDeprecated := C.Profile = ppUnspecified;
+          Result.Source := RSrc;
+          Result.Rule := RRule;
           Exit;
         end;
       prdConfirm:
@@ -2254,6 +2385,8 @@ begin
           Result.NeedConfirm := True;
           Result.Reason := 'PermissionConfirm tool=' + Spec.Name +
             ': matched confirm rule';
+          Result.Source := RSrc;
+          Result.Rule := RRule;
           Exit;
         end;
       prdAllow:
@@ -2270,6 +2403,8 @@ begin
           Result := AllowedOk;
           Result.Trusted := C.Trusted;
           Result.ProfileDeprecated := C.Profile = ppUnspecified;
+          Result.Source := RSrc;
+          Result.Rule := RRule;
           Exit;
         end;
     end;
@@ -2334,6 +2469,72 @@ begin
   end;
 end;
 
+{ F01：accept-edits 只自动放行根内、非受保护元数据的写；越界/受保护路径
+  仍走原裁决（越界默认拒，受保护恒拒）。 }
+function WriteTargetInsideRoot(const Spec: TToolSpec;
+  const Ctx: TPermissionContext): Boolean;
+var
+  P, PAbs: string;
+begin
+  Result := False;
+  P := PathCandidate(Spec, Ctx);
+  if P = '' then
+    Exit;
+  PAbs := P;
+  if (Ctx.LogicalRoot <> '') and not PathIsAbsolute(P) then
+    PAbs := PathNormalize(PathJoin(PathNormalize(Ctx.LogicalRoot), P));
+  Result := CheckPath(Ctx.LogicalRoot, Ctx.CanonicalRoot, PAbs) and
+    (not IsProtectedMetadataPath(PAbs, Ctx.ProtectedMetadataNames));
+end;
+
+function Decide(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
+var
+  C: TPermissionContext;
+begin
+  C := Ctx;
+  { bypass：只保留 deny 规则与策略层硬拒（受保护元数据/越界等），
+    其余放行；profile read-only 不构成 bypass 的阻断。 }
+  if C.Mode = pmBypass then
+  begin
+    C.Profile := ppFullAccess;
+    C.Trusted := True;
+    C.WriteAllowlist := nil;
+  end;
+  Result := DecideCore(Spec, C);
+  case C.Mode of
+    pmPlan:
+      if Spec.Class_ in [pcWrite, pcExec, pcNet] then
+      begin
+        Result := Denied(Spec, PermissionClassToStr(Spec.Class_),
+          'mode plan');
+        Result.ProfileDeprecated := Ctx.Profile = ppUnspecified;
+      end;
+    pmDontAsk:
+      if Result.Allowed and Result.NeedConfirm then
+      begin
+        Result := Denied(Spec, PermissionClassToStr(Spec.Class_),
+          'mode dont-ask refuses confirmation');
+        Result.ProfileDeprecated := Ctx.Profile = ppUnspecified;
+      end;
+    pmAcceptEdits:
+      if (Spec.Class_ = pcWrite) and Result.Allowed and Result.NeedConfirm and
+         WriteTargetInsideRoot(Spec, Ctx) then
+      begin
+        Result.NeedConfirm := False;
+        Result.Reason := 'PermissionAllow tool=' + Spec.Name +
+          ': mode accept-edits (in-root path)';
+      end;
+    pmBypass:
+      if Result.Allowed then
+      begin
+        Result.NeedConfirm := False;
+        Result.Reason := 'PermissionAllow tool=' + Spec.Name + ': mode bypass';
+      end;
+    pmUnspecified, pmManual, pmAuto:
+      ;
+  end;
+end;
+
 function Decide(const Spec: TToolSpec): TPermissionDecision;
 begin
   Result := Decide(Spec, DefaultPermissionContext);
@@ -2363,6 +2564,7 @@ begin
   { D33: 规则层默认全关（零行为变化） }
   Result.Rules := nil;
   Result.Learned := nil;
+  Result.Mode := pmUnspecified;
   Result.ExternalAsk := False;
   Result.DoomThreshold := 0;
   Result.DoomKey := '';

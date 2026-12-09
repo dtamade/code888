@@ -279,6 +279,8 @@ code888.cli.support	code888.cli.daemonstatus	baseline	-
 code888.cli.support	code888.cli.format	baseline	-
 code888.cli.support	code888.cli.parse	baseline	-
 code888.cli.support	code888.config	baseline	-
+code888.cli.support	code888.permission.policy	baseline	-
+code888.cli.support	code888.protocol.types	baseline	-
 code888.cli.support	code888.provider.assemble	R-B3 config→装配注入（ApplyProviderConfig 调 SetOpenAIProviderConfig）	-
 code888.cli.support	code888.runtime	baseline	-
 code888.cli.support	code888.runtime.env	baseline	-
@@ -395,6 +397,9 @@ code888.lsp.transport	nextpas.core.process	baseline	-
 code888.lsp.transport	nextpas.core.process.base	baseline	-
 code888.lsp.transport	nextpas.core.process.pipe	baseline	-
 code888.lsp.transport	nextpas.core.time	baseline	-
+code888.permission.policy	code888.shared.permissionprofile	baseline	-
+code888.permission.policy	nextpas.core.base	baseline	-
+code888.permission.policy	nextpas.core.text.conv	baseline	-
 code888.promptlib	code888.tools.skill	baseline	-
 code888.promptlib	nextpas.core.text.conv	baseline	-
 code888.promptlib	nextpas.core.text.utf8	baseline	-
@@ -756,6 +761,7 @@ code888.runtime.coord	code888.runtime.jobs	baseline	-
 code888.runtime.coord	nextpas.core.base	baseline	-
 code888.runtime.env	code888.config	baseline	-
 code888.runtime.env	code888.hooks	baseline	-
+code888.runtime.env	code888.permission.policy	baseline	-
 code888.runtime.env	code888.protocol	baseline	-
 code888.runtime.env	code888.session	baseline	-
 code888.runtime.env	code888.tools	baseline	-
@@ -3554,6 +3560,7 @@ code888.workspace.git	nextpas.core.git.base	baseline	-
 code888.workspace.git	nextpas.core.git.libgit2	baseline	-
 code888.workspace.git	nextpas.core.path	baseline	-
 code888.workspace.git	nextpas.core.text	baseline	-
+code888.workspace.permission	code888.permission.policy	baseline	-
 code888.workspace.permission	code888.protocol	baseline	-
 code888.workspace.permission	code888.shared.consent	baseline	-
 code888.workspace.permission	code888.shared.jsonscalar	baseline	-

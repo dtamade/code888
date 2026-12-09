@@ -55,6 +55,7 @@ const
   ccWorktreeRemove = code888.cli.base.ccWorktreeRemove;
   ccWorktreeApply = code888.cli.base.ccWorktreeApply;
   ccPermissionRules = code888.cli.base.ccPermissionRules;
+  ccPermissionExplain = code888.cli.base.ccPermissionExplain;
   ccBreakpointSet = code888.cli.base.ccBreakpointSet;
   ccBreakpointClear = code888.cli.base.ccBreakpointClear;
   ccBreakpointList = code888.cli.base.ccBreakpointList;
@@ -721,10 +722,15 @@ begin
     PrintHelp;
     Exit(1);
   end;
-  if (Cmd <> ccAnalyze) and (Cmd <> ccInit) and
+  if (Cmd <> ccAnalyze) and (Cmd <> ccInit) and (Cmd <> ccPermissionExplain) and
     ((ReqProfile <> '') or (ReqSandbox <> '')) then
   begin
     WriteLn(StdErr, 'error: --profile/--sandbox only valid with analyze and init');
+    Exit(1);
+  end;
+  if (Cmd = ccPermissionExplain) and (ReqSandbox <> '') then
+  begin
+    WriteLn(StdErr, 'error: permission explain takes no --sandbox');
     Exit(1);
   end;
   if (Cmd in [ccTui, ccCompletion, ccServerLsp, ccServerDaemon,
@@ -752,7 +758,7 @@ begin
     Exit(1);
   end;
   if ((AllowCls <> []) or (DenyCls <> [])) and
-    not (Cmd in [ccAnalyze, ccPermissionRules]) then
+    not (Cmd in [ccAnalyze, ccPermissionRules, ccPermissionExplain]) then
   begin
     WriteLn(StdErr, 'error: --allow/--deny is only supported by analyze and permission rules');
     Exit(1);
@@ -862,6 +868,11 @@ begin
   if (Cmd = ccPermissionRules) and (Fmt <> 'plain') then
   begin
     WriteLn(StdErr, 'error: permission rules takes no --format (plain text audit export)');
+    Exit(1);
+  end;
+  if (Cmd = ccPermissionExplain) and (Fmt <> 'plain') then
+  begin
+    WriteLn(StdErr, 'error: permission explain only supports --format plain');
     Exit(1);
   end;
   if (Cmd in [ccBreakpointSet, ccBreakpointClear, ccBreakpointList,
@@ -1043,6 +1054,9 @@ begin
       Exit(CliWorktreeApply(Rest));
     ccPermissionRules:
       Exit(CliPermissionRules(AllowCls, DenyCls, ProfileParsed, Cfg));
+    ccPermissionExplain:
+      Exit(CliPermissionExplain(Rest, Cfg, ProfileParsed, ReqProfile <> '',
+        AllowCls, DenyCls));
     ccBreakpointSet:
       Exit(CliBreakpointSet(Rest));
     ccBreakpointClear:

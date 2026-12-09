@@ -23,6 +23,7 @@
 | `session gc [--dry-run] [--older-than 7d] [--max-size 1g] [--yes]` | Delete inactive sessions by age/total size (dry-run previews; active and unknown-age sessions are never deleted) |
 | `export --session <id> [--out <file>] [--raw] [--share-link]` | Sanitized full-session export (sanitize on by default; --raw disables; --share-link always refused: no relay) |
 | `permission rules` | Print effective permission rules (D33 audit export) |
+| `permission explain --tool <name> [--class C] [--input S] [--mode M]` | Explain one allow/ask/deny verdict (pure; no execution) |
 | `breakpoint set --session <id> --id <bid> --tool <name> [--input <json>] [--disabled]` | Set a tool breakpoint on the engine (RPC-only, no local state; no --input = tool-name-only key, hits every call of the tool) |
 | `breakpoint clear --session <id> --id <bid>` | Clear a tool breakpoint (idempotent) |
 | `breakpoint list --session <id>` | List tool breakpoints (id, enabled, key) |
@@ -64,8 +65,8 @@
 | `--stdio / --uds <path>` | Server transport (server lsp / daemon; mutually exclusive with TCP) |
 | `--format plain\|json\|jsonl` | Output format (analyze: all three; doctor/session list/session rewind/session recover/session replay/session verify/mcp/workflow/init/login/logout/auth: plain\|json; worktree: plain only) |
 | `--allow/--deny <class>` | Permission class override (read\|write\|exec\|net\|meta\|pure) |
-| `--profile <p>` | Explicit exec identity (read-only\|workspace\|full-access; analyze only, mismatch with session record -> reject) |
-| `--sandbox <s>` | Explicit sandbox identity (none\|workspace\|devbox\|read-only\|strict; bwrap\|off compat; analyze only, same check) |
+| `--profile <p>` | Explicit exec identity (read-only\|workspace\|full-access; analyze/init/ permission explain; mismatch with session record -> reject) |
+| `--sandbox <s>` | Explicit sandbox identity (none\|workspace\|devbox\|read-only\|strict; bwrap\|off compat; analyze/init, same check) |
 | `--provider <name>` | Model provider (fake\|anthropic\|openai\|openai_compat\|gemini\|grok\|xai\| openai_responses\|replay; analyze/workflow run/tui/server daemon; default from config/env) |
 | `--model <name>` | Model for this run (analyze/tui; family-qualified form <family>/<model> accepted; invalid family -> fail-fast) |
 | `--effort <low\|medium\|high> Reasoning effort (analyze/tui; empty = provider default)` |  |

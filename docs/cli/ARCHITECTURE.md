@@ -70,6 +70,7 @@ type
     ccWorktreeRemove,  // code888 worktree remove …
     ccWorktreeApply,   // code888 worktree apply …
     ccPermissionRules, // code888 permission rules（P2 刀 1：D33 审计导出）
+    ccPermissionExplain, // code888 permission explain（F01：纯裁决解释）
     ccBreakpointSet,   // code888 breakpoint set（P3-bpcli：RPC-only）
     ccBreakpointClear, // code888 breakpoint clear（P3-bpcli：幂等）
     ccBreakpointList,  // code888 breakpoint list（P3-bpcli：逐行）

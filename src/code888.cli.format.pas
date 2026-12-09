@@ -305,6 +305,8 @@ begin
   WriteLn('                   Sanitized full-session export (sanitize on by default;');
   WriteLn('                   --raw disables; --share-link always refused: no relay)');
   WriteLn('  permission rules   Print effective permission rules (D33 audit export)');
+  WriteLn('  permission explain --tool <name> [--class C] [--input S] [--mode M]');
+  WriteLn('                   Explain one allow/ask/deny verdict (pure; no execution)');
   WriteLn('  breakpoint set --session <id> --id <bid> --tool <name> [--input <json>] [--disabled]');
   WriteLn('                   Set a tool breakpoint on the engine (RPC-only, no local state;');
   WriteLn('                   no --input = tool-name-only key, hits every call of the tool)');
@@ -357,9 +359,9 @@ begin
   WriteLn('  --stdio / --uds <path>     Server transport (server lsp / daemon; mutually exclusive with TCP)');
   WriteLn('  --format plain|json|jsonl  Output format (analyze: all three; doctor/session list/session rewind/session recover/session replay/session verify/mcp/workflow/init/login/logout/auth: plain|json; worktree: plain only)');
   WriteLn('  --allow/--deny <class>     Permission class override (read|write|exec|net|meta|pure)');
-  WriteLn('  --profile <p>              Explicit exec identity (read-only|workspace|full-access; analyze only,');
-  WriteLn('                             mismatch with session record -> reject)');
-  WriteLn('  --sandbox <s>              Explicit sandbox identity (none|workspace|devbox|read-only|strict; bwrap|off compat; analyze only, same check)');
+  WriteLn('  --profile <p>              Explicit exec identity (read-only|workspace|full-access; analyze/init/');
+  WriteLn('                             permission explain; mismatch with session record -> reject)');
+  WriteLn('  --sandbox <s>              Explicit sandbox identity (none|workspace|devbox|read-only|strict; bwrap|off compat; analyze/init, same check)');
   WriteLn('  --provider <name>          Model provider (fake|anthropic|openai|openai_compat|gemini|grok|xai|');
   WriteLn('                             openai_responses|replay; analyze/workflow run/tui/server daemon; default from config/env)');
   WriteLn('  --model <name>             Model for this run (analyze/tui; family-qualified form');

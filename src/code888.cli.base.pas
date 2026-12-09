@@ -40,6 +40,7 @@ type
     ccWorktreeRemove,
     ccWorktreeApply,
     ccPermissionRules,
+    ccPermissionExplain,
     ccBreakpointSet,
     ccBreakpointClear,
     ccBreakpointList,

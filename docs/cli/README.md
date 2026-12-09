@@ -61,6 +61,7 @@ type
     ccWorktreeRemove, // code888 worktree remove <id>（B154）
     ccWorktreeApply,  // code888 worktree apply <id> [--mode]（B172）
     ccPermissionRules, // code888 permission rules（P2 刀 1：D33 审计导出行协议，恒退出 0）
+    ccPermissionExplain, // code888 permission explain --tool <name> [--class C] [--input S] [--mode M]（F01：纯裁决解释）
     ccBreakpointSet,   // code888 breakpoint set --session --id --tool --input [--disabled]（P3-bpcli：RPC-only 设点）
     ccBreakpointClear, // code888 breakpoint clear --session --id（P3-bpcli：幂等清点）
     ccBreakpointList,  // code888 breakpoint list --session（P3-bpcli：id enabled key 逐行）
@@ -102,6 +103,7 @@ function RunCli(args: array of string): int;
 8b. 匹配 `export` → 返回 `ccExport`（刀 18：`--session` 必需；脱敏默认开/`--raw` 显式关/`--out` 落盘/`--share-link` 走分享三态门恒拒；退出 0/1/2/3；L2-2：daemon 可达走 `session/export` RPC，Doc 原样落盘/打印，缺席回退本地，连上硬错退出码同口径）
 9. 匹配 `worktree list|create|remove|apply` → 返回 `ccWorktreeList`/`ccWorktreeCreate`/`ccWorktreeRemove`/`ccWorktreeApply`（B154/B172：cwd 仓库托管树；参数语义各分支严格校验）
 9b. 匹配 `permission rules` → 返回 `ccPermissionRules`（P2 刀 1：零参数，多余参数 → 1；M11 `--allow/--deny` 经上下文优先；恒退出 0）
+9b2. 匹配 `permission explain` → 返回 `ccPermissionExplain`（F01：`--tool` 必需，`--class/--input/--mode` 可选；纯裁决解释，零执行零落盘；仅 plain；缺参/坏 class/未知旗 → 1）
 9c. 匹配 `breakpoint set|clear|list|decide` → 返回 `ccBreakpointSet`/`ccBreakpointClear`/`ccBreakpointList`/`ccBreakpointDecide`（P3-bpcli：旗标细解析下沉 `ParseBreakpointOptions`；裸词/坏子式 → 1；全局 `--deny` 与 decide 开关同形由 `ArgsHaveBreakpointCommand` 预判消解）
 9d. 匹配 `jobs list` → 返回 `ccJobsList`（P2-9：旗标集复用 `ParseBreakpointOptions('list')`；裸词/坏子式 → 1；无 `--deny/--approve` 开关，不需预判）
 9e. 匹配 `turn cancel` → 返回 `ccTurnCancel`（P2-40：旗标集复用 `ParseBreakpointOptions('list')`；裸词/坏子式 → 1；幂等广播，在飞打断 + 排队挂起）
@@ -110,6 +112,7 @@ function RunCli(args: array of string): int;
 9g. 匹配 `workflow list|run|status` → 返回 `ccWorkflowList`/`ccWorkflowRun`/`ccWorkflowStatus`（T-31：规格在 `<repo>/.code888/workflows/<name>.json`；list 按 name 升序、坏文件 `!` 行仍 0；run 默认会话 `workflow-<name>`，`--file` 逃生口，`--provider` 可指定，`workflow.enabled=false` → 具名 1 且零副作用；status 只读、缺会话不建；三式仅 `--format plain|json`，jsonl → 1）
 9h. 匹配 `session rewind` → 返回 `ccSessionRewind`（T-32：`--session <id>` + `--to <n>` 必需；`--to` = 保留前 n 个 user turn，`0` 全丢；回滚复用 `TCheckpointManager.RollbackTurns`，只追加 `checkpoint_rolled_back` 与 pre-rollback 点；生产层无 checkpoint host → `fs_restored=false/git_restored=false`；退出 0/1/2，jsonl → 1）
 9i. 匹配 `session recover` → 返回 `ccSessionRecover`（T-32：缺省列出 journal 中未收尾 turn；`--retry <turn>` 仅限末条 intent，先落 `turn_resumed` + 折叠残留消息，再以独立子进程 `--local -r` 重跑并回传退出码；`--abandon` 幂等；两旗互斥，jsonl → 1）
+9j2a. 匹配 `session delete`/`session gc` → 返回 `ccSessionDelete`/`ccSessionGc`（P02：delete 必须 `--yes`、活跃租约拒绝；gc 支持 `--dry-run`/`--older-than`/`--max-size`/`--yes`，未知年龄与活跃永不删；仅 plain；退出 0/1/2）
 9j2. 匹配 `session verify` → 返回 `ccSessionVerify`（R910：`--session <id>` 必需；只读体检事件真源 / meta / 旁车索引 / 飞行记录 / 运行 journal 五面；坏行不静默跳过；plain|json；退出 0 无 error / 1 用法或会话不存在 / 2 数据损坏；jsonl → 1）。**R913 旗标**：`--repair-plan`（dry-run 零写）/ `--apply`（显式写、先 `.corrupt` 备份）；经 `ParseVerifyOptions` 互斥与重复拒绝（→ 1）；修复模式真源存在中段坏行等不可修项 → 具名 `repair refused` 且退出 2。**R914 第六面**：`session verify` 增工具 intent-commit 台账（json `tool_ledger` 块 / plain `info tool_ledger` + 逐条 in-flight warn）；in-flight 未决报 warn 退出 0、坏档报 error 退出 2，不自动重放。**R916**：`session recover --retry` 落 `supersede` 取代旧未决，`verify` 报 `superseded` 且清空 active in-flight（不冒充 commit）。**R921**：`--format json` 修复模式只输出单个修复信封（非修复模式仍是单个完整报告）；修复 json `ok` 与退出码同源，拒修 `ok=false` + rc=2。**R922**：修复资格由真源 owner 单源判定（非真源 error 不谎报 `event source` 不可修、不过度拒修），`--apply` 后六面重算含 journal/tool_ledger，`ok=false rc=2` 与「动作已 applied」并存。
 9j. 匹配 `session replay` → 返回 `ccSessionReplay`（R906/R907：`<id>` 或 `--session <id>`；`--list` 与 `--verify` 互斥，缺省 = verify 最近一条；`--turn <assistantId>` 选记录；`--all` 校验全部记录（与 `--turn`/`--list` 互斥）；`--against-session` 追加与 `events.jsonl` 折叠真源逐字节对账；零网络；退出 0 通过/列表，1 用法/缺席/不一致/`not_in_track`，2 记录损坏；jsonl → 1）
 10. 匹配 `version` → 返回 `ccVersion`

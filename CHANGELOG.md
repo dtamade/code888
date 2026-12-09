@@ -8,6 +8,16 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-09 — 0.3.0 W1 F01 权限内核模式/来源/explain
+
+- 新增 `code888.permission.policy`：六模式（`manual/accept-edits/plan/dont-ask/bypass/auto`；未配置保持 0.2.0 profile 行为，坏值 fail-closed manual）与规则来源（`requirements/managed/user/project/session`）词面单源。
+- 权限裁决：规则改为 **deny > confirm > allow**；同效果来源优先级、同来源后写覆盖；`ClassifyProjectRules` 标 project、`LearnPermRule` 标 session；`PermissionDecision` 增加命中 `Source/Rule`（old serialization unchanged）。
+- 模式语义：plan 拒写/执行/网络；dont-ask 拒绝需确认调用；accept-edits 仅根内非 `.git`/`.code888` 写免确认；bypass 保留 deny 规则与受保护路径。
+- 配置 `permission.mode`（schema 88 键，项目层禁写、env 关闭）；新增 `code888 permission explain --tool <name> [--class C] [--input S] [--mode M]`（纯裁决、零执行）。
+- 文档：permission CONTRACT/README、config CONTRACT/KEYS、user-guide、CLI CONTRACT/REFERENCE。
+- 验证：`test-permission` 145/0/0、`test-phase1` 244/0/0、`check-cli-contract` 185 项、`check-config-docs` 88/34、docs-check/check-docs-truth/check-modules/check-duplication PASS；手工负控 bypass+deny→拒、dont-ask+confirm→拒。
+- 遗留：allow-always 指纹跨重启持久化留后续 grant-store 切片；当前 always 键仍会话级审批表。
+
 ## 2026-12-09 — 0.3.0 W1 P02 会话删除/GC
 
 - 新增 `code888.session.gc`：纯 `PlanSessionGc`（`--older-than` 年龄 >= 阈值、`--max-size` 最旧优先删到上限、未知年龄/活跃永不入选、上限不可达 `OverCap` 诚实）+ 薄执行器（dry-run 零写、二次活跃确认、原子删目录、按 workspace 一次索引清理、0600 `sessions/gc-audit.jsonl`）。

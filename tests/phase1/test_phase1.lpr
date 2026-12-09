@@ -3756,11 +3756,13 @@ var
       (K = 'provider.fallback') or (K = 'runtime.doom_loop_threshold') or
       (K = 'share') or
       { R-B39：规则可放宽裁决 → env 关闭（与项目层禁入同族）。 }
-      (K = 'permission.rules');
+      (K = 'permission.rules') or
+      { F01：模式可放宽裁决（bypass）→ env 关闭。 }
+      (K = 'permission.mode');
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(87, Length(S), 'schema 87 keys (schema_version1 + 39 + write_allowlist1 + permission.rules1 + L6 hub5/exec2 + E quota1 + F-B oom1 + T-25 34 + T4.5 keybinds2)');
+  CheckEqual(88, Length(S), 'schema 88 keys (schema_version1 + 39 + write_allowlist1 + permission.mode1 + permission.rules1 + L6 hub5/exec2 + E quota1 + F-B oom1 + T-25 34 + T4.5 keybinds2)');
   ClosedCount := 0;
   AllowedCount := 0;
   for I := 0 to High(S) do
@@ -3774,7 +3776,7 @@ begin
       CheckTrue(EnvOverlayAllowed(S[I].Key), 'allowed: ' + S[I].Key);
       Inc(AllowedCount);
     end;
-  CheckEqual(9, ClosedCount, 'nine closed keys (+ schema_version + permission.rules)');
+  CheckEqual(10, ClosedCount, 'ten closed keys (+ schema_version + permission.rules/mode)');
   CheckEqual(78, AllowedCount, 'seventy-eight allowed keys (42 + T-25 34 + T4.5 2)');
 end;
 
@@ -3783,7 +3785,7 @@ end;
   M14-L6 F-B：九键（+ 子进程 OOM 分数 tools.exec_oom_score_adj，计数 48）。
   T-25：扩展键 34 个由 ExtendedConfigSchema 追加（计数 82）。
   T4.5：keybinds.command_palette / keybinds.help 两键（计数 84）。
-  LR-44：schema_version 一键（计数 87）。 }
+  LR-44：schema_version 一键（计数 88，F01 +permission.mode）。 }
 procedure TestHubExecSchemaKeys;
 var
   S: TConfigSchema;
@@ -3799,7 +3801,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(87, Length(S), 'schema 87 keys (schema_version1 + write_allowlist1 + permission.rules1 + F-B oom1 + T-25 34 + T4.5 2)');
+  CheckEqual(88, Length(S), 'schema 88 keys (schema_version1 + write_allowlist1 + permission.mode1 + permission.rules1 + F-B oom1 + T-25 34 + T4.5 2)');
   CheckTrue(FindRule('tools.write_allowlist').Kind = cvStrArray,
     'write_allowlist str array');
   CheckTrue(FindRule('hub.transport').Kind = cvStr, 'transport str');

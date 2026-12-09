@@ -19056,3 +19056,20 @@
   - 证据：`{SCRATCH}/p02-test.log`、`p02-test-session-direct.log`、`p02-integrity.log`、`p02-cli-contract.log`、`p02-static2.log`、`p02-phase1.log`。
 - 结论：P02 DONE；删除/GC 默认不自动执行、破坏性需 `--yes`；活跃租约由内核保证无陈旧标记。
 - 下一步：W1 运行时 F01（权限内核扩展）。
+
+## Phase 0.3.0-F01 — 权限内核模式/来源/explain（2026-12-09）
+
+- 时间：开始 2026-12-10 00:00，结束 2026-12-10 01:35（+0800）
+- 目标：F01 六模式 + 规则 allow/ask/deny + 来源、deny>ask>allow、`permission explain`、配置/迁移/文档，负控。
+- 改动：
+  - `src/code888.permission.policy.pas`（新）：模式/来源词表、解析、来源优先级。
+  - `src/code888.workspace.permission.pas`：`TPermRule.Source/RuleId`、`TPermissionContext.Mode`、`TPermissionDecision.Source/Rule`、`EvalPermRulesEx`（deny>ask>allow + 来源优先级）、`LearnPermRuleSource`、`ClassifyProjectRules` 标 project、`Decide` 外层模式矩阵（plan/dont-ask/accept-edits/bypass）。
+  - `src/code888.runtime.env.pas`：`PermissionModeFromConfig` + 构建器注入；`src/code888.cli.support.pas`：schema `permission.mode` + `CliPermissionExplain`；`src/code888.cli.{base,parse,pas,format}`：`ccPermissionExplain` 解析/分发/help/格式门；`src/code888.config.pas`：项目层禁 `permission.mode`。
+  - 测试：`tests/workspace/permission/test_permission.lpr` 新增 3 组（模式矩阵/优先级/来源解析）；`tests/phase1` schema 88 键 + env 关闭 10 键。
+  - 文档：permission CONTRACT/README、config CONTRACT/KEYS、user-guide、CLI CONTRACT/README/ARCHITECTURE/REFERENCE、module-registry/layer、testing 计数（4260）。
+- 验证：
+  - `make test-permission` 145/0/0；`make test-phase1` 244/0/0；`check-cli-contract` 185 项；`check-config-docs` 88/34；`check-cli-docs` 零漂移+双负控；docs-check/check-docs-truth/check-modules（edges=3596）/check-duplication rc=0。
+  - 手工：`permission explain` 输出 allowed/need_confirm/trusted/source/rule/reason；bypass 下 deny 规则仍拒；dont-ask 下 confirm 规则拒；plan 拒写/执行/网络、允许读。
+  - 证据：`{SCRATCH}/f01-*.log`。
+- 结论：F01 模式/来源/explain/文档落地；**遗留**：allow-always 指纹跨重启持久化未接线（当前 always 键会话级审批表），留后续 grant-store 切片，不绕过 deny 规则。
+- 下一步：W1 F05a（compaction 事务）。

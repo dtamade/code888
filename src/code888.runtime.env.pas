@@ -28,6 +28,7 @@ uses
   code888.tools.exec,
   code888.hooks,
   code888.config,
+  code888.permission.policy,
   code888.workspace.permission,
   code888.version;
 
@@ -134,6 +135,8 @@ function BuildDefaultPermissionContext(const AProfile: TPermissionProfile;
   const ACfg: TConfig;
   const AAcceptedProjectAllows: TPermRuleArray = nil): TPermissionContext;
 function PermissionProfileFromConfig(const ACfg: TConfig): TPermissionProfile;
+{ F01：`permission.mode`（无 env 视图，安全键）；坏值 fail-closed manual。 }
+function PermissionModeFromConfig(const ACfg: TConfig): TPermissionMode;
 function CompareResumeExecContext(const ARecProfile, ARecMode, AReqProfile,
   AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
 
@@ -186,6 +189,7 @@ var
 begin
   Result := DefaultPermissionContext;
   Result.Profile := AProfile;
+  Result.Mode := PermissionModeFromConfig(ACfg);
   if ACfg <> nil then
   begin
     { R-B23：配置数组非空即用配置；缺失/空数组 → workspace/full-access 用
@@ -234,6 +238,14 @@ begin
       end;
     end;
   end;
+end;
+
+function PermissionModeFromConfig(const ACfg: TConfig): TPermissionMode;
+begin
+  if ACfg = nil then
+    Result := pmUnspecified
+  else
+    Result := ParsePermissionMode(ACfg.GetStrWithoutEnv('permission.mode', ''));
 end;
 
 function PermissionProfileFromConfig(const ACfg: TConfig): TPermissionProfile;

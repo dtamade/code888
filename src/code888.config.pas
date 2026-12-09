@@ -413,7 +413,7 @@ var
   K: string;
 begin
   K := LowerCase(Trim(AKey));
-  Result := (K = 'permission.profile') or
+  Result := (K = 'permission.profile') or (K = 'permission.mode') or
     (K = 'tools.sandbox') or
     (K = 'tools.sandbox_writable') or (K = 'model.small_provider') or
     (K = 'hooks.tool_gate') or (K = 'hooks.trusted_sources') or

@@ -618,6 +618,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：≤1ms；无每次解析。
 - **兼容·迁移**：3 profile 映射；0.2.0 配置继续；默认 workspace。
 - **完成标准**：矩阵/负控；explain；文档/迁移。
+- **落地结果（2026-12-09）**：新增 `code888.permission.policy`（模式/来源词表叶）：六模式 `manual|accept-edits|plan|dont-ask|bypass|auto`（未配置=pmUnspecified 保持 0.2.0 profile 行为；坏值 fail-closed manual）；来源 `requirements|managed|user|project|session`。`TPermissionDecision` additive 增加 `Source/Rule`；`TPermRule` additive 增加 `Source/RuleId`（旧 `PermRuleToStr` 序列化零变）；`EvalPermRules` 改为 **deny > confirm > allow**，同效果按来源优先级、同来源后写覆盖；`ClassifyProjectRules` 标 project；`LearnPermRule` 标 session。`Decide` 外层应用模式：plan 拒写/执行/网络，dont-ask 拒绝需确认调用，accept-edits 仅根内非 `.git`/`.code888` 写免确认，bypass 越过旧 read-only 但保留 deny 规则与受保护路径。配置 `permission.mode`（schema 88 键，项目层禁写、env 关闭）；`code888 permission explain --tool/--class/--input/--mode` 纯解释输出 allowed/need_confirm/trusted/source/rule/reason。门测：`test-permission` 145/0/0（模式矩阵、deny/ask/allow 优先级、来源解析、输入边界）、`test-phase1` 244/0/0（schema/env 计 88/10 关闭）、`check-cli-contract` 185 项、check-config-docs 88/34、docs-check/check-docs-truth/check-modules/check-duplication PASS；手工负控 bypass+deny→拒、dont-ask+confirm→拒。**遗留（明确）**：allow-always 指纹跨重启持久化未接线（当前 always 键仍会话级审批表；持久化切片需 grant store + 启动加载，不得绕过 deny 规则），归后续 F01b/0.4 条目；F09 只消费 plan 模式。
 
 ### F02 工具流水线 + 可选 reviewer
 

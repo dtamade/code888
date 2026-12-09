@@ -102,6 +102,13 @@ EXIT_CASES = [
     (("session", "gc", "--older-than", "7d"), 1, "session gc 缺 --yes"),
     (("session", "gc", "--older-than", "bogus"), 1, "session gc 坏时长"),
     (("session", "gc", "--max-size", "bogus"), 1, "session gc 坏容量"),
+    (("permission", "explain"), 1, "permission explain 缺 --tool"),
+    (("permission", "explain", "--tool", "Write", "--class", "bogus"), 1,
+     "permission explain 坏 class"),
+    (("permission", "explain", "--tool", "Write", "--format", "json"), 1,
+     "permission explain 仅 plain"),
+    (("permission", "explain", "--tool", "Write", "--input", "{\"path\":\"src/a.txt\"}"), 0,
+     "permission explain 成功"),
     (("no-such-command",), 1, "未知子命令"),
     (("completion", "tcsh"), 5, "completion 不支持的 shell → 5"),
 ]

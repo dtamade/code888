@@ -43,6 +43,8 @@ git --version && make --version
 | `code888 doctor` | **环境自检**：core 路径 / 构建 / 密钥 / config 层链诊断；`--format json` 输出 schema 化 |
 | `code888 models [--provider <name>] [--format plain\|json]` | **模型目录**（A03a）：builtin 表列 provider/model/context/max output/effort/能力/价格/来源/默认；`--provider` 接受族别名（claude→anthropic、openai→openai_compat），未知 provider → 退出 1；未知模型仍透传（catalog 不做路由门）；`--format json` 输出 schema v1 |
 | `code888 permission rules` | **权限审计导出**：D33 行协议（profile/rules/learned/external_ask/doom_threshold），M11 `--allow/--deny` 优先；恒退出 0；多余参数/非 plain `--format` → 退出 1 |
+| `code888 permission explain --tool <name> [--class C] [--input S] [--mode M]` | **权限解释（F01）**：纯裁决、零执行零落盘；输出 `tool/class/mode/profile`、`allowed/need_confirm/trusted`、`source/rule`、`reason`；`--class` 省略按工具名推断；全局 `--profile/--allow/--deny` 参与；退出 0，缺 `--tool`/坏 class/未知旗/非 plain → 1 |
+| `permission.mode`（配置） | **模式（F01）**：`manual`（默认人工确认）/`accept-edits`（根内写自动放行、根外与 `.git`/`.code888` 仍确认）/`plan`（写/执行/网络全拒）/`dont-ask`（需确认即拒）/`bypass`（除 deny 规则与受保护路径外放行免问）/`auto`（manual + 可选 reviewer，默认关）；未配置保持 0.2.0 profile 行为；项目层禁写 |
 | `code888 completion bash|zsh` | **shell 补全脚本生成** |
 | `code888 mcp list [--format plain\|json]` | **MCP 工具目录**（T-24）：按 `mcp.servers` 启动装配（连接/握手/`tools/list`）后逐行输出 `server__tool`；单 server 失败仅 stderr，不拖垮其它 server；未配置输出 `no MCP tools available`；`--format json` 输出同源 JSON；多余位置参数/`jsonl` → 退出 1；配置非法 → 退出 3 |
 | `code888 mcp status [--format plain\|json]` | **MCP server 状态**（T-24）：逐行 `name state=… ready=… connected=… tools=N allow=… command=…`；未配置输出 `no MCP servers configured`；退出码口径同 `mcp list` |
@@ -70,7 +72,7 @@ git --version && make --version
 - `--config <path>`：显式配置（任意位置；重复/缺值 → 1；加载/校验失败 → 3）
 - `--tools`：装配 Phase 3 工具集（仅 analyze 与 `server lsp`/`server daemon` 消费；域外带旗 → 退出 1；exec 仍受白名单裁决）
 - `--format plain|json|jsonl`：非交互输出格式（analyze 全支持；doctor/models/session list/session state/session rewind/session recover/session replay/session verify 仅 plain|json，jsonl → 退出 1；session delete/session gc 仅 plain；worktree v1 仅 plain，显式传 json/jsonl → 退出 1；其余命令带非 plain `--format` → 退出 1；重复 `--format` → 退出 1）
-- `--allow/--deny <class…>`：权限规则参数（analyze 与 `permission rules` 消费，映射 PermissionClass；空 = 全拒不变；域外带旗 → 退出 1）
+- `--allow/--deny <class…>`：权限规则参数（analyze、`permission rules` 与 `permission explain` 消费，映射 PermissionClass；空 = 全拒不变；域外带旗 → 退出 1）
 - `--output-last-message`：只打印末条 assistant（B177：解析即剥离，plain 缺省本就只打末条；analyze 外带旗 → 退出 1）
 - `--provider <name>`：模型供应商（B186：`fake|anthropic|openai|openai_compat|openai_responses|replay`；analyze / workflow run / TUI / **server daemon**（R-A5）消费，缺省 fake；未知名/缺 key/显式空 → 退出 1；真供应商密钥走 `CODE888_*_API_KEY` 环境变量；B188：生效名记入会话，同会话续跑（`-c`/`-r`/`-s`）omit 即继承不断模型，显式与记录冲突 → 退出 1）。**`server daemon --provider` 是显式旗标**：`CODE888_PROVIDER` env-only 不劫持 daemon 装配（R-A4 负向门），坏名由 `ResolveNamedProvider` fail-closed；不带旗标时 daemon 仍 fake 兜底逐字不变。
 - `--model <name>`：模型名（T-23：analyze 与 `tui` 消费；空值/重复 → 退出 1）。支持 `family/model` 或 `family:model` 限定形式（如 `openai/gpt-4o`），限定族必须与当前 provider 一致；裸模型名按族前缀推断（`claude*`/`gpt*`/`o1*`/`o3*`/`o4*`/`chatgpt*`/`gemini*`/`grok*`），与当前 provider 不符即 fail-fast（退出 1，附可用模型清单）

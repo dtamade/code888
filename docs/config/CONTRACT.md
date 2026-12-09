@@ -153,11 +153,11 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 
 - **H15（2026-11-26 全仓审查，常见路径不可用）**：**用户层与项目层候选重合时不得按项目层拒绝**。场景：cwd 就在用户配置目录内（如 `cd ~/.code888`，或 `CODE888_HOME` 指向 cwd 下的 `.code888`），此时 `$CODE888_HOME/config.toml` 与 `$CWD/.code888/config.toml` 是同一文件。旧行为：`DiscoverConfigLayers` 只按 `Exists` 追加**不去重** ⇒ 同一文件登记两次，`LayerIndexOf` 返回首个（用户层）索引，cli 据此把它当项目层校验 ⇒ 用户配置含 `permission.profile` 等禁键时**所有命令 exit 3**；不含禁键时用户 `permission.rules` 的 allow 也被当「未接受的项目放宽」静默剔除。修法：① `DiscoverConfigLayers` 同路径去重（首次出现的层位胜出）；② cli 发现侧 `ProjCfg = UserCfg` 时清空项目层候选（双保险）。门：`test_config` 去重断言 + `test_phase1` 端到端（cwd=用户配置父目录 + 用户层写 `permission.profile` ⇒ 断言 `exit 0`；**负控实测 `denied in project layer` exit 3**）。
 
-- 项目层禁键（R-B50 后精确**八**键，大小写不敏感）：`permission.profile`（信任档位）/ `tools.sandbox + tools.sandbox_writable`（隔离逃逸）/ `model.small_provider`（路由身份）/ `hooks.tool_gate + hooks.trusted_sources`（信任根）/ `provider.key_file`（凭据路径）/ **`provider.base_url`（出站端点）**。借 codex denylist 原则，不抄其层链。
+- 项目层禁键（R-B50 后精确**九**键，大小写不敏感）：`permission.profile`（信任档位）/ **`permission.mode`（F01 模式，bypass 可放宽裁决）** / `tools.sandbox + tools.sandbox_writable`（隔离逃逸）/ `model.small_provider`（路由身份）/ `hooks.tool_gate + hooks.trusted_sources`（信任根）/ `provider.key_file`（凭据路径）/ **`provider.base_url`（出站端点）**。借 codex denylist 原则，不抄其层链。
   - **H14（2026-11-26 全仓审查，凭据外泄）**：此前只禁 `key_file` 而放行 `base_url`，等于「防住密钥被指走、却允许把密钥发到任意端点」。实测：项目层 `base_url=http://127.0.0.1:18080/v1` + 用户层 0600 `key_file` → `analyze` 真的向该地址 `POST` 并带 `Authorization: Bearer <key>`。现两者同等禁止；项目确需自定义端点时走显式 `--config` 或用户层配置。
   **R-B50**：`permission.rules` 移出本表。此前整键禁入命中即 exit 3，导致带团队约定的仓库在他人机器上完全不可用（工具起不来），而 `deny`/`confirm` 本身是安全的收紧。放宽语义改由裁决层分级：`workspace.permission.ClassifyProjectRules` 把项目层规则分成「收紧（无条件生效）」与「放宽 `allow`（须出现在用户已接受清单里）」，装配点 `BuildDefaultPermissionContext(..., AAcceptedProjectAllows)` 据此重建有效表。env overlay 仍关闭（env 注入会绕过「用户显式接受」这一步）。项目层路径由 `workspace.permission.SetProjectConfigPath` 登记（不放 config：D6 冻结单元不扩顶层函数，且「哪层是项目层」属权限语义）。
 - 联动：`ProjectLayerDeniedKey` 纯谓词 + `ValidateProjectLayerKeys(项目层键表)`（命中逐条 `denied in project layer`）；cli 自动发现链中项目层命中即 `error: config:` + 退出码 3；显式 `--config` 与用户层放行。迁移：禁键改放用户层或显式层。
-- 双视图：`GetStrWithoutEnv(key)` 只读文件层（自顶向下，不触发 IO）；安全判定走此视图——`ApplyRuntimeConfig` 隔离档位 + `PermissionProfileFromConfig` 信任档位；展示（`GetOrigin`）仍 env 置顶不变。迁移：安全键须落文件层，env 仅进合并视图供展示。
+- 双视图：`GetStrWithoutEnv(key)` 只读文件层（自顶向下，不触发 IO）；安全判定走此视图——`ApplyRuntimeConfig` 隔离档位 + `PermissionProfileFromConfig` 信任档位 + `PermissionModeFromConfig`（F01，`permission.mode` 六值，坏值 fail-closed manual）；展示（`GetOrigin`）仍 env 置顶不变。迁移：安全键须落文件层，env 仅进合并视图供展示。
 
 ## 16. 运行时 fail-closed（C20）
 
@@ -206,7 +206,7 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 扩展键表单源在 `src/code888.config.pas`：`TConfigKeySpec` + `ExtendedConfigKeySpecs` 给出键名、类型、
 默认值、范围/枚举与说明；`TryExtendedConfigKeySpec` / `TryExtendedConfigRule` / `ExtendedConfigSchema`
 供 schema 与消费点复用；`EnvOverlayAllowed` 按 `IsExtendedConfigKey` 精确放行。`BuildCliConfigSchema`
-在既有 53 键（含 `schema_version`）之后追加这 34 键（共 87 键），键表顺序即本文档顺序。全量机器可读
+在既有 53 键（含 `schema_version`）之后追加这 34 键（共 88 键；F01 增 `permission.mode`），键表顺序即本文档顺序。全量机器可读
 键表由 `code888 config schema --format json` 输出，生成文档见 [`KEYS.md`](KEYS.md)（`make check-config-docs`
 保证同源）。配置格式版本 `schema_version` 0.2.0 只接受 `1`；缺省视为 1，未来版本拒绝。
 `code888 config migrate [--path <file>] [--dry-run|--write]` 为缺失版本的配置补 `schema_version = 1`

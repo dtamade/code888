@@ -16,6 +16,7 @@ uses
   nextpas.core.path,
   nextpas.core.time,
   nextpas.core.exception,
+  code888.permission.policy,
   code888.workspace.permission,
   code888.workspace.permission.accepts;
 
@@ -1931,6 +1932,132 @@ begin
 end;
 
 { D33: last-match-wins }
+procedure TestModeMatrix;
+var
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+  Spec: TToolSpec;
+begin
+  { manual：类 override 放行；不额外加确认。 }
+  Spec := MakeSpec('Write', pcWrite, '{"path":"src/a.txt"}');
+  Ctx := DefaultPermissionContext;
+  Ctx.Mode := pmManual;
+  Ctx.Profile := ppWorkspace;
+  Ctx.AllowClasses := [pcWrite];
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'manual allows write');
+  CheckFalse(Dec.NeedConfirm, 'manual no extra confirm');
+
+  { plan：写/执行/网络全拒，读放行。 }
+  Ctx.Mode := pmPlan;
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'plan denies write');
+  CheckTrue(Pos('mode plan', Dec.Reason) > 0, 'plan reason');
+  Spec := MakeSpec('Read', pcRead, '{"path":"src/a.txt"}');
+  Ctx.AllowClasses := [pcRead];
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'plan allows read');
+  Spec := MakeSpec('Exec', pcExec, 'ls');
+  Ctx.AllowClasses := [pcExec];
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'plan denies exec');
+
+  { dont-ask：本该确认的调用直接拒。 }
+  Spec := MakeSpec('Read', pcRead, '{"path":"src/a.txt"}');
+  Ctx := DefaultPermissionContext;
+  Ctx.Mode := pmDontAsk;
+  Ctx.Profile := ppUnspecified;
+  SetLength(Ctx.Rules, 1);
+  Ctx.Rules[0] := MakePermRule('Read', '*', prdConfirm);
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'dont-ask refuses confirm');
+  CheckTrue(Pos('mode dont-ask', Dec.Reason) > 0, 'dont-ask reason');
+
+  { accept-edits：根内写确认自动放行；根外仍要确认。 }
+  Spec := MakeSpec('Write', pcWrite, '{"path":"src/a.txt"}');
+  Ctx := DefaultPermissionContext;
+  Ctx.Mode := pmAcceptEdits;
+  Ctx.LogicalRoot := '/ws/root';
+  Ctx.CallInput := '{"path":"src/a.txt"}';
+  SetLength(Ctx.Rules, 1);
+  Ctx.Rules[0] := MakePermRule('Write', '*', prdConfirm);
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'accept-edits in-root allowed');
+  CheckFalse(Dec.NeedConfirm, 'accept-edits clears confirm');
+  Ctx.CallInput := '{"path":"/etc/passwd"}';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.NeedConfirm, 'out-of-root still confirm');
+  Ctx.CallInput := '{"path":".code888/config.toml"}';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.NeedConfirm, 'protected metadata still confirm');
+
+  { bypass：普通写放行；deny 规则仍拒；受保护元数据仍拒。 }
+  Spec := MakeSpec('Write', pcWrite, '{"path":"src/a.txt"}');
+  Ctx := DefaultPermissionContext;
+  Ctx.Mode := pmBypass;
+  Ctx.Profile := ppReadOnly;
+  Ctx.AllowClasses := [];
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'bypass overrides read-only');
+  CheckFalse(Dec.NeedConfirm, 'bypass no confirm');
+  Ctx.CallInput := '{"path":".git/config"}';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'bypass keeps protected metadata deny');
+end;
+
+procedure TestRulePrecedence;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+  D: TPermRuleDecision;
+  Src: TPermRuleSource;
+  R: TPermRule;
+begin
+  Spec := MakeSpec('Exec', pcExec, 'git push origin');
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.Rules, 2);
+  Ctx.Rules[0] := MakePermRule('Exec', 'git push *', prdAllow);
+  Ctx.Rules[1] := MakePermRule('Exec', 'git *', prdConfirm);
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.Allowed, 'confirm survives allow');
+  CheckTrue(Dec.NeedConfirm, 'ask beats allow');
+
+  Ctx.Rules[1] := MakePermRule('Exec', 'git *', prdDeny);
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.Allowed, 'deny beats allow');
+
+  { 同效果：来源优先级 user > session（后写 session 不覆盖 user）。 }
+  Ctx.Rules := nil;
+  SetLength(Ctx.Rules, 2);
+  Ctx.Rules[0] := MakePermRuleSource('Exec', 'git *', prdAllow, prsUser);
+  Ctx.Rules[1] := MakePermRuleSource('Exec', 'git push *', prdAllow, prsSession);
+  CheckTrue(EvalPermRulesEx(Spec, Ctx, D, Src, R), 'rule hit');
+  CheckEqual('user', PermRuleSourceName(R), 'user source wins same effect');
+  Ctx.Rules[1].Source := prsRequirements;
+  CheckTrue(EvalPermRulesEx(Spec, Ctx, D, Src, R), 'rule hit 2');
+  CheckEqual('requirements', PermRuleSourceName(R), 'requirements wins');
+end;
+
+procedure TestRuleSourceParse;
+var
+  R: TPermRule;
+begin
+  CheckTrue(TryParsePermRuleText('project deny Exec "rm *"', R), 'project prefix');
+  CheckEqual(Ord(prsProject), Ord(R.Source), 'project source');
+  CheckEqual(Ord(prdDeny), Ord(R.Decision), 'decision after prefix');
+  CheckTrue(TryParsePermRuleText('allow Exec "git *"', R), 'legacy default');
+  CheckEqual(Ord(prsUser), Ord(R.Source), 'legacy source user');
+  CheckTrue(TryParsePermRuleText('requirements allow Read "src/*"', R), 'requirements');
+  CheckEqual(Ord(prsRequirements), Ord(R.Source), 'requirements source');
+  Check(ParsePermissionMode('accept-edits') = pmAcceptEdits, 'mode accept-edits');
+  Check(ParsePermissionMode('dont-ask') = pmDontAsk, 'mode dont-ask');
+  Check(ParsePermissionMode('bypass') = pmBypass, 'mode bypass');
+  Check(ParsePermissionMode('plan') = pmPlan, 'mode plan');
+  Check(ParsePermissionMode('auto') = pmAuto, 'mode auto');
+  Check(ParsePermissionMode('nonsense') = pmManual, 'bad mode fail-closed');
+end;
+
 procedure TestRuleLastMatchWins;
 var
   Spec: TToolSpec;
@@ -3329,6 +3456,9 @@ begin
   T.Test('Git config entry exec risk (D-Deep8)', @TestGitConfigEntryIsExecRisk);
   T.Test('Rule wildcard (D33)', @TestPermWildcard);
   T.Test('Rule git allow rm deny (D33)', @TestRuleGitAllowRmDeny);
+  T.Test('F01 mode matrix', @TestModeMatrix);
+  T.Test('F01 rule precedence/source', @TestRulePrecedence);
+  T.Test('F01 rule source parse', @TestRuleSourceParse);
   T.Test('Rule last match wins (D33)', @TestRuleLastMatchWins);
   T.Test('Rule allow respects read-only (D33)', @TestRuleAllowRespectsReadOnly);
   T.Test('Rule confirm (D33)', @TestRuleConfirm);
