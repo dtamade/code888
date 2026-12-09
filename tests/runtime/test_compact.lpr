@@ -181,6 +181,38 @@ begin
   CheckTrue(K.AutoCompact, 'auto on');
 end;
 
+procedure TestThresholdAndChecklist;
+var
+  Ms: array of TMessage;
+  M: TMessage;
+  Call: TToolCall;
+  S: string;
+begin
+  CheckEqual(Int64(80000), CompactionThresholdTokens(100000, 80),
+    'context x percent');
+  CheckEqual(Int64(0), CompactionThresholdTokens(0, 80), 'zero context off');
+  CheckEqual(Int64(0), CompactionThresholdTokens(1000, 0), 'zero percent off');
+  CheckEqual(Int64(0), CompactionThresholdTokens(1000, 101), 'over 100 off');
+  CheckEqual('pre_hook', CompactFailStageName(cfsPreHook), 'stage pre_hook');
+  CheckEqual('summary', CompactFailStageName(cfsSummary), 'stage summary');
+  CheckEqual('none', CompactFailStageName(cfsNone), 'stage none');
+
+  SetLength(Ms, 2);
+  Ms[0] := MakeTextMessage('u1', mrUser, 'please /plan then');
+  Call := MakeToolCall('c1', 'Write', '{}', tsPending);
+  M := MakeTextMessage('a1', mrAssistant, '');
+  SetLength(M.Parts, 1);
+  M.Parts[0] := MakeToolUsePart(Call);
+  Ms[1] := M;
+  S := CompactChecklistText(Ms, 'root rules');
+  CheckTrue(Pos('root_instructions=retained', S) > 0, 'checklist root');
+  CheckTrue(Pos('plan=present', S) > 0, 'checklist plan');
+  CheckTrue(Pos('git_status=recheck', S) > 0, 'checklist git');
+  CheckTrue(Pos('recent_files=re-read', S) > 0, 'checklist files');
+  S := CompactChecklistText(Ms, '');
+  CheckTrue(Pos('root_instructions=none', S) > 0, 'checklist root none');
+end;
+
 { ── 脚本 provider ───────────────────────────────────────────────────────── }
 
 type
@@ -468,6 +500,36 @@ begin
       Inc(Result);
 end;
 
+function CountKind(ASess: TSession; const AKind: string): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to ASess.EventCount - 1 do
+    if ASess.GetEvent(I).Kind = AKind then
+      Inc(Result);
+end;
+
+function PayloadOfKind(ASess: TSession; const AKind: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to ASess.EventCount - 1 do
+    if ASess.GetEvent(I).Kind = AKind then
+      Result := string(ASess.GetEvent(I).Payload);
+end;
+
+function EventIndex(ASess: TSession; const AKind: string): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  for I := 0 to ASess.EventCount - 1 do
+    if ASess.GetEvent(I).Kind = AKind then
+      Exit(I);
+end;
+
 { veto 落 fail 决策（fail-closed 可观测；ok=false 且无摘要落盘） }
 function HasVetoDecision(ASess: TSession): Boolean;
 var
@@ -506,6 +568,19 @@ begin
     Rt.RunTurnText('go');
     CheckEqual(Int64(2), Int64(Prov.CallCount), 'summary + infer');
     CheckTrue(HasDecisionPayload(Sess, 'auto'), 'D34 auto decision');
+    CheckEqual(1, CountKind(Sess, EK_COMPACTION_START), 'transaction start');
+    CheckEqual(1, CountKind(Sess, EK_COMPACTION_SUMMARY), 'transaction summary');
+    CheckEqual(1, CountKind(Sess, EK_COMPACTION_END), 'transaction end');
+    CheckTrue(EventIndex(Sess, EK_COMPACTION_START) <
+      EventIndex(Sess, EK_COMPACTION_SUMMARY), 'start before summary');
+    CheckTrue(EventIndex(Sess, EK_COMPACTION_SUMMARY) <
+      EventIndex(Sess, EK_META_COMPACTED), 'summary before decision');
+    CheckTrue(EventIndex(Sess, EK_META_COMPACTED) <
+      EventIndex(Sess, EK_COMPACTION_END), 'decision before end');
+    CheckTrue(Pos('"ok":true', PayloadOfKind(Sess, EK_COMPACTION_END)) > 0,
+      'end ok=true');
+    CheckTrue(Pos('compaction checklist:', PayloadOfKind(Sess,
+      EK_COMPACTION_END)) > 0, 'end checklist');
     CheckTrue(Prov.SawReplay, 'summary replayed to infer');
     CheckTrue(Pos('main-final', Sess.GetMessage(
       Sess.MessageCount - 1).Parts[0].Text) > 0, 'final');
@@ -563,6 +638,11 @@ begin
     CheckEqual(Int64(1), Int64(Prov.CallCount), 'skipped summary');
     CheckEqual(Int64(1), Int64(CountMetaCompacted(Sess)), 'veto: fail decision');
     CheckTrue(HasVetoDecision(Sess), 'veto decision ok=false');
+    CheckEqual(1, CountKind(Sess, EK_COMPACTION_START), 'veto start');
+    CheckEqual(0, CountKind(Sess, EK_COMPACTION_SUMMARY), 'veto no summary event');
+    CheckEqual(1, CountKind(Sess, EK_COMPACTION_END), 'veto end');
+    CheckTrue(Pos('"stage":"pre_hook"', PayloadOfKind(Sess,
+      EK_COMPACTION_END)) > 0, 'veto end stage');
     CheckFalse(Length(Prov.SummaryInput) > 0, 'no summary input');
     CheckTrue(Pos('main-final', Sess.GetMessage(
       Sess.MessageCount - 1).Parts[0].Text) > 0, 'turn continues');
@@ -1161,6 +1241,7 @@ begin
   T.Test('plan tail zero', @TestPlanTailZero);
   T.Test('estimate tokens', @TestEstimate);
   T.Test('default knobs', @TestDefaultKnobs);
+  T.Test('F05 threshold and checklist', @TestThresholdAndChecklist);
   T.Test('auto fires', @TestAutoFires);
   T.Test('auto off default', @TestAutoOff);
   T.Test('auto veto', @TestAutoVeto);

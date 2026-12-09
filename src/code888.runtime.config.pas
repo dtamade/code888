@@ -13,9 +13,11 @@ uses
   nextpas.core.platform.process.spawn,
   nextpas.core.text.conv,
   code888.config,
+  code888.protocol.types,
   code888.runtime.env,
   code888.runtime.budget,
   code888.runtime.retry,
+  code888.provider.catalog,
   code888.provider.assemble; { R-series T-PR4a：IResilienceTuning 接口面 }
 
 { E-series T-E9：引擎 OOM 自保分（-200：难杀但可杀；-1000 不可杀不用）。
@@ -77,6 +79,9 @@ procedure ApplyRuntimeConfig(ABudget: TRuntimeBudget; ARetry: TRuntimeRetry;
   旧签名转发本函数，可用性=BwrapAvailable）。 }
 procedure ApplyRuntimeConfigAvail(ABudget: TRuntimeBudget; ARetry: TRuntimeRetry;
   AEnv: TRuntimeEnv; const ACfg: TConfig; ABwrapAvailable: Boolean);
+{ F05a：模型目录阈值（显式百分比且未显式 token_budget 时按 catalog 上下文设预算）。 }
+procedure ApplyCompactionModelThreshold(ABudget: TRuntimeBudget;
+  const ACfg: TConfig; const AProvider, AModel: string);
 
 implementation
 
@@ -185,6 +190,31 @@ begin
   Result := TResilienceCacheTuning.Create(ACache);
 end;
 
+procedure ApplyCompactionModelThreshold(ABudget: TRuntimeBudget;
+  const ACfg: TConfig; const AProvider, AModel: string);
+var
+  Pct: Int64;
+  E: TCatalogEntry;
+  Tok: Int64;
+begin
+  if (ABudget = nil) or (ACfg = nil) then
+    Exit;
+  if ACfg.GetOrigin('agent.compaction_threshold_percent') = 'default' then
+    Exit;
+  if ACfg.GetOrigin('agent.compaction_token_budget') <> 'default' then
+    Exit;
+  Pct := ACfg.GetInt('agent.compaction_threshold_percent', 0);
+  if (Pct <= 0) or (Pct > 100) then
+    Exit;
+  if not CatalogResolve(AProvider, AModel, E) then
+    Exit;
+  if E.ContextTokens <= 0 then
+    Exit;
+  Tok := (E.ContextTokens * Pct) div 100;
+  if Tok > 0 then
+    ABudget.SetCompactionTokenBudget(Tok);
+end;
+
 procedure ApplyRuntimeConfig(ABudget: TRuntimeBudget; ARetry: TRuntimeRetry;
   AEnv: TRuntimeEnv; const ACfg: TConfig);
 begin
@@ -203,6 +233,8 @@ var
   WarnTok: Int64;
   DoomT: Int64;
   CompMax: Int64;
+  CK: TCompactKnobs;
+  CAny: Boolean;
   RetryMax: Int64;
   RetryInit, RetryMaxD: Int64;
   RetrySet: Boolean;
@@ -227,6 +259,45 @@ begin
   CompMax := ACfg.GetInt('agent.compaction_budget', -1);
   if CompMax >= 0 then
     ABudget.SetCompactionBudget(Integer(CompMax));
+  { F05a：压缩旋钮配置注入（仅显式键覆盖默认；token_budget 复用自动触发） }
+  CK := ABudget.CompactionKnobs;
+  CAny := False;
+  if ACfg.GetOrigin('agent.compaction_tail_turns') <> 'default' then
+  begin
+    CK.TailTurns := Integer(ACfg.GetInt('agent.compaction_tail_turns',
+      CK.TailTurns));
+    CAny := True;
+  end;
+  if ACfg.GetOrigin('agent.compaction_preserve_recent') <> 'default' then
+  begin
+    CK.PreserveRecent := Integer(ACfg.GetInt(
+      'agent.compaction_preserve_recent', CK.PreserveRecent));
+    CAny := True;
+  end;
+  if ACfg.GetOrigin('agent.compaction_prune_tool_results') <> 'default' then
+  begin
+    CK.PruneToolResults := ACfg.GetBool('agent.compaction_prune_tool_results',
+      CK.PruneToolResults);
+    CAny := True;
+  end;
+  if ACfg.GetOrigin('agent.compaction_token_budget') <> 'default' then
+  begin
+    CK.TokenBudget := ACfg.GetInt('agent.compaction_token_budget',
+      CK.TokenBudget);
+    CAny := True;
+  end;
+  if ACfg.GetOrigin('agent.compaction_auto') <> 'default' then
+  begin
+    CK.AutoCompact := ACfg.GetBool('agent.compaction_auto', CK.AutoCompact);
+    CAny := True;
+  end;
+  if CAny then
+  begin
+    ABudget.SetCompactionKnobs(CK.TailTurns, CK.PreserveRecent,
+      CK.PruneToolResults);
+    ABudget.SetCompactionTokenBudget(CK.TokenBudget);
+    ABudget.SetCompactionAuto(CK.AutoCompact);
+  end;
   RetryMax := ACfg.GetInt('provider.retry_max', -1);
   RetryInit := ACfg.GetInt('provider.retry_initial_delay_ms', -1);
   RetryMaxD := ACfg.GetInt('provider.retry_max_delay_ms', -1);

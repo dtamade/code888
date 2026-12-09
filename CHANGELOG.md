@@ -8,6 +8,17 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-09 — 0.3.0 W1 F05a 压缩事务/后清单/模型阈值
+
+- 压缩事务事件 additive：`compaction_start` → `compaction_summary` → `meta_compacted` → `compaction_end`；两条路径（预算/溢出）均发，pre-hook 否决与摘要失败带 `stage`。
+- 压缩后 checklist（root instructions/plan/memory/skills/git status/recent files）纯函数进 `compaction_end` 载荷；不追加消息、不改 kept。
+- 模型目录阈值 `CompactionThresholdTokens` + `ApplyCompactionModelThreshold`（按 catalog 上下文 × `agent.compaction_threshold_percent`；显式 token budget 优先）。
+- 新配置旋钮 `agent.compaction_tail_turns/preserve_recent/prune_tool_results/token_budget/auto/threshold_percent`（schema 94 键 / 34 扩展），`ApplyRuntimeConfig` 仅显式键覆盖默认。
+- 失败分类 `TCompactFailStage`（plan/pre_hook/summary/apply/internal）。
+- 文档 runtime CONTRACT §3.5a、config CONTRACT/KEYS、CLI reference 不变。
+- 验证：`test_compact` 22/0/0、`test_config` 73/0/0、`test-phase1` 244/0/0、`check-config-docs` 94/34、check-modules/duplication PASS。
+- 遗留：后台预取/缓存对齐未实现（同步摘要；0.4 性能切片）。
+
 ## 2026-12-09 — 0.3.0 W1 F01 权限内核模式/来源/explain
 
 - 新增 `code888.permission.policy`：六模式（`manual/accept-edits/plan/dont-ask/bypass/auto`；未配置保持 0.2.0 profile 行为，坏值 fail-closed manual）与规则来源（`requirements/managed/user/project/session`）词面单源。

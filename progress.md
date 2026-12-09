@@ -19073,3 +19073,18 @@
   - 证据：`{SCRATCH}/f01-*.log`。
 - 结论：F01 模式/来源/explain/文档落地；**遗留**：allow-always 指纹跨重启持久化未接线（当前 always 键会话级审批表），留后续 grant-store 切片，不绕过 deny 规则。
 - 下一步：W1 F05a（compaction 事务）。
+
+## Phase 0.3.0-F05a — 压缩事务/后清单/模型阈值（2026-12-10）
+
+- 时间：开始 2026-12-10 01:40，结束 2026-12-10 03:05（+0800）
+- 目标：F05a 压缩事务事件、checklist、模型目录阈值、失败分类、旋钮配置与门测。
+- 改动：
+  - `src/code888.protocol.types.pas`/`protocol.pas`/`session.phase.pas`：新增 `EK_COMPACTION_START/SUMMARY/END`（归 compact 相位）。
+  - `src/code888.runtime.compact.pas`：事务 start/summary/end（两条路径，失败 stage）、`CompactChecklistText`、`CompactionThresholdTokens`、`TCompactFailStage`。
+  - `src/code888.runtime.config.pas`：`agent.compaction_*` 六键注入 + `ApplyCompactionModelThreshold`；`runtime.cluster.ApplyConfig` 调 threshold。
+  - `src/code888.cli.support.pas`：schema 六键（94 键）。
+  - 测试：`test_compact` +阈值/checklist/事务断言（22）；`test_config` +旋钮/catalog 阈值（73）；`test_phase1` schema 94/closed10/allowed84。
+  - 文档：runtime CONTRACT §3.5a、config CONTRACT/KEYS、ROADMAP/CHANGELOG。
+- 验证：`build/bin/test_compact` 22/0/0；`test-config` 73/0/0；`test-phase1` 244/0/0；`check-config-docs` 94/34；check-modules（edges=3599）/duplication PASS。
+- 结论：F05a 事务/清单/阈值/配置/失败分类落地；**遗留**：后台预取未实现（同步摘要，0.4 性能切片）。
+- 下一步：W1 F03（step outcome）。

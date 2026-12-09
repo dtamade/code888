@@ -95,7 +95,8 @@ begin
   if (AKind = EK_BUDGET_UPDATED) or
      (AKind = EK_BUDGET_WARNING) then
     Exit(sphBudget);
-  if AKind = EK_META_COMPACTED then
+  if (AKind = EK_META_COMPACTED) or (AKind = EK_COMPACTION_START) or
+     (AKind = EK_COMPACTION_SUMMARY) or (AKind = EK_COMPACTION_END) then
     Exit(sphCompact);
   if (AKind = EK_WORKSPACE_CHANGED) or
      (AKind = EK_WORKSPACE_OP_FAILED) then

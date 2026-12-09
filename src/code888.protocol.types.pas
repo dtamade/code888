@@ -18,6 +18,10 @@ const
   EK_TOOL_CALL_UPDATED    = 'tool_call_updated';
   EK_TOOL_RESULT_APPENDED = 'tool_result_appended';
   EK_META_COMPACTED       = 'meta_compacted';
+  { F05a：压缩事务三事件（start → summary → end；meta_compacted 仍是终裁决） }
+  EK_COMPACTION_START     = 'compaction_start';
+  EK_COMPACTION_SUMMARY   = 'compaction_summary';
+  EK_COMPACTION_END       = 'compaction_end';
   EK_BUDGET_UPDATED       = 'budget_updated';
   { M8 ②: 预算低余量前置警告（仅警告不保证后继 exhausted 落轨；
     budget_exhausted 保持 hook-only，不进稳定集） }

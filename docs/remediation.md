@@ -671,6 +671,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：p95 ≤2s（fake provider）；后台不阻塞 UI。
 - **兼容·迁移**：session 格式 additive；旧会话；provider-specific 隔离。
 - **完成标准**：e2e/指标；压缩后继续任务。
+- **落地结果（2026-12-09）**：事务事件 additive：`compaction_start` → `compaction_summary` → `meta_compacted` → `compaction_end`（ok/stage/kept/compressed/checklist；两条路径均发，pre-hook 否决/摘要失败带失败 stage）；压缩后 checklist 纯函数（root/plan/memory/skills/git_status/recent_files）进 end 载荷，不追加消息/不改 kept。模型目录阈值：`CompactionThresholdTokens` + `ApplyCompactionModelThreshold`（`agent.compaction_threshold_percent` 显式且无显式 token_budget 时按 catalog 上下文设预算）。配置旋钮 6 键（tail/preserve/prune/token_budget/auto/threshold_percent，schema 94/34）注入 `ApplyRuntimeConfig`。失败分类 `TCompactFailStage`。门测：`test_compact` 22/0/0（阈值/checklist/事件顺序/否决 end/决策）、`test_config` 73/0/0（旋钮 + catalog 阈值）、`test-phase1` 244/0/0（94/10）、`check-config-docs` 94/34、check-modules/duplication PASS。**遗留**：后台预取/缓存对齐未实现（摘要仍同步在 turn 线程；0.4 性能切片），已写入 runtime CONTRACT §3.5a；压缩后继续任务由 e2e auto/overflow 用例覆盖。
 
 ### F06 context 不可变快照（0.3.0；full delta 0.4）
 

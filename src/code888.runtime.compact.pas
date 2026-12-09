@@ -53,6 +53,17 @@ type
     Knobs: TCompactKnobs;
   end;
 
+  { F05a：失败分类（纯词面，供事务 end/stage 与调用方诊断）。 }
+  TCompactFailStage = (cfsNone, cfsPlan, cfsPreHook, cfsSummary, cfsApply,
+    cfsInternal);
+function CompactFailStageName(AStage: TCompactFailStage): string;
+{ F05a：模型目录阈值——上下文窗口 × 百分比（<=0/越界 0 = 关闭）。 }
+function CompactionThresholdTokens(AContextTokens: Int64;
+  APercent: Integer): Int64;
+{ F05a：压缩后 checklist（纯文本；根指令/plan/memory/skills/git/recent）。 }
+function CompactChecklistText(const AMsgs: array of TMessage;
+  const ACompactionPrompt: string): string;
+
 function DefaultCompactionOptions: TCompactionOptions;
 
 function PlanCompaction(const AMsgs: array of TMessage;
@@ -95,11 +106,127 @@ uses
   nextpas.core.time,
   nextpas.core.json,
   nextpas.core.json.builder,
+  nextpas.core.text.conv,
   code888.runtime.subagent;
 
 function CompactNowTs: string;
 begin
   Result := FormatDateTime('%Y-%m-%dT%H:%M:%S', DateTimeNow);
+end;
+
+function CompactFailStageName(AStage: TCompactFailStage): string;
+begin
+  case AStage of
+    cfsPlan: Result := 'plan';
+    cfsPreHook: Result := 'pre_hook';
+    cfsSummary: Result := 'summary';
+    cfsApply: Result := 'apply';
+    cfsInternal: Result := 'internal';
+    else Result := 'none';
+  end;
+end;
+
+function CompactionThresholdTokens(AContextTokens: Int64;
+  APercent: Integer): Int64;
+begin
+  Result := 0;
+  if (AContextTokens <= 0) or (APercent <= 0) or (APercent > 100) then
+    Exit;
+  Result := (AContextTokens * APercent) div 100;
+end;
+
+function CompactChecklistText(const AMsgs: array of TMessage;
+  const ACompactionPrompt: string): string;
+var
+  I, J: Integer;
+  Calls: TToolCallArray;
+  L, NameL: string;
+  SawPlan, SawMemory, SawSkill, SawFile: Boolean;
+begin
+  SawPlan := False;
+  SawMemory := False;
+  SawSkill := False;
+  SawFile := False;
+  for I := 0 to High(AMsgs) do
+  begin
+    Calls := CollectToolUses(AMsgs[I]);
+    for J := 0 to High(Calls) do
+    begin
+      NameL := LowerCase(Calls[J].Name);
+      if (NameL = 'plan') or (NameL = 'plan_exit') then SawPlan := True
+      else if NameL = 'memory' then SawMemory := True
+      else if (NameL = 'skill') or (NameL = 'skill_run') then SawSkill := True
+      else if (NameL = 'read') or (NameL = 'readfile') or
+        (NameL = 'write') or (NameL = 'writefile') or
+        (NameL = 'edit') or (NameL = 'patch') then SawFile := True;
+    end;
+    L := '';
+    if Length(AMsgs[I].Parts) > 0 then
+      for J := 0 to High(AMsgs[I].Parts) do
+        if AMsgs[I].Parts[J].Kind = pkText then
+          L := L + ' ' + LowerCase(AMsgs[I].Parts[J].Text);
+    if (Pos('/plan', L) > 0) then SawPlan := True;
+    if (Pos('/memory', L) > 0) then SawMemory := True;
+    if (Pos('/skill', L) > 0) then SawSkill := True;
+  end;
+  Result :=
+    'compaction checklist: ' +
+    'root_instructions=' + BoolToStr(ACompactionPrompt <> '', 'retained', 'none') +
+    '; plan=' + BoolToStr(SawPlan, 'present', 'none') +
+    '; memory=' + BoolToStr(SawMemory, 'present', 'none') +
+    '; skills=' + BoolToStr(SawSkill, 'present', 'none') +
+    '; git_status=recheck before edits' +
+    '; recent_files=' + BoolToStr(SawFile,
+      're-read referenced files in retained tail', 'none');
+end;
+
+procedure AppendCompactionStart(ASession: TSession; const AReason: string;
+  const AKnobs: TCompactKnobs; AHead, ATail: Integer; AEstTokens: Int64);
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('reason'); B.Str(AReason);
+  B.Key('head'); B.Int(AHead);
+  B.Key('tail'); B.Int(ATail);
+  B.Key('est_tokens'); B.Int(AEstTokens);
+  B.Key('tail_turns'); B.Int(AKnobs.TailTurns);
+  B.Key('preserve_recent'); B.Int(AKnobs.PreserveRecent);
+  B.Key('prune'); B.Bool(AKnobs.PruneToolResults);
+  B.EndObject;
+  ASession.AppendEvent(MakeEvent(ASession.NextId('e'), CompactNowTs, 'runtime',
+    EK_COMPACTION_START, TOwnedJson(B.ToString)));
+end;
+
+procedure AppendCompactionSummary(ASession: TSession; AChars: Integer);
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('summary_chars'); B.Int(AChars);
+  B.EndObject;
+  ASession.AppendEvent(MakeEvent(ASession.NextId('e'), CompactNowTs, 'runtime',
+    EK_COMPACTION_SUMMARY, TOwnedJson(B.ToString)));
+end;
+
+procedure AppendCompactionEnd(ASession: TSession; AOk: Boolean;
+  AStage: TCompactFailStage; AKept, ACompressed: Integer;
+  const AChecklist: string);
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('ok'); B.Bool(AOk);
+  B.Key('stage'); B.Str(CompactFailStageName(AStage));
+  B.Key('kept'); B.Int(AKept);
+  B.Key('compressed'); B.Int(ACompressed);
+  B.Key('checklist'); B.Str(AChecklist);
+  B.EndObject;
+  ASession.AppendEvent(MakeEvent(ASession.NextId('e'), CompactNowTs, 'runtime',
+    EK_COMPACTION_END, TOwnedJson(B.ToString)));
 end;
 
 function DefaultCompactionOptions: TCompactionOptions;
@@ -271,6 +398,7 @@ var
   Knobs: TCompactKnobs;
   Kept: Integer;
   Prov: TLLMProvider;
+  Checklist: string;
 begin
   Result := False;
   Knobs := DefaultCompactKnobs;
@@ -281,10 +409,13 @@ begin
     { 溢出应急：全量摘要 + 保留 12 条（M8 S15 语义逐行保持） }
     Snap := D.Session.SnapshotOf('');
     Msgs := Snap.Messages;
+    AppendCompactionStart(D.Session, 'overflow', Knobs, Length(Msgs), 12,
+      EstimateMessageTokens(Msgs));
     if (D.Env <> nil) and (D.Env.FireHook(htPreCompact, kHookKindPreCompact,
       HookPayloadCompact('overflow', Length(Msgs), Length(Msgs),
       EstimateMessageTokens(Msgs))) <> hfrContinue) then
     begin
+      AppendCompactionEnd(D.Session, False, cfsPreHook, 0, Length(Msgs), '');
       AppendCompactDecision(D.Session, 'overflow', Knobs, Length(Msgs), 0,
         EstimateMessageTokens(Msgs), 0, False);
       Exit(False);
@@ -293,10 +424,13 @@ begin
     Insert(SysMsg, Msgs, 0);
     if not CompactSummarize(Prov, D.Request, D.Session, Msgs, Summary) then
     begin
+      AppendCompactionEnd(D.Session, False, cfsSummary, 0, Length(Msgs), '');
       AppendCompactDecision(D.Session, 'overflow', Knobs, Length(Msgs), 0,
         EstimateMessageTokens(Msgs), 0, False);
       Exit(False);
     end;
+    Checklist := CompactChecklistText(Msgs, ACompactionPrompt);
+    AppendCompactionSummary(D.Session, Length(Summary));
     SysMsg := MakeTextMessage(D.Session.NextId('msg'), mrSystem, Summary);
     D.Session.RecordMessage(SysMsg, 'runtime');
     D.Session.Compact(12);
@@ -307,6 +441,8 @@ begin
     AppendCompactDecision(D.Session, 'overflow', Knobs, Kept,
       Length(Msgs) - Kept, EstimateMessageTokens(Msgs), Length(Summary),
       True);
+    AppendCompactionEnd(D.Session, True, cfsNone, Kept, Length(Msgs) - Kept,
+      Checklist);
     { post 纯通知（裁决忽略） }
     if D.Env <> nil then
       D.Env.FireHook(htPostCompact, kHookKindPostCompact,
@@ -457,6 +593,7 @@ var
   Summary: string;
   Prov: TLLMProvider;
   Kept, KeepLast: Integer;
+  Checklist: string;
 begin
   Result := False;
   ADecision := '';
@@ -469,11 +606,14 @@ begin
       ADecision := 'compact: nothing to compress';
       Exit(False);
     end;
+    AppendCompactionStart(D.Session, AReason, AKnobs, Plan.HeadMsgs,
+      Plan.TailMsgs, Plan.EstTokens);
     if (D.Env <> nil) and (D.Env.FireHook(htPreCompact, kHookKindPreCompact,
       HookPayloadCompact(AReason, Plan.HeadMsgs, Length(All),
       Plan.EstTokens)) <> hfrContinue) then
     begin
       ADecision := 'compact: vetoed by pre_compact hook';
+      AppendCompactionEnd(D.Session, False, cfsPreHook, Length(All), 0, '');
       AppendCompactDecision(D.Session, AReason, AKnobs, Length(All), 0,
         Plan.EstTokens, 0, False);
       Exit(False);
@@ -490,10 +630,13 @@ begin
       Summary) then
     begin
       ADecision := 'compact: summary failed';
+      AppendCompactionEnd(D.Session, False, cfsSummary, Length(All), 0, '');
       AppendCompactDecision(D.Session, AReason, AKnobs, Length(All), 0,
         Plan.EstTokens, 0, False);
       Exit(False);
     end;
+    Checklist := CompactChecklistText(All, ACompactionPrompt);
+    AppendCompactionSummary(D.Session, Length(Summary));
     SysMsg := MakeTextMessage(D.Session.NextId('msg'), mrSystem, Summary);
     D.Session.RecordMessage(SysMsg, 'runtime');
     KeepLast := (Length(All) - Plan.KeepFrom) + 1;
@@ -503,6 +646,8 @@ begin
       Kept := KeepLast;
     AppendCompactDecision(D.Session, AReason, AKnobs, Kept,
       Plan.HeadMsgs, Plan.EstTokens, Length(Summary), True);
+    AppendCompactionEnd(D.Session, True, cfsNone, Kept, Plan.HeadMsgs,
+      Checklist);
     if D.Env <> nil then
       D.Env.FireHook(htPostCompact, kHookKindPostCompact,
         HookPayloadCompact(AReason, Plan.HeadMsgs, Length(All),

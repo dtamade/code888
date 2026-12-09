@@ -3762,7 +3762,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(88, Length(S), 'schema 88 keys (schema_version1 + 39 + write_allowlist1 + permission.mode1 + permission.rules1 + L6 hub5/exec2 + E quota1 + F-B oom1 + T-25 34 + T4.5 keybinds2)');
+  CheckEqual(94, Length(S), 'schema 94 keys (schema_version1 + 39 + write_allowlist1 + permission.mode1 + permission.rules1 + L6 hub5/exec2 + E quota1 + F-B oom1 + T-25 34 + T4.5 keybinds2 + F05a compaction6)');
   ClosedCount := 0;
   AllowedCount := 0;
   for I := 0 to High(S) do
@@ -3777,7 +3777,7 @@ begin
       Inc(AllowedCount);
     end;
   CheckEqual(10, ClosedCount, 'ten closed keys (+ schema_version + permission.rules/mode)');
-  CheckEqual(78, AllowedCount, 'seventy-eight allowed keys (42 + T-25 34 + T4.5 2)');
+  CheckEqual(84, AllowedCount, 'eighty-four allowed keys (42 + T-25 34 + T4.5 2 + F05a 6)');
 end;
 
 { === L6 codeServer888：七键 schema 面（存在性 + 钳制 + 枚举 + 计数 46） ===
@@ -3785,7 +3785,7 @@ end;
   M14-L6 F-B：九键（+ 子进程 OOM 分数 tools.exec_oom_score_adj，计数 48）。
   T-25：扩展键 34 个由 ExtendedConfigSchema 追加（计数 82）。
   T4.5：keybinds.command_palette / keybinds.help 两键（计数 84）。
-  LR-44：schema_version 一键（计数 88，F01 +permission.mode）。 }
+  LR-44：schema_version 一键（计数 94，F01 +permission.mode、F05a +6 compaction）。 }
 procedure TestHubExecSchemaKeys;
 var
   S: TConfigSchema;
@@ -3801,7 +3801,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(88, Length(S), 'schema 88 keys (schema_version1 + write_allowlist1 + permission.mode1 + permission.rules1 + F-B oom1 + T-25 34 + T4.5 2)');
+  CheckEqual(94, Length(S), 'schema 94 keys (schema_version1 + write_allowlist1 + permission.mode1 + permission.rules1 + F-B oom1 + T-25 34 + T4.5 2 + F05a 6)');
   CheckTrue(FindRule('tools.write_allowlist').Kind = cvStrArray,
     'write_allowlist str array');
   CheckTrue(FindRule('hub.transport').Kind = cvStr, 'transport str');

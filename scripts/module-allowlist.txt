@@ -746,9 +746,12 @@ code888.runtime.compact	nextpas.core.base	baseline	-
 code888.runtime.compact	nextpas.core.exception	baseline	-
 code888.runtime.compact	nextpas.core.json	baseline	-
 code888.runtime.compact	nextpas.core.json.builder	baseline	-
+code888.runtime.compact	nextpas.core.text.conv	baseline	-
 code888.runtime.compact	nextpas.core.time	baseline	-
 code888.runtime.config	code888.config	baseline	-
+code888.runtime.config	code888.protocol.types	baseline	-
 code888.runtime.config	code888.provider.assemble	baseline	-
+code888.runtime.config	code888.provider.catalog	baseline	-
 code888.runtime.config	code888.runtime.budget	baseline	-
 code888.runtime.config	code888.runtime.env	baseline	-
 code888.runtime.config	code888.runtime.retry	baseline	-

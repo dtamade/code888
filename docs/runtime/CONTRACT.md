@@ -446,9 +446,34 @@ function GetState: SessionSnapshot;
   auto/overflow；载 `tail_turns/preserve_recent/prune/est_tokens/
   kept/compressed/summary_chars/ok`）；`kept` 取压缩后实测
   （与 session 机械事件一致，轨重放截断正确）。
-- 门测：`tests/runtime/test_compact.lpr` **16 用例**（规划×5/估算/
+- 门测：`tests/runtime/test_compact.lpr` **22 用例**（规划×5/估算/
   默认旋钮 + 自动触发/默认关/否决/后钩 + 溢出旋钮/分流 + 剪枝开/关 +
-  摘要中取消）。
+  摘要中取消 + F05a 阈值/checklist/事务事件）。
+
+### 3.5a F05a 压缩事务/后清单/模型阈值（2026-12-09）
+
+- **事务事件**：`compaction_start`（reason/head/tail/est_tokens/knobs）→
+  `compaction_summary`（summary_chars）→ `meta_compacted`（终裁决）→
+  `compaction_end`（ok/stage/kept/compressed/checklist）；两条路径
+  （pre-hook 否决 stage=pre_hook；摘要失败 stage=summary；成功 checklist）。
+  新增 kind additive，相位均归 `compact`（旧会话/未登记 kind 兼容）。
+- **后清单**：`CompactChecklistText` 纯函数从摘要输入提取
+  `root_instructions/plan/memory/skills` 存在性，并明示
+  `git_status=recheck before edits` 与 `recent_files=...`；结果进
+  `compaction_end` 载荷，不追加消息、不改 kept 计数。
+- **模型目录阈值**：`CompactionThresholdTokens(context, percent)` +
+  `ApplyCompactionModelThreshold`（`agent.compaction_threshold_percent`
+  显式且未显式 `agent.compaction_token_budget` 时，按 catalog
+  `ContextTokens × %` 设自动触发预算；未知模型/无 catalog 不覆盖）。
+- **配置旋钮**：`agent.compaction_tail_turns/preserve_recent/
+  prune_tool_results/token_budget/auto/threshold_percent`（项目层可收紧，
+  schema 94 键）；`ApplyRuntimeConfig` 仅显式键覆盖默认。
+- **失败分类**：`TCompactFailStage`（plan/pre_hook/summary/apply/internal）
+  进 `compaction_end`；异常路径不改变既有返回语义。
+- **遗留**：后台预取/缓存对齐未实现（摘要仍在 turn 线程同步；不阻塞 UI
+  的预取属 0.4 性能切片）。
+- 门测：`test_compact` 22/0/0；`test_config` 73/0/0（knobs 注入 +
+  catalog threshold）；`test-phase1` 244/0/0（schema 94/closed 10）。
 
 ### 3.6 Plan 闭环（Wave 4 刀 14，D35）
 

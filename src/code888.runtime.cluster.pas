@@ -1214,6 +1214,8 @@ var
   LMcpReports: TMcpRuntimeReportArray;
 begin
   ApplyRuntimeConfig(FCBudget, FCRetry, FCEnv, ACfg);
+  ApplyCompactionModelThreshold(FCBudget, ACfg, ConfiguredProviderName,
+    EffectiveModelName);
   { T-23：配置层模型/强度（schema 已校验值域；空=沿 provider 缺省） }
   if ACfg <> nil then
   begin

@@ -13,6 +13,12 @@ uses
   nextpas.core.text.utils,
   nextpas.core.time,
   code888.config,
+  code888.protocol.types,
+  code888.provider.catalog,
+  code888.runtime.budget,
+  code888.runtime.config,
+  code888.runtime.env,
+  code888.runtime.retry,
   code888.cli.support;
 
 var
@@ -2090,6 +2096,69 @@ begin
       Exit(Lines[I]);
 end;
 
+procedure TestF05CompactionConfig;
+var
+  P: string;
+  C: TConfig;
+  B: TRuntimeBudget;
+  R: TRuntimeRetry;
+  E: TRuntimeEnv;
+  K: TCompactKnobs;
+  Entry: TCatalogEntry;
+  Expected: Int64;
+begin
+  MkdirAll(CfgBase);
+  P := PathJoinN([CfgBase, 'f05-compaction.toml']);
+  WriteFileText(P,
+    '[agent]' + #10 +
+    'compaction_tail_turns = 2' + #10 +
+    'compaction_preserve_recent = 4' + #10 +
+    'compaction_prune_tool_results = false' + #10 +
+    'compaction_token_budget = 12345' + #10 +
+    'compaction_auto = false' + #10 +
+    'compaction_threshold_percent = 50' + #10);
+  C := TConfig.Create(P);
+  B := TRuntimeBudget.Create;
+  R := TRuntimeRetry.Create;
+  E := TRuntimeEnv.Create;
+  try
+    ApplyRuntimeConfig(B, R, E, C);
+    K := B.CompactionKnobs;
+    CheckEqual(2, K.TailTurns, 'tail turns from config');
+    CheckEqual(4, K.PreserveRecent, 'preserve from config');
+    CheckFalse(K.PruneToolResults, 'prune false from config');
+    CheckEqual(Int64(12345), K.TokenBudget, 'token budget from config');
+    CheckFalse(K.AutoCompact, 'auto false from config');
+    { threshold 与显式 token_budget 互斥：显式 budget 优先，不再覆盖。 }
+    ApplyCompactionModelThreshold(B, C, 'anthropic', 'claude-sonnet-4-20250514');
+    K := B.CompactionKnobs;
+    CheckEqual(Int64(12345), K.TokenBudget, 'explicit budget wins threshold');
+
+    { 只给 percentage：按 catalog 上下文 × 50% 设预算。 }
+    WriteFileText(P,
+      '[agent]' + #10 + 'compaction_threshold_percent = 50' + #10);
+    C.Free;
+    C := TConfig.Create(P);
+    B.SetCompactionTokenBudget(0);
+    if CatalogResolve('anthropic', 'claude-sonnet-4-20250514', Entry) and
+      (Entry.ContextTokens > 0) then
+    begin
+      Expected := (Entry.ContextTokens * 50) div 100;
+      ApplyCompactionModelThreshold(B, C, 'anthropic', 'claude-sonnet-4-20250514');
+      CheckEqual(Expected, B.CompactionKnobs.TokenBudget,
+        'catalog threshold budget');
+    end
+    else
+      Check(False, 'catalog fixture model missing');
+  finally
+    E.Free;
+    R.Free;
+    B.Free;
+    C.Free;
+    RemoveAll(P);
+  end;
+end;
+
 procedure TestT25KeyTable;
 const
   kExpected = 34;
@@ -2106,8 +2175,8 @@ begin
   { T4.5：legacy 面 48 + keybinds 两动作 2 = 50。 }
   { R-B38：+1 = permission.rules（schema 85 → 86 键）；LR-44：+1 =
     schema_version（86 → 87 键）。 }
-  { F01：+permission.mode；F05：+agent.compaction_* 6 键见下方增量门。 }
-  CheckEqual(kExpected + 54, Length(Schema), 'full schema = 53 legacy (incl. schema_version) + T4.5 2 + T-25 + R-B38 + F01 mode');
+  { F01：+permission.mode（1）；F05a：+agent.compaction_*（6）。 }
+  CheckEqual(kExpected + 60, Length(Schema), 'full schema = 53 legacy (incl. schema_version) + T4.5 2 + T-25 + R-B38 + F01 mode + F05a compaction 6');
   for I := 0 to High(Specs) do
   begin
     CheckTrue(Specs[I].Key <> '', 'spec key non-empty');
@@ -2461,6 +2530,7 @@ begin
   T.Test('layer keys index (D4)', @TestLayerKeysIndex);
   T.Test('flat merge alias + version strip (D5)', @TestFlatMergeAliasVerStrip);
   T.Test('bad toml error redacted (D8)', @TestBadTomlErrorRedacted);
+  T.Test('F05 compaction config/threshold', @TestF05CompactionConfig);
   T.Test('T-25 key table single source', @TestT25KeyTable);
   T.Test('T-25 key defaults', @TestT25Defaults);
   T.Test('T-25 key validation', @TestT25Validate);

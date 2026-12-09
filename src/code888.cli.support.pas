@@ -138,7 +138,11 @@ begin
     'provider.rate_per_second', 'provider.rate_burst',
     'provider.throttle_max_wait_ms', 'provider.fallback',
     'provider.hedge_delay_ms', 'model.small_provider',
-    'permission.profile', 'permission.mode', 'permission.rules', 'tools.exec_timeout_ms',
+    'permission.profile', 'permission.mode', 'permission.rules',
+    'agent.compaction_tail_turns', 'agent.compaction_preserve_recent',
+    'agent.compaction_prune_tool_results', 'agent.compaction_token_budget',
+    'agent.compaction_auto', 'agent.compaction_threshold_percent',
+    'tools.exec_timeout_ms',
     'tools.fetch_timeout_ms', 'tools.fetch_max_bytes',
     'tools.exec_allowlist', 'tools.write_allowlist',
     'tools.net_allowed_domains',
@@ -194,6 +198,32 @@ begin
       R.Enum[3] := 'dont-ask';
       R.Enum[4] := 'bypass';
       R.Enum[5] := 'auto';
+    end
+    else if Keys[I] = 'agent.compaction_tail_turns' then
+    begin
+      R := SchemaRule(Keys[I], cvInt);
+      R.Min := 0;
+    end
+    else if Keys[I] = 'agent.compaction_preserve_recent' then
+    begin
+      R := SchemaRule(Keys[I], cvInt);
+      R.Min := 0;
+    end
+    else if Keys[I] = 'agent.compaction_token_budget' then
+    begin
+      R := SchemaRule(Keys[I], cvInt);
+      R.Min := 0;
+    end
+    else if Keys[I] = 'agent.compaction_threshold_percent' then
+    begin
+      R := SchemaRule(Keys[I], cvInt);
+      R.Min := 1;
+      R.Max := 100;
+    end
+    else if (Keys[I] = 'agent.compaction_prune_tool_results') or
+            (Keys[I] = 'agent.compaction_auto') then
+    begin
+      R := SchemaRule(Keys[I], cvBool);
     end
     else if Keys[I] = 'tools.sandbox' then
     begin

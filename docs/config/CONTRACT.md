@@ -206,7 +206,7 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 扩展键表单源在 `src/code888.config.pas`：`TConfigKeySpec` + `ExtendedConfigKeySpecs` 给出键名、类型、
 默认值、范围/枚举与说明；`TryExtendedConfigKeySpec` / `TryExtendedConfigRule` / `ExtendedConfigSchema`
 供 schema 与消费点复用；`EnvOverlayAllowed` 按 `IsExtendedConfigKey` 精确放行。`BuildCliConfigSchema`
-在既有 53 键（含 `schema_version`）之后追加这 34 键（共 88 键；F01 增 `permission.mode`），键表顺序即本文档顺序。全量机器可读
+在既有 53 键（含 `schema_version`）之后追加这 34 键，共 94 键（F01 增 `permission.mode`、F05a 增 `agent.compaction_*` 6 键）；键表顺序即本文档顺序。全量机器可读
 键表由 `code888 config schema --format json` 输出，生成文档见 [`KEYS.md`](KEYS.md)（`make check-config-docs`
 保证同源）。配置格式版本 `schema_version` 0.2.0 只接受 `1`；缺省视为 1，未来版本拒绝。
 `code888 config migrate [--path <file>] [--dry-run|--write]` 为缺失版本的配置补 `schema_version = 1`
