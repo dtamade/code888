@@ -306,6 +306,7 @@ code888.cli.support	nextpas.core.text.conv	baseline	-
 code888.cli.usageops	code888.config	baseline	-
 code888.cli.usageops	code888.protocol	baseline	-
 code888.cli.usageops	code888.protocol.types	baseline	-
+code888.cli.usageops	code888.provider.catalog	baseline	-
 code888.cli.usageops	code888.runtime.usage	baseline	-
 code888.cli.usageops	code888.session	baseline	-
 code888.cli.usageops	nextpas.core.base	baseline	-
