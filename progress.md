@@ -19036,3 +19036,23 @@
   - 证据：`{SCRATCH}/c03a-gates.log`、`c03a-build.log`、`c03a-gen-check.log`。
 - 结论：C03a DONE；生成链与文档真值门闭环，后续新增命令必须同步 help/completion/REFERENCE 否则 CI 红。
 - 下一步：P02 会话删除/GC（纯 planner + 原子 executor、active 保护、dry-run、index/checkpoint 清理、CLI/TUI 一致）。
+
+## Phase 0.3.0-P02 — 会话删除/GC（2026-12-09）
+
+- 时间：开始 2026-12-09 22:50，结束 2026-12-09 23:55（+0800）
+- 目标：P02 `session delete <id>` / `session gc [--dry-run] [--older-than] [--max-size]`，活跃保护、原子删除/索引清理、privacy/upgrade 真值、CLI/TUI 一致、负控。
+- 改动：
+  - `src/code888.session.gc.pas`（新）：`PlanSessionGc` 纯计划（年龄 >= 阈值、总量最旧优先、未知年龄/活跃不删、OverCap 诚实）+ `CollectGcCandidates`（多 workspace 只读扫描、目录字节、活跃探测）+ `ExecuteSessionGc`（dry-run 零写、二次活跃确认、原子删除、索引清理、审计）+ 时长/容量解析。
+  - `src/code888.session.core.pas`：`.session.lock` 共享租约（装载/写者持有、析构释放）、`SessionIsActive` 独占 TryLock 探测（探测失败 fail-closed）、`DeleteSession` 活跃拒绝。
+  - `src/code888.session.index.pas` / `session.pas`：`SessionIndexRemove` + `DeleteSession(..., AUpdateIndex)`；TUI picker 与 CLI 共用真源。
+  - `src/code888.cli.{base,parse,format,pas,sessionops}`：`ccSessionDelete/ccSessionGc`、解析/分发/help/格式门；`session delete/gc` 实现（确认、跨 workspace、退出码、审计）。
+  - 测试：`tests/session/test_session_gc.lpr` 7 腿；`tests/session/test_session.lpr` 原子落盘断言允许 `.session.lock`；`scripts/check_session_integrity.py` 增加真实 CLI delete/gc + 外部 flock 活跃负控；`check_cli_contract.py` 六条退出码用例。
+  - 文档：privacy/user-guide/upgrade/CLI README/CONTRACT/ARCHITECTURE/REFERENCE/TUI CONTRACT/module-registry/testing 计数/ROADMAP/CHANGELOG。
+- 验证：
+  - `make test-session-gc` 7/0/0；`build/bin/test_session` **259/0/0**（make 目标首跑 1800s 超时，直跑 687s 绿）；`make test-phase1` 244/0/0。
+  - `make check-session-integrity` PASS（Python 持共享 flock 时 delete rc=2 且目录/checkpoint 不动；dry-run 零审计）。
+  - `make check-cli-contract` 181 项 PASS；`check-cli-docs` 零漂移 + 双负控 PASS；`docs-check`/`check-docs-truth`/`check-modules`（edges=3588）/`check-duplication` rc=0。
+  - 手工：`session delete` 缺 --yes rc1、带 --yes 删除并打印 bytes；GC dry-run 仅打印、实际 `deleted=1`，audit 0600。
+  - 证据：`{SCRATCH}/p02-test.log`、`p02-test-session-direct.log`、`p02-integrity.log`、`p02-cli-contract.log`、`p02-static2.log`、`p02-phase1.log`。
+- 结论：P02 DONE；删除/GC 默认不自动执行、破坏性需 `--yes`；活跃租约由内核保证无陈旧标记。
+- 下一步：W1 运行时 F01（权限内核扩展）。

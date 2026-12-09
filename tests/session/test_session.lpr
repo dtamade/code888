@@ -5884,9 +5884,11 @@ begin
       if not Entries[I].IsDir then
       begin
         Inc(Files);
-        CheckEqual('meta.json', Entries[I].Name, 'no tmp residue');
+        { P02：活跃租约文件常驻（meta + .session.lock；其余仍是临时残留）。 }
+        Check(Pos(Entries[I].Name, 'meta.json,.session.lock') > 0,
+          'no tmp residue');
       end;
-    CheckEqual(Int64(1), Int64(Files), 'only meta.json');
+    CheckEqual(Int64(2), Int64(Files), 'meta + lease only');
   finally
     S.Free;
     try

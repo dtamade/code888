@@ -129,7 +129,11 @@ function CreatePersistedSession(const AHome, ARoot, AId: string): TSession;
 function SessionExists(const AHome, AWorkspaceKey, ASessionId: string): Boolean; inline;
 function OpenOrCreateSession(const AHome, ARoot, ASessionId: string): TSession; inline;
 function NewSessionId: string; inline;
-function DeleteSession(const AHome, AWorkspaceKey, ASessionId: string): Boolean; inline;
+{ P02：AUpdateIndex=False 供批量 GC 使用（执行后按 workspace 一次 SessionIndexDrop）。 }
+function DeleteSession(const AHome, AWorkspaceKey, ASessionId: string;
+  AUpdateIndex: Boolean = True): Boolean;
+{ P02：活跃租约探测（见 session.core）。 }
+function SessionIsActive(const AHome, AWorkspaceKey, ASessionId: string): Boolean; inline;
 function EmptySessionBudget: TSessionBudget; inline;
 function MetaToJSON(const M: TSessionMeta): string; inline;
 function TryMetaFromJSON(const Json: string; out M: TSessionMeta; out Err: string): Boolean; inline;
@@ -370,9 +374,19 @@ begin
   Result := code888.session.core.NewSessionId;
 end;
 
-function DeleteSession(const AHome, AWorkspaceKey, ASessionId: string): Boolean; inline;
+function DeleteSession(const AHome, AWorkspaceKey, ASessionId: string;
+  AUpdateIndex: Boolean): Boolean;
 begin
   Result := code888.session.core.DeleteSession(AHome, AWorkspaceKey, ASessionId);
+  if Result and AUpdateIndex then
+    if not code888.session.index.SessionIndexRemove(AHome, AWorkspaceKey,
+      ASessionId) then
+      ; { 索引清理失败降级读侧重建；删除真源已成功，语义不回滚。 }
+end;
+
+function SessionIsActive(const AHome, AWorkspaceKey, ASessionId: string): Boolean; inline;
+begin
+  Result := code888.session.core.SessionIsActive(AHome, AWorkspaceKey, ASessionId);
 end;
 
 function EmptySessionBudget: TSessionBudget; inline;

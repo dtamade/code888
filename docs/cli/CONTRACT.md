@@ -13,7 +13,7 @@
 
 ## 2. 公开类型
 
-实现（`code888.cli.pas`）中会话旗标**也占** `TCliCommand` 枚举值（早期契约写「不占枚举值」，与代码不符，以此处为准）。全量 41 项，与 `src/code888.cli.base.pas` + `README.md` §2.1 + `ARCHITECTURE.md` §3 同序同成员（R3-task4 对齐实测）：
+实现（`code888.cli.pas`）中会话旗标**也占** `TCliCommand` 枚举值（早期契约写「不占枚举值」，与代码不符，以此处为准）。全量 **48** 项（P02 `ccSessionDelete/ccSessionGc` + A01/A04 增量后），与 `src/code888.cli.base.pas` + `README.md` §2.1 + `ARCHITECTURE.md` §3 同序同成员：
 
 ```pascal
 type TCliCommand = (
@@ -28,6 +28,8 @@ type TCliCommand = (
   ccSessionList, ccSessionState,    // code888 session list / state
   ccSessionRewind, ccSessionRecover, ccSessionReplay, ccSessionVerify,
   ccSessionMigrate,                 // code888 session migrate（LR-44）
+  ccSessionDelete,                  // code888 session delete（P02）
+  ccSessionGc,                      // code888 session gc（P02）
   ccExport,                         // code888 export
   ccWorktreeList, ccWorktreeCreate,  // code888 worktree list / create
   ccWorktreeRemove, ccWorktreeApply, // code888 worktree remove / apply
@@ -76,6 +78,8 @@ procedure PrintHelp;
 | `code888 config schema` | **真跑（LR-41）**：`BuildCliConfigSchema` 的机器可读出口（键/类型/边界/枚举/互斥/显式缺省）；`--format plain|json`；`jsonl`/多余参数 → **1**；输出与 `docs/config/KEYS.md` 同源（`make check-config-docs`）。 |
 | `code888 config migrate [--path <f>] [--dry-run\|--write]` | **真跑（LR-44）**：缺失 `schema_version` 时补 1；默认 dry-run，`--write` 先写 `<f>.bak` 0600 再写回；文件缺失/读写失败 → **2**；坏 TOML → **3**；`--write` 与 `--dry-run` 互斥 → **1**；未知键计数不擅自删除。 |
 | `code888 session migrate --session <id> [--write]` | **真跑（LR-44）**：旧档 meta 补 `session_format=1`（`FlushPersist` 单源重写）；未来格式拒绝 → **2**；缺 `--session`/未知选项 → **1**；会话不存在 → **1**；`--format plain\|json`。 |
+| `code888 session delete <id> --yes` | **真跑（P02）**：缺 id/多 id/未知选项/重复 `--yes` → **1**；缺 `--yes` → **1**（零改动）；非法/未知 id → **1**；跨 workspace 按 id 删除，活跃 `.session.lock` 租约持有者 → **2**（零改动）；成功原子删目录（含 checkpoints）+ 索引清理 + 0600 审计，打印 `deleted <id> (<bytes> bytes)` → **0**；仅 `--format plain`（其它 → **1**）。 |
+| `code888 session gc [--dry-run] [--older-than D] [--max-size S] [--yes]` | **真跑（P02）**：无策略/未知选项/坏时长或容量/重复旗标 → **1**；非 `--dry-run` 缺 `--yes` → **1**（零改动）；`--dry-run` 打印 `would delete …`/汇总且零写盘零审计 → **0**；`--older-than` 用 `updated_at` 年龄（`s/m/h/d/w`，`>=` 命中），`--max-size` 从最旧删到上限（`k/m/g`，1k=1024）；活跃租约与未知年龄永不删，上限不可达打印 warning；执行输出 `gc: deleted=…`，部分失败 → **2**；仅 `--format plain`。 |
 | `code888 errors list` | **真跑（LR-45）**：稳定错误目录（code/scope/retryable/JSON-RPC/HTTP/message/action）；`--format plain\|json`；缺子命令/多余参数/jsonl → **1**；与 `docs/errors.md` 同源（`make check-error-catalog`）。 |
 | `code888 models [--provider <name>] [--format plain\|json]` | **真跑（A03a）**：builtin catalog schema v1（10 注册名→7 canonical 族；provider/model/context/max output/efforts/capabilities/USD price/source/default）；`--provider` 走族别名（claude→anthropic、openai→openai_compat、openai_responses 独立），未知 provider → **1**；未知模型仍透传（catalog 不做路由门，LR-61）；`--format plain` 为 TAB 表头+行，`json` 为 schema v1；`jsonl`/多余位置参数/重复 `--provider` → **1**。 |
 | `code888 init [--provider <name>] [--non-interactive] [--force] [--offline] [--skip-smoke]` | **真跑（A04）**：首启向导纯状态机（已有 config 且无 `--force` → **0** 不覆盖；TTY 缺失且非 `--non-interactive` → **2**；真 provider 离线 → **2** 具名 actionable）；交互选 provider/model/profile，真 provider 走 A01 隐藏输入/`--api-key-stdin` 并写 keyring/0600；最小 config 先写 `.init.tmp`、schema 校验、fake smoke 通过后原子 rename；`--force` 先写 `config.toml.bak` 0600；`--format plain\|json`（json 跳过 smoke 保持单文档）；无 secret 输出。 |

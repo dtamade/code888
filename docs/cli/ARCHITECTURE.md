@@ -62,6 +62,8 @@ type
     ccCompletion,      // code888 completion <shell>
     ccSessionList,     // code888 session list（L2：RPC 优先、本地兜底；daemon 可达走 state/get 列表形，JSON 信封带 source=daemon，不可达回退 D19 本地直读）
     ccSessionState,    // code888 session state --session <id>（L2-3：RPC 优先、本地兜底；daemon 可达走 state/get 单快照形 source=daemon，不可达回退跨 key 本地直读 source=local）
+    ccSessionDelete,   // code888 session delete <id> --yes（P02：活跃租约拒绝、索引清理、审计）
+    ccSessionGc,       // code888 session gc [--dry-run] [--older-than] [--max-size] [--yes]（P02）
     ccExport,          // code888 export …（L2-2：RPC 优先本地兜底，daemon 可达走 session/export）
     ccWorktreeList,    // code888 worktree list
     ccWorktreeCreate,  // code888 worktree create …

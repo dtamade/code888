@@ -52,6 +52,8 @@ type
     ccSessionRecover, // code888 session recover --session <id> [--retry <turn>|--abandon <turn>]（T-32：kill -9 未收尾 turn 的列表/重跑/放弃；retry 走独立子进程，退出 0/1/2）
     ccSessionVerify,  // code888 session verify --session <id>（R910：五面完整性体检；plain|json；退出 0/1/2）
     ccSessionMigrate, // code888 session migrate --session <id> [--write]（LR-44：旧档补 session_format=1；未来版本拒绝）
+    ccSessionDelete,  // code888 session delete <id> --yes（P02：活跃租约拒绝；原子删除 + 索引清理 + 审计）
+    ccSessionGc,      // code888 session gc [--dry-run] [--older-than D] [--max-size S] [--yes]（P02：年龄/总量保留；活跃/未知年龄不删）
     ccSessionReplay,  // code888 session replay <id> [--list] [--turn <assistantId>] [--verify] [--all] [--against-session]（R906/R907：零网络重放已录模型流并逐字节校验；--all 全量、--against-session 对账 events 真源；退出 0/1/2）
     ccExport,         // code888 export --session <id> [--out][--raw][--share-link]（刀 18：脱敏全量导出，脱敏默认开；link 恒拒；L2-2：RPC 优先本地兜底，走 session/export）
     ccWorktreeList,   // code888 worktree list（B154：cwd 仓库托管树列表）

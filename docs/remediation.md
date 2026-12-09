@@ -833,6 +833,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：10k 会话 GC ≤30s；不阻塞 turn。
 - **兼容·迁移**：0.2.0 会话可删；默认不自动 GC。
 - **完成标准**：CLI/TUI 一致；文档真值；负控。
+- **落地结果（2026-12-09）**：新增 `code888.session.gc`（纯 `PlanSessionGc` 年龄/总量计划 + 薄执行器；活跃/未知年龄永不删、`OverCap` 诚实、最旧优先）；`session delete <id> --yes`（跨 workspace 按 id、缺 `--yes`/未知 id → 1，活跃 → 2 且零改动，原子删目录+索引清理+0600 审计）与 `session gc [--dry-run] [--older-than s/m/h/d/w] [--max-size k/m/g] [--yes]`（无策略/缺确认 → 1，dry-run 零写盘零审计，执行 ≤30s/10k 目标）。活跃保护 = 会话装载/写者持有 `<session>/.session.lock` 共享 flock，删除/GC 以独占 `TryLock` 探测，崩溃后内核释放无陈旧标记；TUI picker 删除与 CLI 同走 `code888.session.DeleteSession`（索引缓存清理失败降级读侧重建）。门测：`test-session-gc` 7/0/0（年龄边界/总量边界/单位解析/活跃租约/dry-run+执行/索引+checkpoint+审计/跨 workspace/CLI 正负控）、`test-session` 259/0/0、`test-phase1` 244/0/0、`check-session-integrity` E2E 用 Python 持有共享 flock 断言删除 rc=2 零改动、`check-cli-contract` 181 项、docs-check/check-docs-truth/check-modules/check-duplication PASS。文档：privacy/user-guide/upgrade/CLI CONTRACT/REFERENCE/TUI CONTRACT/module-registry。
 
 ### P03 CI/runner（a 骨架 0.3.0；b 绿 0.3.0；c release 0.3.0/0.4）
 

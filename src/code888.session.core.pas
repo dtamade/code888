@@ -210,6 +210,9 @@ type
     FEventFile: IFile;
     { LR-26: short critical-section writer lock file (events.jsonl.lock). }
     FEventLock: IFile;
+    { P02: 会话活跃租约（.session.lock）。写/会话装载持有共享 flock；
+      GC/delete 以独占 TryLock 判定活跃，进程退出内核自动释放，无陈旧标记。 }
+    FLease: IFile;
     FSyncPending: Integer;
     { P0 锁外落盘：WAL 行装配队列（锁内入队，锁外批量刷盘，steal 零拷贝） }
     FPendingLines: TStringArray;
@@ -432,6 +435,9 @@ procedure CheckBudgetFit(const B: TSessionBudget; ATokens, ATools: Int64); inlin
 function MetaToJSON(const M: TSessionMeta): string;
 function TryMetaFromJSON(const Json: string; out M: TSessionMeta; out Err: string): Boolean;
 function TryPeekSessionMeta(const AHome, AWorkspaceKey, ASessionId: string; out M: TSessionMeta; out Err: string): Boolean;
+{ P02：活跃租约探测（.session.lock 存在且独占 TryLock 失败即活跃；
+  文件缺失=无持有者；无法建立探测=按活跃 fail-closed）。 }
+function SessionIsActive(const AHome, AWorkspaceKey, ASessionId: string): Boolean;
 function RenameSession(const AHome, AWorkspaceKey, ASessionId, ANewTitle: string): Boolean;
 function CountEventLinesOnDisk(const AHome, AWorkspaceKey, ASessionId: string): Integer;
 function DiskHasMoreEvents(const AHome, AWorkspaceKey, ASessionId: string; ALoaded: Integer): Boolean;
@@ -790,6 +796,7 @@ begin
   FHidden := False;
   FEventFile := nil;
   FEventLock := nil;
+  FLease := nil;
   FSyncPending := 0;
   FLoadedLines := 0;
   FLoadedSize := 0;
@@ -852,6 +859,7 @@ begin
   end;
   FEventFile := nil;
   FEventLock := nil;
+  FLease := nil;  { P02：租约随句柄关闭释放（须在 FlushPersist 之后） }
   SetLength(FMessages, 0);
   SetLength(FEvents, 0);
   FPendingLines := nil;
@@ -889,6 +897,18 @@ begin
   FPersist := True;
   if not FReadOnlyLoad then
     EnsurePersistDir;
+  { P02：写/会话装载持有共享租约；只读体检装载不建任何文件（R912 零写）。 }
+  if (not FReadOnlyLoad) and (FLease = nil) and (FPersistDir <> '') then
+    try
+      FLease := Open(PathJoin2(FPersistDir, '.session.lock'),
+        [fmRead, fmWrite, fmCreate]);
+      Chmod(PathJoin2(FPersistDir, '.session.lock'), TFilePermission($180));
+      FLease.Lock(flkShared);
+    except
+      { 租约是旁路保护面：打开失败不阻断会话读写；GC 侧对
+        「文件在但探测失败」按活跃 fail-closed（见 SessionDirActive）。 }
+      FLease := nil;
+    end;
 end;
 
 { P0 锁外落盘：WAL 行装配纯函数（锁外调用，无 IO；EventToJSON+换行）
@@ -3539,6 +3559,46 @@ begin
   Result := True;
 end;
 
+function SessionDirActive(const ADir: string): Boolean;
+var
+  F: IFile;
+  P: string;
+begin
+  { P02 fail-closed 三态：目录不在=不活跃；租约文件缺失=无持有者；
+    文件在但独占锁拿不到=活跃；探测异常=按活跃（拒绝破坏性删除）。 }
+  Result := True;
+  if not IsDir(ADir) then
+    Exit(False);
+  P := PathJoin2(ADir, '.session.lock');
+  if not Exists(P) then
+    Exit(False);
+  try
+    F := Open(P, [fmRead, fmWrite]);
+    try
+      Result := not F.TryLock(flkExclusive);
+      if not Result then
+        F.Unlock;
+    finally
+      F := nil;
+    end;
+  except
+    Result := True;
+  end;
+end;
+
+function SessionIsActive(const AHome, AWorkspaceKey, ASessionId: string): Boolean;
+var
+  Dir: string;
+begin
+  Result := True;
+  if not IsValidSessionId(ASessionId) then
+    Exit;
+  if AWorkspaceKey = '' then
+    Exit;
+  Dir := SessionPersistPath(AHome, AWorkspaceKey, ASessionId);
+  Result := SessionDirActive(Dir);
+end;
+
 function DeleteSession(const AHome, AWorkspaceKey, ASessionId: string): Boolean;
 var
   Dir: string;
@@ -3550,6 +3610,9 @@ begin
     Exit;
   Dir := SessionPersistPath(AHome, AWorkspaceKey, ASessionId);
   if not IsDir(Dir) then
+    Exit;
+  { P02：活跃租约持有中一律拒绝（进程崩溃由内核释放 flock，无陈旧标记）。 }
+  if SessionDirActive(Dir) then
     Exit;
   try
     RemoveAll(Dir);

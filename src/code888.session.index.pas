@@ -94,6 +94,10 @@ function IndexWriteJsonl(const APath: string;
 { 增量更新（单 peek 单 upsert；peek 失败 False；写回失败 False） }
 function SessionIndexUpdate(const AHome, AWorkspaceKey,
   ASessionId: string): Boolean;
+{ P02 删除后索引清理：从首选快照移除该 id 并原子写回（单次 O(n)）。
+  索引缺失/不可读=True（读侧重建覆盖，无需清理）；写回失败=False。 }
+function SessionIndexRemove(const AHome, AWorkspaceKey,
+  ASessionId: string): Boolean;
 { 索引列表（含隐藏过滤 + Updated 降序；缺失/损坏即重建后返回） }
 function SessionIndexList(const AHome, AWorkspaceKey: string;
   AIncludeHidden: Boolean = False): TSessionMetaArray;
@@ -446,6 +450,35 @@ begin
     Cur[High(Cur)] := M;
   end;
   SortSessionsByUpdatedDesc(Cur);
+  Result := IndexWrite(LPath, Cur);
+end;
+
+function SessionIndexRemove(const AHome, AWorkspaceKey,
+  ASessionId: string): Boolean;
+var
+  LPath: string;
+  Cur: TSessionMetaArray;
+  I, N: Integer;
+begin
+  Result := False;
+  LPath := SessionIndexPath(AHome, AWorkspaceKey);
+  if (LPath = '') or (ASessionId = '') then
+    Exit;
+  if not IndexReadPreferred(AHome, AWorkspaceKey, Cur) then
+  begin
+    { 无索引/双不可读：读侧会重建，无需清理；破坏性删除已由调用方完成。 }
+    Result := True;
+    Exit;
+  end;
+  N := 0;
+  SetLength(Cur, Length(Cur));
+  for I := 0 to High(Cur) do
+    if Cur[I].Id <> ASessionId then
+    begin
+      Cur[N] := Cur[I];
+      Inc(N);
+    end;
+  SetLength(Cur, N);
   Result := IndexWrite(LPath, Cur);
 end;
 

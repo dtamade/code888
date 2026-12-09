@@ -8447,3 +8447,12 @@ cancelled / stop_reason），不能从瞬态状态推导。
 - 结构：`session.editor` 6656→**6521L/256→257M**（新增一个行失效回调方法）；`editor.completion.ui` 进严格 800L/40M 档。
 - 门测：`test_editor` **140/140**（补全页渲染/长行/鼠标矩阵保持）、`test_complete` 26/26、`test_loop` 151/151（一次负载抖动后复跑绿）。
 - 边界：候选状态/LSP 编排仍在页面，后续可再搬；DoD ≤800 未达。
+
+## 140. P02 会话删除/GC 与 TUI 一致性（2026-12-09）
+
+> 状态：P02 收口。CLI/TUI 共用同一删除真源与活跃保护；本文件不复制 CLI 选项表（单源 `docs/cli/CONTRACT.md` §5）。
+
+- **同一真源**：TUI picker 删除仍经 `IRuntimePort.DeleteSessionById` → `code888.session.DeleteSession`；CLI `session delete` 走同名门面。删除 = 原子移除 `sessions/<wkey>/<id>/`（meta/events/checkpoints）并清理派生索引缓存（失败降级读侧重建）。
+- **活跃保护**：会话装载/写入进程在 `<session>/.session.lock` 持有共享 flock；TUI 既有守卫链（空 Id/绑定中/busy）保留，门面层再以独占 `TryLock` 拒绝删除活跃会话；进程崩溃由内核释放锁，无陈旧标记。GC 候选扫描把活跃会话标记为 protected，永不入选。
+- **确认与审计**：CLI 破坏性调用要求 `--yes`；`--dry-run` 零写盘零审计。实际删除/GC 追加 `sessions/gc-audit.jsonl`（0600）。
+- **门测**：`test-session-gc` 7/0/0（纯计划边界、活跃租约、dry-run/执行、索引/checkpoint/审计、跨 workspace、CLI）；`check-session-integrity` E2E 用 Python 持有共享 flock 断言 CLI 删除 rc=2 且目录不动。

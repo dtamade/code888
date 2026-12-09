@@ -19,6 +19,8 @@
 | `session replay <id> [--list] [--turn <assistantId>] [--verify]` | Deterministic replay: re-fold the recorded model stream offline and byte-compare the assistant message (--list shows recorded turns; --turn selects one; default = latest; --all verifies every turn; --against-session also compares events.jsonl; plain\|json) |
 | `session verify --session <id>` | Integrity check across event source, meta, index, flight recorder and run journal (plain\|json; exit 0/1/2) --repair-plan: dry-run safe repairs; --apply: write (backups first) |
 | `session migrate --session <id> [--write]` | Add session_format=1 to a legacy session meta (dry-run default; future formats refused) |
+| `session delete <id> --yes` | Delete one session (active sessions refused; audited) |
+| `session gc [--dry-run] [--older-than 7d] [--max-size 1g] [--yes]` | Delete inactive sessions by age/total size (dry-run previews; active and unknown-age sessions are never deleted) |
 | `export --session <id> [--out <file>] [--raw] [--share-link]` | Sanitized full-session export (sanitize on by default; --raw disables; --share-link always refused: no relay) |
 | `permission rules` | Print effective permission rules (D33 audit export) |
 | `breakpoint set --session <id> --id <bid> --tool <name> [--input <json>] [--disabled]` | Set a tool breakpoint on the engine (RPC-only, no local state; no --input = tool-name-only key, hits every call of the tool) |

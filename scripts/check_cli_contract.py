@@ -96,6 +96,12 @@ EXIT_CASES = [
     (("errors",), 1, "用法错误：errors 缺子命令"),
     (("session", "migrate"), 1, "用法错误：session migrate 缺 --session"),
     (("session", "migrate", "--session", "no-such-session-x"), 1, "未知会话"),
+    (("session", "delete"), 1, "用法错误：session delete 缺 id"),
+    (("session", "delete", "no-such-session-x", "--yes"), 1, "未知会话"),
+    (("session", "gc"), 1, "用法错误：session gc 缺策略"),
+    (("session", "gc", "--older-than", "7d"), 1, "session gc 缺 --yes"),
+    (("session", "gc", "--older-than", "bogus"), 1, "session gc 坏时长"),
+    (("session", "gc", "--max-size", "bogus"), 1, "session gc 坏容量"),
     (("no-such-command",), 1, "未知子命令"),
     (("completion", "tcsh"), 5, "completion 不支持的 shell → 5"),
 ]

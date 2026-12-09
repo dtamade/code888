@@ -31,7 +31,10 @@ servers, and update checks that you configure.
 ## Retention
 
 - Sessions remain until you delete them (`session delete`/`session gc` or the
-  TUI picker).
+  TUI picker). GC never deletes a session held by a live process (active lease),
+  and destructive calls require `--yes`; `--dry-run` writes nothing.
+- Delete/GC actions are audited in `~/.code888/sessions/gc-audit.jsonl` (mode
+  0600) with timestamp, session id, byte count, reason, and result.
 - `doctor --bundle` creates a temporary archive; delete it after use.
 - Uninstalling code888 keeps `~/.code888`; remove it manually to erase user data.
 

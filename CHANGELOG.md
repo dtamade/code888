@@ -8,6 +8,14 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-09 — 0.3.0 W1 P02 会话删除/GC
+
+- 新增 `code888.session.gc`：纯 `PlanSessionGc`（`--older-than` 年龄 >= 阈值、`--max-size` 最旧优先删到上限、未知年龄/活跃永不入选、上限不可达 `OverCap` 诚实）+ 薄执行器（dry-run 零写、二次活跃确认、原子删目录、按 workspace 一次索引清理、0600 `sessions/gc-audit.jsonl`）。
+- CLI：`session delete <id> --yes`（缺确认/未知 id → 1；活跃 → 2 零改动；跨 workspace）与 `session gc [--dry-run] [--older-than s/m/h/d/w] [--max-size k/m/g] [--yes]`（无策略/缺确认 → 1；仅 plain）。
+- 活跃保护：会话装载/写者持有 `<session>/.session.lock` 共享 flock；删除/GC 用独占 `TryLock` 探测，失败 fail-closed；进程崩溃由内核释放，无陈旧标记。TUI picker 删除与 CLI 同走 `code888.session.DeleteSession`（新增索引增量清理 `SessionIndexRemove`）。
+- `--help`/completion/REFERENCE（45 命令）、`docs/cli/{README,CONTRACT,ARCHITECTURE}`、privacy/upgrade/user-guide/TUI CONTRACT/module-registry/testing 计数同步。
+- 验证：`test-session-gc` 7/0/0、`test-session` 259/0/0、`test-phase1` 244/0/0、`check-session-integrity` E2E（外部 flock → 删除 rc=2 零改动）、`check-cli-contract` 181 项、docs/check-modules/duplication PASS。
+
 ## 2026-12-09 — 0.3.0 W1 C03a 生成 CLI 参考/文档真值
 
 - 新增 `scripts/gen-cli-docs.py`：从已构建二进制的 `--help` 命令/选项段与 `completion bash` 根词表生成 `docs/cli/REFERENCE.md`；`--check` 做零漂移比对，并校验 `docs/privacy.md`、`docs/user/upgrade.md`、`README.md` 中所有反引号/代码块引用的 `code888 <cmd>` 根与子命令真实存在。

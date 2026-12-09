@@ -47,6 +47,8 @@ const
   ccSessionReplay = code888.cli.base.ccSessionReplay;
   ccSessionVerify = code888.cli.base.ccSessionVerify;
   ccSessionMigrate = code888.cli.base.ccSessionMigrate;
+  ccSessionDelete = code888.cli.base.ccSessionDelete;
+  ccSessionGc = code888.cli.base.ccSessionGc;
   ccExport = code888.cli.base.ccExport;
   ccWorktreeList = code888.cli.base.ccWorktreeList;
   ccWorktreeCreate = code888.cli.base.ccWorktreeCreate;
@@ -852,6 +854,11 @@ begin
     WriteLn(StdErr, 'error: export takes no --format (single JSON document)');
     Exit(1);
   end;
+  if (Cmd in [ccSessionDelete, ccSessionGc]) and (Fmt <> 'plain') then
+  begin
+    WriteLn(StdErr, 'error: session delete/gc only supports --format plain');
+    Exit(1);
+  end;
   if (Cmd = ccPermissionRules) and (Fmt <> 'plain') then
   begin
     WriteLn(StdErr, 'error: permission rules takes no --format (plain text audit export)');
@@ -1015,6 +1022,10 @@ begin
       Exit(CliSessionVerify(Rest, Fmt));
     ccSessionMigrate:
       Exit(CliSessionMigrate(Rest, Fmt));
+    ccSessionDelete:
+      Exit(CliSessionDelete(Rest));
+    ccSessionGc:
+      Exit(CliSessionGc(Rest));
     ccExport:
       begin
         if Cfg <> nil then

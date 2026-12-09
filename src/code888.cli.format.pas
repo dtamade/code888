@@ -297,6 +297,10 @@ begin
   WriteLn('                   --repair-plan: dry-run safe repairs; --apply: write (backups first)');
   WriteLn('  session migrate --session <id> [--write]  Add session_format=1 to a legacy');
   WriteLn('                   session meta (dry-run default; future formats refused)');
+  WriteLn('  session delete <id> --yes  Delete one session (active sessions refused; audited)');
+  WriteLn('  session gc [--dry-run] [--older-than 7d] [--max-size 1g] [--yes]');
+  WriteLn('                   Delete inactive sessions by age/total size (dry-run previews;');
+  WriteLn('                   active and unknown-age sessions are never deleted)');
   WriteLn('  export --session <id> [--out <file>] [--raw] [--share-link]');
   WriteLn('                   Sanitized full-session export (sanitize on by default;');
   WriteLn('                   --raw disables; --share-link always refused: no relay)');

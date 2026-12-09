@@ -51,6 +51,14 @@ function CliSessionVerify(const ARest: array of string;
   默认 dry-run，--write 才落盘）。 }
 function CliSessionMigrate(const ARest: array of string;
   const Fmt: string): Integer;
+{ P02：`session delete <id> --yes`（破坏性确认；跨 workspace 按 id 删除；
+  活跃租约（.session.lock）持有者拒绝；原子目录删除 + 索引清理 + 0600 审计）。
+  退出码：0 全删；1 用法/未知会话/缺 --yes；2 活跃或删除失败。 }
+function CliSessionDelete(const ARest: array of string): Integer;
+{ P02：`session gc [--dry-run] [--older-than D] [--max-size S] [--yes]`
+  （无策略拒绝；非 dry-run 必须 --yes；活跃/时间不可知候选永不删除；
+  dry-run 零写盘零审计）。退出码：0 成功/计划；1 用法/缺确认；2 部分失败。 }
+function CliSessionGc(const ARest: array of string): Integer;
 { Wave 4 刀 18：脱敏导出（ARest 旗标 + AShareCfg=配置 share 串，可空；
   脱敏默认开；--share-link 走三态门；--out 落盘否则 stdout） }
 function CliExport(const ARest: array of string;
@@ -114,7 +122,9 @@ uses
   nextpas.core.process.base,
   nextpas.core.text.conv,
   nextpas.core.text.utf8,
+  nextpas.core.time,
   code888.cli.parse,
+  code888.session.gc,
   code888.protocol,
   code888.protocol.codec,
   code888.session,
@@ -2149,6 +2159,253 @@ begin
       ' applied=', AActions[I].Applied, ': ', AActions[I].Detail);
   if not AApply then
     WriteLn('dry-run only (use --apply to write, backups are created first)');
+end;
+
+function ParseDeleteArgs(const ARest: array of string; out AId: string;
+  out AYes: Boolean; out AErr: string): Boolean;
+var
+  I: Integer;
+  SeenId: Boolean;
+begin
+  Result := False;
+  AId := '';
+  AYes := False;
+  AErr := '';
+  SeenId := False;
+  for I := 0 to High(ARest) do
+  begin
+    if ARest[I] = '--yes' then
+    begin
+      if AYes then
+      begin
+        AErr := 'duplicate --yes';
+        Exit;
+      end;
+      AYes := True;
+    end
+    else if (ARest[I] = '') or (ARest[I][1] = '-') then
+    begin
+      AErr := 'unknown option: ' + ARest[I];
+      Exit;
+    end
+    else if not SeenId then
+    begin
+      AId := ARest[I];
+      SeenId := True;
+    end
+    else
+    begin
+      AErr := 'session delete accepts one id';
+      Exit;
+    end;
+  end;
+  if not SeenId then
+  begin
+    AErr := 'session delete requires <id>';
+    Exit;
+  end;
+  Result := True;
+end;
+
+function CliSessionDelete(const ARest: array of string): Integer;
+var
+  Id, Home, W: string;
+  WKeys: TStringArray;
+  I, Rc: Integer;
+  Yes, Ok: Boolean;
+  Err: string;
+  Bytes: Int64;
+begin
+  if not ParseDeleteArgs(ARest, Id, Yes, Err) then
+  begin
+    WriteLn(StdErr, 'error: session delete: ', Err);
+    Exit(1);
+  end;
+  if not IsValidSessionId(Id) then
+  begin
+    WriteLn(StdErr, 'error: session delete: invalid session id: ', Id);
+    Exit(1);
+  end;
+  if not Yes then
+  begin
+    WriteLn(StdErr, 'error: session delete requires --yes (destructive)');
+    Exit(1);
+  end;
+  Home := Code888Home;
+  WKeys := FindSessionWorkspaces(Home, Id);
+  if Length(WKeys) = 0 then
+  begin
+    WriteLn(StdErr, CliSessionNotFoundText(Id));
+    Exit(1);
+  end;
+  Rc := 0;
+  for I := 0 to High(WKeys) do
+  begin
+    W := WKeys[I];
+    if SessionIsActive(Home, W, Id) then
+    begin
+      AppendSessionGcAudit(Home, 'delete', W, Id, 0, 'active', False);
+      WriteLn(StdErr, 'error: session is active: ', Id);
+      Rc := 2;
+      Continue;
+    end;
+    Bytes := SessionBytesAt(Home, W, Id);
+    Ok := DeleteSession(Home, W, Id);
+    AppendSessionGcAudit(Home, 'delete', W, Id, Bytes, 'explicit', Ok);
+    if Ok then
+      WriteLn('deleted ', Id, ' (', Bytes, ' bytes)')
+    else
+    begin
+      WriteLn(StdErr, 'error: session delete failed: ', Id);
+      Rc := 2;
+    end;
+  end;
+  Result := Rc;
+end;
+
+function ParseGcArgs(const ARest: array of string; out ADryRun, AYes: Boolean;
+  out APolicy: TGcPolicy; out AErr: string): Boolean;
+var
+  I: Integer;
+  V: Int64;
+begin
+  Result := False;
+  ADryRun := False;
+  AYes := False;
+  APolicy.OlderThanSec := 0;
+  APolicy.MaxBytes := 0;
+  AErr := '';
+  I := 0;
+  while I <= High(ARest) do
+  begin
+    if ARest[I] = '--dry-run' then
+    begin
+      if ADryRun then
+      begin
+        AErr := 'duplicate --dry-run';
+        Exit;
+      end;
+      ADryRun := True;
+      Inc(I);
+    end
+    else if ARest[I] = '--yes' then
+    begin
+      if AYes then
+      begin
+        AErr := 'duplicate --yes';
+        Exit;
+      end;
+      AYes := True;
+      Inc(I);
+    end
+    else if ARest[I] = '--older-than' then
+    begin
+      if APolicy.OlderThanSec > 0 then
+      begin
+        AErr := 'duplicate --older-than';
+        Exit;
+      end;
+      if (I + 1 > High(ARest)) or (ARest[I + 1] = '') then
+      begin
+        AErr := '--older-than requires a value';
+        Exit;
+      end;
+      if not ParseGcDurationSec(ARest[I + 1], V) then
+      begin
+        AErr := 'invalid --older-than (use e.g. 7d/24h/30m)';
+        Exit;
+      end;
+      APolicy.OlderThanSec := V;
+      Inc(I, 2);
+    end
+    else if ARest[I] = '--max-size' then
+    begin
+      if APolicy.MaxBytes > 0 then
+      begin
+        AErr := 'duplicate --max-size';
+        Exit;
+      end;
+      if (I + 1 > High(ARest)) or (ARest[I + 1] = '') then
+      begin
+        AErr := '--max-size requires a value';
+        Exit;
+      end;
+      if not ParseGcSizeBytes(ARest[I + 1], V) then
+      begin
+        AErr := 'invalid --max-size (use e.g. 1g/512m/1048576)';
+        Exit;
+      end;
+      APolicy.MaxBytes := V;
+      Inc(I, 2);
+    end
+    else
+    begin
+      AErr := 'unknown option: ' + ARest[I];
+      Exit;
+    end;
+  end;
+  if (APolicy.OlderThanSec <= 0) and (APolicy.MaxBytes <= 0) then
+  begin
+    AErr := 'requires --older-than and/or --max-size';
+    Exit;
+  end;
+  Result := True;
+end;
+
+function CliSessionGc(const ARest: array of string): Integer;
+var
+  DryRun, Yes, Ok, OverCap: Boolean;
+  Policy: TGcPolicy;
+  Err: string;
+  Home: string;
+  Cands: TGcCandidateArray;
+  Plan: TGcPlan;
+  Deleted, WouldDelete: Integer;
+  Bytes: Int64;
+  Errors: TStringArray;
+  I: Integer;
+begin
+  if not ParseGcArgs(ARest, DryRun, Yes, Policy, Err) then
+  begin
+    WriteLn(StdErr, 'error: session gc: ', Err);
+    Exit(1);
+  end;
+  if (not DryRun) and (not Yes) then
+  begin
+    WriteLn(StdErr, 'error: session gc requires --yes (destructive; use --dry-run to preview)');
+    Exit(1);
+  end;
+  Home := Code888Home;
+  if not CollectGcCandidates(Home, Cands) then
+  begin
+    WriteLn(StdErr, 'error: session gc: cannot scan sessions');
+    Exit(2);
+  end;
+  Plan := PlanSessionGc(Cands, Policy, UnixNowMs);
+  OverCap := Plan.OverCap;
+  if DryRun then
+  begin
+    for I := 0 to High(Plan.Items) do
+      WriteLn('would delete ', Plan.Items[I].Id, ' (', Plan.Items[I].Bytes,
+        ' bytes, ', Plan.Items[I].Reason, ')');
+    WriteLn('dry-run: delete=', Length(Plan.Items), ' keep=', Plan.Kept,
+      ' total=', Plan.TotalBytes, ' remaining=', Plan.RemainingBytes);
+    if OverCap then
+      WriteLn('warning: target not reachable without deleting active/unknown-age sessions');
+    Exit(0);
+  end;
+  Ok := ExecuteSessionGc(Home, Plan, False, Deleted, WouldDelete, Bytes, Errors);
+  WriteLn('gc: deleted=', Deleted, ' bytes=', Bytes, ' keep=', Plan.Kept,
+    ' remaining=', Plan.RemainingBytes);
+  if OverCap then
+    WriteLn(StdErr, 'warning: target not reachable without deleting active/unknown-age sessions');
+  if not Ok then
+  begin
+    for I := 0 to High(Errors) do
+      WriteLn(StdErr, 'error: session gc: ', Errors[I]);
+    Exit(2);
+  end;
+  Result := 0;
 end;
 
 end.

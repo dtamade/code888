@@ -1200,6 +1200,26 @@ begin
         Rest[I - 2] := Positional[I];
       Exit;
     end;
+    if (PCount >= 2) and (Positional[1] = 'delete') then
+    begin
+      { P02：session delete <id> --yes（破坏性确认 + 活跃保护）。 }
+      Cmd := ccSessionDelete;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
+    if (PCount >= 2) and (Positional[1] = 'gc') then
+    begin
+      { P02：session gc [--dry-run] [--older-than D] [--max-size S] [--yes]。 }
+      Cmd := ccSessionGc;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
     if (PCount >= 2) and (Positional[1] = 'replay') then
     begin
       { R906：session replay（确定性重放：--list 列记录 / --turn 选条 /

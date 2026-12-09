@@ -22,6 +22,20 @@ code888 doctor --format json
 code888 session verify --session <id>
 ```
 
+### Session retention (0.3.0)
+
+0.2.0 sessions are readable and can be removed with the 0.3.0 commands:
+
+```bash
+code888 session gc --dry-run --older-than 30d   # preview only, zero writes
+code888 session gc --older-than 30d --yes       # delete inactive old sessions
+code888 session delete <id> --yes               # delete one inactive session
+```
+
+Active sessions (live `.session.lock` lease) and sessions with unknown age are
+never deleted; destructive calls require `--yes`. A 0600 audit log is written to
+`~/.code888/sessions/gc-audit.jsonl`.
+
 0.2.0 会话/配置可读；`session_format=1` 继续；未来格式拒绝。
 `permission.profile` 继续有效并映射到 0.3.0 权限模式。
 0.3.0 的远程/TLS/配对为显式开启；默认仍只绑 loopback/UDS。

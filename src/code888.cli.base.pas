@@ -32,6 +32,8 @@ type
     ccSessionReplay,
     ccSessionVerify,
     ccSessionMigrate,
+    ccSessionDelete,
+    ccSessionGc,
     ccExport,
     ccWorktreeList,
     ccWorktreeCreate,
