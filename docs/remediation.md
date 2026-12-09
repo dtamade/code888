@@ -688,6 +688,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：装配 ≤5ms；无重复读盘。
 - **兼容·迁移**：现有指令；wire 不变；旧会话。
 - **完成标准**：快照/hash；0.4 delta。
+- **落地结果（2026-12-09）**：`context.prompt` 新增 `TContextSnapshot`（Text/SourceHash/Epoch/Files/ProjectBytes/Truncated/MaxBytes）与 `TContextPromptCache.Snapshot`/`ReinjectAfterCompaction`；hash=FNV-1a64(Text+文件 path/size/mtime/included)，内容不变字节/hash 相同；`Invalidate`/压缩重注入 epoch+1 且 Text/Hash 保持；禁用时空 Text 仍含 hash。缓存命中仍只 stat（≤0.5ms），装配 ≤5ms 由原测试保持。门测：`test-context-prompt` 13/0/0（快照文本/hash/预算、无变更字节相同、失效/重注入 epoch、内容变化 hash、禁用空文本）。**0.4**：内容寻址 delta/world-state diff/稳定前缀未做，按卡留 0.4。
 
 ### F07 memory v1（typed/indexed/bounded）
 

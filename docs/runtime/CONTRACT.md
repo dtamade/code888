@@ -1078,4 +1078,13 @@ function GetState: SessionSnapshot;
 - **不重复工具副作用**：kill -9 的副作用账本归 F02/JOURNAL；inbox 恢复只重建输入，不重放已 promote 的 turn/tool。
 - 门测：`tests/runtime/test_inbox.lpr` 5/0/0（20 FIFO + 20 ACK、压缩/移动夹事件恢复、promote 去重、边界谓词、有界 steer 淘汰）。
 
+### 3.15 F06b 上下文不可变快照（2026-12-09）
+
+> 0.3.0 切片：请求级快照/hash/epoch；0.4 再做内容寻址 delta/world-state diff。
+- `TContextSnapshot`：`Text`（渲染后最终字符串，按值只读）、`SourceHash`（FNV-1a64(Text + 文件 path/size/mtime/included)）、`Epoch`、`Files`、`ProjectBytes`、`Truncated`、`MaxBytes`。
+- `TContextPromptCache.Snapshot` 返回最近一次 `Resolve` 的快照；内容/设置/根/cwd 无变化时二次请求 `Text` 与 `SourceHash` 逐字节相同、`Epoch` 不变；文件变化/设置变化/会话换绑 `Invalidate` → `Epoch+1`。
+- `ReinjectAfterCompaction`：压缩后重注入接口，`Epoch+1` 且 `Text/SourceHash` 保持（同内容新请求代）；消费方用快照文本，不二次拼装/读盘。
+- 预算 `MaxBytes` 进快照；禁用时 `Text=''` 但 hash 仍计算（可观测）。
+- 门测：`test_context_prompt` 13/0/0（快照文本/hash/预算、无变更字节相同、失效/重注入 epoch、内容变化 hash、禁用空文本）。
+
 本文件作为 runtime 层稳定契约。

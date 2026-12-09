@@ -27,6 +27,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.checksum.fnv64,
   nextpas.core.fs,
   nextpas.core.path,
   nextpas.core.sync,
@@ -66,6 +67,20 @@ type
   end;
   TContextFileStampArray = array of TContextFileStamp;
 
+  { F06b：请求级不可变快照。Text 是渲染后的最终字符串（只读拷贝）；
+    SourceHash = FNV-1a64(Text + 参与文件路径/size/mtime)，内容不变即字节
+    相同；Epoch 在缓存失效/压缩重注入时递增，用于重注入诊断（不改变
+    Text/Hash）。 }
+  TContextSnapshot = record
+    Text: string;
+    SourceHash: string;
+    Epoch: Int64;
+    Files: TStringArray;
+    ProjectBytes: Int64;
+    Truncated: Boolean;
+    MaxBytes: Int64;
+  end;
+
   { 装配缓存（线程安全：subagent 并发请求与 turn 线程共享）。
     失效条件：会话根/cwd/设置变化，或任一文件 mtime/size 变化。 }
   TContextPromptCache = class
@@ -77,14 +92,23 @@ type
     FCwd: string;
     FStamps: TContextFileStampArray;
     FCached: TContextAssembly;
+    FEpoch: Int64;
+    FSnapshot: TContextSnapshot;
     function BuildLocked(const ARoot, ACwd: string;
       const ASettings: TContextPromptSettings): TContextAssembly;
+    procedure CaptureSnapshot(const AAssembly: TContextAssembly;
+      const ASettings: TContextPromptSettings);
   public
     constructor Create;
     destructor Destroy; override;
     function Resolve(const ARootDir, ACwd: string;
       const ASettings: TContextPromptSettings): TContextAssembly;
+    { F06b：同一次 Resolve 产出的不可变快照（调用方按值取用）。 }
+    function Snapshot: TContextSnapshot;
+    { 压缩后重注入：Epoch+1，Text/Hash 不变（同一内容新请求代）。 }
+    function ReinjectAfterCompaction: TContextSnapshot;
     procedure Invalidate;
+    property Epoch: Int64 read FEpoch;
   end;
 
 function DefaultContextPromptSettings: TContextPromptSettings;
@@ -380,6 +404,38 @@ begin
     ASettings, LStamps);
 end;
 
+procedure TContextPromptCache.CaptureSnapshot(const AAssembly: TContextAssembly;
+  const ASettings: TContextPromptSettings);
+var
+  I: Integer;
+  H: string;
+begin
+  FSnapshot.Text := AAssembly.Text;
+  FSnapshot.Files := AAssembly.Files;
+  FSnapshot.ProjectBytes := AAssembly.ProjectBytes;
+  FSnapshot.Truncated := AAssembly.Truncated;
+  FSnapshot.MaxBytes := ASettings.MaxBytes;
+  FSnapshot.Epoch := FEpoch;
+  H := AAssembly.Text;
+  for I := 0 to High(FStamps) do
+    H := H + #10 + FStamps[I].Path + '|' + IntToStr(FStamps[I].Size) +
+      '|' + IntToStr(FStamps[I].ModTime) + '|' +
+      BoolToStr(FStamps[I].Included, '1', '0');
+  FSnapshot.SourceHash := Fnv1a64HexStr(H);
+end;
+
+function TContextPromptCache.Snapshot: TContextSnapshot;
+begin
+  Result := FSnapshot;
+end;
+
+function TContextPromptCache.ReinjectAfterCompaction: TContextSnapshot;
+begin
+  Inc(FEpoch);
+  FSnapshot.Epoch := FEpoch;
+  Result := FSnapshot;
+end;
+
 constructor TContextPromptCache.Create;
 begin
   inherited Create;
@@ -393,6 +449,8 @@ begin
   FCached.Files := nil;
   FCached.ProjectBytes := 0;
   FCached.Truncated := False;
+  FEpoch := 0;
+  FSnapshot := Default(TContextSnapshot);
 end;
 
 destructor TContextPromptCache.Destroy;
@@ -411,6 +469,9 @@ begin
     FCached.Files := nil;
     FCached.ProjectBytes := 0;
     FCached.Truncated := False;
+    Inc(FEpoch);
+    FSnapshot := Default(TContextSnapshot);
+    FSnapshot.Epoch := FEpoch;
   finally
     FMu.Release;
   end;
@@ -441,7 +502,10 @@ begin
   Result.ProjectBytes := 0;
   Result.Truncated := False;
   if not ASettings.Enabled then
+  begin
+    CaptureSnapshot(Result, ASettings);
     Exit;
+  end;
   LRoot := NormalizeDir(ARootDir);
   LCwd := NormalizeDir(ACwd);
   if LCwd = '' then
@@ -460,6 +524,7 @@ begin
       end;
     end;
     Result := BuildLocked(LRoot, LCwd, ASettings);
+    CaptureSnapshot(Result, ASettings);
   finally
     FMu.Release;
   end;

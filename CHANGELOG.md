@@ -8,6 +8,13 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-09 — 0.3.0 W1 F06b 上下文不可变快照
+
+- `context.prompt` 新增 `TContextSnapshot`（Text/SourceHash/Epoch/Files/ProjectBytes/Truncated/MaxBytes）与 `TContextPromptCache.Snapshot`/`ReinjectAfterCompaction`。
+- `SourceHash` = FNV-1a64(Text + 文件 path/size/mtime/included)；内容不变二次请求字节/hash 相同、epoch 不变；失效/压缩重注入 epoch+1 且 Text/Hash 保持；禁用时空 Text 仍 hash。
+- 缓存命中仍只 stat（≤0.5ms），装配 ≤5ms 保持；0.4 内容寻址 delta/world-state diff 留卡。
+- 文档 runtime CONTRACT §3.15、module-registry；测试 `test-context-prompt` 13/0/0。
+
 ## 2026-12-09 — 0.3.0 W1 F04 inbox/steer 安全边界
 
 - 新增 `TInboxDeliveryState`/`InboxDeliveryAllowed`（工具体间、非压缩/取消/移动才交付；mid-tool 不交、队列保留）与 `TInboxKind`（input/steer-current/steer-next）。

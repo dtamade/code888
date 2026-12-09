@@ -339,6 +339,7 @@ code888.config	nextpas.core.path	baseline	-
 code888.config	nextpas.core.regex	baseline	-
 code888.config	nextpas.core.text.conv	baseline	-
 code888.context.prompt	nextpas.core.base	baseline	-
+code888.context.prompt	nextpas.core.checksum.fnv64	baseline	-
 code888.context.prompt	nextpas.core.fs	baseline	-
 code888.context.prompt	nextpas.core.path	baseline	-
 code888.context.prompt	nextpas.core.sync	baseline	-

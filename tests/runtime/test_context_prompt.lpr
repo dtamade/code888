@@ -678,6 +678,58 @@ begin
   end;
 end;
 
+procedure TestSnapshotAndReinject;
+var
+  LRoot: string;
+  LCache: TContextPromptCache;
+  LAsm: TContextAssembly;
+  Snap, Snap2, Re: TContextSnapshot;
+begin
+  LRoot := NewWorkDir('snapshot');
+  try
+    WriteFileText(Join(LRoot, 'AGENTS.md'), 'SNAPSHOT-RULE');
+    LCache := TContextPromptCache.Create;
+    try
+      LAsm := LCache.Resolve(LRoot, LRoot, EnabledSettings(kContextMaxBytesDefault));
+      Snap := LCache.Snapshot;
+      CheckEqual(LAsm.Text, Snap.Text, 'snapshot text matches assembly');
+      CheckTrue(Snap.SourceHash <> '', 'snapshot source hash non-empty');
+      CheckEqual(Int64(kContextMaxBytesDefault), Snap.MaxBytes, 'snapshot budget');
+      CheckEqual(0, Snap.Epoch, 'initial epoch 0');
+      { 无变更二次请求：字节与 hash 相同（epoch 不变）。 }
+      LCache.Resolve(LRoot, LRoot, EnabledSettings(kContextMaxBytesDefault));
+      Snap2 := LCache.Snapshot;
+      CheckEqual(Snap.Text, Snap2.Text, 'same request bytes');
+      CheckEqual(Snap.SourceHash, Snap2.SourceHash, 'same source hash');
+      CheckEqual(Snap.Epoch, Snap2.Epoch, 'same epoch on cache hit');
+      { 失效 → epoch+1；重注入 → epoch+1 且 text/hash 不变。 }
+      LCache.Invalidate;
+      Re := LCache.ReinjectAfterCompaction;
+      CheckTrue(Re.Epoch > Snap.Epoch, 'reinject bumps epoch');
+      CheckEqual(Snap.Text, Re.Text, 'reinject keeps text');
+      CheckEqual(Snap.SourceHash, Re.SourceHash, 'reinject keeps hash');
+      LCache.Resolve(LRoot, LRoot, EnabledSettings(kContextMaxBytesDefault));
+      Snap := LCache.Snapshot;
+      CheckTrue(Snap.Epoch >= Re.Epoch, 'resolve after invalidate keeps epoch');
+      { 内容变化 → hash 变化。 }
+      MsSleep(20);
+      WriteFileText(Join(LRoot, 'AGENTS.md'), 'SNAPSHOT-RULE-V2');
+      LCache.Resolve(LRoot, LRoot, EnabledSettings(kContextMaxBytesDefault));
+      Snap2 := LCache.Snapshot;
+      CheckTrue(Snap2.SourceHash <> Snap.SourceHash, 'content change hash');
+      { 关闭 → 空快照。 }
+      LCache.Resolve(LRoot, LRoot, DisabledSettings);
+      Snap := LCache.Snapshot;
+      CheckEqual('', Snap.Text, 'disabled snapshot empty');
+      CheckTrue(Snap.SourceHash <> '', 'disabled snapshot still hashed');
+    finally
+      LCache.Free;
+    end;
+  finally
+    RemoveAll(LRoot);
+  end;
+end;
+
 begin
   T := TTestSuite.Create('context-prompt');
   T.Test('base prompt deterministic', @TestBasePromptDeterministic);
@@ -693,6 +745,7 @@ begin
   T.Test('runtime config disables injection', @TestRuntimeConfigDisablesInjection);
   T.Test('runtime config budget', @TestRuntimeConfigBudget);
   T.Test('runtime reinjects every turn', @TestRuntimeReinjectsEveryTurn);
+  T.Test('F06b snapshot/hash/epoch/reinject', @TestSnapshotAndReinject);
   if not T.Run then
     Halt(1);
 end.

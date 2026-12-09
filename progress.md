@@ -19115,3 +19115,12 @@
 - 验证：`make test-inbox` 5/0/0；docs-check/check-docs-truth/check-modules/duplication PASS（allowlist 重生成后）。
 - 结论：F04 输入边界/ACK/恢复/steer 有界门测落地；kill -9 工具副作用账本沿用既有 journal/tool ledger，不重写。
 - 下一步：W1 F06b（context 不可变快照）。
+
+## Phase 0.3.0-F06b — 上下文不可变快照（2026-12-10）
+
+- 时间：开始 2026-12-10 06:10，结束 2026-12-10 06:50（+0800）
+- 目标：F06b 0.3.0 切片——请求级不可变快照、source hash、压缩 epoch/重注入、预算、无变更字节相同。
+- 改动：`src/code888.context.prompt.pas` 新增 `TContextSnapshot`、`Snapshot`、`ReinjectAfterCompaction`、epoch/hash 捕获；`tests/runtime/test_context_prompt.lpr` +1 腿；runtime CONTRACT §3.15；module-registry；ROADMAP/CHANGELOG。
+- 验证：`build/bin/test_context_prompt` 13/0/0（快照文本/hash/预算、无变更字节相同、失效/重注入 epoch、内容变化 hash、禁用空文本）。
+- 结论：F06b 0.3.0 快照/hash/epoch 落地；0.4 delta/world-state diff 按卡保留。
+- 下一步：W1 身份/安装/生态（A05/D01b/R01/I01a/E02/P03b）。
