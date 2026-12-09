@@ -37,6 +37,7 @@ begin
   CheckEqual(Int64(5), L.CacheWriteInputTokens, 'cache write');
   CheckEqual(Int64(7), L.ReasoningTokens, 'reasoning');
   CheckEqual(Int64(1234), L.CostNanos, 'provider cost');
+  CheckEqual(Ord(ucsProvider), Ord(L.CostSource), 'cost source provider');
   CheckEqual(1, L.Turns, 'turns');
   CheckFalse(L.Unknown, 'known');
   UsageAccumulate(L, U, True);
@@ -55,7 +56,11 @@ begin
   CheckEqual(Int64(0), EstimateCostNanos(1000, 1000, 3, 15, False), 'unknown price');
   CheckTrue(Pos('"input_tokens":200', UsageLedgerToJson(L)) > 0, 'json input');
   CheckTrue(Pos('"unknown":true', UsageLedgerToJson(L)) > 0, 'json unknown');
+  CheckTrue(Pos('"cost_source":"provider"', UsageLedgerToJson(L)) > 0,
+    'json cost source');
   CheckTrue(Pos('input=200', UsageLedgerToPlain(L)) > 0, 'plain input');
+  CheckTrue(Pos('cost_source=provider', UsageLedgerToPlain(L)) > 0,
+    'plain cost source');
 end;
 
 procedure TestBudgetEmitsUsageEvent;

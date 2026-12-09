@@ -306,6 +306,30 @@ code888 0.2.0 的强项是**可验证内核**：
 - **完成标准**：usage/cost 可查可解释；默认不联网；文档口径。
 - **落地结果（2026-12-09）**：新增 `code888.runtime.usage`（`TUsageLedger` input/output/total/cache-read/cache-write/reasoning/cost_nanos/turns/unknown；`UsageAccumulate`/`UsageDelta`/`EstimateCostNanos`/JSON/plain）与 `runtime.budget` 累计（`WeightedTokens` 每轮 sample 落 `usage_update` 事件，phase budget；未知 usage 显式 unknown）。新增 `code888.cli.usageops` + `code888 usage [--session <id>] [--format plain|json]`（本地只读、默认当前 workspace 最近会话、无会话零数值+unknown、错误 1；零网络）。TUI 状态行沿用既有 `budget=used/limit`（token 面），不新增请求。门测：`test-usage` 2/0/0（ledger/delta/estimate/JSON/unknown + budget 事件）、`check-usage` 真机 PASS（fake analyze→usage JSON 双跑字节一致、input=1/output=10/total=11/turns=1/unknown=false、无会话 unknown、错误路径）、`check-cli-contract` 193 项、test-phase1 244/0/0。**遗留（0.4）**：catalog 单价成本估算接入（当前 provider CostNanos 优先、0=未知）、完整限额/多 provider 价格表。
 
+### A05b usage 成本来源（A05 派生，0.3.0 补丁）
+
+- **问题**：A05 的 `cost_nanos` 只在 provider 返回 CostNanos 时非零；catalog 已有单价却未用于估算，`usage` 输出无法解释 0 成本。
+- **根因**：A05 首切片只做 ledger/事件/CLI，价格来源留 0.4；CLI 未读会话 meta 的 provider/model。
+- **目标形态**：`usage` 汇总后若 provider 成本为 0，按会话 `provider_name/model` 查 catalog 单价估算，输出 `cost_source=provider|estimated|unknown`；未知价格保持 0/unknown，不伪造。
+- **涉及范围**：`runtime.usage`（CostSource）、`cli.usageops`、`scripts/check_usage.py`、`docs/remediation.md`。
+- **API·架构**：`TUsageCostSource = ucsUnknown/ucsProvider/ucsEstimated` additive；JSON/plain 增 `cost_source`；估算复用 `EstimateCostNanos`（1USD=1e10 nanos）。
+- **前置依赖**：A05、A03a。
+- **测试与验证**：`test-usage` provider 来源断言；`check-usage` 把 fake 会话 meta 改为 anthropic/claude-sonnet-4-20250514 后断言 `cost_source=estimated` 且 cost_nanos>0；fake 默认 `unknown`；未知模型保持 unknown/0。
+- **完成标准**：成本可解释；负控（未知价格不伪造）绿。
+- **落地结果（2026-12-10）**：`TUsageLedger.CostSource` + JSON/plain `cost_source`；`cli.usageops` 在汇总后按会话 `ProviderName/ModelName` catalog 单价估算；`check-usage` 新增 estimated 负控/正控。证据：`{SCRATCH}/a05b-test.log`、`a05b-gate.log`；`test-usage` 2/0/0、`check-usage` PASS。
+
+### A05c usage 多 provider 映射/预算余量（A05b 派生，0.3.0 下一刀）
+
+- **问题**：A05b 只覆盖 catalog 可解析的 provider/model；无 usage 的 provider、缓存/推理 token 跨协议映射、`budget remaining` 仍无单源；`usage` 不显示预算余量。
+- **根因**：A05 首切片只用 `TTokenUsage` 最小字段；A05b 只做成本来源。
+- **目标形态**：为 openai/anthropic/gemini/grok/fake/replay 建立 usage 字段映射表（cache read/write/reasoning/total，未知显式）；`usage` 输出 `budget_remaining_tokens/tools`（会话 budget 单源）；provider 不支持 usage 时 `unknown=true` 且不估算成本。
+- **涉及范围**：`provider.*` usage 折叠、`runtime.usage`、`runtime.budget`、`cli.usageops`、`tests/runtime/test_usage.lpr`、`docs/config/KEYS.md`。
+- **API·架构**：`TUsageFieldMapping` 纯表 + `UsageFromDelta` 单源；预算余量只读 session budget，不发请求。
+- **前置依赖**：A05b、A03a。
+- **测试与验证**：六 provider fake 固定 usage 表；cache/reasoning 映射；未知 usage；预算余量；负控（错映射/伪造成本变红）。
+- **完成标准**：映射表/预算余量/负控；文档口径。
+- **优先级**：P1（A05 完整 0.4 前的最小 0.3 补丁）。
+
 ### I01 ACP 服务器
 
 - **问题**：无编辑器无关协议；IDE 靠自写 server/LSP（G10）。
@@ -318,6 +342,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：握手 ≤200ms；事件 p95 ≤50ms；无 per-session 进程。
 - **兼容·迁移**：新增；server/LSP 不变；session 格式复用。
 - **完成标准**：ACP 客户端完成编辑+审批+取消+恢复；golden/真实证据；文档。
+- **处置（2026-12-10）**：**BLOCKED（external ACP client/display）**——本环境无 Zed/Neovim 可执行、无图形显示；未交付 `server.acp.pas`/golden 帧，未验证真实客户端编辑+审批+取消+恢复。前置：安装 Zed（ACP）或 Neovim ACP 客户端并可启动显示后，按本卡实现/复跑。
 
 ### I02 官方 VS Code 扩展
 
@@ -383,6 +408,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：attach ≤500ms；环有界；10 会话预算。
 - **兼容·迁移**：新增；`jobs list` 保留；会话格式不变。
 - **完成标准**：CLI e2e 全生命周期；daemon 崩溃不丢已完成 turn；补全/文档。
+- **处置（2026-12-10）**：**BLOCKED（daemon detachable-turn RPC contract absent）**——现有 `turn/run` 异步路径把响应绑定到机器终态、无立即 ACK/后台注册/attach 输入通道；未交付 `cli.bgops` 与生命周期 e2e。前置：新增 daemon `bg/start|list|logs|attach|stop|rm` RPC 合同并保持 server schema/golden 同步；本卡不伪造本地 detach 替身。
 
 ### R02 远程 TLS + 设备配对（扩展现有 pair/TLS）
 
@@ -562,6 +588,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：验签 ≤100ms；启动检查 ≤50ms。
 - **兼容·迁移**：本地开发 `--trust local`；市场默认签名。
 - **完成标准**：负控全红；文档明示“插件=用户权限”。
+- **处置（2026-12-10）**：**BLOCKED（upstream E01 manifest/registry absent）**——本仓无 plugin manifest/registry/loader（E01 未交付）；未实现 `plugins.trust`/能力门/吊销。前置：E01 先落 manifest + registry + component hash 协议；本卡不造与 E01 平行的第二套插件系统。
 
 ### E03 hooks 12+ 事件与处理器（0.3.0）
 

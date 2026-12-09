@@ -19,6 +19,8 @@ uses
   code888.protocol.types;
 
 type
+  TUsageCostSource = (ucsUnknown, ucsProvider, ucsEstimated);
+
   TUsageLedger = record
     InputTokens: Int64;
     OutputTokens: Int64;
@@ -28,6 +30,7 @@ type
     CacheWriteInputTokens: Int64;
     ReasoningTokens: Int64;
     CostNanos: Int64;   { 0 = 未知/未估算 }
+    CostSource: TUsageCostSource; { provider / estimated / unknown }
     Turns: Integer;
     Unknown: Boolean;   { 至少一轮 provider 未给 usage }
   end;
@@ -42,6 +45,7 @@ function EstimateCostNanos(AInputTokens, AOutputTokens: Int64;
 { 合并/差值（会话累计 - 已报累计）。 }
 function UsageSum(const A, B: TUsageLedger): TUsageLedger;
 function UsageDelta(const ATotal, AReported: TUsageLedger): TUsageLedger;
+function UsageCostSourceToStr(ASource: TUsageCostSource): string;
 function UsageLedgerToJson(const L: TUsageLedger): string;
 function UsageLedgerToPlain(const L: TUsageLedger): string;
 
@@ -71,7 +75,10 @@ begin
   Inc(L.CacheWriteInputTokens, U.CacheWriteInputTokens);
   Inc(L.ReasoningTokens, U.ReasoningTokens);
   if U.CostNanos > 0 then
+  begin
     Inc(L.CostNanos, U.CostNanos);
+    L.CostSource := ucsProvider;
+  end;
   Inc(L.Turns);
 end;
 
@@ -105,6 +112,14 @@ begin
   Result.CacheWriteInputTokens := A.CacheWriteInputTokens + B.CacheWriteInputTokens;
   Result.ReasoningTokens := A.ReasoningTokens + B.ReasoningTokens;
   Result.CostNanos := A.CostNanos + B.CostNanos;
+  if B.CostSource = ucsProvider then
+    Result.CostSource := ucsProvider
+  else if A.CostSource = ucsProvider then
+    Result.CostSource := ucsProvider
+  else if (A.CostSource = ucsEstimated) or (B.CostSource = ucsEstimated) then
+    Result.CostSource := ucsEstimated
+  else
+    Result.CostSource := ucsUnknown;
   Result.Turns := A.Turns + B.Turns;
   Result.Unknown := A.Unknown or B.Unknown;
 end;
@@ -122,8 +137,18 @@ begin
     AReported.CacheWriteInputTokens;
   Result.ReasoningTokens := ATotal.ReasoningTokens - AReported.ReasoningTokens;
   Result.CostNanos := ATotal.CostNanos - AReported.CostNanos;
+  Result.CostSource := ATotal.CostSource;
   Result.Turns := ATotal.Turns - AReported.Turns;
   Result.Unknown := ATotal.Unknown;
+end;
+
+function UsageCostSourceToStr(ASource: TUsageCostSource): string;
+begin
+  case ASource of
+    ucsProvider: Result := 'provider';
+    ucsEstimated: Result := 'estimated';
+    else Result := 'unknown';
+  end;
 end;
 
 function UsageLedgerToJson(const L: TUsageLedger): string;
@@ -140,6 +165,7 @@ begin
   B.Key('cache_write_tokens'); B.Int(L.CacheWriteInputTokens);
   B.Key('reasoning_tokens'); B.Int(L.ReasoningTokens);
   B.Key('cost_nanos'); B.Int(L.CostNanos);
+  B.Key('cost_source'); B.Str(UsageCostSourceToStr(L.CostSource));
   B.Key('turns'); B.Int(L.Turns);
   B.Key('unknown'); B.Bool(L.Unknown);
   B.EndObject;
@@ -155,6 +181,7 @@ begin
     ' cache_write=' + IntToStr(L.CacheWriteInputTokens) +
     ' reasoning=' + IntToStr(L.ReasoningTokens) +
     ' cost_nanos=' + IntToStr(L.CostNanos) +
+    ' cost_source=' + UsageCostSourceToStr(L.CostSource) +
     ' turns=' + IntToStr(L.Turns) +
     ' unknown=' + BoolToStr(L.Unknown, 'true', 'false');
 end;

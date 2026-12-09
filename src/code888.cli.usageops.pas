@@ -28,6 +28,7 @@ uses
   nextpas.core.text.conv,
   code888.protocol,
   code888.protocol.types,
+  code888.provider.catalog,
   code888.session,
   code888.runtime.usage;
 
@@ -69,6 +70,7 @@ var
   S: TSession;
   L: TUsageLedger;
   Found: Boolean;
+  Entry: TCatalogEntry;
 begin
   SessId := '';
   HaveSess := False;
@@ -128,6 +130,17 @@ begin
           Found := True;
     if not Found then
       L.Unknown := True;
+    { A05b：provider 未给 CostNanos 时，按会话 provider/model 的 catalog
+      单价估算；未知价格保持 0/unknown，不伪造。 }
+    if L.CostNanos <= 0 then
+      if CatalogResolve(S.ProviderName, S.ModelName, Entry) and
+        Entry.Price.Known then
+      begin
+        L.CostNanos := EstimateCostNanos(L.InputTokens, L.OutputTokens,
+          Entry.Price.InputPerMTok, Entry.Price.OutputPerMTok, True);
+        if L.CostNanos > 0 then
+          L.CostSource := ucsEstimated;
+      end;
     if Fmt = 'json' then
     begin
       WriteLn('{"schema":"code888.usage.v1","session":"', SessId, '",',

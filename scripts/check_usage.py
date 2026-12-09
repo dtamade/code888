@@ -54,6 +54,29 @@ def main():
                 fail.append(f"total mismatch {d['total_tokens']}")
             if d["cost_nanos"] < 0:
                 fail.append("negative cost")
+            if d.get("cost_source") != "unknown":
+                fail.append(f"fake cost_source {d.get('cost_source')}")
+        # A05b: catalog price estimation when provider cost is absent.
+        base = os.path.join(home, ".code888", "sessions")
+        meta = None
+        for dp, _, fs in os.walk(base):
+            if "meta.json" in fs and os.path.basename(dp) == "usage-a":
+                meta = os.path.join(dp, "meta.json")
+                break
+        if not meta:
+            fail.append("usage-a meta missing")
+        else:
+            doc = json.load(open(meta))
+            doc["provider_name"] = "anthropic"
+            doc["model"] = "claude-sonnet-4-20250514"
+            json.dump(doc, open(meta, "w"))
+            e = run(home, ["usage", "--session", "usage-a", "--format", "json"])
+            if e.returncode != 0:
+                fail.append(f"estimated usage rc={e.returncode}")
+            else:
+                d = parse_usage(e.stdout)
+                if d.get("cost_source") != "estimated" or d["cost_nanos"] <= 0:
+                    fail.append(f"catalog estimate missing: {d}")
         p = run(home, ["usage", "--session", "usage-a"])
         if p.returncode != 0 or "unknown=false" not in p.stdout:
             fail.append(f"plain usage: rc={p.returncode} {p.stdout[:200]}")

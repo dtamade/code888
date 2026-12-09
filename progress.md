@@ -19141,3 +19141,12 @@
 - 验证：`gh release view v0.3.0` → `release not found`（v0.2.0 有 6 资产）；`make check-install-channels INSTALL_CHANNELS_RUN=1` **PASS**（signed/unsigned/篡改 SHA/离线/只读 prefix/卸载保留数据；本地 0.3.0 fixture）。
 - 结论：**BLOCKED（external GitHub 0.3.0 assets）**；本地安装代码路径正负控全绿，真实 0.3.0 资产下载/安装身份未验证。解除前置：发布 v0.3.0 资产（D05b/P03c）。
 - 下一步：R01（`code888 bg`）。
+
+## Phase 0.3.0-A05b — usage 成本来源（2026-12-10）
+
+- 时间：2026-12-10 08:40–09:10（+0800）
+- 目标：A05 遗留（cost_nanos=0）派生卡——成本来源可解释。
+- 改动：`runtime.usage` 增 `TUsageCostSource`/`cost_source`；`cli.usageops` 按会话 provider/model catalog 价格估算；`check_usage.py` 增 estimated 正控；`test-usage` 断言 provider 来源。
+- 验证：`make test-usage` 2/0/0；`make check-usage` PASS（fake=unknown、anthropic/claude-sonnet-4-20250514=estimated 且 cost_nanos>0）；docs/check-modules 待最终门。
+- 结论：A05b DONE（derived）；下一债务 A05c（多 provider usage 映射/预算余量）已写卡。
+- 下一步：A05c。

@@ -8,6 +8,13 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-10 — 0.3.0 W1 A05b usage 成本来源（A05 派生）
+
+- `TUsageLedger.CostSource`（provider/estimated/unknown）+ JSON/plain `cost_source`；`UsageSum/Delta` 保留来源。
+- `usage` 在 provider CostNanos=0 时按会话 `provider_name/model` 的 catalog 单价估算（复用 `EstimateCostNanos`）；未知价格保持 0/unknown，不伪造。
+- `check_usage.py` 增加 anthropic/catalog estimated 正控；`test-usage` 2/0/0。
+- 文档 A05b 卡与下一债务 A05c（多 provider usage 映射/预算余量）。
+
 ## 2026-12-09 — 0.3.0 W1 A05 usage/cost
 
 - 新增 `code888.runtime.usage`：`TUsageLedger`（input/output/total/cache-read/cache-write/reasoning/cost_nanos/turns/unknown）+ accumulate/delta/JSON/plain；`EstimateCostNanos` 单价估算（catalog 未知不伪造）。
