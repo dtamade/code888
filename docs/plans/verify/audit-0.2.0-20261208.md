@@ -102,6 +102,7 @@
   （`RELEASE_VERIFY_HEAVY=0`，重门单独跑）。
 - `v0.2.0` tag worktree：`accept-0.2.0` **PASS**。
 - `check-tui-pty-fast` 4/4 PASS；docs 三门 rc=0。
-- `bench-check` 在 shared host loadavg 21.9–36.3 下边界抖动：两次完整复跑（2-7 / 0-4,6-9）的
-  `session.open.append-reopen/63k` 为 20,263µs / 21,107µs > 20,000µs（+1.3% / +5.5%）；独立
-  `bench_tui` `VIEWPORT_200R` 242,752ns PASS。按 goal 规则保留原始失败与负载，不重跑择优。
+- 性能门：R842b 快开尾段加载 + 原地追平后，`FULL=1 make bench-check`（pinned core，
+  `taskset -c 7,10,14`，loadavg 21.9–36.3）**rc=0**；`session.open.append-reopen/63k`
+  **19.462ms PASS**（min 13.8ms），冷开 91.815ms WARN，TUI 加载门 9/9 PASS。
+  此前 shared-host 8-CPU 竞争轮的 20,263/21,107µs 失败与 `VIEWPORT_200R` 472µs 均保留原始记录。

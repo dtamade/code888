@@ -71,12 +71,18 @@ type
   end;
   TReplayEventRecArray = array of TReplayEventRec;
 
-  { 索引容器：内存态（Records/Snapshots 已解码） }
+  { 索引容器：内存态（Records/Snapshots 已解码）。
+    RecordsBase = Records[0] 对应的全局记录序号；快开只装尾部范围时非 0。
+    Old* 仅在增长扩展时记录扩展前的头值，供原地追平使用。 }
   TReplayIndex = record
     EventFileSize: Int64;
     Gen: QWord;
     Count: Int64;
     SeqTotal: Int64;
+    RecordsBase: Int64;
+    OldEventFileSize: Int64;
+    OldCount: Int64;
+    OldSeqTotal: Int64;
     Records: TReplayEventRecArray;
     Snapshots: TFoldSnapshotArray;
   end;
@@ -91,6 +97,12 @@ function ReplayIndexGen(const AEventsPath: string; const ASize: Int64): QWord;
   扩展结果不落盘，调用方可经 ReplayIndexStore 回写（best-effort）。 }
 function ReplayIndexLoadFile(const AIndexPath, AEventsPath: string;
   out AIndex: TReplayIndex; out AExtended: Boolean): TReplayIndexLoad;
+{ 快开范围加载：只读头 + 快照区 + 从 max(0, Count-AKeepRecords,
+  最近快照 Seq, 该快照 ring 首项) 起的尾部记录；RecordsBase 标出起点。
+  扩展语义与全量加载相同。快开消费方必须用 RecordsBase 换算下标。 }
+function ReplayIndexLoadTailFile(const AIndexPath, AEventsPath: string;
+  const AKeepRecords: Integer; out AIndex: TReplayIndex;
+  out AExtended: Boolean): TReplayIndexLoad;
 { 全量原子发布（先写临时文件再 rename）；Gen 由本函数按 EventFileSize 重算 }
 function ReplayIndexStore(const AIndexPath, AEventsPath: string;
   var AIndex: TReplayIndex): Boolean;
@@ -99,6 +111,11 @@ function ReplayIndexStore(const AIndexPath, AEventsPath: string;
   任何不一致返回 False（索引保持旧态，下次打开扩展/重建）。 }
 function ReplayIndexAppendLines(const AIndexPath, AEventsPath: string;
   const AExpectedSize: Int64; const ALines: TStringArray): Boolean;
+{ 记录表原地追加（写侧/快开扩展共用）：不读全档、不重写 63k 记录，
+  只在表尾写新增 16B 记录并定点更新 64B 头。ANewSeqLines 含空白物理行。 }
+function ReplayIndexAppendRecs(const AIndexPath, AEventsPath: string;
+  const AExpectedSize: Int64; const ANewRecords: TReplayEventRecArray;
+  const ANewSeqLines: Int64): Boolean;
 { 删除旁车（缺失亦 True；只用于损坏/缩小后的自愈前清） }
 function ReplayIndexDrop(const AIndexPath: string): Boolean;
 { 单行记录投影（写侧/扩展侧共用；含行尾换行的原始字节 CRC32） }
@@ -783,37 +800,357 @@ begin
   Result := rilHit;
 end;
 
+{ 范围加载：只读头 + 快照区 + 尾部记录；记录表起点见 RecordsBase。
+  头/快照/记录校验口径与全量加载一致，额外只信任被读入的尾部范围：
+  首记录（采样 CRC）、Base-1 边界记录、尾部单调性与末记录采样。 }
+function ReplayIndexLoadTailFile(const AIndexPath, AEventsPath: string;
+  const AKeepRecords: Integer; out AIndex: TReplayIndex;
+  out AExtended: Boolean): TReplayIndexLoad;
+var
+  H: array[0..63] of Byte;
+  B, SnapB, RecB, NewB: TBytes;
+  IndexSize, ASize, SnapBytes, TableOff, RecEnd, Base, PrevEnd, FirstOff: Int64;
+  Count, SeqTotal, I, N, NewSize, P, LineStart, OldSize, OldCount, OldSeq: Int64;
+  Gen: QWord;
+  F: IFile;
+  Got: SizeUInt;
+  SnapOff, LastSnap: Integer;
+  S, Last: TFoldSnapshot;
+  Recs, NewRecs: TReplayEventRecArray;
+  Rec: TReplayEventRec;
+  RingFirst, RingLast: Int64;
+  NewCount, NewSeq: Int64;
+  LineLen: Integer;
+begin
+  Result := rilStale;
+  AIndex := Default(TReplayIndex);
+  AExtended := False;
+  Recs := nil;
+  if (AIndexPath = '') or (AEventsPath = '') then
+    Exit;
+  try
+    if not Exists(AIndexPath) then
+      Exit(rilMissing);
+    ASize := FileSize(AEventsPath);
+    F := Open(AIndexPath, [fmRead]);
+    try
+      IndexSize := F.Size;
+      if IndexSize < kReplayIndexHeaderSize then
+        Exit;
+      SetLength(B, kReplayIndexHeaderSize);
+      F.Seek(0, soBeginning);
+      Got := F.Read(B[0], kReplayIndexHeaderSize);
+      if Got <> SizeUInt(kReplayIndexHeaderSize) then
+        Exit;
+    finally
+      F := nil;
+    end;
+  except
+    Exit;
+  end;
+  if not Magic6Ok(B) then
+    Exit;
+  if GetU16(B, 6) <> kReplayIndexVersion then
+    Exit;
+  Move(B[0], H[0], kReplayIndexHeaderSize);
+  if GetU32(H, 60) <> HeaderCrcOf(H) then
+    Exit;
+  AIndex.EventFileSize := Int64(GetU64(H, 8));
+  Gen := GetU64(H, 16);
+  Count := Int64(GetU64(H, 24));
+  SeqTotal := Int64(GetU64(H, 32));
+  SnapBytes := Int64(GetU64(H, 40));
+  TableOff := Int64(GetU64(H, 48));
+  if (AIndex.EventFileSize < 0) or (Count < 0) or (SeqTotal < Count) or
+    (SnapBytes < 0) or (TableOff <> kReplayIndexHeaderSize + SnapBytes) then
+    Exit;
+  if Count > High(Integer) then
+    Exit;
+  RecEnd := TableOff + Count * kReplayIndexRecSize;
+  if (RecEnd < TableOff) or (RecEnd > IndexSize) then
+    Exit;
+  if AIndex.EventFileSize > ASize then
+    Exit;
+  if Gen <> ReplayIndexGen(AEventsPath, AIndex.EventFileSize) then
+    Exit;
+  { 快照区整段读入（~几十 KiB，远小于记录表 1 MB）；严格解码到 TableOff。 }
+  if SnapBytes > 16 * 1024 * 1024 then
+    Exit;
+  if SnapBytes > 0 then
+  begin
+    try
+      F := Open(AIndexPath, [fmRead]);
+      try
+        SetLength(SnapB, Integer(SnapBytes));
+        F.Seek(kReplayIndexHeaderSize, soBeginning);
+        Got := F.Read(SnapB[0], SizeUInt(SnapBytes));
+        if Got <> SizeUInt(SnapBytes) then
+          Exit;
+      finally
+        F := nil;
+      end;
+    except
+      Exit;
+    end;
+    SnapOff := 0;
+    while SnapOff < Integer(SnapBytes) do
+    begin
+      if not TryDecodeSnapshot(SnapB, SnapOff, Integer(SnapBytes), S) then
+        Exit;
+      if (S.Seq < 0) or (S.Seq > Count) or (S.MsgCount < 0) then
+        Exit;
+      N := System.Length(AIndex.Snapshots);
+      SetLength(AIndex.Snapshots, N + 1);
+      AIndex.Snapshots[N] := S;
+    end;
+  end;
+  LastSnap := System.Length(AIndex.Snapshots) - 1;
+  if LastSnap < 0 then
+    Exit;
+  Last := AIndex.Snapshots[LastSnap];
+  RingFirst := Last.Seq;
+  RingLast := Last.Seq;
+  if System.Length(Last.Ring) > 0 then
+  begin
+    RingFirst := Last.Ring[0];
+    RingLast := Last.Ring[System.Length(Last.Ring) - 1];
+    if (RingFirst < 0) or (RingLast < RingFirst) or (RingLast > Count) then
+      Exit;
+  end;
+  Base := Count - AKeepRecords;
+  if Base < 0 then
+    Base := 0;
+  if Last.Seq < Base then
+    Base := Last.Seq;
+  if RingFirst < Base then
+    Base := RingFirst;
+  if (Base < 0) or (Base > Count) then
+    Exit;
+  OldSize := AIndex.EventFileSize;
+  OldCount := Count;
+  OldSeq := SeqTotal;
+  Recs := nil;
+  PrevEnd := 0;
+  FirstOff := 0;
+  { 首记录 + Base-1 边界：首记录保留采样 CRC；边界防止 Base 前记录越界。 }
+  if Base > 0 then
+  begin
+    SetLength(B, kReplayIndexRecSize);
+    try
+      F := Open(AIndexPath, [fmRead]);
+      try
+        F.Seek(TableOff, soBeginning);
+        Got := F.Read(B[0], kReplayIndexRecSize);
+        if Got <> SizeUInt(kReplayIndexRecSize) then
+          Exit;
+      finally
+        F := nil;
+      end;
+    except
+      Exit;
+    end;
+    Rec.Offset := GetU64(B, 0);
+    Rec.Len := GetU32(B, 8);
+    Rec.Crc := GetU32(B, 12);
+    if not SampleRecOk(AEventsPath, Rec, AIndex.EventFileSize) then
+      Exit;
+    try
+      F := Open(AIndexPath, [fmRead]);
+      try
+        F.Seek(TableOff + (Base - 1) * kReplayIndexRecSize, soBeginning);
+        Got := F.Read(B[0], kReplayIndexRecSize);
+        if Got <> SizeUInt(kReplayIndexRecSize) then
+          Exit;
+      finally
+        F := nil;
+      end;
+    except
+      Exit;
+    end;
+    PrevEnd := Int64(GetU64(B, 0)) + Int64(GetU32(B, 8));
+    if (PrevEnd <= 0) or (PrevEnd > AIndex.EventFileSize) then
+      Exit;
+  end;
+  N := Count - Base;
+  if N > High(Integer) div kReplayIndexRecSize then
+    Exit;
+  SetLength(Recs, Integer(N));
+  if N > 0 then
+  begin
+    SetLength(B, Integer(N) * kReplayIndexRecSize);
+    try
+      F := Open(AIndexPath, [fmRead]);
+      try
+        F.Seek(TableOff + Base * kReplayIndexRecSize, soBeginning);
+        Got := F.Read(B[0], SizeUInt(System.Length(B)));
+        if Got <> SizeUInt(System.Length(B)) then
+          Exit;
+      finally
+        F := nil;
+      end;
+    except
+      Exit;
+    end;
+    P := 0;
+    for I := 0 to Integer(N) - 1 do
+    begin
+      Recs[I].Offset := GetU64(B, Integer(P));
+      Inc(P, 8);
+      Recs[I].Len := GetU32(B, Integer(P));
+      Inc(P, 4);
+      Recs[I].Crc := GetU32(B, Integer(P));
+      Inc(P, 4);
+      if (Recs[I].Len = 0) or
+        (Int64(Recs[I].Offset) + Int64(Recs[I].Len) > AIndex.EventFileSize) then
+        Exit;
+      if I = 0 then
+      begin
+        FirstOff := Int64(Recs[I].Offset);
+        if FirstOff < PrevEnd then
+          Exit;
+      end
+      else
+      begin
+        PrevEnd := Int64(Recs[I - 1].Offset) + Int64(Recs[I - 1].Len);
+        if Int64(Recs[I].Offset) < PrevEnd then
+          Exit;
+      end;
+    end;
+    if not SampleRecOk(AEventsPath, Recs[Integer(N) - 1],
+      AIndex.EventFileSize) then
+      Exit;
+    if (Base = 0) and
+      (not SampleRecOk(AEventsPath, Recs[0], AIndex.EventFileSize)) then
+      Exit;
+    if System.Length(Last.Ring) > 0 then
+    begin
+      if not SampleRecOk(AEventsPath,
+        Recs[Integer(RingFirst - Base)], AIndex.EventFileSize) then
+        Exit;
+      if not SampleRecOk(AEventsPath,
+        Recs[Integer(RingLast - Base)], AIndex.EventFileSize) then
+        Exit;
+    end;
+  end;
+  { 文件增长：只扫新增字节（与全量加载同口径）。 }
+  NewCount := Count;
+  NewSeq := SeqTotal;
+  if ASize > OldSize then
+  begin
+    if ASize <= 0 then
+      Exit;
+    NewSize := ASize - OldSize;
+    if (NewSize <= 0) or (NewSize > High(Integer)) then
+      Exit;
+    try
+      F := Open(AEventsPath, [fmRead]);
+      try
+        SetLength(NewB, 1);
+        F.Seek(F.Size - 1, soBeginning);
+        if F.Read(NewB[0], 1) <> 1 then
+          Exit;
+        if NewB[0] <> 10 then
+          Exit;
+        SetLength(NewB, Integer(NewSize));
+        F.Seek(OldSize, soBeginning);
+        Got := F.Read(NewB[0], SizeUInt(NewSize));
+        if Got <> SizeUInt(NewSize) then
+          Exit;
+      finally
+        F := nil;
+      end;
+    except
+      Exit;
+    end;
+    NewRecs := nil;
+    P := 0;
+    while P < NewSize do
+    begin
+      LineStart := P;
+      while (P < NewSize) and (NewB[P] <> 10) do
+        Inc(P);
+      if P >= NewSize then
+        Exit;
+      Inc(P);
+      LineLen := Integer(P - LineStart);
+      if not SpanBlank(NewB, Integer(LineStart), LineLen) then
+      begin
+        N := System.Length(NewRecs);
+        SetLength(NewRecs, N + 1);
+        NewRecs[N].Offset := QWord(OldSize + LineStart);
+        NewRecs[N].Len := LongWord(LineLen);
+        NewRecs[N].Crc := Crc32Of(NewB[Integer(LineStart)], SizeUInt(LineLen));
+        Inc(NewCount);
+      end;
+      Inc(NewSeq);
+    end;
+    if System.Length(NewRecs) > 0 then
+    begin
+      N := System.Length(Recs);
+      SetLength(Recs, N + System.Length(NewRecs));
+      for I := 0 to System.Length(NewRecs) - 1 do
+        Recs[N + I] := NewRecs[I];
+    end;
+    AExtended := True;
+  end;
+  AIndex.Gen := Gen;
+  AIndex.Count := NewCount;
+  AIndex.SeqTotal := NewSeq;
+  AIndex.RecordsBase := Base;
+  AIndex.OldEventFileSize := OldSize;
+  AIndex.OldCount := OldCount;
+  AIndex.OldSeqTotal := OldSeq;
+  AIndex.EventFileSize := ASize;
+  AIndex.Records := Recs;
+  Result := rilHit;
+end;
+
 { 头定点更新：写 64 B（CRC 重算）；记录追加从 tableOff + oldCount*16 起。
   先 records 后 header：崩溃夹缝只留下 header 未覆盖的多余尾部字节，
   读侧按 header.count 截断，下次追加从头覆盖。 }
-function ReplayIndexAppendLines(const AIndexPath, AEventsPath: string;
-  const AExpectedSize: Int64; const ALines: TStringArray): Boolean;
+function ReplayIndexAppendRecs(const AIndexPath, AEventsPath: string;
+  const AExpectedSize: Int64; const ANewRecords: TReplayEventRecArray;
+  const ANewSeqLines: Int64): Boolean;
 var
   B: TBytes;
   H: array[0..63] of Byte;
-  ASize, TableOff, RecOff, Off, Add, GSize: Int64;
-  Count, SeqTotal, I, N: Integer;
+  ASize, TableOff, RecOff, Off, PrevEnd, LastEnd: Int64;
+  Count, SeqTotal: Int64;
+  I: Integer;
   F: IFile;
   Got: SizeUInt;
   Rec: TReplayEventRec;
-  Buf: TBytes;
-  Gen2: QWord;
 begin
   Result := False;
-  if (AIndexPath = '') or (AEventsPath = '') or (AExpectedSize < 0) then
+  if (AIndexPath = '') or (AEventsPath = '') or (AExpectedSize < 0) or
+    (ANewSeqLines < 0) or (ANewSeqLines < System.Length(ANewRecords)) then
     Exit;
-  if System.Length(ALines) = 0 then
-    Exit(True);
   try
     if not Exists(AIndexPath) then
       Exit;
-    B := ReadFile(AIndexPath);
     ASize := FileSize(AEventsPath);
   except
     Exit;
   end;
-  if System.Length(B) < kReplayIndexHeaderSize then
+  if ASize < AExpectedSize then
     Exit;
+  { 只读 64B 头 + 16B 末记录；不把 1 MB 记录表拉进内存。 }
+  try
+    F := Open(AIndexPath, [fmRead]);
+    try
+      if F.Size < kReplayIndexHeaderSize then
+        Exit;
+      SetLength(B, kReplayIndexHeaderSize);
+      F.Seek(0, soBeginning);
+      Got := F.Read(B[0], kReplayIndexHeaderSize);
+      if Got <> SizeUInt(kReplayIndexHeaderSize) then
+        Exit;
+    finally
+      F := nil;
+    end;
+  except
+    Exit;
+  end;
   if not Magic6Ok(B) then
     Exit;
   if GetU16(B, 6) <> kReplayIndexVersion then
@@ -823,73 +1160,64 @@ begin
     Exit;
   if Int64(GetU64(H, 8)) <> AExpectedSize then
     Exit; { 索引未覆盖写入前尺寸（并发/旁路追加）：交给下次打开扩展 }
-  Count := Integer(GetU64(H, 24));
-  SeqTotal := Integer(GetU64(H, 32));
+  Count := Int64(GetU64(H, 24));
+  SeqTotal := Int64(GetU64(H, 32));
   TableOff := Int64(GetU64(H, 48));
   if (Count < 0) or (SeqTotal < Count) or
     (TableOff <> kReplayIndexHeaderSize + Int64(GetU64(H, 40))) then
     Exit;
-  RecOff := TableOff + Int64(Count) * kReplayIndexRecSize;
-  if RecOff > System.Length(B) then
+  RecOff := TableOff + Count * kReplayIndexRecSize;
+  if (RecOff < TableOff) or (RecOff > FileSize(AIndexPath)) then
     Exit;
+  PrevEnd := AExpectedSize;
   if Count > 0 then
   begin
-    Off := RecOff - kReplayIndexRecSize;
-    Rec.Offset := GetU64(B, Integer(Off));
-    Rec.Len := GetU32(B, Integer(Off + 8));
-    Rec.Crc := GetU32(B, Integer(Off + 12));
-    if (Int64(Rec.Offset) + Int64(Rec.Len) <> AExpectedSize) and
-      (Int64(Rec.Offset) + Int64(Rec.Len) > AExpectedSize) then
-      Exit;
-  end;
-  Add := 0;
-  for I := 0 to System.Length(ALines) - 1 do
-    Inc(Add, System.Length(ALines[I]));
-  if ASize <> AExpectedSize + Add then
-    Exit;
-  { 每行必须恰以 '\n' 收尾（写侧 AssembleWALLine 契约；否则索引不更新） }
-  for I := 0 to System.Length(ALines) - 1 do
-  begin
-    N := System.Length(ALines[I]);
-    if (N = 0) or (ALines[I][N] <> #10) or
-      (Pos(#10, Copy(ALines[I], 1, N - 1)) > 0) then
-      Exit;
-  end;
-  { gen 复核（4 KB 读；防半写/替换后错配） }
-  GSize := AExpectedSize;
-  if GSize > kReplayGenPrefix then
-    GSize := kReplayGenPrefix;
-  SetLength(Buf, Integer(GSize));
-  try
-    F := Open(AEventsPath, [fmRead]);
     try
-      if GSize > 0 then
-      begin
-        Got := F.Read(Buf[0], SizeUInt(GSize));
-        if Got <> SizeUInt(GSize) then
+      F := Open(AIndexPath, [fmRead]);
+      try
+        SetLength(B, kReplayIndexRecSize);
+        F.Seek(RecOff - kReplayIndexRecSize, soBeginning);
+        Got := F.Read(B[0], kReplayIndexRecSize);
+        if Got <> SizeUInt(kReplayIndexRecSize) then
           Exit;
+      finally
+        F := nil;
       end;
-    finally
-      F := nil;
+    except
+      Exit;
     end;
-  except
-    Exit;
+    Rec.Offset := GetU64(B, 0);
+    Rec.Len := GetU32(B, 8);
+    Rec.Crc := GetU32(B, 12);
+    if (Int64(Rec.Offset) + Int64(Rec.Len) > AExpectedSize) then
+      Exit;
+    PrevEnd := Int64(Rec.Offset) + Int64(Rec.Len);
   end;
-  if GSize > 0 then
-    Gen2 := Fnv1a64Of(Buf[0], SizeUInt(GSize))
-  else
-    Gen2 := FNV1A64_OFFSET;
-  if GetU64(H, 16) <> Gen2 then
+  if GetU64(H, 16) <> ReplayIndexGen(AEventsPath, AExpectedSize) then
     Exit;
+  LastEnd := PrevEnd;
+  for I := 0 to System.Length(ANewRecords) - 1 do
+  begin
+    Rec := ANewRecords[I];
+    if (Rec.Len = 0) or (Int64(Rec.Offset) < PrevEnd) or
+      (Int64(Rec.Offset) + Int64(Rec.Len) > ASize) then
+      Exit;
+    PrevEnd := Int64(Rec.Offset) + Int64(Rec.Len);
+    LastEnd := PrevEnd;
+  end;
+  if System.Length(ANewRecords) = 0 then
+    LastEnd := AExpectedSize;
+  if LastEnd > ASize then
+    Exit; { 记录不得越过文件尾；尾部空白行由 ANewSeqLines 单独计数 }
   { 追加记录 + 更新头（同一句柄；先记录后头） }
   try
     F := Open(AIndexPath, [fmRead, fmWrite]);
     try
       F.Seek(RecOff, soBeginning);
       Off := RecOff;
-      for I := 0 to System.Length(ALines) - 1 do
+      for I := 0 to System.Length(ANewRecords) - 1 do
       begin
-        Rec := ReplayLineRec(ALines[I], QWord(AExpectedSize + (Off - RecOff)));
+        Rec := ANewRecords[I];
         SetLength(B, kReplayIndexRecSize);
         PutU64(B, 0, Rec.Offset);
         PutU32(B, 8, Rec.Len);
@@ -898,9 +1226,9 @@ begin
           Exit;
         Inc(Off, kReplayIndexRecSize);
       end;
-      Inc(Count, System.Length(ALines));
-      Inc(SeqTotal, System.Length(ALines));
-      PutU64(H, 8, QWord(AExpectedSize + Add));
+      Inc(Count, System.Length(ANewRecords));
+      Inc(SeqTotal, ANewSeqLines);
+      PutU64(H, 8, QWord(ASize));
       PutU64(H, 24, QWord(Count));
       PutU64(H, 32, QWord(SeqTotal));
       { flags 只在旧索引已完整覆盖时保持；追加后仍覆盖到新文件尾 }
@@ -917,6 +1245,34 @@ begin
     Exit;
   end;
   Result := True;
+end;
+
+function ReplayIndexAppendLines(const AIndexPath, AEventsPath: string;
+  const AExpectedSize: Int64; const ALines: TStringArray): Boolean;
+var
+  Recs: TReplayEventRecArray;
+  I, N: Integer;
+  Off: Int64;
+begin
+  Result := False;
+  if (AIndexPath = '') or (AEventsPath = '') or (AExpectedSize < 0) then
+    Exit;
+  if System.Length(ALines) = 0 then
+    Exit(True);
+  SetLength(Recs, System.Length(ALines));
+  Off := AExpectedSize;
+  for I := 0 to System.Length(ALines) - 1 do
+  begin
+    N := System.Length(ALines[I]);
+    { 每行必须恰以 '\n' 收尾（写侧 AssembleWALLine 契约；否则索引不更新） }
+    if (N = 0) or (ALines[I][N] <> #10) or
+      (Pos(#10, Copy(ALines[I], 1, N - 1)) > 0) then
+      Exit;
+    Recs[I] := ReplayLineRec(ALines[I], QWord(Off));
+    Inc(Off, N);
+  end;
+  Result := ReplayIndexAppendRecs(AIndexPath, AEventsPath, AExpectedSize,
+    Recs, System.Length(ALines));
 end;
 
 end.

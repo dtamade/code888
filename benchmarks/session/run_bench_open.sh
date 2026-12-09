@@ -12,6 +12,8 @@
 #     BENCH_REPEAT=3       同窗重复轮数，硬卡 [1,9]；判读取每 case 最优（默认 3）
 #     BENCH_BIG=1          放行 >100k 的巨型夹具（如 1m）；未设即跳过该 size
 #     BENCH_KEEP=1         保留采样会话目录（--keep）
+#     BENCH_CPUSET         可选 taskset CPU 集（如 7,10,14）；只绑被测 harness，
+#                          prep/编译不受影响（共享宿主上隔离调度噪声）
 #     BENCH_FIXTURE_SEED / BENCH_FIXTURE_PROFILE  生成夹具时的种子/画像
 #     NEXTPAS_CORE         显式指定 core 检出（缺省按 Makefile 同口径解析）
 # 行为：
@@ -84,6 +86,21 @@ MIN_MS="${BENCH_MIN_MS:-1}"
 TIMEOUT_MS="${BENCH_TIMEOUT_MS:-900000}"
 SEED="${BENCH_FIXTURE_SEED:-20261019}"
 PROFILE="${BENCH_FIXTURE_PROFILE:-default}"
+CPUSET="${BENCH_CPUSET:-}"
+case "$CPUSET" in
+  '' ) ;;
+  *[!0-9,.-]* ) echo "run_bench_open: BENCH_CPUSET='$CPUSET' illegal" >&2; exit 2;;
+  *) command -v taskset >/dev/null 2>&1 || {
+       echo "run_bench_open: BENCH_CPUSET set but taskset missing" >&2; exit 2; };;
+esac
+
+run_harness() {
+  if [ -n "$CPUSET" ]; then
+    taskset -c "$CPUSET" "$BIN_DIR/bench_session_open" "$@"
+  else
+    "$BIN_DIR/bench_session_open" "$@"
+  fi
+}
 
 # BENCH_BIG 门：>100k 事件（含 1m 之类后缀）默认跳过，BENCH_BIG=1 才放行
 ACCEPTED=""
@@ -143,7 +160,7 @@ print_header() {
   echo "core=$NEXTPAS_CORE"
   echo "core_head=$(git -C "$NEXTPAS_CORE" rev-parse HEAD 2>/dev/null || echo '?')"
   echo "sizes=$SIZES_CSV cases=$CASES samples=$SAMPLES min_ms=$MIN_MS timeout_ms=$TIMEOUT_MS rounds=$ROUNDS"
-  echo "keep=${BENCH_KEEP:-0} seed=$SEED profile=$PROFILE"
+  echo "keep=${BENCH_KEEP:-0} cpuset=${CPUSET:-none} seed=$SEED profile=$PROFILE"
   for S in $ACCEPTED; do
     F="$FIXTURES_DIR/session-$S.jsonl"
     echo "fixture[$S] path=$F bytes=$(wc -c <"$F") lines=$(wc -l <"$F") sha256=$(sha256sum "$F" | cut -d' ' -f1)"
@@ -157,7 +174,7 @@ while [ "$ROUND" -le "$ROUNDS" ]; do
     print_header
     echo "== harness output =="
     BENCH_MIN_MS="$MIN_MS" NEXTPAS_BENCH_MIN_SAMPLES="$SAMPLES" NEXTPAS_BENCH_TIMEOUT="$TIMEOUT_MS" \
-      "$BIN_DIR/bench_session_open" --fixtures "$FIXTURES_DIR" --sizes "$SIZES_CSV" --cases "$CASES" \
+      run_harness --fixtures "$FIXTURES_DIR" --sizes "$SIZES_CSV" --cases "$CASES" \
       ${BENCH_KEEP:+--keep}
     echo "$?" > "$RC_FILE"
     echo "== end =="

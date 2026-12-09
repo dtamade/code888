@@ -35,17 +35,24 @@
 
 - `accept-0.2.0` **PASS**（signed artifact + install lifecycle + server/session/receipt/migration/readyz/permission/crash/real-LLM 全链）。
 
-## 性能门（共享宿主，如实记录）
+## 性能门（优化后 pinned CPU 全绿）
 
-- `FULL=1 make bench-check`（pinned core；loadavg 21.9–36.3）：
-  - `bench_phase1` 各段通过；TUI 轮 1 曾在 CPU 竞争下 `VIEWPORT_200R` 472,795ns > 400,000ns；
-  - 两次完整复跑（`taskset -c 2-7` 与 `taskset -c 0-4,6-9`）均在
-    `session.open.append-reopen/63k` 失败：**20,263µs / 21,107µs > 20,000µs**（+1.3% / +5.5%），
-    其余段 `pass=2/2`、`pass=1/1`、`pass=3/3`；`bench-check` rc=2。
-  - 同期独立 `bench_tui`（`taskset -c 2-7`）`VIEWPORT_200R` **242,752ns PASS**，其余 TUI 门全 PASS；
-    `bench_tui` 另一 CPU 集测得 438µs，说明单 op 计时受外部负载影响。
-- 结论：性能门在共享宿主上出现边界抖动（非代码回归证据）；按 goal 规则保留原始失败与负载，不重跑择优、
-  不以均值掩盖。专用 runner 上应复跑 `FULL=1 make bench-check` 作为发布前置。
+- 归因（`probes/session_reopen_profile.lpr`，同一 63k 夹具、同机）：
+  - 快开热路径 11.5 ms；每样本新目录冷开 12.9–16.3 ms；
+  - 原实现对 1 MB `events.idx` 整档读取并解码 63k 条：**5.79 ms**；
+  - 旁路追加后首开整档重写索引：**26–30 ms**（`ReplayIndexStore` 达 43–74 ms 于竞争轮）。
+- 优化（已落产品路径）：
+  - 新增 `ReplayIndexLoadTailFile`：只读头（64 B）+ 快照区 + `RecordsBase` 起的尾部记录，
+    索引解码 **5.79 → 0.47 ms**；`session verify` 等全量审计仍走 `ReplayIndexLoadFile`。
+  - 新增 `ReplayIndexAppendRecs`：追平只写新增 16 B 记录 + 64 B 头，不再整档重写；
+    失败丢旁车、本次装载仍用已校验的内存扩展。
+  - 追加后首开 **26–30 → 11.8 ms**（probe）。
+- `FULL=1 make bench-check`（pinned core 6ddde041，`taskset -c 7,10,14` 全套 bench，loadavg 21.9–36.3）：
+  **rc=0**；session 冷开 **91.815 ms WARN**（≤100）、追加重开 **19.462 ms PASS**（min 13.8）、
+  TUI 加载门 9/9 PASS、check-session-open-cpu PASS（6 行均带 CPU_EVIDENCE）。
+- 共享宿主 8-CPU 竞争轮曾红（`session.open.append-reopen/63k` 20,263/21,107/31,155µs，`VIEWPORT_200R` 472µs），
+  均落 `CAL_LOAD` 并保留原始失败；这不是代码回归证据。`run_bench_open.sh` 新增 `BENCH_CPUSET`
+  把被测 harness 绑到空闲核，复跑口径可审计。
 
 ## 结论
 

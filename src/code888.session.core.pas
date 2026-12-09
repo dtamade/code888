@@ -2115,6 +2115,10 @@ var
   Extended: Boolean;
   Snap: TFoldSnapshot;
   LastSnap, I, RingN, TailN, K, EvN: Integer;
+  Base: Int64;
+  NewRecs: TReplayEventRecArray;
+  NewSeqLines: Int64;
+  R: TReplayEventRec;
   ReadStart, ReadLen: Int64;
   Buf: TBytes;
   F: IFile;
@@ -2129,6 +2133,18 @@ var
   EErr: string;
   SV: TStringView;
   Evs: array of TEvent;
+
+  { 范围索引下标换算：RecordsBase 由 ReplayIndexLoadTailFile 标出。 }
+  function RecAt(const AIdx: TReplayIndex; AIndex: Int64;
+    out ARec: TReplayEventRec): Boolean;
+  var
+    Rel: Int64;
+  begin
+    Rel := AIndex - AIdx.RecordsBase;
+    Result := (Rel >= 0) and (Rel < System.Length(AIdx.Records));
+    if Result then
+      ARec := AIdx.Records[Rel];
+  end;
 
   { 记录 → 行视图：相对本次单次读入的缓冲切片，并做 CRC 校验（读侧防御）。 }
   function RecView(const R: TReplayEventRec; out V: TStringView): Boolean;
@@ -2153,7 +2169,8 @@ begin
   IdxPath := ReplayIndexPath(FPersistDir);
   if (IdxPath = '') or (ASize <= 0) then
     Exit;
-  LoadRes := ReplayIndexLoadFile(IdxPath, APath, Idx, Extended);
+  LoadRes := ReplayIndexLoadTailFile(IdxPath, APath, SessionMemCap, Idx,
+    Extended);
   if LoadRes <> rilHit then
   begin
     if LoadRes = rilStale then
@@ -2166,10 +2183,20 @@ begin
     end;
     Exit;
   end;
-  { 索引落后（旁路追加）：内存扩展已补齐，best-effort 回写一次，
-    后续打开不再重复扫增量。失败只影响下次扩展，不影响本次语义。 }
+  { 索引落后（旁路追加）：只把新增记录原地追平（16B/条 + 64B 头），
+    不再整档重写 1 MB 记录表。失败即丢派生缓存，下次全量重建；
+    本次已用内存扩展结果，语义不受影响。 }
+  Base := Idx.RecordsBase;
   if Extended and (not FReadOnlyLoad) then
-    ReplayIndexStore(IdxPath, APath, Idx);
+  begin
+    SetLength(NewRecs, Integer(Idx.Count - Idx.OldCount));
+    for I := 0 to System.High(NewRecs) do
+      NewRecs[I] := Idx.Records[Idx.OldCount - Base + I];
+    NewSeqLines := Idx.SeqTotal - Idx.OldSeqTotal;
+    if not ReplayIndexAppendRecs(IdxPath, APath, Idx.OldEventFileSize,
+      NewRecs, NewSeqLines) then
+      ReplayIndexDrop(IdxPath);
+  end;
   if Idx.Count <= 0 then
     Exit;
   LastSnap := -1;
@@ -2187,16 +2214,26 @@ begin
     FEvents 只需末 SessionMemCap 条，通常落在 ring 之后。 }
   ReadStart := ASize;
   if RingN > 0 then
-    if Int64(Idx.Records[Integer(Snap.Ring[0])].Offset) < ReadStart then
-      ReadStart := Int64(Idx.Records[Integer(Snap.Ring[0])].Offset);
+  begin
+    if not RecAt(Idx, Snap.Ring[0], R) then
+      Exit;
+    if Int64(R.Offset) < ReadStart then
+      ReadStart := Int64(R.Offset);
+  end;
   if TailN > 0 then
-    if Int64(Idx.Records[Integer(Snap.Seq)].Offset) < ReadStart then
-      ReadStart := Int64(Idx.Records[Integer(Snap.Seq)].Offset);
+  begin
+    if not RecAt(Idx, Snap.Seq, R) then
+      Exit;
+    if Int64(R.Offset) < ReadStart then
+      ReadStart := Int64(R.Offset);
+  end;
   K := Integer(Idx.Count) - SessionMemCap;
   if K < 0 then
     K := 0;
-  if Int64(Idx.Records[K].Offset) < ReadStart then
-    ReadStart := Int64(Idx.Records[K].Offset);
+  if not RecAt(Idx, K, R) then
+    Exit;
+  if Int64(R.Offset) < ReadStart then
+    ReadStart := Int64(R.Offset);
   if (ReadStart < 0) or (ReadStart > ASize) then
     Exit;
   ReadLen := ASize - ReadStart;
@@ -2219,7 +2256,9 @@ begin
   SetLength(Msgs, RingN);
   for I := 0 to RingN - 1 do
   begin
-    if not RecView(Idx.Records[Integer(Snap.Ring[I])], SV) then
+    if not RecAt(Idx, Snap.Ring[I], R) then
+      Exit;
+    if not RecView(R, SV) then
       Exit;
     if not TryEventEnvelopeFromView(SV, Env, EErr) then
       Exit;
@@ -2242,7 +2281,9 @@ begin
   SetLength(Views, TailN);
   for I := 0 to TailN - 1 do
   begin
-    if not RecView(Idx.Records[Integer(Snap.Seq) + I], SV) then
+    if not RecAt(Idx, Snap.Seq + I, R) then
+      Exit;
+    if not RecView(R, SV) then
       Exit;
     if not TryEventEnvelopeFromView(SV, Env, EErr) then
       Exit;
@@ -2309,7 +2350,9 @@ begin
   SetLength(Evs, EvN);
   for I := 0 to EvN - 1 do
   begin
-    if not RecView(Idx.Records[K + I], SV) then
+    if not RecAt(Idx, K + I, R) then
+      Exit;
+    if not RecView(R, SV) then
       Exit;
     if not TryEventFromView(SV, Evs[I], EErr) then
       Exit;

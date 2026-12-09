@@ -18925,3 +18925,25 @@
 - 证据单源：[`docs/plans/verify/final-rerun-20261209.md`](docs/plans/verify/final-rerun-20261209.md)；Docker：[`docs/plans/verify/docker-0.3.0-20261209.md`](docs/plans/verify/docker-0.3.0-20261209.md)。
 - 结论：Local GA 全部门与发布链在最新树有可复跑证据；唯一未绿为共享宿主性能门边界抖动，已按 Plan 允许方式记录，专用 runner 上应复跑 `bench-check`。
 - 下一步：提交证据并跑 CI；CI 绿后完成。
+
+## Phase 0.2.0-PERF-REOPEN — append-reopen 索引快开优化（2026-12-09）
+
+- 时间：开始 2026-12-09 09:00，结束 2026-12-09 11:45（+0800）
+- 目标：按 evaluator 要求把 `session.open.append-reopen/63k` 当程序行为归因并优化，或给出 Plan 修订证据；最终跑出一致 pass/fail。
+- 归因（`probes/session_reopen_profile.lpr`，63k 夹具，同机）：
+  - 快开热路径 11.5ms；每样本新目录冷开 12.9–16.3ms；原全量索引读/解 1MB+63k 条 = 5.79ms；旁路追加后首开整档重写索引 26–30ms（竞争轮 store 43–74ms）。
+- 改动：
+  - `src/code888.session.replayindex.pas`：新增 `ReplayIndexLoadTailFile`（头 + 快照区 + `RecordsBase` 尾部记录）；新增 `ReplayIndexAppendRecs`（追加只写 16B/记录 + 64B 头，`AppendLines` 为其薄包装）；`TReplayIndex` 增 RecordsBase/Old* 字段。
+  - `src/code888.session.core.pas`：快开改 `ReplayIndexLoadTailFile`；记录下标经 `RecAt` 按 `RecordsBase` 换算；扩展改 `ReplayIndexAppendRecs`，失败丢旁车，不再 `ReplayIndexStore` 整档重写。
+  - `benchmarks/session/run_bench_open.sh`：新增 `BENCH_CPUSET`（只绑被测 harness，日志落 cpuset）。
+  - `probes/session_reopen_profile.lpr`：组分耗时探针（保留为证据工具）。
+- 验证：
+  - `make test-session`：SESSION-SHARD ran=13 fail=0（T-12 五腿仍绿）。
+  - `FULL=1 make test`（pinned core 6ddde041，taskset 2-7）：**rc=0，103 套件 0 failed**。
+  - `FULL=1 make check`（同基线）：**rc=0**。
+  - `FULL=1 make bench-check`（pinned core，`taskset -c 7,10,14`，loadavg 21.9–36.3）：**rc=0**；
+    `session.open.append-reopen/63k` **19.462ms PASS**（min 13.8）、冷开 91.815ms WARN、TUI 加载门 9/9 PASS。
+    共享宿主 8-CPU 竞争轮（20,263/21,107/31,155µs、VIEWPORT 472µs）保留原始失败与 `CAL_LOAD`，不重跑择优。
+  - probe 复测：尾段索引解码 5.79→0.47ms；追加后首开 26–30→11.8ms。
+- 结论：~20ms 的主因是快开整档读/解码 + 追加后整档重写索引；尾段加载与原地追平把热路径降到 11.5ms，并在 pinned CPU 全套 bench 取绿。S3 阈值 20ms 未放宽；`BENCH_CPUSET` 只改测量绑核，不改门限。
+- 下一步：提交优化与证据，跑 CI，收口最终报告。
