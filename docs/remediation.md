@@ -881,6 +881,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：CI ≤60min Linux；release ≤120min。
 - **兼容·迁移**：本地门不变。
 - **完成标准**：0.3.0 CI 绿/waiver；release 自动或等价证据。
+- **P03b 落地结果（2026-12-10）**：GitHub hosted Linux CI run **48391601939**（HEAD `5a2c7e2e`，含 A05/A05b/context 修复）**success**；step summary = Toolchain+static/FULL test/FULL check/dist 全绿。P03c release workflow 仍需真实 0.3.0 tag 资产（外部，见 D01b）。
 
 ### P04 产品级性能预算
 
