@@ -1,6 +1,6 @@
 # cli/README.md
 
-> **状态**：M11 收口（2026-08-15：收口点 `--format`/`--allow·--deny`/doctor/completion 全 DONE，分发全真跑，见 ROADMAP §1.3/§8）+ B154 worktree 入口（2026-09-10：`worktree list|create|remove`，见 CONTRACT §4）+ B172 `worktree apply`（三件套补齐） · 门测 `make test-phase1` · 权威 [`CONTRACT`](./CONTRACT.md) · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
+> **状态**：M11 收口（2026-08-15：收口点 `--format`/`--allow·--deny`/doctor/completion 全 DONE，分发全真跑，见 ROADMAP §1.3/§8）+ B154 worktree 入口（2026-09-10：`worktree list|create|remove`，见 CONTRACT §4）+ B172 `worktree apply`（三件套补齐） · 门测 `make test-phase1` · 权威 [`CONTRACT`](./CONTRACT.md) · 生成命令参考 [`REFERENCE.md`](./REFERENCE.md)（`make check-cli-docs`） · 进度 [`../plans/ROADMAP.md`](../plans/ROADMAP.md) §1.3
 > code888/cli — 用户入口层（Phase 0）
 
 ## 1. 模块职责

@@ -17,13 +17,13 @@ servers, and update checks that you configure.
 
 - Prompt/messages/tool schemas sent to the **provider you configured**.
 - MCP/LSP/HTTP requests to the **servers you configured**.
-- `code888 update --check` requests the configured update feed; it sends no
+- Update-check (D03, 0.3.0) requests the configured update feed; it sends no
   session content.
 - Nothing else by default. There is no project-operated telemetry endpoint.
 
 ## Export and sharing
 
-- `code888 session export` redacts known secret shapes by default.
+- `code888 export --session <id>` redacts known secret shapes by default.
 - `--raw` disables redaction and may include prompts, keys, tokens, file
   contents, and tool output. Treat `--raw` exports as secrets.
 - `--share-link` is refused; no hosted share is created in 0.2.0.

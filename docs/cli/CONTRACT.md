@@ -2,6 +2,8 @@
 
 > code888/cli — CLI 入口契约（Phase 0）
 > 决策 **D18 / D19 / D21 / D22 / D23**；只解析与分发，无业务逻辑。
+> 用户可见命令/全局选项的机器生成快照见 [`REFERENCE.md`](./REFERENCE.md)
+> （`scripts/gen-cli-docs.py`，`make check-cli-docs` 零漂移门）。
 
 ## 1. 模块职责
 

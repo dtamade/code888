@@ -218,7 +218,7 @@ end;
 
 function CompletionCommandWords: string;
 begin
-  Result := 'version help analyze session worktree tui server doctor models init login logout auth completion export permission breakpoint jobs turn mcp workflow';
+  Result := 'version help analyze session worktree tui server doctor daemon config errors models init login logout auth completion export permission breakpoint jobs turn mcp workflow';
 end;
 
 function CompletionOptionWords: string;
@@ -298,6 +298,8 @@ begin
   WriteLn('  session migrate --session <id> [--write]  Add session_format=1 to a legacy');
   WriteLn('                   session meta (dry-run default; future formats refused)');
   WriteLn('  export --session <id> [--out <file>] [--raw] [--share-link]');
+  WriteLn('                   Sanitized full-session export (sanitize on by default;');
+  WriteLn('                   --raw disables; --share-link always refused: no relay)');
   WriteLn('  permission rules   Print effective permission rules (D33 audit export)');
   WriteLn('  breakpoint set --session <id> --id <bid> --tool <name> [--input <json>] [--disabled]');
   WriteLn('                   Set a tool breakpoint on the engine (RPC-only, no local state;');
@@ -315,8 +317,6 @@ begin
   WriteLn('  workflow status [<name>] [--session <id>]  Show the latest workflow run state');
   WriteLn('  workflow run <name> [--file <path>] [--session <id>]');
   WriteLn('                   Run a workflow (requires workflow.enabled=true; --format plain|json)');
-  WriteLn('                   Sanitized full-session export (sanitize on by default;');
-  WriteLn('                   --raw disables; --share-link always refused: no relay)');
   WriteLn('  worktree list    List managed worktrees under the current repository');
   WriteLn('  worktree create <name> [--ref <ref>] [--materializer linked|copy|cow|auto]');
   WriteLn('                   Create a managed worktree (.code888/worktrees/)');

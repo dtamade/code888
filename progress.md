@@ -19016,3 +19016,23 @@
   - `make check-install-channels INSTALL_CHANNELS_RUN=1` PASS；docs-check 待收尾。
 - 结论：D01a 引导层与本地正负控落地；0.3.0 GitHub tag 未发布，真实 0.3.0 资产下载属发布外部条件；macOS beta 明确 BLOCKED。
 - 下一步：C03a/P02 可并行。
+
+## Phase 0.3.0-C03a — 生成 CLI 参考/零漂移门（2026-12-09）
+
+- 时间：开始 2026-12-09 21:30，结束 2026-12-09 22:45（+0800）
+- 目标：C03a 生成 `docs/cli/REFERENCE.md`、零漂移检查、privacy/upgrade/README 命令真值、ROADMAP 0.3.0，并用负控证明门会红。
+- 改动：
+  - `scripts/gen-cli-docs.py`（新）：跑真机 `--help` + `completion bash`，解析命令/全局选项表生成 REFERENCE；`--check` 精确比对；`--reference/--extra-doc` 供负控/测试；文档命令引用按根词/子命令逐条校验。
+  - `docs/cli/REFERENCE.md`（生成，43 命令/13 全局选项）。
+  - `scripts/check-cli-docs.sh`（新）：正面零漂移 + 删参考行/引未文档命令两条负控必须红。
+  - Makefile `check-cli-docs`（接入 `make check`、`test-full-inner`）、CI 显式门、`release-verify`。
+  - `src/code888.cli.format.pas`：修复 `export` 描述错位；completion 根词补 `daemon/config/errors`；`tests/phase1` zsh 规格同步。
+  - `scripts/check-docs-truth.sh` §9：REFERENCE 生成标记/README 链接/ROADMAP 0.3.0/privacy 旧命令禁止。
+  - `docs/privacy.md`：删 `update --check` 与错误的 `session export` 引用；`docs/cli/{README,CONTRACT}.md` 链接 REFERENCE；ROADMAP/CHANGELOG 同步。
+- 验证：
+  - `sh scripts/check-cli-docs.sh` PASS：零漂移 + 负控 1（删 `version` 行）红 + 负控 2（`code888 frobnicate-xyz`）红。
+  - `make test-phase1` 244/0/0；`check-phase1` 相关 completion/zsh 断言绿。
+  - `make docs-check check-docs-truth check-cli-contract check-modules check-duplication` rc=0；`check-cli-contract` 175 项。
+  - 证据：`{SCRATCH}/c03a-gates.log`、`c03a-build.log`、`c03a-gen-check.log`。
+- 结论：C03a DONE；生成链与文档真值门闭环，后续新增命令必须同步 help/completion/REFERENCE 否则 CI 红。
+- 下一步：P02 会话删除/GC（纯 planner + 原子 executor、active 保护、dry-run、index/checkpoint 清理、CLI/TUI 一致）。

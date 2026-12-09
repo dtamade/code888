@@ -936,6 +936,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：<1s。
 - **兼容·迁移**：文档真值；历史保留。
 - **完成标准**：零漂移；CI 门。
+- **落地结果（2026-12-09）**：`scripts/gen-cli-docs.py` 从真机 `--help` + `completion bash` 生成 `docs/cli/REFERENCE.md`（43 命令/13 全局选项）；`--check` 精确零漂移并校验 privacy/upgrade/README 的全部 `code888` 命令引用（根词 + 子命令）。`scripts/check-cli-docs.sh` 正负控闭环：删参考行 → `reference drift` 红，引 `code888 frobnicate-xyz` → `unknown command root` 红；已接入 `make check`/`test-full-inner`/CI/`release-verify`。顺带修复 `--help` 中 `export` 描述错位、completion 根词缺 `daemon/config/errors`、`tests/phase1` zsh 规格；`check-docs-truth` 增加生成标记/README 链接/ROADMAP 0.3.0/privacy 旧命令禁止。证据：`make test-phase1` 244/0/0、`check-cli-contract` 175 项、`check-cli-docs` PASS、docs-check/check-docs-truth/check-modules/check-duplication rc=0。
 
 ### C04 社区/公开路线图（0.4）
 

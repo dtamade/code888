@@ -8,6 +8,14 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-09 — 0.3.0 W1 C03a 生成 CLI 参考/文档真值
+
+- 新增 `scripts/gen-cli-docs.py`：从已构建二进制的 `--help` 命令/选项段与 `completion bash` 根词表生成 `docs/cli/REFERENCE.md`；`--check` 做零漂移比对，并校验 `docs/privacy.md`、`docs/user/upgrade.md`、`README.md` 中所有反引号/代码块引用的 `code888 <cmd>` 根与子命令真实存在。
+- 新增 `scripts/check-cli-docs.sh`：正面零漂移；负控 1 删除参考中的命令行必须报 drift，负控 2 引用不存在的 `code888 frobnicate-xyz` 必须报 unknown root。接入 `make check`、`test-full-inner`、CI 显式门与 `release-verify`。
+- 修复 `--help` 中 `export` 命令描述错位到 `workflow run` 之后；completion 根词表补齐 `daemon/config/errors`；`tests/phase1` zsh 命令规格同步。
+- `check-docs-truth` 增加 `docs/cli/REFERENCE.md` 生成标记、README 链接、ROADMAP 0.3.0 与 privacy 旧命令（`update --check`/`session export`）禁止项。
+- 验证：`test-phase1` 244/0/0；`check-cli-docs` 正负控 PASS；`check-cli-contract` 175 项；`docs-check`/`check-docs-truth`/`check-modules`/`check-duplication` rc=0。
+
 ## 2026-12-09 — 0.3.0 W1 A01 登录/凭据面
 
 - 新增 `code888.auth`：provider 能力矩阵（anthropic/openai/gemini/grok API key；fake/replay builtin）、source 优先级 env > key_file > 登录 API key > OAuth access token、RFC 8628 device flow（`CODE888_AUTH_*` 私有网关/测试 seam）、token/status JSON 不泄露 secret。
