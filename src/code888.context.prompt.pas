@@ -470,7 +470,8 @@ begin
     FCached.ProjectBytes := 0;
     FCached.Truncated := False;
     Inc(FEpoch);
-    FSnapshot := Default(TContextSnapshot);
+    { 保留最近快照的 Text/Hash 供压缩后重注入（仅推进 epoch）；下一次
+      Resolve 会用新内容覆盖。 }
     FSnapshot.Epoch := FEpoch;
   finally
     FMu.Release;
