@@ -89,6 +89,7 @@ code888.cli	code888.cli.parse	baseline	-
 code888.cli	code888.cli.serverops	baseline	-
 code888.cli	code888.cli.sessionops	baseline	-
 code888.cli	code888.cli.support	baseline	-
+code888.cli	code888.cli.usageops	baseline	-
 code888.cli	code888.cli.workflow	baseline	-
 code888.cli	code888.cli.worktreeops	baseline	-
 code888.cli	code888.config	baseline	-
@@ -302,6 +303,18 @@ code888.cli.support	nextpas.core.path	baseline	-
 code888.cli.support	nextpas.core.platform.process.spawn	baseline	-
 code888.cli.support	nextpas.core.process.sandbox	baseline	-
 code888.cli.support	nextpas.core.text.conv	baseline	-
+code888.cli.usageops	code888.config	baseline	-
+code888.cli.usageops	code888.protocol	baseline	-
+code888.cli.usageops	code888.protocol.types	baseline	-
+code888.cli.usageops	code888.runtime.usage	baseline	-
+code888.cli.usageops	code888.session	baseline	-
+code888.cli.usageops	nextpas.core.base	baseline	-
+code888.cli.usageops	nextpas.core.exception	baseline	-
+code888.cli.usageops	nextpas.core.fs	baseline	-
+code888.cli.usageops	nextpas.core.json	baseline	-
+code888.cli.usageops	nextpas.core.json.types	baseline	-
+code888.cli.usageops	nextpas.core.json.value	baseline	-
+code888.cli.usageops	nextpas.core.text.conv	baseline	-
 code888.cli.workflow	code888.cli.base	baseline	-
 code888.cli.workflow	code888.cli.support	baseline	-
 code888.cli.workflow	code888.config	baseline	-
@@ -683,6 +696,7 @@ code888.runtime.activity	nextpas.core.base	baseline	-
 code888.runtime.activity	nextpas.core.text.utf8	baseline	-
 code888.runtime.breakpoint	nextpas.core.base	baseline	-
 code888.runtime.budget	code888.protocol	baseline	-
+code888.runtime.budget	code888.runtime.usage	baseline	-
 code888.runtime.budget	code888.session	baseline	-
 code888.runtime.budget	nextpas.core.base	baseline	-
 code888.runtime.budget	nextpas.core.json	baseline	-
@@ -1041,6 +1055,11 @@ code888.runtime.turn.filelane	code888.tools.truncate	baseline	-
 code888.runtime.turn.filelane	nextpas.core.json.value	baseline	-
 code888.runtime.turn.filelane	nextpas.core.thread.intf	baseline	-
 code888.runtime.turn.filelane	nextpas.core.time	baseline	-
+code888.runtime.usage	code888.protocol.types	baseline	-
+code888.runtime.usage	nextpas.core.base	baseline	-
+code888.runtime.usage	nextpas.core.json	baseline	-
+code888.runtime.usage	nextpas.core.json.builder	baseline	-
+code888.runtime.usage	nextpas.core.text.conv	baseline	-
 code888.runtime.workflow	code888.protocol	baseline	-
 code888.runtime.workflow	code888.runtime.jobs	baseline	-
 code888.runtime.workflow	code888.version	baseline	-

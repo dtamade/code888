@@ -1,0 +1,144 @@
+unit code888.cli.usageops;
+{**
+ * CLI usage/cost 查询（A05）：本地只读，汇总 session 事件 usage_update。
+ * 不做网络/provider 调用；成本纳单位（1 USD = 1e10）。
+ * 退出码：0 查询成功；1 用法/会话不存在；2 会话损坏。
+ *}
+
+{$I nextpas.core.settings.inc}
+
+interface
+
+uses
+  code888.config;
+
+{ `usage [--session <id>] [--format plain|json]`（缺省会话 = 当前 workspace
+  最近会话；无会话 → 零行 + unknown=true）。 }
+function CliUsage(const ARest: array of string; const Fmt: string): Integer;
+
+implementation
+
+uses
+  nextpas.core.base,
+  nextpas.core.fs,
+  nextpas.core.exception,
+  nextpas.core.json,
+  nextpas.core.json.value,
+  nextpas.core.json.types,
+  nextpas.core.text.conv,
+  code888.protocol,
+  code888.protocol.types,
+  code888.session,
+  code888.runtime.usage;
+
+function UsageEventSum(const AJson: string; var L: TUsageLedger): Boolean;
+var
+  Doc: IJsonDocument;
+  V: TJsonValue;
+begin
+  Result := False;
+  if not TryJsonParse(AJson, Doc) or Doc.HasError then
+    Exit;
+  V := Doc.Root.ObjectGet('input_tokens');
+  if V.IsValid then L.InputTokens := L.InputTokens + V.AsInt;
+  V := Doc.Root.ObjectGet('output_tokens');
+  if V.IsValid then L.OutputTokens := L.OutputTokens + V.AsInt;
+  V := Doc.Root.ObjectGet('total_tokens');
+  if V.IsValid then L.TotalTokens := L.TotalTokens + V.AsInt;
+  V := Doc.Root.ObjectGet('cache_read_tokens');
+  if V.IsValid then L.CacheReadInputTokens := L.CacheReadInputTokens + V.AsInt;
+  V := Doc.Root.ObjectGet('cache_write_tokens');
+  if V.IsValid then L.CacheWriteInputTokens := L.CacheWriteInputTokens + V.AsInt;
+  V := Doc.Root.ObjectGet('reasoning_tokens');
+  if V.IsValid then L.ReasoningTokens := L.ReasoningTokens + V.AsInt;
+  V := Doc.Root.ObjectGet('cost_nanos');
+  if V.IsValid then L.CostNanos := L.CostNanos + V.AsInt;
+  V := Doc.Root.ObjectGet('turns');
+  if V.IsValid then L.Turns := L.Turns + V.AsInt;
+  V := Doc.Root.ObjectGet('unknown');
+  if V.IsValid and V.AsBool then L.Unknown := True;
+  Result := True;
+end;
+
+function CliUsage(const ARest: array of string; const Fmt: string): Integer;
+var
+  I: Integer;
+  SessId, Err: string;
+  HaveSess: Boolean;
+  Home, WKey: string;
+  S: TSession;
+  L: TUsageLedger;
+  Found: Boolean;
+begin
+  SessId := '';
+  HaveSess := False;
+  I := 0;
+  while I <= High(ARest) do
+  begin
+    if ARest[I] = '--session' then
+    begin
+      if HaveSess then begin WriteLn(StdErr, 'error: usage: duplicate --session'); Exit(1); end;
+      if I + 1 > High(ARest) then begin WriteLn(StdErr, 'error: usage: --session requires a value'); Exit(1); end;
+      SessId := ARest[I + 1];
+      if SessId = '' then begin WriteLn(StdErr, 'error: usage: --session requires a non-empty value'); Exit(1); end;
+      HaveSess := True;
+      Inc(I, 2);
+    end
+    else
+    begin
+      WriteLn(StdErr, 'error: usage: unknown option: ', ARest[I]);
+      Exit(1);
+    end;
+  end;
+  Home := Code888Home;
+  WKey := EncodeWorkspaceKey(GetCwd);
+  if not HaveSess then
+    SessId := FindRecentSessionId(Home, WKey);
+  if SessId = '' then
+  begin
+    L := EmptyUsageLedger;
+    L.Unknown := True;
+    if Fmt = 'json' then
+      WriteLn(UsageLedgerToJson(L))
+    else
+      WriteLn(UsageLedgerToPlain(L));
+    Exit(0);
+  end;
+  if not IsValidSessionId(SessId) then
+  begin
+    WriteLn(StdErr, 'error: usage: invalid session id: ', SessId);
+    Exit(1);
+  end;
+  S := nil;
+  L := EmptyUsageLedger;
+  Found := False;
+  try
+    try
+      S := LoadSessionByIdInWorkspace(Home, WKey, SessId);
+    except
+      on E: Exception do
+      begin
+        WriteLn(StdErr, 'error: usage: session not found: ', SessId);
+        Exit(1);
+      end;
+    end;
+    for I := 0 to S.EventCount - 1 do
+      if S.GetEvent(I).Kind = EK_USAGE_UPDATED then
+        if UsageEventSum(string(S.GetEvent(I).Payload), L) then
+          Found := True;
+    if not Found then
+      L.Unknown := True;
+    if Fmt = 'json' then
+    begin
+      WriteLn('{"schema":"code888.usage.v1","session":"', SessId, '",',
+        Copy(UsageLedgerToJson(L), 2, MaxInt));
+    end
+    else
+      WriteLn('session=', SessId, ' ', UsageLedgerToPlain(L));
+    Result := 0;
+  finally
+    S.Free;
+  end;
+end;
+
+end.

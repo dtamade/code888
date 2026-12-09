@@ -19124,3 +19124,12 @@
 - 验证：`build/bin/test_context_prompt` 13/0/0（快照文本/hash/预算、无变更字节相同、失效/重注入 epoch、内容变化 hash、禁用空文本）。
 - 结论：F06b 0.3.0 快照/hash/epoch 落地；0.4 delta/world-state diff 按卡保留。
 - 下一步：W1 身份/安装/生态（A05/D01b/R01/I01a/E02/P03b）。
+
+## Phase 0.3.0-A05 — usage/cost（2026-12-10）
+
+- 时间：开始 2026-12-10 06:55，结束 2026-12-10 08:10（+0800）
+- 目标：A05 每 turn usage/cost 记账、`usage [--session] [--json]`、无 usage unknown、TUI 状态行、文档/门测。
+- 改动：`src/code888.runtime.usage.pas`（新，纯 ledger）；`runtime.budget` 累计 + `usage_update` 事件；`src/code888.cli.usageops.pas`（新）+ CLI enum/parse/help/format；`scripts/check_usage.py` + `make check-usage`（check/test-full/CI/release-verify）；`tests/runtime/test_usage.lpr` 2 腿；CLI/User/module-registry/allowlist 文档。
+- 验证：`make test-usage` 2/0/0；`make check-usage` 真机 PASS（fake analyze→usage JSON 双跑字节一致、input=1/output=10/total=11/turns=1/unknown=false、无会话 unknown、错误路径）；`check-cli-contract` 193 项；`test-phase1` 244/0/0；docs/check-modules/duplication PASS。
+- 结论：A05 0.3.0 基础 usage/cost 可查可解释、默认不联网；catalog 单价成本估算/完整限额留 0.4。
+- 下一步：D01b（真实 0.3.0 安装/更新切片）。

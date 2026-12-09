@@ -304,6 +304,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：记账 <1ms；状态行零请求。
 - **兼容·迁移**：既有 token 估算保留；wire 不变；0.2.0 会话可读。
 - **完成标准**：usage/cost 可查可解释；默认不联网；文档口径。
+- **落地结果（2026-12-09）**：新增 `code888.runtime.usage`（`TUsageLedger` input/output/total/cache-read/cache-write/reasoning/cost_nanos/turns/unknown；`UsageAccumulate`/`UsageDelta`/`EstimateCostNanos`/JSON/plain）与 `runtime.budget` 累计（`WeightedTokens` 每轮 sample 落 `usage_update` 事件，phase budget；未知 usage 显式 unknown）。新增 `code888.cli.usageops` + `code888 usage [--session <id>] [--format plain|json]`（本地只读、默认当前 workspace 最近会话、无会话零数值+unknown、错误 1；零网络）。TUI 状态行沿用既有 `budget=used/limit`（token 面），不新增请求。门测：`test-usage` 2/0/0（ledger/delta/estimate/JSON/unknown + budget 事件）、`check-usage` 真机 PASS（fake analyze→usage JSON 双跑字节一致、input=1/output=10/total=11/turns=1/unknown=false、无会话 unknown、错误路径）、`check-cli-contract` 193 项、test-phase1 244/0/0。**遗留（0.4）**：catalog 单价成本估算接入（当前 provider CostNanos 优先、0=未知）、完整限额/多 provider 价格表。
 
 ### I01 ACP 服务器
 

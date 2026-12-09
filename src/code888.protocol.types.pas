@@ -26,6 +26,8 @@ const
   EK_TURN_OUTCOME         = 'turn_outcome';
   { F02：工具授权收据（前置裁决；denial 分类/来源/规则）。 }
   EK_TOOL_RECEIPT         = 'tool_receipt';
+  { A05：每轮 usage/cost 增量（预算桶相位；未知 usage 显式 unknown）。 }
+  EK_USAGE_UPDATED        = 'usage_update';
   EK_BUDGET_UPDATED       = 'budget_updated';
   { M8 ②: 预算低余量前置警告（仅警告不保证后继 exhausted 落轨；
     budget_exhausted 保持 hook-only，不进稳定集） }

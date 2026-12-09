@@ -8,6 +8,15 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-09 — 0.3.0 W1 A05 usage/cost
+
+- 新增 `code888.runtime.usage`：`TUsageLedger`（input/output/total/cache-read/cache-write/reasoning/cost_nanos/turns/unknown）+ accumulate/delta/JSON/plain；`EstimateCostNanos` 单价估算（catalog 未知不伪造）。
+- `runtime.budget.WeightedTokens` 每轮采样并追加 `usage_update` 事件（phase budget；未知 usage 显式 unknown），`UsageTotals` 会话累计。
+- 新增 `code888 usage [--session <id>] [--format plain|json]`：本地只读汇总、默认当前 workspace 最近会话、无会话 → 零数值+unknown、错误 1、双跑 JSON 字节一致；零网络。
+- TUI 状态行沿用 `budget=used/limit`；CLI CONTRACT/README/ARCHITECTURE/REFERENCE、user-guide、module-registry/allowlist 同步。
+- 验证：`test-usage` 2/0/0、`check-usage` 真机 PASS、`check-cli-contract` 193 项、`test-phase1` 244/0/0、docs/check-modules/duplication PASS。
+- 遗留 0.4：catalog 单价成本估算、完整限额/多 provider 价格表。
+
 ## 2026-12-09 — 0.3.0 W1 F06b 上下文不可变快照
 
 - `context.prompt` 新增 `TContextSnapshot`（Text/SourceHash/Epoch/Files/ProjectBytes/Truncated/MaxBytes）与 `TContextPromptCache.Snapshot`/`ReinjectAfterCompaction`。

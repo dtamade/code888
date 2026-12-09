@@ -24,6 +24,7 @@ type
     ccContinue,
     ccSessionId,
     ccDoctor,
+    ccUsage,
     ccCompletion,
     ccSessionList,
     ccSessionState,

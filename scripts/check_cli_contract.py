@@ -61,6 +61,7 @@ FORMAT_MATRIX = {
     ("config", "schema"): {"plain", "json"},
     ("errors", "list"): {"plain", "json"},
     ("models",): {"plain", "json"},
+    ("usage",): {"plain", "json"},
     ("auth", "status"): {"plain", "json"},
     ("logout", "--all"): {"plain", "json"},
 }
@@ -102,6 +103,9 @@ EXIT_CASES = [
     (("session", "gc", "--older-than", "7d"), 1, "session gc 缺 --yes"),
     (("session", "gc", "--older-than", "bogus"), 1, "session gc 坏时长"),
     (("session", "gc", "--max-size", "bogus"), 1, "session gc 坏容量"),
+    (("usage", "--session", "no-such-session-x"), 1, "未知会话"),
+    (("usage", "--format", "jsonl"), 1, "usage jsonl 拒绝"),
+    (("usage", "--bogus"), 1, "usage 未知旗"),
     (("permission", "explain"), 1, "permission explain 缺 --tool"),
     (("permission", "explain", "--tool", "Write", "--class", "bogus"), 1,
      "permission explain 坏 class"),

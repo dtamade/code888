@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""A05 usage/cost gate: real fake-provider session, twice-run JSON identity,
+no-usage unknown, usage error paths. Zero network by construction (fake)."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BIN = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "build/bin/code888")
+fail = []
+
+
+def run(home, args, extra=None):
+    env = dict(os.environ, HOME=home, CODE888_HOME=os.path.join(home, ".code888"))
+    if extra:
+        env.update(extra)
+    return subprocess.run([BIN] + args, cwd=ROOT, env=env,
+                          capture_output=True, text=True, timeout=60)
+
+
+def parse_usage(text):
+    doc = json.loads(text)
+    for key in ("input_tokens", "output_tokens", "total_tokens",
+                "cache_read_tokens", "cache_write_tokens", "reasoning_tokens",
+                "cost_nanos", "turns", "unknown"):
+        if key not in doc:
+            fail.append(f"usage json missing {key}")
+    return doc
+
+
+def main():
+    home = tempfile.mkdtemp(prefix="code888-usage-")
+    r = run(home, ["analyze", "-s", "usage-a", "hello"])
+    if r.returncode != 0:
+        fail.append(f"analyze failed rc={r.returncode}: {r.stderr[:200]}")
+    else:
+        j1 = run(home, ["usage", "--session", "usage-a", "--format", "json"])
+        j2 = run(home, ["usage", "--session", "usage-a", "--format", "json"])
+        if j1.returncode != 0 or j2.returncode != 0:
+            fail.append(f"usage rc {j1.returncode}/{j2.returncode}: {j1.stderr[:200]}")
+        elif j1.stdout != j2.stdout:
+            fail.append("usage json not byte-identical across runs")
+        else:
+            d = parse_usage(j1.stdout)
+            if d["turns"] < 1:
+                fail.append(f"turns={d['turns']}")
+            if d["unknown"] is not False:
+                fail.append("fake usage marked unknown")
+            if d["input_tokens"] < 1 or d["output_tokens"] < 1:
+                fail.append(f"token fields {d['input_tokens']}/{d['output_tokens']}")
+            if d["total_tokens"] != d["input_tokens"] + d["output_tokens"]:
+                fail.append(f"total mismatch {d['total_tokens']}")
+            if d["cost_nanos"] < 0:
+                fail.append("negative cost")
+        p = run(home, ["usage", "--session", "usage-a"])
+        if p.returncode != 0 or "unknown=false" not in p.stdout:
+            fail.append(f"plain usage: rc={p.returncode} {p.stdout[:200]}")
+
+    # No usage/session at all: explicit unknown, zero numbers.
+    empty_home = tempfile.mkdtemp(prefix="code888-usage-empty-")
+    n = run(empty_home, ["usage", "--format", "json"])
+    if n.returncode != 0:
+        fail.append(f"no-session usage rc={n.returncode}: {n.stderr[:200]}")
+    else:
+        d = parse_usage(n.stdout)
+        if d["unknown"] is not True or d["turns"] != 0:
+            fail.append(f"empty usage not unknown/zero: {d}")
+
+    # Error paths.
+    if run(home, ["usage", "--session", "no-such-usage-x", "--format", "json"]).returncode != 1:
+        fail.append("unknown session must rc1")
+    if run(home, ["usage", "--format", "jsonl"]).returncode != 1:
+        fail.append("jsonl must rc1")
+    if run(home, ["usage", "--bogus"]).returncode != 1:
+        fail.append("unknown option must rc1")
+
+    if fail:
+        print("FAIL: check-usage")
+        for f in fail:
+            print("  -", f)
+        return 1
+    print("PASS: check-usage (fake usage, twice-run JSON identity, unknown, error paths)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

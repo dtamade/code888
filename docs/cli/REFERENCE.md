@@ -12,6 +12,7 @@
 | `analyze <prompt…>` | Run a single analysis turn (RPC-first when daemon up, --local forces local) |
 | `tui [--uds <path> \| --addr <h> --port <p>]` | Run the interactive TUI (follow link override: UDS path or TCP endpoint; default follows home daemon) |
 | `doctor` | Environment self-check (--format json) |
+| `usage [--session <id>] [--format plain\|json]` | Token/cost usage for a session (local read-only) |
 | `session list` | List sessions under the current workspace |
 | `session state --session <id>` | Show one session snapshot (RPC-first when daemon up) |
 | `session rewind --session <id> --to <n>` | Drop trailing user turns (keep first n; --format plain\|json) |

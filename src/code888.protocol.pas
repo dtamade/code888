@@ -90,6 +90,7 @@ const
   EK_COMPACTION_END = code888.protocol.types.EK_COMPACTION_END;
   EK_TURN_OUTCOME = code888.protocol.types.EK_TURN_OUTCOME;
   EK_TOOL_RECEIPT = code888.protocol.types.EK_TOOL_RECEIPT;
+  EK_USAGE_UPDATED = code888.protocol.types.EK_USAGE_UPDATED;
   EK_BUDGET_UPDATED = code888.protocol.types.EK_BUDGET_UPDATED;
   EK_BUDGET_WARNING = code888.protocol.types.EK_BUDGET_WARNING;
   EK_TURN_FINISHED = code888.protocol.types.EK_TURN_FINISHED;

@@ -1,0 +1,162 @@
+unit code888.runtime.usage;
+{**
+ * runtime.usage — A05 usage/cost 记账（纯数据 + JSON 出口）。
+ * 输入是 provider 的 TTokenUsage；累计 input/output/cache-read/cache-write/
+ * reasoning/total 与成本纳单位（1USD=1e10）。未知 usage 显式 Unknown，
+ * 不伪造 0 成本。价格口径：provider 返回 CostNanos >0 优先；否则由
+ * 调用方按 catalog 单价估算（EstimateCostNanos）。
+ *}
+
+{$I nextpas.core.settings.inc}
+
+interface
+
+uses
+  nextpas.core.base,
+  nextpas.core.json,
+  nextpas.core.json.builder,
+  nextpas.core.text.conv,
+  code888.protocol.types;
+
+type
+  TUsageLedger = record
+    InputTokens: Int64;
+    OutputTokens: Int64;
+    TotalTokens: Int64;
+    NonCachedInputTokens: Int64;
+    CacheReadInputTokens: Int64;
+    CacheWriteInputTokens: Int64;
+    ReasoningTokens: Int64;
+    CostNanos: Int64;   { 0 = 未知/未估算 }
+    Turns: Integer;
+    Unknown: Boolean;   { 至少一轮 provider 未给 usage }
+  end;
+
+function EmptyUsageLedger: TUsageLedger;
+{ 累加一轮 usage（AHasUsage=False → Unknown=True，数值不变）。 }
+procedure UsageAccumulate(var L: TUsageLedger; const U: TTokenUsage;
+  AHasUsage: Boolean);
+{ 单价估算（USD/百万 token；catalog Known=False 或单价<=0 → 0）。 }
+function EstimateCostNanos(AInputTokens, AOutputTokens: Int64;
+  AInputPerMTok, AOutputPerMTok: Double; AKnown: Boolean): Int64;
+{ 合并/差值（会话累计 - 已报累计）。 }
+function UsageSum(const A, B: TUsageLedger): TUsageLedger;
+function UsageDelta(const ATotal, AReported: TUsageLedger): TUsageLedger;
+function UsageLedgerToJson(const L: TUsageLedger): string;
+function UsageLedgerToPlain(const L: TUsageLedger): string;
+
+implementation
+
+function EmptyUsageLedger: TUsageLedger;
+begin
+  Result := Default(TUsageLedger);
+end;
+
+procedure UsageAccumulate(var L: TUsageLedger; const U: TTokenUsage;
+  AHasUsage: Boolean);
+begin
+  if not AHasUsage then
+  begin
+    L.Unknown := True;
+    Exit;
+  end;
+  Inc(L.InputTokens, U.InputTokens);
+  Inc(L.OutputTokens, U.OutputTokens);
+  if U.TotalTokens > 0 then
+    Inc(L.TotalTokens, U.TotalTokens)
+  else
+    Inc(L.TotalTokens, U.InputTokens + U.OutputTokens);
+  Inc(L.NonCachedInputTokens, U.NonCachedInputTokens);
+  Inc(L.CacheReadInputTokens, U.CacheReadInputTokens);
+  Inc(L.CacheWriteInputTokens, U.CacheWriteInputTokens);
+  Inc(L.ReasoningTokens, U.ReasoningTokens);
+  if U.CostNanos > 0 then
+    Inc(L.CostNanos, U.CostNanos);
+  Inc(L.Turns);
+end;
+
+function EstimateCostNanos(AInputTokens, AOutputTokens: Int64;
+  AInputPerMTok, AOutputPerMTok: Double; AKnown: Boolean): Int64;
+var
+  USD, Nanos: Double;
+begin
+  Result := 0;
+  if not AKnown then
+    Exit;
+  if (AInputPerMTok <= 0) and (AOutputPerMTok <= 0) then
+    Exit;
+  USD := (AInputTokens / 1000000.0) * AInputPerMTok +
+    (AOutputTokens / 1000000.0) * AOutputPerMTok;
+  if USD <= 0 then
+    Exit;
+  Nanos := USD * 10000000000.0;
+  if Nanos >= 9.22e18 then
+    Exit(High(Int64));
+  Result := Int64(Round(Nanos));
+end;
+
+function UsageSum(const A, B: TUsageLedger): TUsageLedger;
+begin
+  Result.InputTokens := A.InputTokens + B.InputTokens;
+  Result.OutputTokens := A.OutputTokens + B.OutputTokens;
+  Result.TotalTokens := A.TotalTokens + B.TotalTokens;
+  Result.NonCachedInputTokens := A.NonCachedInputTokens + B.NonCachedInputTokens;
+  Result.CacheReadInputTokens := A.CacheReadInputTokens + B.CacheReadInputTokens;
+  Result.CacheWriteInputTokens := A.CacheWriteInputTokens + B.CacheWriteInputTokens;
+  Result.ReasoningTokens := A.ReasoningTokens + B.ReasoningTokens;
+  Result.CostNanos := A.CostNanos + B.CostNanos;
+  Result.Turns := A.Turns + B.Turns;
+  Result.Unknown := A.Unknown or B.Unknown;
+end;
+
+function UsageDelta(const ATotal, AReported: TUsageLedger): TUsageLedger;
+begin
+  Result.InputTokens := ATotal.InputTokens - AReported.InputTokens;
+  Result.OutputTokens := ATotal.OutputTokens - AReported.OutputTokens;
+  Result.TotalTokens := ATotal.TotalTokens - AReported.TotalTokens;
+  Result.NonCachedInputTokens := ATotal.NonCachedInputTokens -
+    AReported.NonCachedInputTokens;
+  Result.CacheReadInputTokens := ATotal.CacheReadInputTokens -
+    AReported.CacheReadInputTokens;
+  Result.CacheWriteInputTokens := ATotal.CacheWriteInputTokens -
+    AReported.CacheWriteInputTokens;
+  Result.ReasoningTokens := ATotal.ReasoningTokens - AReported.ReasoningTokens;
+  Result.CostNanos := ATotal.CostNanos - AReported.CostNanos;
+  Result.Turns := ATotal.Turns - AReported.Turns;
+  Result.Unknown := ATotal.Unknown;
+end;
+
+function UsageLedgerToJson(const L: TUsageLedger): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('input_tokens'); B.Int(L.InputTokens);
+  B.Key('output_tokens'); B.Int(L.OutputTokens);
+  B.Key('total_tokens'); B.Int(L.TotalTokens);
+  B.Key('non_cached_input_tokens'); B.Int(L.NonCachedInputTokens);
+  B.Key('cache_read_tokens'); B.Int(L.CacheReadInputTokens);
+  B.Key('cache_write_tokens'); B.Int(L.CacheWriteInputTokens);
+  B.Key('reasoning_tokens'); B.Int(L.ReasoningTokens);
+  B.Key('cost_nanos'); B.Int(L.CostNanos);
+  B.Key('turns'); B.Int(L.Turns);
+  B.Key('unknown'); B.Bool(L.Unknown);
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+function UsageLedgerToPlain(const L: TUsageLedger): string;
+begin
+  Result := 'input=' + IntToStr(L.InputTokens) +
+    ' output=' + IntToStr(L.OutputTokens) +
+    ' total=' + IntToStr(L.TotalTokens) +
+    ' cache_read=' + IntToStr(L.CacheReadInputTokens) +
+    ' cache_write=' + IntToStr(L.CacheWriteInputTokens) +
+    ' reasoning=' + IntToStr(L.ReasoningTokens) +
+    ' cost_nanos=' + IntToStr(L.CostNanos) +
+    ' turns=' + IntToStr(L.Turns) +
+    ' unknown=' + BoolToStr(L.Unknown, 'true', 'false');
+end;
+
+end.

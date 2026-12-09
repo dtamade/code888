@@ -54,6 +54,7 @@ type
     ccContinue,        // -c
     ccSessionId,       // -s <id>
     ccDoctor,          // code888 doctor
+    ccUsage,           // code888 usage [--session] [--format plain|json]（A05）
     ccModels,          // code888 models [--provider] [--format plain|json]
     ccLogin,           // code888 login [provider] [--api-key-stdin|--device]
     ccLogout,          // code888 logout [provider|--all]

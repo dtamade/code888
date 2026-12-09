@@ -13,6 +13,7 @@ interface
 uses
   nextpas.core.base,
   code888.protocol,
+  code888.runtime.usage,
   code888.session;
 
 const
@@ -39,6 +40,8 @@ type
     FCompactPrune: Boolean;
     FCompactTokenBudget: Int64;
     FCompactAuto: Boolean;
+    { A05：会话级 usage 累计（WeightedTokens 每轮增量落 usage_update 事件）。 }
+    FUsageTotals: TUsageLedger;
   public
     constructor Create;
     procedure BindSession(ASession: TSession);
@@ -61,6 +64,7 @@ type
     function Deduct(ATokens, ATools: Int64): Boolean;
     procedure ResetTurn;
     function IsExhausted: Boolean;
+    function UsageTotals: TUsageLedger;
     property BudgetHit: Boolean read FBudgetHit write FBudgetHit;
     property MaxToolRounds: Integer read FMaxToolRounds;
     property DoomThreshold: Integer read FDoomLoopThreshold;
@@ -94,6 +98,7 @@ begin
   FDoomLoopThreshold := 0;
   FDoomCount := 0;
   FDoomLastKey := '';
+  FUsageTotals := EmptyUsageLedger;
 end;
 
 procedure TRuntimeBudget.BindSession(ASession: TSession);
@@ -186,11 +191,34 @@ end;
 function TRuntimeBudget.WeightedTokens(const ADeltas: array of TStreamDelta): Int64;
 var
   I: Integer;
+  Before, After, Delta: TUsageLedger;
 begin
   Result := 0;
+  Before := FUsageTotals;
   for I := 0 to High(ADeltas) do
-    if (ADeltas[I].Kind = sdkMessageEnd) and ADeltas[I].HasUsage then
-      Inc(Result, ADeltas[I].Usage.OutputTokens * 4 + ADeltas[I].Usage.InputTokens);
+    if ADeltas[I].Kind = sdkMessageEnd then
+    begin
+      if ADeltas[I].HasUsage then
+      begin
+        UsageAccumulate(FUsageTotals, ADeltas[I].Usage, True);
+        Inc(Result, ADeltas[I].Usage.OutputTokens * 4 +
+          ADeltas[I].Usage.InputTokens);
+      end
+      else if FSession <> nil then
+        UsageAccumulate(FUsageTotals, Default(TTokenUsage), False);
+    end;
+  After := FUsageTotals;
+  Delta := UsageDelta(After, Before);
+  { A05：每轮增量落 session 事件（未知 usage 也显式 unknown=true）。 }
+  if (FSession <> nil) and ((Delta.Turns > 0) or Delta.Unknown) then
+    FSession.AppendEvent(MakeEvent(FSession.NextId('ev'),
+      FormatDateTime('%Y-%m-%dT%H:%M:%S', DateTimeNow), 'runtime',
+      EK_USAGE_UPDATED, TOwnedJson(UsageLedgerToJson(Delta))));
+end;
+
+function TRuntimeBudget.UsageTotals: TUsageLedger;
+begin
+  Result := FUsageTotals;
 end;
 
 function TRuntimeBudget.Deduct(ATokens, ATools: Int64): Boolean;

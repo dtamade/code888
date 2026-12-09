@@ -40,6 +40,7 @@ type
     ccContinue,      // -c：FindRecent 续最近会话
     ccSessionId,     // -s <id>：OpenOrCreateSession
     ccDoctor,        // code888 doctor（M11：环境自检，退出 4）
+    ccUsage,         // code888 usage [--session <id>] [--format plain|json]（A05：本地 usage/cost 汇总）
     ccModels,        // code888 models [--provider] [--format plain|json]（A03a：builtin 模型目录，未知模型透传）
     ccLogin,         // code888 login [provider] [--api-key-stdin|--device]（A01：隐藏输入/device code）
     ccLogout,        // code888 logout [provider|--all]（A01：清本地凭据）

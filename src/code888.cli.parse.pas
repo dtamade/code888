@@ -1137,6 +1137,16 @@ begin
     Result := 1;
     Exit;
   end;
+  if A = 'usage' then
+  begin
+    { A05：usage/cost 查询（本地只读汇总；--session/--format plain|json）。 }
+    Cmd := ccUsage;
+    N := PCount - 1;
+    SetLength(Rest, N);
+    for I := 1 to PCount - 1 do
+      Rest[I - 1] := Positional[I];
+    Exit;
+  end;
   if A = 'session' then
   begin
     if (PCount >= 2) and (Positional[1] = 'list') then

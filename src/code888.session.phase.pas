@@ -92,8 +92,8 @@ begin
   if (AKind = EK_TOOL_CALL_UPDATED) or (AKind = EK_TOOL_RESULT_APPENDED) or
      (AKind = EK_TOOL_RECEIPT) then
     Exit(sphTool);
-  if (AKind = EK_BUDGET_UPDATED) or
-     (AKind = EK_BUDGET_WARNING) then
+  if (AKind = EK_BUDGET_UPDATED) or (AKind = EK_BUDGET_WARNING) or
+     (AKind = EK_USAGE_UPDATED) then
     Exit(sphBudget);
   if (AKind = EK_META_COMPACTED) or (AKind = EK_COMPACTION_START) or
      (AKind = EK_COMPACTION_SUMMARY) or (AKind = EK_COMPACTION_END) then
