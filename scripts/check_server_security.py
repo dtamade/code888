@@ -83,7 +83,7 @@ def test_identity():
             fail.append(f"allowed root failed: {ok}")
     finally:
         if c: c.close()
-        if p: p.terminate(); p.wait(timeout=5)
+        if p: p.terminate(); p.wait(timeout=15)
 
 
 def test_injection():
@@ -129,7 +129,7 @@ def test_injection():
         c.close()
     finally:
         p.terminate()
-        p.wait(timeout=5)
+        p.wait(timeout=15)
 
 
 def test_nonloopback():
@@ -175,7 +175,7 @@ def test_query_token():
                 fail.append(f"{label} token: HTTP {got}, want {want}")
     finally:
         p.terminate()
-        p.wait(timeout=5)
+        p.wait(timeout=15)
 
 
 def _start_uds_env(home, extra_env):
@@ -214,7 +214,7 @@ def test_rate_limit():
     finally:
         if p is not None:
             p.terminate()
-            p.wait(timeout=5)
+            p.wait(timeout=15)
 
 
 def test_idle_timeout():
@@ -240,7 +240,7 @@ def test_idle_timeout():
     finally:
         if p is not None:
             p.terminate()
-            p.wait(timeout=5)
+            p.wait(timeout=15)
 
 
 def main():
