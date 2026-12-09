@@ -18962,3 +18962,22 @@
 - CI：`48223829567`（`f73d0861`）**success**；`48228811917`（`2fab3496`）**success**。
 - 残余：① 共享宿主性能门历史抖动已如实记录，发布前建议专用 runner 复跑 `bench-check`；② 未发布远端/stable（Plan 非目标）；③ 核心 worktree `git-revwalk-unborn-20261208`（`code888-core-revwalk-unborn`）与 `os-keyring-20261208`（`code888-core-keyring`）干净、已落地，等待用户确认删除。
 - 证据索引：[`final-rerun-20261209.md`](docs/plans/verify/final-rerun-20261209.md)、[`audit-0.2.0-20261208.md`](docs/plans/verify/audit-0.2.0-20261208.md)、[`docker-0.3.0-20261209.md`](docs/plans/verify/docker-0.3.0-20261209.md)、`docs/session/CONTRACT.md` R842、`progress.md` Phase 0.2.0-PERF-REOPEN。
+
+## Phase 0.3.0-A01 — 登录/登出/auth status（2026-12-09）
+
+- 时间：开始 2026-12-09 12:00，结束 2026-12-09 14:10（+0800）
+- 目标：A01 `login/logout/auth status` + keyring/0600 迁移，按能力矩阵覆盖 API key/device code，且 secret 不进 argv/日志/状态 JSON。
+- 改动：
+  - `src/code888.auth.pas`：能力矩阵、source 优先级、token/device JSON codec、RFC 8628 flow（BeginDeviceCode/PollToken/Refresh/Revoke）、`AuthDefaultPost`（core HTTP）、`StoredProviderKey`（装配回退）。
+  - `src/code888.cli.authops.pas`：login（TTY raw 隐藏输入/`--api-key-stdin`/device）、logout、auth status、auth migrate-keyring；`CODE888_SECRETS_BACKEND=file` 强制文件后端。
+  - `src/code888.secrets.pas`：`MigrateAccountToKeyring`（store-first，失败保留文件）、缺失文件回退不再报错。
+  - `provider.assemble`：四个 API-key env 的登录存储回退；`cli.support` doctor 第 10 行 `provider auth`。
+  - CLI：`ccLogin/ccLogout/ccAuth` 解析/分发/help/completion；`docs/cli/*`、credentials/quickstart/module-registry/testing/ROADMAP/CHANGELOG。
+  - 测试：`tests/auth/test_auth.lpr`、`probes/auth_login_pty.py`、`check_cli_contract.py` auth 矩阵与 login→status→logout 真机链。
+- 验证：
+  - `make test-auth` 7/0/0；`make test-secrets` 6/0/0；`make test-phase1` 244/0/0。
+  - `make check-cli-contract` PASS 162 项；PTY 隐藏输入 PASS。
+  - `make check-modules` PASS（edges=3554）；`docs-check`/`check-docs-truth`/`check-plan-id-graph` rc=0；`check-scc`/`check-test-quality`/`check-public-api`/`check-test-tempdir` PASS；`check-core` PASS（capabilities 228）。
+  - 手工 CLI（隔离 HOME + `CODE888_SECRETS_BACKEND=file`）：status all JSON、login stdin、status source=file、logout、migrate-keyring 无 keyring→2、fake/device 不支持→1。
+- 结论：A01 四命令与凭据链落地；0.3 官方 provider 走 API key，device code 仅 seam；secret 不泄露。
+- 下一步：A04 首启向导；D01a/C03a/P02 可并行。
