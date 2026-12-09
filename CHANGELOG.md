@@ -8,6 +8,21 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-09 — 0.2.0 Local GA 最终验收与 append-reopen 性能修复
+
+- 验收代码：`2fab3496`（`main`，工作区干净）；核心：`6ddde041c509efbacfa5543f21802eede0825d00`，干净 pinned 检出（`nextPas/.worktrees/os-keyring-20261208/core`）；FPC 3.3.1。
+- Plan 审计（`docs/remediation.md` §0.1）：**61/61 = 52 DONE + 9 REJECTED + 0 pending**；`check-audit-residual` PASS。REJECTED 为 LR-47/51/60/61/62/63/64/66/67，理由均在表内。
+- 全量门（`f73d0861` 产品代码，`2fab3496` 仅测试清理等待变更）：`FULL=1 make test` **rc=0 / 103 套件 0 failed**；`FULL=1 make check` **rc=0**（check-modules edges=3524、config/protocol/error 文档、daemon lifecycle 全 PASS）。
+- CLI 双跑（`2fab3496`）：`version`/`doctor`/`models` 各 2 次一致；commit == HEAD、core `6ddde041`、FPC 3.3.1、dirty=false。
+- 发布链（`2fab3496`，pinned core + `CORE_PIN=1`）：`make dist` / `check-dist`（9,299,840 B，stripped，无构建路径）/ `check-release-identity` / `make package`（签名+SHA256+SBOM）/ `check-artifact` / `check-install-lifecycle` / `accept-0.3.0` / `RELEASE_VERIFY_HEAVY=0 release-verify` 全 PASS。
+- 0.2.0 tag 验收：`v0.2.0`（`8b2af42f`）独立 worktree + 已发布签名包，`accept-0.2.0` **PASS**。
+- 性能：`FULL=1 make bench-check`（pinned core，`taskset -c 7,10,14`）**rc=0**；`session.open.append-reopen/63k` **19.462ms PASS**（min 13.8ms），冷开 91.815ms WARN（≤100），TUI 加载门 9/9 PASS，`check-session-open-cpu` PASS。绿色日志对应 `f73d0861`；`2fab3496` 只把 `check_server_security.py` 的 SIGTERM 清理等待 5s→15s，bench 代码零变更，结果按“同代码/同环境复用”规则沿用。
+- 性能修复：`ReplayIndexLoadTailFile` 范围加载 + `ReplayIndexAppendRecs` 原地追平；63k 夹具 index 解码 5.79ms→0.47ms，追加后首开 26–30ms→11.8ms；S3 20ms 阈值未放宽。共享宿主 8-CPU 竞争轮旧红值（20,263/21,107/31,155µs、VIEWPORT 472µs）保留 `CAL_LOAD` 证据。
+- 容器 LR-14：镜像 `code888:0.3.0` 构建 rc=0；identity 0.3.0 / commit `1ba140e3` / core `6ddde041` / FPC 3.3.1 / dirty=false；uncompressed **104,756,884 B = 99.9 MiB ≤120MiB**；smoke version/doctor 9 items/fake analyze/uid 10001/libgit2 1.9/git 2.39.5 全 PASS。证据 [`docs/plans/verify/docker-0.3.0-20261209.md`](docs/plans/verify/docker-0.3.0-20261209.md)；文档已同步 0.3.0 必填 FPC331_URL/SHA256、CORE_REV、CODE888_COMMIT、SOURCE_DATE_EPOCH 与 deploy-key。
+- CI：`48223829567`（`f73d0861`）**success**；`48228811917`（`2fab3496`）**success**。
+- 残余：① 共享宿主性能门历史抖动已如实记录，发布前建议专用 runner 复跑 `bench-check`；② 未发布远端/stable（Plan 非目标）；③ 核心 worktree `git-revwalk-unborn-20261208`（`code888-core-revwalk-unborn`）与 `os-keyring-20261208`（`code888-core-keyring`）干净、已落地，等待用户确认删除。
+- 证据索引：[`final-rerun-20261209.md`](docs/plans/verify/final-rerun-20261209.md)、[`audit-0.2.0-20261208.md`](docs/plans/verify/audit-0.2.0-20261208.md)、[`docker-0.3.0-20261209.md`](docs/plans/verify/docker-0.3.0-20261209.md)、`docs/session/CONTRACT.md` R842、`progress.md` Phase 0.2.0-PERF-REOPEN。
+
 ## 2026-12-08 — 0.3.0 开发线（Unreleased）
 
 - D04：版本从 0.2.0 升到 0.3.0；新增 `docs/plans/RELEASE-0.3.0.md` 与
