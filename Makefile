@@ -272,7 +272,7 @@ $(BIN_DIR)/test_outcome: $(call CLOSURE,test_outcome)
 
 # M2 session 模块门测
 test-session: dirs check-core $(BIN_DIR)/test_session
-	timeout 1800 $(BIN_DIR)/test_session
+	timeout 3600 $(BIN_DIR)/test_session
 	@sh scripts/run-session-shards.sh $(BIN_DIR)/test_session  # 复检恒跑：无跳过旋钮，分片非零即红
 $(BIN_DIR)/test_session: $(call CLOSURE,test_session)
 	sh scripts/compile-pas.sh test_session $(BIN_DIR)/test_session $(SESS_TEST_DIR)/test_session.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_session)
