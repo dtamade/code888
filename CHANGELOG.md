@@ -8,6 +8,14 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-09 — 0.3.0 W1 F03 回合结果代数
+
+- 新增 `code888.runtime.outcome`：`TTurnOutcome`（Completed/Retry/RecoverFull/Compacted/OutputLimit/Failed）与 `TRetryClass`（rate-limit/provider-internal/transport/truncated）；优先级矩阵纯函数，空输入诚实 Failed。
+- `runtime.state.AppendTurnFinished` 追加 `turn_outcome` 事件（phase `turn_end`，reason/outcome；max_steps/doom_loop/hook_stop→Failed），旧 `turn_finished` 语义不变。
+- retry 分类由 `TLLMErrorCode`/`TFinishReason(frLength)` 纯映射；`RetryClassTransient` 仅 rate/transport/truncated；既有 ≤4 次重试/有界 jitter/full rebuild/overflow compaction 保持。
+- 文档 runtime CONTRACT §3.13；模块 registry/allowlist。
+- 验证：`test-outcome` 3/0/0；compact/config/phase1 回归；check-modules/duplication PASS。
+
 ## 2026-12-09 — 0.3.0 W1 F05a 压缩事务/后清单/模型阈值
 
 - 压缩事务事件 additive：`compaction_start` → `compaction_summary` → `meta_compacted` → `compaction_end`；两条路径（预算/溢出）均发，pre-hook 否决与摘要失败带 `stage`。

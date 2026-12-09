@@ -74,7 +74,8 @@ implementation
 uses
   nextpas.core.json,
   nextpas.core.json.builder,
-  nextpas.core.thread.cancel;
+  nextpas.core.thread.cancel,
+  code888.runtime.outcome;
 
 function AgentStateToStr(const S: TStateEnum): string;
 begin
@@ -150,15 +151,33 @@ end;
 procedure TRuntimeState.AppendTurnFinished(const AReason: string);
 var
   B: IJsonBuilder;
+  N: string;
+  Inp: TTurnOutcomeInputs;
+  Outc: TTurnOutcome;
 begin
   if FSession = nil then
     Exit;
+  N := TurnFinishedReasonNormalize(AReason);
   B := JsonBuilder(64);
   B.BeginObject;
-  B.Key('reason'); B.Str(TurnFinishedReasonNormalize(AReason));
+  B.Key('reason'); B.Str(N);
   B.EndObject;
   FSession.AppendEvent(MakeEvent(FSession.NextId('ev'), NowTs, 'runtime',
     EK_TURN_FINISHED, TOwnedJson(B.ToString)));
+  { F03：终态代数事件（与 turn_finished 同域；reason 保留原词）。 }
+  Inp := DefaultTurnOutcomeInputs;
+  if N = kTurnFinishedMaxSteps then Inp.MaxSteps := True
+  else if N = kTurnFinishedDoomLoop then Inp.Failed := True
+  else if N = kTurnFinishedHookStop then Inp.HookStop := True
+  else Inp.Failed := True;
+  Outc := TurnOutcomeOf(Inp);
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('reason'); B.Str(N);
+  B.Key('outcome'); B.Str(TurnOutcomeToStr(Outc));
+  B.EndObject;
+  FSession.AppendEvent(MakeEvent(FSession.NextId('ev'), NowTs, 'runtime',
+    EK_TURN_OUTCOME, TOwnedJson(B.ToString)));
 end;
 
 procedure TRuntimeState.AppendFail(const AReason: string);

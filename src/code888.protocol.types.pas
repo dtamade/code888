@@ -22,6 +22,8 @@ const
   EK_COMPACTION_START     = 'compaction_start';
   EK_COMPACTION_SUMMARY   = 'compaction_summary';
   EK_COMPACTION_END       = 'compaction_end';
+  { F03：回合终态代数事件（reason 保留原收尾词，outcome 为纯函数结果）。 }
+  EK_TURN_OUTCOME         = 'turn_outcome';
   EK_BUDGET_UPDATED       = 'budget_updated';
   { M8 ②: 预算低余量前置警告（仅警告不保证后继 exhausted 落轨；
     budget_exhausted 保持 hook-only，不进稳定集） }

@@ -861,6 +861,9 @@ code888.runtime.ops	nextpas.core.fs	baseline	-
 code888.runtime.ops	nextpas.core.sync	baseline	-
 code888.runtime.ops	nextpas.core.thread.intf	baseline	-
 code888.runtime.ops	nextpas.core.time	baseline	-
+code888.runtime.outcome	code888.protocol.types	baseline	-
+code888.runtime.outcome	code888.provider	baseline	-
+code888.runtime.outcome	nextpas.core.base	baseline	-
 code888.runtime.pool	code888.protocol	baseline	-
 code888.runtime.pool	nextpas.core.base	baseline	-
 code888.runtime.pool	nextpas.core.sync	baseline	-
@@ -933,6 +936,7 @@ code888.runtime.sched	nextpas.core.text.conv	baseline	-
 code888.runtime.sched	nextpas.core.thread.intf	baseline	-
 code888.runtime.sched	nextpas.core.time	baseline	-
 code888.runtime.state	code888.protocol	baseline	-
+code888.runtime.state	code888.runtime.outcome	baseline	-
 code888.runtime.state	code888.session	baseline	-
 code888.runtime.state	nextpas.core.base	baseline	-
 code888.runtime.state	nextpas.core.json	baseline	-

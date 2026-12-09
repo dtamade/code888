@@ -19088,3 +19088,12 @@
 - 验证：`build/bin/test_compact` 22/0/0；`test-config` 73/0/0；`test-phase1` 244/0/0；`check-config-docs` 94/34；check-modules（edges=3599）/duplication PASS。
 - 结论：F05a 事务/清单/阈值/配置/失败分类落地；**遗留**：后台预取未实现（同步摘要，0.4 性能切片）。
 - 下一步：W1 F03（step outcome）。
+
+## Phase 0.3.0-F03 — 回合结果代数（2026-12-10）
+
+- 时间：开始 2026-12-10 03:10，结束 2026-12-10 04:00（+0800）
+- 目标：F03 `TTurnOutcome` 五态+Failed、retry 分类、优先级矩阵、`turn_outcome` 事件、负控。
+- 改动：`src/code888.runtime.outcome.pas`（新，纯函数）；`protocol.types/protocol/session.phase` 新增 `EK_TURN_OUTCOME`（turn_end）；`runtime.state` 在 `turn_finished` 后追加 outcome 事件；`tests/runtime/test_outcome.lpr` 3 腿；Makefile `test-outcome` + TEST_ALL；module-registry/layer/allowlist；runtime CONTRACT §3.13。
+- 验证：`make test-outcome` 3/0/0；`test_compact` 22/0/0、`test_config` 73/0/0、`test-phase1` 244/0/0 回归；check-modules/duplication（allowlist 重生成后）PASS。
+- 结论：F03 outcome 矩阵/分类/事件落地；既有 retry/jitter/rebuild/overflow 未改写（单项负数控制由矩阵优先级测试固定）。
+- 下一步：W1 F02（工具流水线 + optional reviewer）。

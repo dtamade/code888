@@ -645,6 +645,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：无额外请求；退避有界。
 - **兼容·迁移**：现有 retry 配置映射；行为写 release notes。
 - **完成标准**：outcome 矩阵；负控；指标。
+- **落地结果（2026-12-09）**：新增 `code888.runtime.outcome` 纯代数：`TTurnOutcome` 六值（Completed/Retry/RecoverFull/Compacted/OutputLimit/Failed；空输入诚实 Failed）与优先级 OutputLimit>Compacted>RecoverFull>Retry>Failed>Completed；`TRetryClass`（rate-limit/provider-internal/transport/truncated）由 `TLLMErrorCode` 与 `TFinishReason(frLength)` 纯映射，`RetryClassTransient` 仅 rate/transport/truncated。`turn_outcome` 事件（phase `turn_end`）由 `runtime.state.AppendTurnFinished` 在 `turn_finished` 后追加（reason/outcome；max_steps/doom_loop/hook_stop→Failed）。既有 ≤4 次重试/有界 jitter、full rebuild、overflow compaction 保持单源；无额外请求。门测：`test-outcome` 3/0/0（矩阵优先级、错误/截断分类、事件映射）；`test_compact`/`test_config`/`test-phase1` 回归。**遗留**：outcome 与 turn 循环的深度联动（把每次 retry attempt 计数直接喂 outcome）仍由现有 retry 事件/状态机承载；本次以纯代数 + 终态事件显式化，未改写退避。
 
 ### F04 inbox/steer 安全边界
 

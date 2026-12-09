@@ -1058,4 +1058,14 @@ function GetState: SessionSnapshot;
 - 验收：`tests/runtime/test_steer.lpr` 的 MC1.0 四门覆盖同步成功/异常、真实泵续跑及单 worker 复用、首段异常即时完成并撤 setter/释放 turn data。HTTP 作用域红门单独保留，恢复后仍需 server 模块修复。
 - 对照：五仓来源沿用 `codeServer888.md` §6e.2。借鉴 Codex 共享执行所有权与按连接发送边界、opencode/dsh 的明确资源生存期、t3code 平台/连接运行层分离；grok 的连接内序号不用于宿主身份。具体 guard 是 Pascal 引用计数接缝，不照搬对照仓接口或引入编译依赖。
 
+### 3.13 F03 回合结果代数（2026-12-09）
+
+> 纯函数单元 `code888.runtime.outcome`；不改现有 retry 决策/退避实现，只显式化结果事实。
+
+- **`TTurnOutcome`**：`Completed / Retry / RecoverFull / Compacted / OutputLimit / Failed`（Failed 为诚实兜底；空输入不冒充 Completed）。优先级：OutputLimit > Compacted > RecoverFull > Retry > Failed > Completed。
+- **`TRetryClass`**：`rate-limit / provider-internal / transport / truncated`；`RetryClassOfCode` 映射 `lecRateLimited/lecTransport/lecProtocolMalformed/lecContextOverflow/lecOther`，`RetryClassOfFinishReason(frLength)=truncated`；`RetryClassTransient` 仅 rate-limit/transport/truncated 默认 transient（provider-internal 由上层策略决定）。
+- **事件**：`turn_outcome`（phase `turn_end`）由 `runtime.state.AppendTurnFinished` 在同域 `turn_finished` 后追加，载荷 `reason/outcome`；`max_steps`/`doom_loop`/`hook_stop` 映射 Failed。
+- **边界**：≤4 次重试与现有有界 jitter 保持（`runtime.retry` 单源）；一次 full rebuild / 一次 overflow compaction 的既有行为不二次改写；工具幂等账本归 F02。
+- 门测：`tests/runtime/test_outcome.lpr` 3/0/0（矩阵优先级、错误/截断分类、事件映射）。
+
 本文件作为 runtime 层稳定契约。

@@ -115,7 +115,7 @@ begin
   if (AKind = EK_JOB_STARTED) or
      (AKind = EK_JOB_FINISHED) then
     Exit(sphJob);
-  if AKind = EK_TURN_FINISHED then
+  if (AKind = EK_TURN_FINISHED) or (AKind = EK_TURN_OUTCOME) then
     Exit(sphTurnEnd);
   Result := sphUnknown;
 end;
