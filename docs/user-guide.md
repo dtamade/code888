@@ -94,6 +94,7 @@ git --version && make --version
 - **会话** = 一个 agent 对话的持久化跟踪，落盘在 `<CODE888_HOME>/sessions/<workspace-key>/<id>/`（默认 `~/.code888`）。权威数据 = `events.jsonl`（一行一事件）。
 - **workspace-key** = 工作区逻辑根的编码，决定会话分桶；`-c` 按它找最近会话。
 - **默认 provider 是 fake**（本地脚本回复，零网络、零成本）——跑通全流程用，不接真 LLM。`analyze --provider anthropic|openai` 切真供应商（需对应 `CODE888_*_API_KEY`，缺 key → 退出 1）。TUI 按同样 env 规则自动装配（B193：生效名记入会话，env 变化后重进在状态条给 drift 告知）。
+- **登录（A01，0.3.0）**：`code888 login <provider>`（TTY 隐藏输入；自动化 `--api-key-stdin`）把 key 写入 OS keyring，无 keyring 时回退 `~/.code888/secrets/` 0600；`code888 auth status --format json` 只报 provider/source/scopes/expires_at/healthy；`logout` 清本地；`auth migrate-keyring` 把文件回退迁移到 keyring（store-first）。环境变量与 `provider.key_file` 继续优先于登录存储。设备码登录仅对 `CODE888_AUTH_DEVICE_URL` 等私有网关 seam 开放（0.3 官方 provider 走 API key）。
 - **真 provider 链路（R-B1，2026-11-10）**：`openai_compat` / `openai_responses` / `anthropic` / `gemini` / `grok` 走真 HTTP 出站 + 真 SSE 解析，密钥经 `CODE888_*_API_KEY`；`CODE888_OPENAI_BASE_URL`（及 `CODE888_CLAUDE_BASE_URL` / `CODE888_GEMINI_BASE_URL` / `CODE888_GROK_BASE_URL`）可覆写服务地址，`CODE888_OPENAI_STREAM=1` 开活流出站。本地 mock LLM server 已证明「真 HTTP POST `/v1/chat/completions`（Bearer + JSON）→ 真 SSE `tool_calls` → 工具真写盘」全链路（`scripts/check_real_llm_wire.py`，零公网零真 key）。换真厂地址 + 真 key 即生产路径；换前的诚实状态见 `docs/ARCHITECTURE-BENCHMARK.md` §7。
 - **一次配好、下次自动用（R-B3，2026-11-10）**：把端点写进用户级 `$CODE888_HOME/config.toml`（默认 `~/.code888/config.toml`），**密钥只存单独文件（0600）、配置只存路径**（借 codex `env_key` / opencode `auth.json` 的「配置/凭据分离」共识），此后**无需 export 任何 env** 即可跑真 LLM：
   ```toml

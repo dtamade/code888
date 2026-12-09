@@ -156,6 +156,7 @@ unit nextpas.core.agent.errors;	-	agent 错误分类
 AgentErrorCodeName	-	错误码稳定名（T-24b MCP wire 失败文本类别标记单源）
 unit nextpas.core.http;	-	HTTP facade
 unit nextpas.core.http.client;	-	HTTP 客户端
+unit nextpas.core.http.client.helpers;	-	HTTP 客户端 helpers（A01 登录 token 读取）
 unit nextpas.core.http.headers;	-	HTTP 头
 unit nextpas.core.http.intf;	-	HTTP 接口
 unit nextpas.core.http.message;	-	HTTP 报文

@@ -5,7 +5,7 @@
 > 门测计数单源（`scripts/gen-test-count.sh --emit` 生成，`--check` 校验）：
 >
 <!-- GEN:TEST-COUNT:BEGIN -->
-light_targets=22 light_binaries=123 ttest_entries=4237
+light_targets=23 light_binaries=124 ttest_entries=4244
 <!-- GEN:TEST-COUNT:END -->
 
 > 通过条目数唯一记录见 [`plans/ROADMAP.md`](./plans/ROADMAP.md) §8，本页不复制数字。
@@ -83,6 +83,7 @@ T.ExpectTrue(Pred, '描述');             // 谓词
 - **中门**：`FULL=1 make test`（轻门 = 全部 `test-*` 单元门测 + `check-modules`/`check-duplication`/`docs-check`/`check-core-negatives` + `gen-test-count --check`；跨模块改动、改 `uses`/门面签名、改共享单源时跑）。
 - **重门**：`FULL=1 make test-full`（中门 + `bench-check`/`smoke-tui`/`check-idle-cpu`/`check-server-e2e`/`check-crash-matrix`/`stress-setmeta`/`check-cancel-feeder`，见 Makefile `test-full` 行）；`FULL=1 make release-check`（重门 + 入口构建/version 双跑/安装冒烟，仅发布前跑）。
 - **容器**：`make docker-smoke`（需本机 Docker；先按 `docs/user/install.md` 构建 `code888:$(VERSION)`）；验证 version/doctor/fake analyze/非 root/libgit2/git 与镜像 ≤120 MiB。
+- **Auth**：`make test-auth`（注入式 fake OAuth device/poll/refresh/revoke + 内存 keyring + 0600 文件回退迁移）；`make check-cli-contract` 含 login→status→logout 真机链（`CODE888_SECRETS_BACKEND=file`，隔离 HOME）；PTY 隐藏输入探针 `python3 probes/auth_login_pty.py --bin build/bin/code888`。
 - **基准**：`nextpas.core.bench`（不在快门/中门路径内，重型仅重门承担；共享宿主可用 `BENCH_CPUSET=7,10,14` 把 session harness 绑到空闲核，`run_bench_open.sh` 会把 cpuset 落日志）；性能回归门 `FULL=1 make bench-check`（判读值取 `BENCHSTAT` 的 median，阈值与标定记录单源 `scripts/bench-check.sh`；提交/发布前跑；`session.open` 腿经 `benchmarks/session/run_bench_open.sh` 同窗 `BENCH_REPEAT`（默认 3，硬卡 1..9）轮取最优，逐轮 log 落盘，判读仍由 gate 单源按 case 取最优，见 PERFORMANCE §4.3a）。负向红证 `make bench-check-selftest`（逐条合成越界 + 真 bench 退化注入；不进默认门）。
 - **按范围选验证**：单模块改动跑该模块快门；跨模块/门面/运行时改动跑中门；发布前与公共接口变化时跑重门/发布门并扩大范围验证。
 - **子进程套件前置**：`test-tui-nested` 依赖 `code888`（R884 mermaid worker 以真二进制自重入

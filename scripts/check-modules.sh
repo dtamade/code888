@@ -61,7 +61,7 @@ fail=0
 layer() {
   case "$1" in
     code888.protocol*)                       echo 0 ;;
-    code888.diag*|code888.session*|code888.provider*|code888.config*|code888.context*|code888.hooks*|code888.version*|code888.shared*|code888.errors*|code888.secrets*) echo 1 ;;
+    code888.diag*|code888.session*|code888.provider*|code888.auth*|code888.config*|code888.context*|code888.hooks*|code888.version*|code888.shared*|code888.errors*|code888.secrets*) echo 1 ;;
     code888.workspace*|code888.tools*)       echo 2 ;;
     code888.runtime*|code888.lsp*)           echo 3 ;;
     code888.cli*|code888.tui*|code888.server*|code888.promptlib*) echo 4 ;;
@@ -328,7 +328,7 @@ core_denied() {
           case "$unit" in code888.tools.mcp.wire|code888.tools.mcp.oauth) return 1 ;; esac
           ;;
       esac
-      case "$unit" in code888.provider*|code888.tools.fetch|code888.server.http|code888.server.web|code888.server.relay.dial|code888.server.relay.link) return 1 ;; esac
+      case "$unit" in code888.provider*|code888.auth|code888.tools.fetch|code888.server.http|code888.server.web|code888.server.relay.dial|code888.server.relay.link) return 1 ;; esac
       return 0 ;;
     nextpas.core.git.libgit2*)
       # factory 注册归 workspace.git / runtime / worktree / session 侧持有；

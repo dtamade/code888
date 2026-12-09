@@ -41,6 +41,9 @@ type
     ccSessionId,     // -s <id>：OpenOrCreateSession
     ccDoctor,        // code888 doctor（M11：环境自检，退出 4）
     ccModels,        // code888 models [--provider] [--format plain|json]（A03a：builtin 模型目录，未知模型透传）
+    ccLogin,         // code888 login [provider] [--api-key-stdin|--device]（A01：隐藏输入/device code）
+    ccLogout,        // code888 logout [provider|--all]（A01：清本地凭据）
+    ccAuth,          // code888 auth status|migrate-keyring（A01）
     ccCompletion,    // code888 completion <shell>（M11：补全脚本，退出 5）
     ccSessionList,    // code888 session list（L2：RPC 优先、本地兜底；daemon 可达走 state/get 列表形 source=daemon，不可达回退 D19 本地直读）
     ccSessionState,   // code888 session state --session <id>（L2-3：RPC 优先、本地兜底；daemon 可达走 state/get 单快照形 source=daemon，缺席 -32602 映退出 1；不可达回退跨 key 本地直读 source=local）

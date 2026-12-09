@@ -145,6 +145,7 @@ implementation
 
 uses
   nextpas.core.os.env,
+  code888.auth,
   nextpas.core.http.base,
   { client 单元直连（仅 io/net/tls/http 基础接口）；聚合单元 impl.h1
     会拉 server conn 链 → math.scalar（main 在途改动暂不可编译，绕开） }
@@ -198,6 +199,10 @@ begin
       Exit(V);
   end;
   Result := GetEnv(AEnvName);
+  { A01: env remains explicit-first; login storage is the fallback for the
+    four provider API-key env names (API key account, then OAuth token). }
+  if Result = '' then
+    Result := StoredProviderKey(AEnvName);
 end;
 
 procedure SetOpenAIProviderConfig(const ABaseURL, AAPIKey, AModel,

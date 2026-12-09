@@ -249,6 +249,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：status ≤200ms；登录轮询不阻塞 TUI。
 - **兼容·迁移**：env/key_file 继续；登录优先级可配；0.2.0 配置不迁移。
 - **完成标准**：OpenAI/Anthropic/Gemini/Grok 按能力可用（不支持 OAuth 走 API key）；无明文 token。
+- **落地结果（2026-12-09）**：`code888.auth` 能力矩阵 + source 优先级（env > key_file > 登录 API key > OAuth access token > builtin）+ RFC 8628 device flow（`CODE888_AUTH_DEVICE_URL/TOKEN_URL/REVOKE_URL/CLIENT_ID/SCOPES` seam）；`code888.cli.authops` 实现 `login [provider] [--api-key-stdin|--device]`、`logout [provider|--all]`、`auth status [--format plain|json]`、`auth migrate-keyring`（store-first，失败保留 0600 文件）；TTY raw 隐藏输入 + `--api-key-stdin` 自动化；`provider.assemble` 四 env 登录回退；doctor 第 10 行 `provider auth`；`CODE888_SECRETS_BACKEND=file` 强制文件后端。门测：`test-auth` 7/0/0（fake OAuth device/pending/slow_down/denied/expired/refresh/revoke、env/key_file/keyring/file/OAuth source、assembly 回喂、file→keyring 迁移）、`test-secrets` 6/0/0、`test-phase1` 244/0/0、`check-cli-contract` 162 项、PTY 隐藏输入 PASS、`check-modules` edges=3554。文档：`docs/security/credentials.md`、`docs/user/quickstart.md`、`docs/cli/{README,ARCHITECTURE,CONTRACT}.md`、`docs/module-registry.md`。
 
 ### A02 secrets：0600 回退 + keyring
 

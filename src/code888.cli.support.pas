@@ -80,6 +80,7 @@ uses
   code888.server.facade,
   code888.workspace.restore,
   code888.provider.assemble,
+  code888.auth,
   code888.cli.format,
   code888.cli.parse,
   code888.secrets,
@@ -460,6 +461,14 @@ begin
   Result.ResultJson := Res.ResultJson;
 end;
 
+function AuthBoolText(const AValue: Boolean): string;
+begin
+  if AValue then
+    Result := 'true'
+  else
+    Result := 'false';
+end;
+
 function BuildDoctorDiag(const AExePath, AHome, ACwd: string): TDiagItemArray; overload;
 begin
   Result := BuildDoctorDiag(AExePath, AHome, ACwd, nil);
@@ -646,6 +655,9 @@ var
   LXHost, LXLan: string;
   LProbe: TDaemonStatusProbe;
   LRow: TDaemonDoctorRow;
+  LSecret: TSecrets;
+  LKeyFile: string;
+  LAuth: TAuthStatus;
 begin
   Result := nil;
   SetLength(Result, 6);
@@ -714,13 +726,32 @@ begin
   { C 刀：daemon 可达性行（**只报不拦**：daemon 可选项，本地路径可独立
     工作，故 Severe=False；不可达不抬 doctor 退出码 4）。探测与投影复用
     `code888 daemon status` 同一条路径，不新增网络代码。 }
-  SetLength(Result, 9);
+  SetLength(Result, 10);
   Result[8].Name := 'daemon status';
   Result[8].Severe := False;
   LProbe := DoctorProbeDaemon(AHome);
   LRow := DoctorRowFromProbe(LProbe);
   Result[8].Ok := LRow.Ok;
   Result[8].Detail := LRow.Detail;
+  { A01: provider credential source/health (non-severe; fake/replay builtin
+    are healthy, a missing real key is a normal unconfigured state). }
+  Result[9].Name := 'provider auth';
+  Result[9].Severe := False;
+  LSecret := TSecrets.Create('');
+  try
+    LKeyFile := '';
+    if ACfg <> nil then
+      LKeyFile := Trim(ACfg.GetStr(kConfigKeyProviderKeyFile, ''));
+    LAuth := AuthStatusFor(LSecret, ConfiguredProviderName, LKeyFile);
+    Result[9].Ok := LAuth.Healthy;
+    Result[9].Detail := 'provider=' + LAuth.Provider +
+      ' source=' + AuthSourceName(LAuth.Source) +
+      ' healthy=' + AuthBoolText(LAuth.Healthy);
+    if LAuth.Detail <> '' then
+      Result[9].Detail := Result[9].Detail + ' detail=' + LAuth.Detail;
+  finally
+    LSecret.Free;
+  end;
 end;
 
 { P2-12 本地估算锚点纯面（cli 单模块：示例腿 1k in/1k out/0 cache 经

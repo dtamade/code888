@@ -1002,6 +1002,40 @@ begin
       Rest[I - 1] := Positional[I];
     Exit;
   end;
+  if A = 'login' then
+  begin
+    Cmd := ccLogin;
+    N := PCount - 1;
+    SetLength(Rest, N);
+    for I := 1 to PCount - 1 do
+      Rest[I - 1] := Positional[I];
+    Exit;
+  end;
+  if A = 'logout' then
+  begin
+    Cmd := ccLogout;
+    N := PCount - 1;
+    SetLength(Rest, N);
+    for I := 1 to PCount - 1 do
+      Rest[I - 1] := Positional[I];
+    Exit;
+  end;
+  if A = 'auth' then
+  begin
+    if (PCount >= 2) and ((Positional[1] = 'status') or
+      (Positional[1] = 'migrate-keyring')) then
+    begin
+      Cmd := ccAuth;
+      N := PCount - 1;
+      SetLength(Rest, N);
+      for I := 1 to PCount - 1 do
+        Rest[I - 1] := Positional[I];
+      Exit;
+    end;
+    Cmd := ccUnknown;
+    Result := 1;
+    Exit;
+  end;
   if A = 'config' then
   begin
     { LR-44：配置面工具。schema=键表机器可读出口；migrate=格式版本迁移。

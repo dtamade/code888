@@ -56,6 +56,10 @@ type
     function Load(const AAccount: string): TSecretOutcome;
     function Delete(const AAccount: string): TSecretOutcome;
     function List: TStringArray;
+    { A02b/A01: move one 0600 fallback secret into the keyring, then remove
+      the file. Store-first: failure leaves the file untouched. }
+    function MigrateAccountToKeyring(const AAccount: string;
+      out AMigrated: Boolean; out AError: string): Boolean;
   end;
 
 const
@@ -88,6 +92,15 @@ uses
 
 const
   kSecretsDirName = 'secrets';
+  kSecretsBackendEnv = 'CODE888_SECRETS_BACKEND';
+
+function ForceFileBackend: Boolean;
+var
+  L: string;
+begin
+  L := LowerCase(Trim(GetEnv(kSecretsBackendEnv)));
+  Result := L = 'file';
+end;
 
 function SecretOriginName(AOrigin: TSecretOrigin): string;
 begin
@@ -144,7 +157,10 @@ begin
   try
     if not FStoreProbed then
     begin
-      FStore := NewSecretStore;
+      if ForceFileBackend then
+        FStore := nil
+      else
+        FStore := NewSecretStore;
       FStoreProbed := True;
     end;
     Result := FStore;
@@ -376,7 +392,14 @@ begin
     Result.Warning := 'keyring unavailable; using 0600 file fallback';
   Result.Found := FileLoad(AAccount, Result.Secret, Result.Error);
   if Result.Found then
-    Result.Origin := soFile;
+    Result.Origin := soFile
+  else if Pos('not found', Result.Error) > 0 then
+  begin
+    { Missing fallback = absent, not a storage failure. Permission/read/empty
+      errors remain visible so status can report a real fault. }
+    Result.Error := '';
+    Result.Secret := '';
+  end;
 end;
 
 function TSecrets.Delete(const AAccount: string): TSecretOutcome;
@@ -424,6 +447,56 @@ begin
     Result.Origin := soKeyring
   else if LFileDeleted then
     Result.Origin := soFile;
+end;
+
+function TSecrets.MigrateAccountToKeyring(const AAccount: string;
+  out AMigrated: Boolean; out AError: string): Boolean;
+var
+  LStore: ISecretStore;
+  LSecret, LErr: string;
+begin
+  AMigrated := False;
+  AError := '';
+  if not SecretAccountValid(AAccount) then
+  begin
+    AError := 'secrets: invalid account name';
+    Exit(False);
+  end;
+  if not FileExists(FilePath(AAccount)) then
+    Exit(True);
+  if not KeyringAvailable then
+  begin
+    AError := 'secrets: keyring unavailable';
+    Exit(False);
+  end;
+  if not FileLoad(AAccount, LSecret, LErr) then
+  begin
+    AError := LErr;
+    Exit(False);
+  end;
+  LStore := StoreOrFallback;
+  if (LStore = nil) or (not LStore.Available) then
+  begin
+    AError := 'secrets: keyring unavailable';
+    Exit(False);
+  end;
+  try
+    LStore.Store(kSecretsService, AAccount, LSecret);
+  except
+    on E: ESecretStoreError do
+    begin
+      AError := 'secrets: keyring store failed (' +
+        SecretStoreErrorKindName(E.Kind) + ')';
+      Exit(False);
+    end;
+  end;
+  if not FileDelete(AAccount, LErr) then
+  begin
+    AError := LErr;
+    Exit(False);
+  end;
+  AMigrated := True;
+  Result := True;
 end;
 
 function TSecrets.List: TStringArray;

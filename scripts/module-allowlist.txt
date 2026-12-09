@@ -58,7 +58,25 @@
 #   · code888.tui.runtimeport -> code888.workspace.git（只读状态/差异；收窄待 T-53）
 #   · code888.tui.udssnap     -> code888.server（D2 L1 只读 UDS 快照客户端；TC-DEP-003）
 # ===== body：机器源（每行一个登记项；再生成命令见上）=====
+code888.auth	code888.provider.model	baseline	-
+code888.auth	code888.secrets	baseline	-
+code888.auth	nextpas.core.base	baseline	-
+code888.auth	nextpas.core.exception	baseline	-
+code888.auth	nextpas.core.http.base	baseline	-
+code888.auth	nextpas.core.http.client	baseline	-
+code888.auth	nextpas.core.http.client.helpers	baseline	-
+code888.auth	nextpas.core.http.headers	baseline	-
+code888.auth	nextpas.core.http.intf	baseline	-
+code888.auth	nextpas.core.http.message	baseline	-
+code888.auth	nextpas.core.json	baseline	-
+code888.auth	nextpas.core.json.builder	baseline	-
+code888.auth	nextpas.core.json.types	baseline	-
+code888.auth	nextpas.core.json.value	baseline	-
+code888.auth	nextpas.core.os.env	baseline	-
+code888.auth	nextpas.core.text.conv	baseline	-
+code888.auth	nextpas.core.time.offsetdatetime	baseline	-
 code888.cli	code888.cli.analyze	baseline	-
+code888.cli	code888.cli.authops	baseline	-
 code888.cli	code888.cli.base	baseline	-
 code888.cli	code888.cli.configops	baseline	-
 code888.cli	code888.cli.daemon	baseline	-
@@ -125,6 +143,16 @@ code888.cli.analyze	nextpas.core.text	baseline	-
 code888.cli.analyze	nextpas.core.text.builder	baseline	-
 code888.cli.analyze	nextpas.core.text.conv	baseline	-
 code888.cli.analyze	nextpas.core.time	baseline	-
+code888.cli.authops	code888.auth	baseline	-
+code888.cli.authops	code888.cli.base	baseline	-
+code888.cli.authops	code888.config	baseline	-
+code888.cli.authops	code888.provider.assemble	baseline	-
+code888.cli.authops	code888.provider.model	baseline	-
+code888.cli.authops	code888.secrets	baseline	-
+code888.cli.authops	nextpas.core.base	baseline	-
+code888.cli.authops	nextpas.core.platform.console	baseline	-
+code888.cli.authops	nextpas.core.text.conv	baseline	-
+code888.cli.authops	nextpas.core.time	baseline	-
 code888.cli.configops	code888.cli.support	baseline	-
 code888.cli.configops	code888.config	baseline	-
 code888.cli.configops	code888.session	baseline	-
@@ -221,6 +249,7 @@ code888.cli.sessionops	nextpas.core.process	baseline	-
 code888.cli.sessionops	nextpas.core.process.base	baseline	-
 code888.cli.sessionops	nextpas.core.text.conv	baseline	-
 code888.cli.sessionops	nextpas.core.text.utf8	baseline	-
+code888.cli.support	code888.auth	baseline	-
 code888.cli.support	code888.cli.base	baseline	-
 code888.cli.support	code888.cli.daemonstatus	baseline	-
 code888.cli.support	code888.cli.format	baseline	-
@@ -432,6 +461,7 @@ code888.provider.anthropic	nextpas.core.json.value	baseline	-
 code888.provider.anthropic	nextpas.core.text	baseline	-
 code888.provider.anthropic	nextpas.core.text.conv	baseline	-
 code888.provider.anthropic	nextpas.core.text.view	baseline	-
+code888.provider.assemble	code888.auth	baseline	-
 code888.provider.assemble	code888.provider	baseline	-
 code888.provider.assemble	code888.provider.agentbridge	baseline	-
 code888.provider.assemble	code888.provider.anthropic	baseline	-

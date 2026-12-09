@@ -8,6 +8,14 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-09 — 0.3.0 W1 A01 登录/凭据面
+
+- 新增 `code888.auth`：provider 能力矩阵（anthropic/openai/gemini/grok API key；fake/replay builtin）、source 优先级 env > key_file > 登录 API key > OAuth access token、RFC 8628 device flow（`CODE888_AUTH_*` 私有网关/测试 seam）、token/status JSON 不泄露 secret。
+- 新增 `code888.cli.authops`：`login [provider] [--api-key-stdin|--device]`（TTY raw 隐藏输入）、`logout [provider|--all]`、`auth status [--format plain|json]`、`auth migrate-keyring`（store-first，失败保留文件）；`CODE888_SECRETS_BACKEND=file` 强制文件后端。
+- `provider.assemble` 对四个 API-key env 增加登录存储回退；doctor 第 10 行 `provider auth`；`secrets.Load` 缺失文件回退由错误改为 absent。
+- 验证：`test-auth` 7/0/0、`test-secrets` 6/0/0、`test-phase1` 244/0/0、`check-cli-contract` 162 项、PTY 隐藏输入 PASS、`check-modules` edges=3554。
+- 文档：`docs/security/credentials.md`、`docs/user/quickstart.md`、`docs/cli/{README,ARCHITECTURE,CONTRACT}.md`、`docs/module-registry.md`、`docs/testing.md`。
+
 ## 2026-12-09 — 0.2.0 Local GA 最终验收与 append-reopen 性能修复
 
 - 验收代码：`2fab3496`（`main`，工作区干净）；核心：`6ddde041c509efbacfa5543f21802eede0825d00`，干净 pinned 检出（`nextPas/.worktrees/os-keyring-20261208/core`）；FPC 3.3.1。

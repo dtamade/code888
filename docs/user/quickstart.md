@@ -17,7 +17,22 @@ code888 analyze "hello"
 The default provider is `fake` until a real provider key/config exists. Use
 `--provider fake` to force it.
 
-## 3. Configure a real provider
+## 3. Log in a real provider
+
+```bash
+code888 login openai                 # hidden TTY input; key never enters argv
+code888 auth status --format json    # source/healthy/scopes/expires_at, no secret
+code888 analyze --provider openai_compat "hello"
+```
+
+`login` writes the key to the OS keyring, or to a 0600 file under
+`~/.code888/secrets/` when no keyring is available. Automation can pipe the
+key via `--api-key-stdin`; `CODE888_SECRETS_BACKEND=file` forces the file
+backend. `logout openai` deletes the local credential; `auth migrate-keyring`
+moves file fallback secrets into the keyring.
+
+Environment variables and `provider.key_file` remain supported and take
+precedence over login storage:
 
 ```toml
 # ~/.code888/config.toml

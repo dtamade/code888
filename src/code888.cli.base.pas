@@ -52,6 +52,9 @@ type
     ccWorkflowRun,
     ccWorkflowStatus,
     ccModels,
+    ccLogin,
+    ccLogout,
+    ccAuth,
     ccUnknown
   );
 

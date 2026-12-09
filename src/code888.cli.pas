@@ -67,6 +67,9 @@ const
   ccWorkflowList = code888.cli.base.ccWorkflowList;
   ccWorkflowRun = code888.cli.base.ccWorkflowRun;
   ccWorkflowStatus = code888.cli.base.ccWorkflowStatus;
+  ccLogin = code888.cli.base.ccLogin;
+  ccLogout = code888.cli.base.ccLogout;
+  ccAuth = code888.cli.base.ccAuth;
   ccUnknown = code888.cli.base.ccUnknown;
   csmNone = code888.cli.base.csmNone;
   csmContinue = code888.cli.base.csmContinue;
@@ -133,6 +136,7 @@ uses
   code888.cli.configops,
   code888.cli.errorsops,
   code888.cli.modelsops,
+  code888.cli.authops,
   code888.cli.mcp,
   code888.cli.daemon,
   { P2-164：doctor --json 的终端面（env→caps 单源 + 纯 JSON 编解码）。 }
@@ -718,7 +722,7 @@ begin
     ccServerSchema, ccResume, ccContinue, ccSessionId]) and
     (Fmt <> 'plain') then
   begin
-    WriteLn(StdErr, 'error: --format is only supported by analyze, version, doctor, models, session list, worktree, mcp and workflow');
+    WriteLn(StdErr, 'error: --format is only supported by analyze, version, doctor, models, login, logout, auth, session list, worktree, mcp and workflow');
     Exit(1);
   end;
   if (Cmd = ccVersion) and (Fmt <> 'plain') and (Fmt <> 'json') then
@@ -730,6 +734,12 @@ begin
   if (Cmd = ccModels) and (Fmt <> 'plain') and (Fmt <> 'json') then
   begin
     WriteLn(StdErr, 'error: models only supports --format plain|json');
+    Exit(1);
+  end;
+  if (Cmd in [ccLogin, ccLogout, ccAuth]) and (Fmt <> 'plain') and
+    (Fmt <> 'json') then
+  begin
+    WriteLn(StdErr, 'error: auth commands only supports --format plain|json');
     Exit(1);
   end;
   if ((AllowCls <> []) or (DenyCls <> [])) and
@@ -913,6 +923,12 @@ begin
       end;
     ccModels:
       Exit(CliModels(ReqProvider, Rest, Fmt));
+    ccLogin:
+      Exit(CliLogin(Rest, Fmt, Cfg));
+    ccLogout:
+      Exit(CliLogout(Rest, Fmt));
+    ccAuth:
+      Exit(CliAuth(Rest, Fmt, Cfg));
     ccVersion:
       begin
         if Fmt = 'json' then

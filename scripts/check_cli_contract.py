@@ -61,6 +61,8 @@ FORMAT_MATRIX = {
     ("config", "schema"): {"plain", "json"},
     ("errors", "list"): {"plain", "json"},
     ("models",): {"plain", "json"},
+    ("auth", "status"): {"plain", "json"},
+    ("logout", "--all"): {"plain", "json"},
 }
 
 # 只测「拒绝形态」的用例（命令 → 期望退出码）。全部零副作用。
@@ -77,6 +79,13 @@ EXIT_CASES = [
     (("workflow", "run"), 1, "用法错误：缺 name"),
     (("config",), 1, "用法错误：config 缺子命令"),
     (("config", "migrate", "--path", "/no/such/config.toml"), 2, "迁移缺文件 → 2"),
+    (("login",), 1, "login 缺 provider（当前 fake）"),
+    (("login", "fake"), 1, "login fake 无凭据面"),
+    (("login", "grok", "--device"), 1, "login 未声明 device 能力"),
+    (("logout",), 1, "logout 缺 provider/--all"),
+    (("auth",), 1, "auth 缺子命令"),
+    (("auth", "bogus"), 1, "auth 未知子命令"),
+    (("auth", "status", "bogus"), 1, "auth status 未知 provider"),
     (("config", "schema", "--format", "jsonl"), 1, "config schema 拒绝 jsonl"),
     (("errors",), 1, "用法错误：errors 缺子命令"),
     (("session", "migrate"), 1, "用法错误：session migrate 缺 --session"),
@@ -108,6 +117,21 @@ def run(binary, args, home, cwd=ROOT, extra_env=None):
     )
 
 
+def run_with_input(binary, args, home, input_text, extra_env=None):
+    env = clean_git_env(dict(os.environ))
+    env["HOME"] = home
+    env["CODE888_HOME"] = os.path.join(home, ".code888")
+    env.pop("CODE888_SERVER_PASSWORD", None)
+    if extra_env:
+        env.update(extra_env)
+    bin_path = binary if os.path.isabs(binary) else os.path.join(ROOT, binary)
+    return subprocess.run(
+        [bin_path] + list(args),
+        capture_output=True, text=True, env=env, timeout=120, cwd=ROOT,
+        input=input_text,
+    )
+
+
 def check(cond, desc, detail=""):
     global checks
     checks += 1
@@ -132,6 +156,8 @@ def probe_formats(binary, home, verbose):
                 "GIT_DIR": os.path.join(wt_repo, ".git"),
                 "GIT_WORK_TREE": wt_repo,
             }
+        if cmd in (("auth", "status"), ("logout", "--all")):
+            extra_env = {"CODE888_SECRETS_BACKEND": "file"}
         for fmt in ("plain", "json", "jsonl"):
             args = list(cmd) + ["--format", fmt]
             r = run(binary, args, home, cwd, extra_env)
@@ -173,6 +199,45 @@ def probe_formats(binary, home, verbose):
                       joined.strip()[:80])
                 note(f"  ok   {' '.join(cmd)} --format {fmt} rejected", verbose)
     shutil.rmtree(wt_repo, ignore_errors=True)
+
+
+def probe_auth_login(binary, home, verbose):
+    """A01: login -> status -> logout through the shipped binary, file backend."""
+    env = {"CODE888_SECRETS_BACKEND": "file"}
+    secret = "sk-cli-contract-a01"
+    r = run_with_input(binary, ["login", "openai", "--api-key-stdin"],
+                       home, secret + "\n", env)
+    check(r.returncode == 0, "auth: login --api-key-stdin 应成功",
+          f"rc={r.returncode} err={(r.stderr or '')[:100]!r}")
+    check(secret not in (r.stdout or "") + (r.stderr or ""),
+          "auth: login 输出不得含 secret")
+    r = run(binary, ["auth", "status", "openai", "--format", "json"], home,
+            extra_env=env)
+    try:
+        doc = json.loads(r.stdout)
+        item = doc["providers"][0]
+    except Exception as exc:      # noqa: BLE001
+        check(False, "auth: status JSON 可解析", f"{exc}; out={r.stdout[:100]!r}")
+    else:
+        check(r.returncode == 0, "auth: status rc=0", f"rc={r.returncode}")
+        check(item.get("provider") == "openai", "auth: status provider")
+        check(item.get("source") == "file", "auth: status file source")
+        check(item.get("healthy") is True, "auth: status healthy")
+        check(secret not in r.stdout, "auth: status JSON 不得含 secret")
+    r = run(binary, ["logout", "openai", "--format", "json"], home,
+            extra_env=env)
+    check(r.returncode == 0, "auth: logout rc=0", f"rc={r.returncode}")
+    r = run(binary, ["auth", "status", "openai", "--format", "json"], home,
+            extra_env=env)
+    try:
+        item = json.loads(r.stdout)["providers"][0]
+    except Exception as exc:      # noqa: BLE001
+        check(False, "auth: post-logout JSON 可解析",
+              f"{exc}; out={r.stdout[:100]!r}")
+    else:
+        check(item.get("source") == "none", "auth: logout clears source")
+        check(item.get("healthy") is False, "auth: logout fail-closed")
+    note("  ok   auth login/status/logout", verbose)
 
 
 def probe_positions(binary, home, verbose):
@@ -533,6 +598,8 @@ def main():
         probe_self_rescue(binary, home, args.verbose)
         print("check_cli_contract: models 目录（A03a）")
         probe_models(binary, home, args.verbose)
+        print("check_cli_contract: auth login/status/logout（A01）")
+        probe_auth_login(binary, home, args.verbose)
     finally:
         shutil.rmtree(home, ignore_errors=True)
 

@@ -3103,7 +3103,7 @@ var
 begin
   { nil 缺省：defaults 生效值 }
   Diag := BuildDoctorDiag(ParamStr(0), '/nonexistent-home-64', '/nonexistent-cwd-64');
-  CheckEqual(9, Length(Diag), 'nine rows, no core path row');
+  CheckEqual(10, Length(Diag), 'ten rows, no core path row');
   CheckEqual('openai key', Diag[1].Name, 'row 2 openai');
   CheckEqual('claude key', Diag[2].Name, 'row 3 claude');
   CheckEqual('user config', Diag[3].Name, 'row 4 user config');
@@ -3147,6 +3147,11 @@ begin
   CheckEqual('daemon status', Diag[8].Name, 'row 9 daemon status');
   CheckFalse(Diag[8].Severe, 'daemon row never severe');
   CheckTrue(Diag[8].Detail <> '', 'daemon row has detail');
+  { A01：provider auth 行（第 10 行，只报不拦；provider/source/healthy）。 }
+  CheckEqual('provider auth', Diag[9].Name, 'row 10 provider auth');
+  CheckFalse(Diag[9].Severe, 'provider auth never severe');
+  CheckTrue(Pos('provider=', Diag[9].Detail) = 1, 'auth detail names provider');
+  CheckTrue(Pos('source=', Diag[9].Detail) > 0, 'auth detail names source');
   { TOML 生效值：hub.enabled + transport + heartbeat + backoff + exec 两键 }
   CfgPath := PathJoinN([CfgBase(), 'doctor-limits.toml']);
   MkdirAll(PathDir(CfgPath), PermDirDefault);
@@ -4460,8 +4465,11 @@ begin
   Z := CompletionZshText;
   CheckTrue(Pos('#compdef code888', Z) = 1, 'zsh compdef header');
   CheckTrue(Pos('_arguments', Z) > 0, 'zsh uses _arguments');
-  CheckTrue(Pos('''1:command:(version help analyze session worktree tui server doctor models completion export permission breakpoint jobs turn mcp workflow)''', Z) > 0, 'zsh command spec');
+  CheckTrue(Pos('''1:command:(version help analyze session worktree tui server doctor models login logout auth completion export permission breakpoint jobs turn mcp workflow)''', Z) > 0, 'zsh command spec');
   CheckTrue(Pos('''--provider''', Z) > 0, 'zsh completes --provider');
+  CheckTrue(Pos('''--api-key-stdin''', Z) > 0, 'zsh completes --api-key-stdin (A01)');
+  CheckTrue(Pos('''--device''', Z) > 0, 'zsh completes --device (A01)');
+  CheckTrue(Pos('''--all''', Z) > 0, 'zsh completes --all (A01)');
   CheckTrue(Pos('''--output-last-message''', Z) > 0, 'zsh completes --output-last-message');
   CheckTrue(Pos('''--stdio''', Z) > 0, 'zsh completes --stdio');
   CheckTrue(Pos('''--out''', Z) > 0, 'zsh completes --out');
@@ -5237,6 +5245,23 @@ begin
   CheckEqual(Int64(1), Int64(Rc), 'daemon without sub → usage error');
   Rc := ParseCliCommand(['daemon', 'bogus'], Cmd, Rest, Mode, Sid);
   CheckEqual(Int64(1), Int64(Rc), 'daemon unknown sub → usage error');
+
+  { A01：login/logout/auth 命令面。 }
+  Rc := ParseCliCommand(['login', 'openai', '--api-key-stdin'], Cmd, Rest,
+    Mode, Sid);
+  CheckEqual(Int64(0), Int64(Rc), 'parse login rc');
+  CheckEqual(Ord(ccLogin), Ord(Cmd), 'parse login cmd');
+  CheckEqual(Int64(2), Int64(Length(Rest)), 'login rest len');
+  Rc := ParseCliCommand(['logout', '--all'], Cmd, Rest, Mode, Sid);
+  CheckEqual(Ord(ccLogout), Ord(Cmd), 'parse logout cmd');
+  CheckEqual(Int64(1), Int64(Length(Rest)), 'logout rest len');
+  Rc := ParseCliCommand(['auth', 'status', 'openai'], Cmd, Rest, Mode, Sid);
+  CheckEqual(Ord(ccAuth), Ord(Cmd), 'parse auth status cmd');
+  CheckEqual(Int64(2), Int64(Length(Rest)), 'auth status rest len');
+  Rc := ParseCliCommand(['auth', 'migrate-keyring'], Cmd, Rest, Mode, Sid);
+  CheckEqual(Ord(ccAuth), Ord(Cmd), 'parse auth migrate cmd');
+  Rc := ParseCliCommand(['auth', 'bogus'], Cmd, Rest, Mode, Sid);
+  CheckEqual(Int64(1), Int64(Rc), 'auth unknown sub usage error');
 end;
 
 procedure TestCliResumeMissing;
