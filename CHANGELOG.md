@@ -8,6 +8,13 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-10 — 0.3.0 W1 A05c usage 多 provider 映射/预算余量（A05b 派生）
+
+- 新增 `code888.provider.usage`：openai/anthropic/gemini/grok/fake/replay 字段支持表；不支持的 cache-write/reasoning 清零，未知 provider 透传。
+- `runtime.budget` 采样前按 ConfiguredProviderName 规范化（fake/replay 不伪造 cache/reasoning）；预绑定 `SetBudgetLimits` 暂存到 BindSession（修复启动期配置先于会话绑定崩溃）。
+- `Deduct` 对有限额会话追加 `budget_updated` 快照；`usage` 输出 `budget_known/budget_remaining_tokens/budget_remaining_tools`（读最后事件，跨进程可读）。
+- 验证：`test-usage` 3/0/0、`check-usage` PASS（config token_budget=100/tool_budget=5、双跑 JSON 一致、未知会话/旗标/jsonl 负控）；下一债务 A05d（预算限额持久化）。
+
 ## 2026-12-10 — 0.3.0 W1 A05b usage 成本来源（A05 派生）
 
 - `TUsageLedger.CostSource`（provider/estimated/unknown）+ JSON/plain `cost_source`；`UsageSum/Delta` 保留来源。

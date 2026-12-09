@@ -329,6 +329,19 @@ code888 0.2.0 的强项是**可验证内核**：
 - **测试与验证**：六 provider fake 固定 usage 表；cache/reasoning 映射；未知 usage；预算余量；负控（错映射/伪造成本变红）。
 - **完成标准**：映射表/预算余量/负控；文档口径。
 - **优先级**：P1（A05 完整 0.4 前的最小 0.3 补丁）。
+- **落地结果（2026-12-10）**：新增 `code888.provider.usage`（六 provider 支持表：openai cache-read/reasoning、anthropic cache-read/cache-write、gemini/grok cache-read/reasoning、fake/replay 仅 input/output、unknown 透传）；`runtime.budget.SetUsageProviderName` 在采样前规范化，fake/replay 不伪造 cache/reasoning；`usage` 输出 `budget_known/budget_remaining_tokens/budget_remaining_tools`，从最后一条 `budget_updated` 事件读取（`Deduct` 现在对有限额会话追加快照；预绑定 budget limits 暂存到 BindSession）。门测：`test-usage` 3/0/0（六 provider 映射/cache-reasoning 清零/未知透传 + budget 事件）、`check-usage` PASS（config token_budget=100/tool_budget=5 → budget_known=true、remaining tokens 0..99、tools=5；双跑 JSON 一致；负控未知会话/未知旗/jsonl）。**下一债务 A05d**：预算限额仅内存+事件，新会话/无事件时 `usage` 无法从 meta 还原限额。
+
+### A05d 预算限额持久化（A05c 派生，0.3.0 下一刀）
+
+- **问题**：A05c 的 `usage` 预算余量取自最后一条 `budget_updated` 事件；若会话已配置限额但尚未产生事件（新会话/读旧档/事件被裁剪），`budget_known=false`，无法从 meta 还原限额。
+- **根因**：`TSession.InitBudget` 只改内存 `FBudget`，`meta.json` 不存 tokens/tools limit；预算余量是运行时衍生态。
+- **目标形态**：meta additive 增加 `budget_tokens_limit/budget_tools_limit`（`InitBudget`/SaveMeta 原子落盘）；载入时恢复限额，`usage` 在无 `budget_updated` 时按 `limit - used` 计算剩余并置 `budget_known=true`；事件仍优先（最后快照）。
+- **涉及范围**：`session.core`（MetaToJSON/TryMetaFromJSON/InitBudget/SaveMeta）、`session.pure`（预算纯规则）、`cli.usageops`、`tests/session`/`tests/runtime/test_usage.lpr`、`docs/session/CONTRACT.md`。
+- **API·架构**：旧档缺键保持 0=无限额（兼容）；未来格式拒绝；限额负数拒绝；只读档不写。
+- **前置依赖**：A05c。
+- **测试与验证**：meta roundtrip（限额/旧档）；新会话限额→usage budget_known；事件优先；负数拒绝；只读 verify 零写；负控（伪造限额/事件覆盖）。
+- **完成标准**：限额持久化/还原/事件优先级/负控；文档。
+- **优先级**：P1（A05 完整限额的最小 0.3 补丁）。
 
 ### I01 ACP 服务器
 
@@ -408,7 +421,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：attach ≤500ms；环有界；10 会话预算。
 - **兼容·迁移**：新增；`jobs list` 保留；会话格式不变。
 - **完成标准**：CLI e2e 全生命周期；daemon 崩溃不丢已完成 turn；补全/文档。
-- **处置（2026-12-10）**：**BLOCKED（daemon detachable-turn RPC contract absent）**——现有 `turn/run` 异步路径把响应绑定到机器终态、无立即 ACK/后台注册/attach 输入通道；未交付 `cli.bgops` 与生命周期 e2e。前置：新增 daemon `bg/start|list|logs|attach|stop|rm` RPC 合同并保持 server schema/golden 同步；本卡不伪造本地 detach 替身。
+- **处置（2026-12-10）**：**BLOCKED（daemon detachable-turn RPC contract absent）**——证据 `{SCRATCH}/r01-blocker.log`：`grep` 在 `server.schema/agent` 无 `code888/bg|session/jobs` RPC 方法；现有 `turn/run` 异步路径把响应绑定到机器终态（`RunTurnAsync`），无立即 ACK/后台注册/attach 输入通道；`code888 bg list` rc=1 unknown command（`r01-bg-out.log`）。未交付 `cli.bgops` 与生命周期 e2e。前置：新增 daemon `bg/start|list|logs|attach|stop|rm` RPC 合同并保持 server schema/golden 同步；本卡不伪造本地 detach 替身。
 
 ### R02 远程 TLS + 设备配对（扩展现有 pair/TLS）
 

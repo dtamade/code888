@@ -13,6 +13,7 @@ interface
 uses
   nextpas.core.base,
   code888.protocol,
+  code888.provider.usage,
   code888.runtime.usage,
   code888.session;
 
@@ -42,6 +43,12 @@ type
     FCompactAuto: Boolean;
     { A05：会话级 usage 累计（WeightedTokens 每轮增量落 usage_update 事件）。 }
     FUsageTotals: TUsageLedger;
+    { A05c：provider 字段规范化表选择（fake/replay 不伪造 cache/reasoning）。 }
+    FUsageProvider: TUsageProvider;
+    { 启动期 ApplyRuntimeConfig 可能先于 BindSession 设置预算；暂存到绑定。 }
+    FPendingBudgetSet: Boolean;
+    FPendingTokensLimit, FPendingToolsLimit: Int64;
+    procedure AppendBudgetSnapshot;
   public
     constructor Create;
     procedure BindSession(ASession: TSession);
@@ -65,6 +72,7 @@ type
     procedure ResetTurn;
     function IsExhausted: Boolean;
     function UsageTotals: TUsageLedger;
+    procedure SetUsageProviderName(const AName: string);
     property BudgetHit: Boolean read FBudgetHit write FBudgetHit;
     property MaxToolRounds: Integer read FMaxToolRounds;
     property DoomThreshold: Integer read FDoomLoopThreshold;
@@ -99,17 +107,32 @@ begin
   FDoomCount := 0;
   FDoomLastKey := '';
   FUsageTotals := EmptyUsageLedger;
+  FUsageProvider := upUnknown;
+  FPendingBudgetSet := False;
+  FPendingTokensLimit := 0;
+  FPendingToolsLimit := 0;
 end;
 
 procedure TRuntimeBudget.BindSession(ASession: TSession);
 begin
   FSession := ASession;
+  if (FSession <> nil) and FPendingBudgetSet then
+  begin
+    FSession.InitBudget(FPendingTokensLimit, FPendingToolsLimit);
+    FPendingBudgetSet := False;
+  end;
 end;
 
 procedure TRuntimeBudget.SetBudgetLimits(ATokensLimit, AToolsLimit: Int64);
 begin
   if FSession = nil then
-    raise ECore.Create('SetBudgetLimits requires BindSession first');
+  begin
+    { 启动期配置先于会话绑定：暂存，BindSession 时生效。 }
+    FPendingTokensLimit := ATokensLimit;
+    FPendingToolsLimit := AToolsLimit;
+    FPendingBudgetSet := True;
+    Exit;
+  end;
   FSession.InitBudget(ATokensLimit, AToolsLimit);
 end;
 
@@ -200,7 +223,8 @@ begin
     begin
       if ADeltas[I].HasUsage then
       begin
-        UsageAccumulate(FUsageTotals, ADeltas[I].Usage, True);
+        UsageAccumulate(FUsageTotals,
+          CanonicalUsage(FUsageProvider, ADeltas[I].Usage, True), True);
         Inc(Result, ADeltas[I].Usage.OutputTokens * 4 +
           ADeltas[I].Usage.InputTokens);
       end
@@ -221,6 +245,32 @@ begin
   Result := FUsageTotals;
 end;
 
+procedure TRuntimeBudget.SetUsageProviderName(const AName: string);
+begin
+  FUsageProvider := UsageProviderOf(AName);
+end;
+
+procedure TRuntimeBudget.AppendBudgetSnapshot;
+var
+  B: IJsonBuilder;
+begin
+  if FSession = nil then
+    Exit;
+  if (FSession.Budget.TokensLimit <= 0) and
+    (FSession.Budget.ToolsLimit <= 0) then
+    Exit;
+  B := JsonBuilder(96);
+  B.BeginObject;
+  B.Key('tokens_used'); B.Int(FSession.Budget.TokensUsed);
+  B.Key('tools_used'); B.Int(FSession.Budget.ToolsUsed);
+  B.Key('tokens_remaining'); B.Int(FSession.BudgetRemainingTokens);
+  B.Key('tools_remaining'); B.Int(FSession.BudgetRemainingTools);
+  B.EndObject;
+  FSession.AppendEvent(MakeEvent(FSession.NextId('ev'),
+    FormatDateTime('%Y-%m-%dT%H:%M:%S', DateTimeNow), 'runtime',
+    EK_BUDGET_UPDATED, TOwnedJson(B.ToString)));
+end;
+
 function TRuntimeBudget.Deduct(ATokens, ATools: Int64): Boolean;
 var
   B: IJsonBuilder;
@@ -235,10 +285,12 @@ begin
     on E: EBudgetExhausted do
     begin
       FBudgetHit := True;
+      AppendBudgetSnapshot;
       Result := True;
       Exit;
     end;
   end;
+  AppendBudgetSnapshot;
   if (FBudgetWarnThreshold > 0) and (not FBudgetWarned) then
   begin
     Remaining := FSession.BudgetRemainingTokens;

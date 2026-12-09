@@ -19178,3 +19178,12 @@
   - CI：5a2c7e2e run 48391601939 success；2e1e9a5e run 48397740893 success；58971843 run 48407593128 success。
 - 结论：交付树本地全绿、CI 绿；D01b/R01/I01a/E02 为书面 BLOCKED（精确前置+未验证剩余）；A05b 派生完成，A05c 为下一债务。
 - 下一步：A05c（usage 多 provider 映射/预算余量）。
+
+## Phase 0.3.0-A05c — usage 多 provider 映射/预算余量（2026-12-10）
+
+- 时间：2026-12-10 11:30–13:10（+0800）
+- 目标：A05c 六 provider usage 字段规范化 + budget remaining + 负控。
+- 改动：`provider.usage`（新，六 provider 支持表）；`runtime.budget` 采样规范化 + 预绑定限额暂存 + `Deduct` budget_updated 快照；`cli.usageops` budget 从事件读取并输出 3 字段；`test_usage` +1 腿；`check_usage.py` config budget 正控；module registry/allowlist/docs。
+- 验证：`test-usage` 3/0/0；`check-usage` PASS（budget_known=true、remaining tokens 0..99/tools 5；fake cache/reasoning 清零；双跑一致）；A05d 已写成下一债务。
+- 结论：A05c DONE（derive→work→derive 第二环）；下一债务 A05d（预算限额持久化）。
+- 下一步：A05d。

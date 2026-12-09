@@ -61,6 +61,30 @@ begin
   Result := True;
 end;
 
+function UsageBudgetFromEvents(ASession: TSession; out ATokens,
+  ATools: Int64): Boolean;
+var
+  I: Integer;
+  Doc: IJsonDocument;
+  V: TJsonValue;
+begin
+  Result := False;
+  ATokens := 0;
+  ATools := 0;
+  for I := 0 to ASession.EventCount - 1 do
+    if ASession.GetEvent(I).Kind = EK_BUDGET_UPDATED then
+    begin
+      if not TryJsonParse(string(ASession.GetEvent(I).Payload), Doc) or
+        Doc.HasError then
+        Continue;
+      V := Doc.Root.ObjectGet('tokens_remaining');
+      if V.IsValid then ATokens := V.AsInt;
+      V := Doc.Root.ObjectGet('tools_remaining');
+      if V.IsValid then ATools := V.AsInt;
+      Result := True;
+    end;
+end;
+
 function CliUsage(const ARest: array of string; const Fmt: string): Integer;
 var
   I: Integer;
@@ -130,6 +154,11 @@ begin
           Found := True;
     if not Found then
       L.Unknown := True;
+    { A05c：预算余量取最后一条 budget_updated 事件（持久化、跨进程可读；
+      不依赖当前进程内 session budget，不发请求）。 }
+    if UsageBudgetFromEvents(S, L.BudgetRemainingTokens,
+      L.BudgetRemainingTools) then
+      L.BudgetKnown := True;
     { A05b：provider 未给 CostNanos 时，按会话 provider/model 的 catalog
       单价估算；未知价格保持 0/unknown，不伪造。 }
     if L.CostNanos <= 0 then

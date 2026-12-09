@@ -24,7 +24,8 @@ def parse_usage(text):
     doc = json.loads(text)
     for key in ("input_tokens", "output_tokens", "total_tokens",
                 "cache_read_tokens", "cache_write_tokens", "reasoning_tokens",
-                "cost_nanos", "turns", "unknown"):
+                "cost_nanos", "cost_source", "turns", "unknown",
+                "budget_known", "budget_remaining_tokens", "budget_remaining_tools"):
         if key not in doc:
             fail.append(f"usage json missing {key}")
     return doc
@@ -32,6 +33,10 @@ def parse_usage(text):
 
 def main():
     home = tempfile.mkdtemp(prefix="code888-usage-")
+    cfg = os.path.join(home, ".code888", "config.toml")
+    os.makedirs(os.path.dirname(cfg), exist_ok=True)
+    with open(cfg, "w") as f:
+        f.write("[agent]\ntoken_budget = 100\ntool_budget = 5\n")
     r = run(home, ["analyze", "-s", "usage-a", "hello"])
     if r.returncode != 0:
         fail.append(f"analyze failed rc={r.returncode}: {r.stderr[:200]}")
@@ -56,6 +61,12 @@ def main():
                 fail.append("negative cost")
             if d.get("cost_source") != "unknown":
                 fail.append(f"fake cost_source {d.get('cost_source')}")
+            if d.get("budget_known") is not True:
+                fail.append(f"budget_known {d.get('budget_known')}")
+            if not (0 <= d.get("budget_remaining_tokens", -1) < 100):
+                fail.append(f"budget remaining tokens {d.get('budget_remaining_tokens')}")
+            if d.get("budget_remaining_tools") != 5:
+                fail.append(f"budget remaining tools {d.get('budget_remaining_tools')}")
         # A05b: catalog price estimation when provider cost is absent.
         base = os.path.join(home, ".code888", "sessions")
         meta = None

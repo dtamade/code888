@@ -656,6 +656,9 @@ code888.provider.transport	nextpas.core.http.intf	baseline	-
 code888.provider.transport	nextpas.core.io.intf	baseline	-
 code888.provider.transport	nextpas.core.text.conv	baseline	-
 code888.provider.transport	nextpas.core.time	baseline	-
+code888.provider.usage	code888.protocol.types	baseline	-
+code888.provider.usage	nextpas.core.base	baseline	-
+code888.provider.usage	nextpas.core.text.conv	baseline	-
 code888.runtime	code888.config	baseline	-
 code888.runtime	code888.diag.profile	baseline	-
 code888.runtime	code888.hooks	baseline	-
@@ -697,6 +700,7 @@ code888.runtime.activity	nextpas.core.base	baseline	-
 code888.runtime.activity	nextpas.core.text.utf8	baseline	-
 code888.runtime.breakpoint	nextpas.core.base	baseline	-
 code888.runtime.budget	code888.protocol	baseline	-
+code888.runtime.budget	code888.provider.usage	baseline	-
 code888.runtime.budget	code888.runtime.usage	baseline	-
 code888.runtime.budget	code888.session	baseline	-
 code888.runtime.budget	nextpas.core.base	baseline	-

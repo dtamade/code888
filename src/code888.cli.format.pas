@@ -282,7 +282,7 @@ begin
   WriteLn('  tui [--uds <path> | --addr <h> --port <p>]  Run the interactive TUI (follow link override: UDS path or TCP endpoint; default follows home daemon)');
   WriteLn('  doctor           Environment self-check (--format json)');
   WriteLn('  usage [--session <id>] [--format plain|json]');
-  WriteLn('                   Token/cost usage for a session (local read-only)');
+  WriteLn('                   Token/cost usage and budget remaining (local read-only)');
   WriteLn('  session list     List sessions under the current workspace');
   WriteLn('  session state --session <id>  Show one session snapshot (RPC-first when daemon up)');
   WriteLn('  session rewind --session <id> --to <n>  Drop trailing user turns (keep first n; --format plain|json)');

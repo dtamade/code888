@@ -33,6 +33,10 @@ type
     CostSource: TUsageCostSource; { provider / estimated / unknown }
     Turns: Integer;
     Unknown: Boolean;   { 至少一轮 provider 未给 usage }
+    { A05c：会话 budget 余量（只在有限额时 Known；usage 不强制预算） }
+    BudgetKnown: Boolean;
+    BudgetRemainingTokens: Int64;
+    BudgetRemainingTools: Int64;
   end;
 
 function EmptyUsageLedger: TUsageLedger;
@@ -168,6 +172,9 @@ begin
   B.Key('cost_source'); B.Str(UsageCostSourceToStr(L.CostSource));
   B.Key('turns'); B.Int(L.Turns);
   B.Key('unknown'); B.Bool(L.Unknown);
+  B.Key('budget_known'); B.Bool(L.BudgetKnown);
+  B.Key('budget_remaining_tokens'); B.Int(L.BudgetRemainingTokens);
+  B.Key('budget_remaining_tools'); B.Int(L.BudgetRemainingTools);
   B.EndObject;
   Result := B.ToString;
 end;
@@ -183,7 +190,10 @@ begin
     ' cost_nanos=' + IntToStr(L.CostNanos) +
     ' cost_source=' + UsageCostSourceToStr(L.CostSource) +
     ' turns=' + IntToStr(L.Turns) +
-    ' unknown=' + BoolToStr(L.Unknown, 'true', 'false');
+    ' unknown=' + BoolToStr(L.Unknown, 'true', 'false') +
+    ' budget_known=' + BoolToStr(L.BudgetKnown, 'true', 'false') +
+    ' budget_remaining_tokens=' + IntToStr(L.BudgetRemainingTokens) +
+    ' budget_remaining_tools=' + IntToStr(L.BudgetRemainingTools);
 end;
 
 end.

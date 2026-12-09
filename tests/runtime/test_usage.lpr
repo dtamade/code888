@@ -8,6 +8,7 @@ uses
   code888.protocol,
   code888.protocol.types,
   code888.session,
+  code888.provider.usage,
   code888.runtime.budget,
   code888.runtime.usage;
 
@@ -61,6 +62,47 @@ begin
   CheckTrue(Pos('input=200', UsageLedgerToPlain(L)) > 0, 'plain input');
   CheckTrue(Pos('cost_source=provider', UsageLedgerToPlain(L)) > 0,
     'plain cost source');
+  CheckTrue(Pos('"budget_known":false', UsageLedgerToJson(L)) > 0,
+    'json budget known');
+  CheckTrue(Pos('budget_remaining_tokens=0', UsageLedgerToPlain(L)) > 0,
+    'plain budget remaining');
+end;
+
+procedure TestProviderUsageMapping;
+var
+  U, M: TTokenUsage;
+begin
+  U := Default(TTokenUsage);
+  U.InputTokens := 10;
+  U.OutputTokens := 20;
+  U.TotalTokens := 30;
+  U.CacheReadInputTokens := 7;
+  U.CacheWriteInputTokens := 8;
+  U.ReasoningTokens := 9;
+  M := CanonicalUsage(upOpenAI, U, True);
+  CheckEqual(Int64(7), M.CacheReadInputTokens, 'openai cache read');
+  CheckEqual(Int64(0), M.CacheWriteInputTokens, 'openai cache write off');
+  CheckEqual(Int64(9), M.ReasoningTokens, 'openai reasoning');
+  M := CanonicalUsage(upAnthropic, U, True);
+  CheckEqual(Int64(7), M.CacheReadInputTokens, 'anthropic cache read');
+  CheckEqual(Int64(8), M.CacheWriteInputTokens, 'anthropic cache write');
+  CheckEqual(Int64(0), M.ReasoningTokens, 'anthropic reasoning off');
+  M := CanonicalUsage(upGemini, U, True);
+  CheckEqual(Int64(0), M.CacheWriteInputTokens, 'gemini cache write off');
+  CheckEqual(Int64(9), M.ReasoningTokens, 'gemini reasoning');
+  M := CanonicalUsage(upGrok, U, True);
+  CheckEqual(Int64(0), M.CacheWriteInputTokens, 'grok cache write off');
+  CheckEqual(Int64(7), M.CacheReadInputTokens, 'grok cache read');
+  M := CanonicalUsage(upFake, U, True);
+  CheckEqual(Int64(0), M.CacheReadInputTokens, 'fake cache read off');
+  CheckEqual(Int64(0), M.CacheWriteInputTokens, 'fake cache write off');
+  CheckEqual(Int64(0), M.ReasoningTokens, 'fake reasoning off');
+  CheckEqual(Int64(10), M.InputTokens, 'fake input kept');
+  M := CanonicalUsage(upUnknown, U, True);
+  CheckEqual(Int64(7), M.CacheReadInputTokens, 'unknown pass-through');
+  CheckTrue(UsageProviderOf('xai') = upGrok, 'xai alias grok');
+  CheckTrue(UsageProviderOf('openai_compat') = upOpenAI, 'compat alias');
+  CheckTrue(UsageProviderOf('nope') = upUnknown, 'unknown provider');
 end;
 
 procedure TestBudgetEmitsUsageEvent;
@@ -76,18 +118,26 @@ begin
   B := TRuntimeBudget.Create;
   try
     B.BindSession(S);
+    { fake 不支持 cache/reasoning：采样必须清零，不伪造。 }
+    B.SetUsageProviderName('fake');
     Delta := Default(TStreamDelta);
     Delta.Kind := sdkMessageEnd;
     Delta.HasUsage := True;
     Delta.Usage.InputTokens := 11;
     Delta.Usage.OutputTokens := 22;
     Delta.Usage.TotalTokens := 33;
+    Delta.Usage.CacheReadInputTokens := 7;
+    Delta.Usage.ReasoningTokens := 9;
     SetLength(Arr, 1);
     Arr[0] := Delta;
     CheckEqual(Int64(11 + 4 * 22), B.WeightedTokens(Arr), 'weighted');
     CheckEqual(Int64(11), B.UsageTotals.InputTokens, 'budget totals input');
     CheckEqual(Int64(22), B.UsageTotals.OutputTokens, 'budget totals output');
     CheckEqual(1, B.UsageTotals.Turns, 'budget turns');
+    CheckEqual(Int64(0), B.UsageTotals.CacheReadInputTokens,
+      'fake cache read mapped off');
+    CheckEqual(Int64(0), B.UsageTotals.ReasoningTokens,
+      'fake reasoning mapped off');
     Hits := 0;
     for I := 0 to S.EventCount - 1 do
       if S.GetEvent(I).Kind = EK_USAGE_UPDATED then
@@ -108,6 +158,7 @@ end;
 begin
   T := TTestSuite.Create('code888.runtime.usage');
   T.Test('ledger accumulate/delta/estimate/json', @TestLedgerPure);
+  T.Test('provider usage mapping', @TestProviderUsageMapping);
   T.Test('budget emits usage_update event', @TestBudgetEmitsUsageEvent);
   if not T.Run then
     Halt(1);
