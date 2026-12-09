@@ -51,6 +51,7 @@ begin
   { 差值。 }
   D := UsageDelta(L, L);
   CheckEqual(Int64(0), D.InputTokens, 'delta zero');
+  CheckEqual(Int64(0), D.BudgetRemainingTools, 'delta budget zero');
   CheckEqual(Int64(180000000000), EstimateCostNanos(1000000, 1000000, 3, 15, True),
     'cost 3+15 USD = 18 USD');
   CheckEqual(Int64(0), EstimateCostNanos(1000, 1000, 0, 0, True), 'zero price');

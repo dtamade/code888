@@ -126,6 +126,10 @@ begin
     Result.CostSource := ucsUnknown;
   Result.Turns := A.Turns + B.Turns;
   Result.Unknown := A.Unknown or B.Unknown;
+  { budget 不在 usage 累加域：显式归零，避免 record 局部字段未初始化。 }
+  Result.BudgetKnown := False;
+  Result.BudgetRemainingTokens := 0;
+  Result.BudgetRemainingTools := 0;
 end;
 
 function UsageDelta(const ATotal, AReported: TUsageLedger): TUsageLedger;
@@ -144,6 +148,9 @@ begin
   Result.CostSource := ATotal.CostSource;
   Result.Turns := ATotal.Turns - AReported.Turns;
   Result.Unknown := ATotal.Unknown;
+  Result.BudgetKnown := False;
+  Result.BudgetRemainingTokens := 0;
+  Result.BudgetRemainingTools := 0;
 end;
 
 function UsageCostSourceToStr(ASource: TUsageCostSource): string;
