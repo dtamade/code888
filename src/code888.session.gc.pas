@@ -21,6 +21,7 @@ uses
   nextpas.core.json.builder,
   nextpas.core.time,
   nextpas.core.time.iso8601,
+  nextpas.core.time.offsetdatetime,
   nextpas.core.text.conv,
   code888.session,
   code888.session.index;
@@ -353,23 +354,23 @@ end;
 
 function TryUpdatedMs(const AUpdatedAt: string; out AMs: Int64): Boolean;
 var
-  Known: Boolean;
+  ADT: TOffsetDateTime;
 begin
   AMs := 0;
   Result := False;
   if AUpdatedAt = '' then
     Exit;
-  Result := TryParseFlexibleTimeMs(AUpdatedAt, 0, AMs, Known);
-  if not Known then
-  begin
-    AMs := 0;
-    Result := False;
-  end;
+  { 消费 core 已落 origin/main 的 ISO8601 offset 解析（pinned rev 6ddde041
+    即含；禁用本地未推送的 FlexibleTimeMs）。 }
+  if not TryParseISO8601DateTimeOffset(AUpdatedAt, ADT) then
+    Exit;
+  AMs := ADT.ToUnixMillis;
   if AMs < 0 then
   begin
     AMs := 0;
-    Result := False;
+    Exit;
   end;
+  Result := True;
 end;
 
 function CollectGcCandidates(const AHome: string;
