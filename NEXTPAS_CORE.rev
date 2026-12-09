@@ -163,5 +163,5 @@ origin=https://github.com/dtamade/nextPas.git
 # 子进程 stdin，typed-unavailable 后端；core test_keyring 6/0/0 + HEAPTRC OK。
 # pin 6ddde041c5 = a1d9d995（revwalk 两补丁）+ keyring；分支
 # code888-core-6ddde041c5 已推 origin。
-rev=6ddde041c509efbacfa5543f21802eede0825d00
-date=2026-12-08
+rev=e46aef420d292c0c8789fccf8fd0b31a2292e69c
+date=2026-12-09
