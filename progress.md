@@ -19150,3 +19150,10 @@
 - 验证：`make test-usage` 2/0/0；`make check-usage` PASS（fake=unknown、anthropic/claude-sonnet-4-20250514=estimated 且 cost_nanos>0）；docs/check-modules 待最终门。
 - 结论：A05b DONE（derived）；下一债务 A05c（多 provider usage 映射/预算余量）已写卡。
 - 下一步：A05c。
+
+## Phase 0.3.0-W1-dispositions — 剩余 W1 处置（2026-12-10）
+
+- 时间：2026-12-10 09:15–10:20（+0800）
+- 目标：对 D01b/R01/I01a/E02 给出 DONE 或精确 BLOCKED 处置，并确认 P03b CI 绿。
+- 处置：D01b BLOCKED（GitHub v0.3.0 assets 未发布；本地 signed 0.3.0 安装通道 PASS）；R01 BLOCKED（daemon detachable-turn RPC 合同缺失，未造本地替身）；I01a BLOCKED（无 Zed/Neovim ACP 客户端/显示）；E02 BLOCKED（上游 E01 manifest/registry 缺失）。P03b：CI run 48391601939（HEAD 5a2c7e2e）success。
+- 结论：无静默丢弃；解除前置与未验证剩余已写入 remediation/progress。A05+A05b 为本次交付代码；A05c 为下一债务。
