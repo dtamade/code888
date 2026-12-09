@@ -89,3 +89,18 @@
 | GitHub Actions `48140877697` | **success**（`ci` success，tools-cross/perf skipped） | — |
 | GitHub Actions `48144456722`（最终 docs/evidence HEAD） | **success** | — |
 | GitHub Actions | `48094197298` success（ci success，tools-cross/perf skipped） | — |
+
+## 2026-12-09 复跑（LR-14 Docker 收口后）
+
+最新证据单源：[`final-rerun-20261209.md`](./final-rerun-20261209.md)。
+
+- HEAD `bec8f2e9`；验收 core 使用干净 pinned 检出 `6ddde041`（默认 sibling 为并行会话脏编译器树，不计基线）。
+- `FULL=1 make test`（pinned core，`taskset -c 2-7`）：**rc=0，103 套件 0 failed**。
+- `FULL=1 make check`：**rc=0**（check-modules/check-config-docs/check-protocol/check-error/daemon lifecycle 全 PASS）。
+- CLI 双跑：version/doctor/models 各两次一致；commit `bec8f2e9`、core `6ddde041`、FPC 3.3.1、dirty=false。
+- 发布链：dist/check-dist/identity/package/check-artifact/check-install-lifecycle/accept-0.3.0/release-verify 全 PASS
+  （`RELEASE_VERIFY_HEAVY=0`，重门单独跑）。
+- `v0.2.0` tag worktree：`accept-0.2.0` **PASS**。
+- `check-tui-pty-fast` 4/4 PASS；docs 三门 rc=0。
+- `bench-check` 在 shared host loadavg 21.9–36.3 下边界抖动：`session.open.append-reopen/63k` 20,263µs > 20,000µs
+  （+1.3%）；独立 `bench_tui` `VIEWPORT_200R` 242,752ns PASS。按 goal 规则保留原始失败与负载，不重跑择优。

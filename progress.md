@@ -18907,3 +18907,21 @@
   - 运行时实测：`id -u`=10001；`git init/commit/log` 正常；gconv 仅保留 UTF-8/ISO8859-1；healthcheck 存在。
 - 结论：LR-14 的 build/run smoke、非 root、身份可复现与 ≤120 MiB 全部有真实镜像证据；旧“本地无 Docker”豁免不再成立。镜像为 scratch+精简 Debian rootfs，README/文档已同步。
 - 下一步：提交本证据并跑 docs-check/CI；之后继续 0.3.0 W1 A01（登录/登出/auth status + keyring 迁移）。
+
+## Phase 0.2.0-FINAL-RERUN — Docker 收口后全链复跑（2026-12-09）
+
+- 时间：开始 2026-12-09 07:05，结束 2026-12-09 08:55（+0800）
+- 目标：在 LR-14 Docker 证据提交后的最新树上，按 0.2.0 Local GA Plan 复跑全量门、CLI 身份、发布链、0.2.0 tag 验收与性能门。
+- 基线：HEAD `bec8f2e9`；验收 core 使用干净 pinned 检出 `6ddde041c5`（`.worktrees/os-keyring-20261208/core`，src dirty=0）。默认 sibling core 正被并行会话改编译器（`bacd4cb0` 脏树），按写者边界不采用。
+- 验证：
+  - `FULL=1 make test`（NEXTPAS_CORE=pinned，taskset 2-7，TMPDIR 短路径）：**rc=0，103 套件 0 failed**。过程中两次共享宿主抖动已如实排查：`T-24 mcp start/list/call` 单测连跑 2 次 405/0/0；`Pump zero blocking 100 pumps` 单测连跑 3 次 PASS；最终完整复跑全绿。
+  - `FULL=1 make check`（同基线/CPU）：**rc=0**；check-modules PASS（edges=3524）、config docs 87 keys、protocol 35 methods、error 22 codes、daemon lifecycle PASS。
+  - CLI 双跑：`version --format json` / `doctor --format json` / `models --format json` 各两次，JSON unique 值各 1；commit `bec8f2e9` = HEAD、core `6ddde041`、FPC 3.3.1、dirty=false。
+  - 发布链（pinned core + `CORE_PIN=1` + scratch minisign key）：`make dist` rc0；`check-dist` PASS（9,291,648 bytes，stripped，无构建路径）；`check-release-identity` PASS；`make package` rc0（签名/SHA256/SBOM）；`check-artifact` PASS；`check-install-lifecycle` PASS（0.1.0 → 0.3.0 → uninstall，用户数据保留）；`accept-0.3.0` PASS；`RELEASE_VERIFY_HEAVY=0 sh scripts/release-verify.sh` **rc=0 / PASS**。
+  - `v0.2.0`（`8b2af42f`）独立 worktree + 已发布签名包：`accept-0.2.0` **PASS**。
+  - `make check-tui-pty-fast`（taskset 2-7）：**4/4 PASS**。
+  - `make docs-check check-docs-truth check-plan-id-graph`：**rc=0**（plan graph 158 IDs/61 tasks；0.3.0 graph 63 gaps/68 tasks）。
+  - `FULL=1 make bench-check`（pinned core，taskset 2-7，shared host loadavg 21.9–36.3）：**rc=2**；`session.open.append-reopen/63k` 20,263µs > 20,000µs（+1.3%），其余段 `pass=2/2`、`pass=1/1`、`pass=3/3`；另一次 TUI 轮 `VIEWPORT_200R` 472,795ns > 400,000ns。同期独立 `bench_tui`（2-7）`VIEWPORT_200R` **242,752ns PASS**、其余 TUI 门全 PASS，另一 CPU 集 438µs。按 Plan 规则保留原始失败与负载，不重跑择优、不以均值掩盖。
+- 证据单源：[`docs/plans/verify/final-rerun-20261209.md`](docs/plans/verify/final-rerun-20261209.md)；Docker：[`docs/plans/verify/docker-0.3.0-20261209.md`](docs/plans/verify/docker-0.3.0-20261209.md)。
+- 结论：Local GA 全部门与发布链在最新树有可复跑证据；唯一未绿为共享宿主性能门边界抖动，已按 Plan 允许方式记录，专用 runner 上应复跑 `bench-check`。
+- 下一步：提交证据并跑 CI；CI 绿后完成。
