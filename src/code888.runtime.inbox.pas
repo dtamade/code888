@@ -15,7 +15,27 @@ uses
   nextpas.core.json.builder,
   code888.protocol,
   code888.session,
-  code888.runtime.queue;
+  code888.runtime.queue,
+  code888.runtime.steer;
+
+type
+  { F04：安全交付边界（纯输入；由 turn 循环在批间/工具边界置位）。
+    只允许「工具之间、非压缩、非取消、非移动中」交付；mid-tool 永不交付
+    （避免把输入塞进尚未收尾的工具序列）。 }
+  TInboxDeliveryState = record
+    BetweenTools: Boolean;
+    ToolInFlight: Boolean;
+    Compacting: Boolean;
+    Cancelling: Boolean;
+    Moving: Boolean;
+  end;
+
+  TInboxKind = (iikInput, iikSteerCurrent, iikSteerNext);
+
+function DefaultInboxDeliveryState: TInboxDeliveryState;
+function InboxDeliveryAllowed(const AState: TInboxDeliveryState): Boolean;
+function InboxKindOfSteer(ATarget: TSteerTarget): TInboxKind;
+function InboxKindToStr(AKind: TInboxKind): string;
 
 { 入队文本并落 queued 事件；返回 queue_id（调用方已 RequireBound） }
 function InboxAdmitText(AQueue: TInputQueue; ASession: TSession;
@@ -30,6 +50,36 @@ function InboxTryTakeHead(AQueue: TInputQueue; ASession: TSession;
 procedure InboxRestore(AQueue: TInputQueue; ASession: TSession);
 
 implementation
+
+function DefaultInboxDeliveryState: TInboxDeliveryState;
+begin
+  Result := Default(TInboxDeliveryState);
+end;
+
+function InboxDeliveryAllowed(const AState: TInboxDeliveryState): Boolean;
+begin
+  { 边界谓词：工具体之间才交付；压缩/取消/移动中不交付（不吞，保留队列）。 }
+  Result := AState.BetweenTools and (not AState.ToolInFlight) and
+    (not AState.Compacting) and (not AState.Cancelling) and
+    (not AState.Moving);
+end;
+
+function InboxKindOfSteer(ATarget: TSteerTarget): TInboxKind;
+begin
+  case ATarget of
+    stCurrent: Result := iikSteerCurrent;
+    stNext: Result := iikSteerNext;
+  end;
+end;
+
+function InboxKindToStr(AKind: TInboxKind): string;
+begin
+  case AKind of
+    iikSteerCurrent: Result := 'steer-current';
+    iikSteerNext: Result := 'steer-next';
+    else Result := 'input';
+  end;
+end;
 
 function InboxAdmitText(AQueue: TInputQueue; ASession: TSession;
   const AUserText, ANowTs: string): string;

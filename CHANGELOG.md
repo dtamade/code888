@@ -8,6 +8,14 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-09 — 0.3.0 W1 F04 inbox/steer 安全边界
+
+- 新增 `TInboxDeliveryState`/`InboxDeliveryAllowed`（工具体间、非压缩/取消/移动才交付；mid-tool 不交、队列保留）与 `TInboxKind`（input/steer-current/steer-next）。
+- 复用 durable 事件：queued 入队、promoted 即 ACK（queue_id/msg_id）；`RebuildQueuedInputs` 去重；压缩/移动事件夹在中间不吞输入；kill -9 仅恢复未消费项。
+- `TSteerBox` 有界 cap 8、满丢最旧计数；stCurrent/stNext 分流保持；取消保留未取用、重启丢弃未取用。
+- 文档 runtime CONTRACT §3.14；测试 `test-inbox` 5/0/0（20 FIFO+ACK、压缩/移动恢复、promote 去重、边界、淘汰）。
+- 验证：`test-inbox` 5/0/0、docs/check-modules/duplication PASS。
+
 ## 2026-12-09 — 0.3.0 W1 F02 工具调用流水线/收据
 
 - 新增 `code888.tools.pipeline` 纯词表：`TToolInvocation/TToolDecision/TToolReceipt`、`TToolDenialKind`（fs-read/fs-write/net/capability/policy/interactive）、`PipelineAuthorize`。

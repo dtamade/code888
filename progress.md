@@ -19106,3 +19106,12 @@
 - 验证：`test-permission` 147/0/0；`test-phase1` 244/0/0；check-modules/duplication（allowlist 重生成）PASS；code888 构建 PASS。
 - 结论：F02 前置/收据/拒绝分类/评审状态机落地；**遗留**：reviewer 独立子调用与结构化 verdict 装配未接入（默认关），执行/审批/沙箱语义保持不变。
 - 下一步：W1 F04（inbox/steer 安全边界）。
+
+## Phase 0.3.0-F04 — inbox/steer 安全边界（2026-12-10）
+
+- 时间：开始 2026-12-10 05:15，结束 2026-12-10 06:05（+0800）
+- 目标：F04 交付边界、durable ACK/恢复、压缩/移动不吞、有界 steer、20 条 mid-turn 顺序。
+- 改动：`runtime.inbox` 新增 `TInboxDeliveryState/InboxDeliveryAllowed/InboxKind*`（纯谓词）；`tests/runtime/test_inbox.lpr` 5 腿；Makefile test-inbox + TEST_ALL；runtime CONTRACT §3.14；ROADMAP/CHANGELOG。
+- 验证：`make test-inbox` 5/0/0；docs-check/check-docs-truth/check-modules/duplication PASS（allowlist 重生成后）。
+- 结论：F04 输入边界/ACK/恢复/steer 有界门测落地；kill -9 工具副作用账本沿用既有 journal/tool ledger，不重写。
+- 下一步：W1 F06b（context 不可变快照）。

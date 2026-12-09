@@ -659,6 +659,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **测试与验证**：20 条 mid-turn 顺序；压缩边界；移动；kill -9 五阶段；重复/丢失；取消；负控。
 - **性能**：入队 ≤1ms；无忙轮询。
 - **兼容·迁移**：现有输入；语义文档。
+- **落地结果（2026-12-09）**：显式化 `TInboxDeliveryState`/`InboxDeliveryAllowed`（只在工具体之间、非压缩/取消/移动交付；mid-tool 不交，队列保留）与 `TInboxKind`（input/steer-current/steer-next）。既有 durable 事件语义复用：`EK_USER_MESSAGE_QUEUED` 入队、`EK_USER_MESSAGE_PROMOTED` 即 ACK（queue_id/msg_id），`RebuildQueuedInputs` promote 去重；压缩/移动夹事件不吞。`TSteerBox` 有界 cap 8、满丢最旧计数，stCurrent/stNext 分流保持。门测：`test-inbox` 5/0/0（20 FIFO+20 ACK、压缩/移动恢复、promote 去重、边界谓词、有界 steer）；入队纯容器 O(1)，无忙轮询。**遗留**：kill -9 五阶段工具副作用不重复由既有 journal/tool ledger（F02/F03 前序）承载；本卡新增的是输入边界/恢复门测，不重写工具账本。
 - **完成标准**：顺序/去重/边界 e2e；负控。
 
 ### F05 compaction 事务（复用 `TCompactPlan`）

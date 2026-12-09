@@ -1068,4 +1068,14 @@ function GetState: SessionSnapshot;
 - **边界**：≤4 次重试与现有有界 jitter 保持（`runtime.retry` 单源）；一次 full rebuild / 一次 overflow compaction 的既有行为不二次改写；工具幂等账本归 F02。
 - 门测：`tests/runtime/test_outcome.lpr` 3/0/0（矩阵优先级、错误/截断分类、事件映射）。
 
+### 3.14 F04 inbox/steer 安全边界（2026-12-09）
+
+> 输入队列/steer 的 durable 语义已有事件轨（queued/promoted/steered/interjected）；本节显式化交付边界与恢复规则。
+
+- **交付边界**：`InboxDeliveryAllowed` 仅在「工具体之间、无在飞工具、非压缩、非取消、非移动」时为真；mid-tool 永不交付。队列项在边界未到时不丢弃，留在 durable 队列。
+- **durable ACK**：`EK_USER_MESSAGE_PROMOTED` 即消费 ACK（带 queue_id/msg_id）；`RebuildQueuedInputs` 以 promoted 去重，kill -9 后只恢复未消费项。压缩/移动事件夹在 queued/promoted 之间不吞输入。
+- **steer**：`TSteerBox` 有界 FIFO（cap 8），满时丢最旧并计数；`stCurrent` 下一轮次边界可见、`stNext` 走 admit；提交/插话事件落轨（意图 durable），取消保留未取用、重启丢弃未取用（只看在途 turn）。
+- **不重复工具副作用**：kill -9 的副作用账本归 F02/JOURNAL；inbox 恢复只重建输入，不重放已 promote 的 turn/tool。
+- 门测：`tests/runtime/test_inbox.lpr` 5/0/0（20 FIFO + 20 ACK、压缩/移动夹事件恢复、promote 去重、边界谓词、有界 steer 淘汰）。
+
 本文件作为 runtime 层稳定契约。
