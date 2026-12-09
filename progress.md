@@ -18981,3 +18981,20 @@
   - 手工 CLI（隔离 HOME + `CODE888_SECRETS_BACKEND=file`）：status all JSON、login stdin、status source=file、logout、migrate-keyring 无 keyring→2、fake/device 不支持→1。
 - 结论：A01 四命令与凭据链落地；0.3 官方 provider 走 API key，device code 仅 seam；secret 不泄露。
 - 下一步：A04 首启向导；D01a/C03a/P02 可并行。
+
+## Phase 0.3.0-A04 — 首启向导 init（2026-12-09）
+
+- 时间：开始 2026-12-09 18:00，结束 2026-12-09 19:40（+0800）
+- 目标：A04 `code888 init` 首启向导 + TUI 首启自动；纯状态机、注入 IO、原子 config、不覆盖、无泄露。
+- 改动：
+  - `src/code888.cli.initops.pas`（新）：`DecideInit` 纯状态机、`InitAutoNeeded`、交互 provider/model/profile 选择、真 provider 复用 A01 `ReadSecretLine`/`AuthStoreApiKey`、临时 config+schema 校验+fake smoke 后原子 rename、`--force` 0600 备份、`--non-interactive`/`--offline`/`--skip-smoke`。
+  - `src/code888.cli.pas`：`ccInit` 解析/分发/格式门；本地 TUI 首启检测（`CODE888_NO_ONBOARD=1` 关闭）；修复 `TuiHasTcp` 本地布尔未初始化。
+  - `src/code888.provider.assemble.pas`：`provider.model` 四族模型回退（`SetProviderModelOverride`，env 优先；`ResetProviderInjection` 清除）。
+  - CLI help/completion、`docs/cli/*`、quickstart/user-guide/credentials/testing/ROADMAP/remediation/CHANGELOG。
+  - 测试：`tests/init/test_init.lpr` 6 腿；`probes/init_pty.py`（交互 fresh/existing/invalid/offline + TUI 自动）；`check_cli_contract` init 格式/退出码/非交互真机链。
+- 验证：
+  - `test-init` 6/0/0；PTY init/TUI 自动 PASS；`check-cli-contract` 175 项 PASS。
+  - `init --non-interactive --skip-smoke` config 形状/0600/已有不覆盖/force `.bak`/`doctor` 全绿；`--format json` 单文档。
+  - `test-auth`/`test-secrets`/`test-phase1` 回归仍绿（A01 基线）。
+- 结论：A04 首启向导与 TUI 首启自动落地；真实 provider turn 仍受发布环境 key/network 外部条件约束，fake 全链已验。
+- 下一步：D01a/C03a/P02 可并行。
