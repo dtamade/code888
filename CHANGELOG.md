@@ -25,6 +25,15 @@
 - 验证：`test-init` 6/0/0、PTY `probes/init_pty.py`（fresh/existing/invalid/offline + TUI 首启自动）PASS、`check-cli-contract` 175 项、`init --non-interactive` config/doctor/force backup。
 - 文档：quickstart/user-guide/CLI/credentials/testing/ROADMAP。
 
+## 2026-12-09 — 0.3.0 W1 D01a 一条命令安装器
+
+- 新增 `scripts/install.sh` 引导层：Linux x86_64 平台检测；Darwin 明确 `BLOCKED (external macOS runner)`；latest tag 解析/`--version`；SHA256 必验 + minisign fail-closed（`--insecure-skip-verify` 仅跳签名）；`--prefix/--no-modify-path/--uninstall`；下载后运行包内 `install.sh --from` 并校验安装后版本身份。
+- 根 `install.sh --from` 保留，包内/引导层分离。
+- 新增 `scripts/install-channels.sh`（本地 file:// 广播源 signed/unsigned 正控 + 篡改 SHA/签名/离线/只读 prefix/卸载保留数据负控）与 `scripts/check-install-channels.py`（静态契约 + `--run`）；接入 `make check` 与 `release-verify`。
+- README/`docs/user/install.md` 收敛为一条推荐 `curl -fsSL .../scripts/install.sh | sh`。
+- 验证：真实 GitHub `v0.2.0` signed 安装（temp prefix，version `8b2af42f`）、unsigned `--insecure`、`cat scripts/install.sh | sh -s -- --version 0.3.0` 本地 signed 源、负控全红、macOS BLOCKED；`make check-install-channels INSTALL_CHANNELS_RUN=1` PASS。
+- 0.3.0 GitHub Release 尚未打 tag，真实 0.3.0 资产下载属发布外部条件。
+
 ## 2026-12-09 — 0.2.0 Local GA 最终验收与 append-reopen 性能修复
 
 - 验收代码：`2fab3496`（`main`，工作区干净）；核心：`6ddde041c509efbacfa5543f21802eede0825d00`，干净 pinned 检出（`nextPas/.worktrees/os-keyring-20261208/core`）；FPC 3.3.1。

@@ -18998,3 +18998,21 @@
   - `test-auth`/`test-secrets`/`test-phase1` 回归仍绿（A01 基线）。
 - 结论：A04 首启向导与 TUI 首启自动落地；真实 provider turn 仍受发布环境 key/network 外部条件约束，fake 全链已验。
 - 下一步：D01a/C03a/P02 可并行。
+
+## Phase 0.3.0-D01a — 一条命令安装器（2026-12-09）
+
+- 时间：开始 2026-12-09 20:00，结束 2026-12-09 21:20（+0800）
+- 目标：D01a Linux x86_64 `curl | sh` 引导安装（平台检测/下载/SHA256+minisign/PATH hint），保留包内 `--from`，负控齐全；macOS 明确 BLOCKED。
+- 改动：
+  - `scripts/install.sh`（新引导层）：latest tag/`--version`、`--prefix/--no-modify-path/--uninstall/--insecure-skip-verify`、SHA256 必验、minisign fail-closed、Darwin/非 x86_64 BLOCKED、下载后运行包内 install.sh 并校验 version 身份。
+  - `scripts/install-channels.sh`（新本地通道 harness）：file:// 广播源 signed/unsigned 正控 + 篡改 SHA/签名/离线/只读 prefix/卸载保留数据负控。
+  - `scripts/check-install-channels.py`（新静态+`--run` 门）；Makefile `check-install-channels` 接入 `make check`/`release-verify`。
+  - README/`docs/user/install.md` 一条推荐路径；根 `install.sh --from` 保留。
+- 验证：
+  - 真实 GitHub `v0.2.0` signed 安装（`PATH` 含 minisign，temp prefix）：PASS，实例 version `0.2.0`/commit `8b2af42f`。
+  - unsigned `--insecure-skip-verify` 真实 GitHub 安装：PASS（SHA 仍验）。
+  - `cat scripts/install.sh | sh -s -- --version 0.3.0`（本地 signed file:// 源）：PASS，安装后 version 0.3.0。
+  - 负控：篡改 SHA、篡改签名、无签名 fail-closed、离线源、只读 prefix 全红；卸载删程序保留 `~/.code888`。
+  - `make check-install-channels INSTALL_CHANNELS_RUN=1` PASS；docs-check 待收尾。
+- 结论：D01a 引导层与本地正负控落地；0.3.0 GitHub tag 未发布，真实 0.3.0 资产下载属发布外部条件；macOS beta 明确 BLOCKED。
+- 下一步：C03a/P02 可并行。

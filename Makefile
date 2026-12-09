@@ -187,9 +187,13 @@ check-release-identity:
 	@sh scripts/check-release-identity.sh $(if $(BIN),--bin $(BIN),)
 
 # LR-10 dist 形状门：stripped/无构建机路径/依赖白名单/version JSON 与 build-info 一致
-.PHONY: check-dist docker-smoke
+.PHONY: check-dist docker-smoke check-install-channels
 check-dist:
 	@sh scripts/check-dist.sh $(DIST_DIR)/code888
+
+# D01a 安装通道：静态 bootstrap 契约 + 可选本地正/负控（INSTALL_CHANNELS_RUN=1）
+check-install-channels:
+	@python3 scripts/check-install-channels.py $(if $(filter 1,$(INSTALL_CHANNELS_RUN)),--run,)
 
 # LR-14 容器镜像 smoke（需本机 Docker；镜像构建见 docs/user/install.md）
 docker-smoke:
@@ -838,7 +842,7 @@ test-parallel:
 	@$(MAKE) --no-print-directory FULL=$(FULL) test TEST_ONLY="$(MOD)"
 check:
 	@sh scripts/full-guard.sh check
-	@$(MAKE) --no-print-directory FULL=$(FULL) check-modules check-duplication check-test-tempdir check-core-resolve-single check-release-filter check-turn-phase-contract docs-check check-core-negatives check-editor-structure check-web-ui check-config-docs check-protocol-schema check-error-catalog check-daemon-lifecycle
+	@$(MAKE) --no-print-directory FULL=$(FULL) check-modules check-duplication check-test-tempdir check-core-resolve-single check-release-filter check-turn-phase-contract docs-check check-core-negatives check-editor-structure check-web-ui check-config-docs check-protocol-schema check-error-catalog check-daemon-lifecycle check-install-channels
 check-full: check
 check-quick:
 	@$(MAKE) --no-print-directory check-modules

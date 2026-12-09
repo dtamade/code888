@@ -17,25 +17,19 @@ nextpas.core.* = 唯一底层能力
 3. 关键设计对照 **codex · opencode · grok-build · deepseek-harness · t3code** 择优  
 4. **按模块开发**（一模块一边界一门测；Phase 只是验收打包）
 
-## Quickstart（0.2.0 Local GA）
+## Quickstart（0.3.0）
 
-**从 GitHub Release 安装**（Linux x86_64）：
+**Linux x86_64 一条命令**（引导层做平台检测、下载、SHA256+minisign 验签、安装到 `~/.local`；只打印 PATH 提示）：
 
 ```bash
-VER=0.2.0
-BASE="https://github.com/dtamade/code888/releases/download/v$VER"
-curl -fsSLO "$BASE/code888-$VER.tar.gz"
-curl -fsSLO "$BASE/code888-$VER.tar.gz.sha256"
-curl -fsSLO "$BASE/code888-$VER.tar.gz.minisig"
-curl -fsSLO "$BASE/code888.pub"
-sha256sum -c "code888-$VER.tar.gz.sha256"
-minisign -Vm "code888-$VER.tar.gz" -p code888.pub
-FRESH=$(mktemp -d) && tar -xzf "code888-$VER.tar.gz" -C "$FRESH"
-"$FRESH/install.sh" --from "$FRESH" --prefix "$HOME/.local"
+curl -fsSL https://raw.githubusercontent.com/dtamade/code888/main/scripts/install.sh | sh
+# 固定版本：
+curl -fsSL https://raw.githubusercontent.com/dtamade/code888/main/scripts/install.sh | sh -s -- --version 0.3.0
 ```
 
-> Release 资产含外层 SHA256、minisign 签名、CycloneDX SBOM 与 `code888.pub`；
-> 安装前按上面命令验签，包内还有 `SHA256SUMS.pkg` 二次校验。
+可选 `--prefix` / `--no-modify-path` / `--uninstall`；缺 minisign 时 fail-closed，可显式 `--insecure-skip-verify` 做本地无签名测试。macOS beta 资产未发布时脚本明确 `BLOCKED (external macOS runner)`，不冒充 GA。
+
+> Release 资产仍含外层 SHA256、minisign 签名、CycloneDX SBOM 与 `code888.pub`；包内 `install.sh --from` 保留用于离线/兼容安装。
 
 **源码构建**：
 
