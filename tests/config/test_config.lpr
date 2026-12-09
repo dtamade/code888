@@ -2106,7 +2106,8 @@ begin
   { T4.5：legacy 面 48 + keybinds 两动作 2 = 50。 }
   { R-B38：+1 = permission.rules（schema 85 → 86 键）；LR-44：+1 =
     schema_version（86 → 87 键）。 }
-  CheckEqual(kExpected + 53, Length(Schema), 'full schema = 53 legacy (incl. schema_version) + T4.5 2 + T-25 + R-B38');
+  { F01：+permission.mode；F05：+agent.compaction_* 6 键见下方增量门。 }
+  CheckEqual(kExpected + 54, Length(Schema), 'full schema = 53 legacy (incl. schema_version) + T4.5 2 + T-25 + R-B38 + F01 mode');
   for I := 0 to High(Specs) do
   begin
     CheckTrue(Specs[I].Key <> '', 'spec key non-empty');
