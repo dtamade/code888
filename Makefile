@@ -1495,6 +1495,7 @@ package: dist package-assets
 	  "$${MINISIGN}" -S -s "$${CODE888_RELEASE_SECKEY}" -m $(PACKAGE) -x $(PACKAGE).minisig -t "code888 $(VERSION)"; \
 	  echo "signed: $(PACKAGE).minisig"; \
 	else \
+	  rm -f $(PACKAGE).minisig; \
 	  echo "note: signature skipped (set MINISIGN and CODE888_RELEASE_SECKEY for release)"; \
 	fi
 	@python3 scripts/gen-sbom.py $(PACKAGE).sbom.json
