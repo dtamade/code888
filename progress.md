@@ -19157,3 +19157,24 @@
 - 目标：对 D01b/R01/I01a/E02 给出 DONE 或精确 BLOCKED 处置，并确认 P03b CI 绿。
 - 处置：D01b BLOCKED（GitHub v0.3.0 assets 未发布；本地 signed 0.3.0 安装通道 PASS）；R01 BLOCKED（daemon detachable-turn RPC 合同缺失，未造本地替身）；I01a BLOCKED（无 Zed/Neovim ACP 客户端/显示）；E02 BLOCKED（上游 E01 manifest/registry 缺失）。P03b：CI run 48391601939（HEAD 5a2c7e2e）success。
 - 结论：无静默丢弃；解除前置与未验证剩余已写入 remediation/progress。A05+A05b 为本次交付代码；A05c 为下一债务。
+
+## Phase 0.3.0-CI-fix — 4120066b CI 失败诊断/修复（2026-12-10）
+
+- 失败：F06b `TestSnapshotAndReinject` 在 CI 红——`ReinjectAfterCompaction` 在 `Invalidate` 清空快照后返回空 Text，断言 “reinject keeps text” 失败（本地旧二进制曾误绿）。
+- 修复：`TContextPromptCache.Invalidate` 保留最近快照 Text/SourceHash，仅推进 epoch；重新 Resolve 再覆盖。提交 `ed2f2c9b`；回归 `test_context_prompt` 13/0/0（f06-fix-test.log）。
+- 后续 CI：5a2c7e2e run 48391601939 success；最终 58971843 run 48407593128 success。
+- 另修 `test-session` 全量宿主超时 1800→3600（58971843），否则共享机 FULL 测试在 session 套件误杀。
+
+## Phase 0.3.0-delivery — 最终门/双跑/交付（2026-12-10）
+
+- 时间：2026-12-10 10:25–11:50（+0800）
+- 目标：交付树全量门、双跑启动、docs/CI/证据闭环。
+- 改动：`test-session` 超时 1800→3600（58971843，共享宿主全量不再误杀）；A05/A05b/context 修复与 A05c 下一债务落盘；无产品代码新增。
+- 验证：
+  - `FULL=1 make test`（pinned 6ddde041）**rc=0**；109 条 “0 failed” 套件行（末尾 session 259/0/0、phase1 244/0/0；日志 `full-test-final.log`，45min）。
+  - `FULL=1 make check` **rc=0**（`full-check-final.log`：check-usage/check-cli-docs 双负控/check-cli-contract 193/check-config 94/check-modules 3632/duplication/docs-truth/PWA/protocol 35/errors 22 全 PASS）。
+  - `check-cli-docs` 零漂移双负控；`check-usage` 双跑 JSON 一致。
+  - 启动双跑：`version --format json` 两次逐字节一致（commit 58971843/core 6ddde041/FPC 3.3.1/dirty=false）；`usage --session launch-final --format json` 两次一致（input=1/output=10/total=11/turns=1/unknown=false/cost_source=unknown）。证据 `launch-final-*.log`。
+  - CI：5a2c7e2e run 48391601939 success；2e1e9a5e run 48397740893 success；58971843 run 48407593128 success。
+- 结论：交付树本地全绿、CI 绿；D01b/R01/I01a/E02 为书面 BLOCKED（精确前置+未验证剩余）；A05b 派生完成，A05c 为下一债务。
+- 下一步：A05c（usage 多 provider 映射/预算余量）。
