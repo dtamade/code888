@@ -484,6 +484,9 @@ uses
   nextpas.core.thread,
   nextpas.core.sync,
   nextpas.core.exception,
+  nextpas.core.json.builder,
+  code888.permission.policy,
+  code888.tools.pipeline,
   code888.tools.registry,
   code888.tools.validate,
   code888.tools.truncate,
@@ -586,6 +589,29 @@ end;
   Result=True=可执行（ASpec/AInvoke 有效）；False=已决断（APart 已填；
   AHookStop=True 时调用方按停止处理）。自 RunOneToolCall 逐行迁入，
   判定序与文面逐字一致，串行路径仅换调用不换语义。 }
+procedure AppendToolReceipt(ASession: TSession; const ANowTs: string;
+  const AInv: TToolInvocation; const ADec: TToolDecision; const AReviewer: string);
+var
+  B: IJsonBuilder;
+begin
+  if ASession = nil then
+    Exit;
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('call'); B.Str(AInv.CallId);
+  B.Key('tool'); B.Str(AInv.Tool);
+  B.Key('allow'); B.Bool(ADec.Allow);
+  B.Key('ask'); B.Bool(ADec.Ask);
+  B.Key('denial'); B.Str(DenialKindToStr(ADec.Denial));
+  B.Key('source'); B.Str(PermRuleSourceToStr(ADec.Source));
+  B.Key('rule'); B.Str(ADec.Rule);
+  B.Key('reason'); B.Str(ADec.Reason);
+  B.Key('reviewer'); B.Str(AReviewer);
+  B.EndObject;
+  ASession.AppendEvent(MakeEvent(ASession.NextId('ev'), ANowTs, 'runtime',
+    EK_TOOL_RECEIPT, TOwnedJson(B.ToString)));
+end;
+
 function TTurnRunner.PrepareToolCall(const ACall: TToolCall;
   out ASpec: TToolSpec; out AInvoke: TToolInvoke; out APart: TPart;
   var AHookStop: Boolean): Boolean;
@@ -613,6 +639,8 @@ var
   NarrowErr, NarrowRegErr: string;
   Ev: TEvent;
   ToolRes: TToolResult;
+  LInv: TToolInvocation;
+  LDec: TToolDecision;
 begin
   Result := False;
   { R924：fold 已判定参数原文不是合法 JSON 时，直接回工具错误——不进
@@ -640,6 +668,14 @@ begin
       接口段既有 subagent 边，零新依赖边）。 }
     Decision.Reason := code888.runtime.subagent.SubagentUnknownToolText(ACall.Name);
     Decision.NeedConfirm := False;
+  end;
+  { F02：统一授权收据（所有已知工具同入口；未知工具不冒充已注册工具）。 }
+  if FoundSpec then
+  begin
+    LInv := MakeInvocation(ACall.Id, ACall.Name, ASpec.Class_,
+      string(ACall.Input));
+    LDec := PipelineAuthorize(ASpec, Decision, LInv);
+    AppendToolReceipt(FCtx.Session, FCtx.NowTs, LInv, LDec, '');
   end;
   if not Decision.Allowed then
   begin

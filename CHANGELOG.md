@@ -8,6 +8,14 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-09 — 0.3.0 W1 F02 工具调用流水线/收据
+
+- 新增 `code888.tools.pipeline` 纯词表：`TToolInvocation/TToolDecision/TToolReceipt`、`TToolDenialKind`（fs-read/fs-write/net/capability/policy/interactive）、`PipelineAuthorize`。
+- `runtime.turn.PrepareToolCall` 对每个已注册工具裁决后追加 `tool_receipt` 事件（phase tool；call/tool/allow/ask/denial/source/rule/reason/reviewer），未知工具不进收据。
+- 可选 reviewer 纯状态机（approve 清零、deny/timeout 累加、timeout 回退人工、阈值熔断，默认关/无 IO）。
+- 文档 tools CONTRACT、module-registry/allowlist；网络/执行/审批语义未改。
+- 验证：`test_permission` 147/0/0（6 class × allow/ask/deny + reviewer 六态）、`test-phase1` 244/0/0（真 ReadFile 收据）、check-modules/duplication PASS。
+
 ## 2026-12-09 — 0.3.0 W1 F03 回合结果代数
 
 - 新增 `code888.runtime.outcome`：`TTurnOutcome`（Completed/Retry/RecoverFull/Compacted/OutputLimit/Failed）与 `TRetryClass`（rate-limit/provider-internal/transport/truncated）；优先级矩阵纯函数，空输入诚实 Failed。

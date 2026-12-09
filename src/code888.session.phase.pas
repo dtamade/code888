@@ -89,8 +89,8 @@ begin
     Exit(sphInput);
   if AKind = EK_MESSAGE_APPENDED then
     Exit(sphInfer);
-  if (AKind = EK_TOOL_CALL_UPDATED) or
-     (AKind = EK_TOOL_RESULT_APPENDED) then
+  if (AKind = EK_TOOL_CALL_UPDATED) or (AKind = EK_TOOL_RESULT_APPENDED) or
+     (AKind = EK_TOOL_RECEIPT) then
     Exit(sphTool);
   if (AKind = EK_BUDGET_UPDATED) or
      (AKind = EK_BUDGET_WARNING) then

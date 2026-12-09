@@ -19097,3 +19097,12 @@
 - 验证：`make test-outcome` 3/0/0；`test_compact` 22/0/0、`test_config` 73/0/0、`test-phase1` 244/0/0 回归；check-modules/duplication（allowlist 重生成后）PASS。
 - 结论：F03 outcome 矩阵/分类/事件落地；既有 retry/jitter/rebuild/overflow 未改写（单项负数控制由矩阵优先级测试固定）。
 - 下一步：W1 F02（工具流水线 + optional reviewer）。
+
+## Phase 0.3.0-F02 — 工具调用流水线/收据（2026-12-10）
+
+- 时间：开始 2026-12-10 04:05，结束 2026-12-10 05:10（+0800）
+- 目标：F02 统一 invocation/decision/denial/receipt、收据落 session、可选 reviewer 状态机、24 矩阵门测。
+- 改动：`src/code888.tools.pipeline.pas`（新，纯逻辑）；`runtime.turn.PrepareToolCall` 生成 `tool_receipt` 事件；`protocol.types/protocol/session.phase` 新增 `EK_TOOL_RECEIPT`（phase tool）；`tests/workspace/permission/test_permission.lpr` +2 腿；`tests/phase1` 真 ReadFile 收据断言；tools CONTRACT/registry/allowlist。
+- 验证：`test-permission` 147/0/0；`test-phase1` 244/0/0；check-modules/duplication（allowlist 重生成）PASS；code888 构建 PASS。
+- 结论：F02 前置/收据/拒绝分类/评审状态机落地；**遗留**：reviewer 独立子调用与结构化 verdict 装配未接入（默认关），执行/审批/沙箱语义保持不变。
+- 下一步：W1 F04（inbox/steer 安全边界）。

@@ -632,6 +632,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：≤2ms/tool。
 - **兼容·迁移**：工具 API 保留；内置迁移；MCP/插件接入。
 - **完成标准**：全工具走流水线；收据/denial；reviewer 可选；负控。
+- **落地结果（2026-12-09）**：新增 `code888.tools.pipeline` 纯单元（invocation/decision/denial/receipt 词表）；`ClassifyToolDenial` 将 F01 的 class+reason 映射 `fs-read/fs-write/net/capability/policy/interactive`；`PipelineAuthorize` 统一 allow/ask/source/rule。`runtime.turn.PrepareToolCall` 对每个已注册工具在权限裁决后追加 `tool_receipt` 事件（phase tool；call/tool/allow/ask/denial/source/rule/reason/reviewer），未知工具不进收据。可选 reviewer 纯状态机（approve 清零、deny/timeout 累加、timeout 回退人工 Ask+interactive、阈值熔断；默认关/无 IO）。24 矩阵：6 class × allow/ask/deny + reviewer 六态。门测：`test_permission` 147/0/0（含 F02 两腿）、`test_phase1` 244/0/0（真 ReadFile 路径断言收据 allow/denial none）。**遗留**：reviewer 的独立子调用/结构化 verdict 装配未接入（默认关；本轮只落纯状态机与统一前置/收据），MCP/插件已走同一 runtime 入口。
 
 ### F03 step outcome（复用现有 jitter）
 

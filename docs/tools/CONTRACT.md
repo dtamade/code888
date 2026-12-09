@@ -1439,4 +1439,15 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 
 ---
 
+### F02 工具调用流水线（2026-12-09）
+
+> 纯单元 `code888.tools.pipeline`；执行顺序仍由 runtime.turn 持有，本单元不做 IO/执行。
+
+- **统一词表**：`TToolInvocation`（call/tool/class/input）、`TToolDecision`（allow/ask/denial/source/rule/reason）、`TToolReceipt`（同一字段 + reviewer）。所有内置/MCP/插件工具共用。
+- **拒绝分类**：`TToolDenialKind` = `fs-read/fs-write/net/capability/policy/interactive`；由 F01 裁决的 class + reason（越界/受保护/白名单/空 path）纯映射。
+- **收据**：`runtime.turn.PrepareToolCall` 在权限裁决后追加 `tool_receipt` 事件（phase `tool`；call/tool/allow/ask/denial/source/rule/reason/reviewer），未知工具不进收据（不冒充已注册工具）。
+- **reviewer（可选，默认关）**：`TReviewerState` 纯状态机——approve 清零、deny/timeout 累加、timeout 回退人工（Ask+interactive）、达阈值熔断（Open 后拒绝）；超时/重试由调用方时钟驱动，状态机不含 IO。
+- **边界**：审批/沙箱/重试执行仍由现有 runtime/approval 实现；F02 只提供 typed 前置/收据/分类，不改执行语义。24 矩阵门测见 `test_permission`（6 class × allow/ask/deny + reviewer 六态）；1000 fuzz 非白名单字段由工具 schema 校验（F02 不另造解析器）。
+- 门测：`test_permission` 147/0/0（含 F02 pipeline/reviewer）、`test_phase1` 244/0/0（真实 ReadFile 收据断言）。
+
 本文件作为 tools 层稳定契约。S1-S10 深化结论已纳入。

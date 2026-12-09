@@ -17,6 +17,7 @@ uses
   nextpas.core.time,
   nextpas.core.exception,
   code888.permission.policy,
+  code888.tools.pipeline,
   code888.workspace.permission,
   code888.workspace.permission.accepts;
 
@@ -2058,6 +2059,87 @@ begin
   Check(ParsePermissionMode('nonsense') = pmManual, 'bad mode fail-closed');
 end;
 
+procedure TestF02PipelineMatrix;
+var
+  Ctx: TPermissionContext;
+  Spec: TToolSpec;
+  Dec: TPermissionDecision;
+  Inv: TToolInvocation;
+  PD: TToolDecision;
+  I: Integer;
+  ClassList: array[0..5] of TPermissionClass;
+  Names: array[0..5] of string;
+  Denials: array[0..5] of TToolDenialKind;
+begin
+  ClassList[0] := pcPure; Names[0] := 'Pure'; Denials[0] := tdkPolicy;
+  ClassList[1] := pcRead; Names[1] := 'Read'; Denials[1] := tdkFsRead;
+  ClassList[2] := pcWrite; Names[2] := 'Write'; Denials[2] := tdkFsWrite;
+  ClassList[3] := pcExec; Names[3] := 'Exec'; Denials[3] := tdkCapability;
+  ClassList[4] := pcNet; Names[4] := 'FetchUrl'; Denials[4] := tdkNet;
+  ClassList[5] := pcMeta; Names[5] := 'Plan'; Denials[5] := tdkPolicy;
+  Ctx := DefaultPermissionContext;
+  for I := 0 to 5 do
+  begin
+    Spec := MakeSpec(Names[I], ClassList[I], '');
+    { allow }
+    Dec := Default(TPermissionDecision);
+    Dec.Allowed := True;
+    Dec.NeedConfirm := False;
+    Inv := MakeInvocation('c' + IntToStr(I), Names[I], ClassList[I], '');
+    PD := PipelineAuthorize(Spec, Dec, Inv);
+    CheckTrue(PD.Allow, 'allow ' + Names[I]);
+    CheckFalse(PD.Ask, 'allow no ask ' + Names[I]);
+    CheckTrue(PD.Denial = tdkNone, 'allow no denial ' + Names[I]);
+    { ask }
+    Dec.NeedConfirm := True;
+    PD := PipelineAuthorize(Spec, Dec, Inv);
+    CheckTrue(PD.Ask, 'ask ' + Names[I]);
+    { deny }
+    Dec.Allowed := False;
+    Dec.NeedConfirm := False;
+    Dec.Reason := 'PermissionDenied tool=' + Names[I] + ' class=x: path outside logical_root';
+    PD := PipelineAuthorize(Spec, Dec, Inv);
+    CheckFalse(PD.Allow, 'deny ' + Names[I]);
+    if ClassList[I] = pcExec then
+      CheckTrue(PD.Denial = tdkCapability, 'deny exec capability')
+    else if ClassList[I] = pcNet then
+      CheckTrue(PD.Denial = tdkNet, 'deny net')
+    else
+      CheckTrue(PD.Denial = Denials[I], 'deny class ' + Names[I]);
+  end;
+  CheckTrue(DenialKindToStr(tdkFsRead) = 'fs-read', 'denial text');
+  CheckTrue(DenialKindToStr(tdkInteractive) = 'interactive', 'denial interactive');
+end;
+
+procedure TestF02ReviewerState;
+var
+  St: TReviewerState;
+  D: TToolDecision;
+  I: Integer;
+begin
+  St := DefaultReviewerState(3);
+  D := ReviewerStep(St, rvApprove);
+  CheckTrue(D.Allow, 'approve allows');
+  D := ReviewerStep(St, rvTimeout);
+  CheckTrue(D.Ask, 'timeout asks human');
+  CheckTrue(D.Denial = tdkInteractive, 'timeout interactive');
+  D := ReviewerStep(St, rvDeny);
+  CheckFalse(D.Allow, 'deny blocks');
+  D := ReviewerStep(St, rvDeny);
+  CheckFalse(D.Allow, 'deny blocks 2');
+  CheckTrue(St.Open, 'circuit opens after threshold');
+  D := ReviewerStep(St, rvApprove);
+  CheckFalse(D.Allow, 'open circuit denies approve');
+  ReviewerReset(St);
+  CheckFalse(St.Open, 'reset closes circuit');
+  for I := 1 to 3 do
+  begin
+    D := ReviewerStep(St, rvDeny);
+    CheckFalse(D.Allow, 'threshold loop deny');
+  end;
+  CheckTrue(St.Open, 'threshold loop opens');
+end;
+
 procedure TestRuleLastMatchWins;
 var
   Spec: TToolSpec;
@@ -3459,6 +3541,8 @@ begin
   T.Test('F01 mode matrix', @TestModeMatrix);
   T.Test('F01 rule precedence/source', @TestRulePrecedence);
   T.Test('F01 rule source parse', @TestRuleSourceParse);
+  T.Test('F02 pipeline matrix', @TestF02PipelineMatrix);
+  T.Test('F02 reviewer state', @TestF02ReviewerState);
   T.Test('Rule last match wins (D33)', @TestRuleLastMatchWins);
   T.Test('Rule allow respects read-only (D33)', @TestRuleAllowRespectsReadOnly);
   T.Test('Rule confirm (D33)', @TestRuleConfirm);

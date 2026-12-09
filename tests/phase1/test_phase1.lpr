@@ -5979,6 +5979,9 @@ var
   D: TStreamDelta;
   Msg: TMessage;
   ToolResults: TToolResultArray;
+  RI: Integer;
+  RP: string;
+  RFound: Boolean;
 begin
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
@@ -6065,6 +6068,20 @@ begin
     CheckEqual(Ord(mrAssistant), Ord(Msg.Role), 'msg 4 is assistant');
     CheckTrue(Length(Msg.Parts) > 0, 'msg 4 has parts');
     CheckTrue(Pos('file read ok', Msg.Parts[0].Text) > 0, 'final text');
+
+    { F02：工具授权收据落 session（所有已知工具同入口）。 }
+    RFound := False;
+    for RI := 0 to Sess.EventCount - 1 do
+      if Sess.GetEvent(RI).Kind = EK_TOOL_RECEIPT then
+      begin
+        RP := string(Sess.GetEvent(RI).Payload);
+        CheckTrue(Pos('"tool":"' + TOOL_READFILE + '"', RP) > 0,
+          'receipt tool');
+        CheckTrue(Pos('"allow":true', RP) > 0, 'receipt allow');
+        CheckTrue(Pos('"denial":"none"', RP) > 0, 'receipt no denial');
+        RFound := True;
+      end;
+    CheckTrue(RFound, 'tool receipt emitted');
   finally
     Rt.Free;
     Sess.Free;
