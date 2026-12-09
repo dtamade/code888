@@ -55,6 +55,7 @@ type
     ccLogin,
     ccLogout,
     ccAuth,
+    ccInit,
     ccUnknown
   );
 

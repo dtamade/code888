@@ -4465,11 +4465,13 @@ begin
   Z := CompletionZshText;
   CheckTrue(Pos('#compdef code888', Z) = 1, 'zsh compdef header');
   CheckTrue(Pos('_arguments', Z) > 0, 'zsh uses _arguments');
-  CheckTrue(Pos('''1:command:(version help analyze session worktree tui server doctor models login logout auth completion export permission breakpoint jobs turn mcp workflow)''', Z) > 0, 'zsh command spec');
+  CheckTrue(Pos('''1:command:(version help analyze session worktree tui server doctor models init login logout auth completion export permission breakpoint jobs turn mcp workflow)''', Z) > 0, 'zsh command spec');
   CheckTrue(Pos('''--provider''', Z) > 0, 'zsh completes --provider');
   CheckTrue(Pos('''--api-key-stdin''', Z) > 0, 'zsh completes --api-key-stdin (A01)');
   CheckTrue(Pos('''--device''', Z) > 0, 'zsh completes --device (A01)');
   CheckTrue(Pos('''--all''', Z) > 0, 'zsh completes --all (A01)');
+  CheckTrue(Pos('''--non-interactive''', Z) > 0, 'zsh completes --non-interactive (A04)');
+  CheckTrue(Pos('''--skip-smoke''', Z) > 0, 'zsh completes --skip-smoke (A04)');
   CheckTrue(Pos('''--output-last-message''', Z) > 0, 'zsh completes --output-last-message');
   CheckTrue(Pos('''--stdio''', Z) > 0, 'zsh completes --stdio');
   CheckTrue(Pos('''--out''', Z) > 0, 'zsh completes --out');

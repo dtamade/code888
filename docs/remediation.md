@@ -289,6 +289,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：≤2min（含登录）；无网 ≤10s 可行动错误。
 - **兼容·迁移**：0.2.0 用户无需运行；已有 config 只检测建议。
 - **完成标准**：全新 Linux 机 5 分钟真实 turn；文档同步。
+- **落地结果（2026-12-09）**：新增 `code888.cli.initops`（纯 `DecideInit` 状态机 + `InitAutoNeeded`）；`code888 init [--provider] [--model] [--profile] [--non-interactive] [--force] [--offline] [--skip-smoke]`：已有 config 且无 force → 0 不覆盖；TTY/offline/bad provider/profile 具名退出 2/1；交互选 provider/model/profile；真 provider 复用 A01 隐藏输入/登录存储；config 先写 `.init.tmp`、`TConfig` schema 校验、fake smoke 通过后原子 rename；`--force` 备份 `config.toml.bak` 0600；本地 `tui` 首次无 config + fake + TTY 自动跑向导（`CODE888_NO_ONBOARD=1` 关闭）。`provider.model` 提升为四族模型回退（env 仍优先）。门测：`test-init` 6/0/0、PTY `probes/init_pty.py`（交互 fresh/existing/invalid/offline + TUI 首启自动）PASS、`check-cli-contract` **175 项**、`init --non-interactive` config shape/doctor/force backup。文档：quickstart/user-guide/CLI/credentials/testing。真实 provider turn 仍受发布环境 key/network 外部条件约束；fake 全链已验。
 
 ### A05 usage/cost（0.3.0 基础；0.4 完整）
 

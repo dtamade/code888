@@ -86,6 +86,12 @@ EXIT_CASES = [
     (("auth",), 1, "auth 缺子命令"),
     (("auth", "bogus"), 1, "auth 未知子命令"),
     (("auth", "status", "bogus"), 1, "auth status 未知 provider"),
+    (("init", "--non-interactive", "--provider", "openai"), 1,
+     "init 非交互真 provider 缺 --api-key-stdin"),
+    (("init", "--non-interactive", "--provider", "bogus"), 1,
+     "init 未知 provider"),
+    (("init", "--non-interactive", "--profile", "bogus"), 1,
+     "init 未知 profile"),
     (("config", "schema", "--format", "jsonl"), 1, "config schema 拒绝 jsonl"),
     (("errors",), 1, "用法错误：errors 缺子命令"),
     (("session", "migrate"), 1, "用法错误：session migrate 缺 --session"),
@@ -199,6 +205,57 @@ def probe_formats(binary, home, verbose):
                       joined.strip()[:80])
                 note(f"  ok   {' '.join(cmd)} --format {fmt} rejected", verbose)
     shutil.rmtree(wt_repo, ignore_errors=True)
+
+
+def probe_init(binary, verbose):
+    """A04 non-interactive init: config shape, existing guard, force backup."""
+    h = tempfile.mkdtemp(prefix="code888-cli-init-")
+    env = {"CODE888_SECRETS_BACKEND": "file"}
+    cfg = os.path.join(h, ".code888", "config.toml")
+    try:
+        r = run(binary, ["init", "--non-interactive", "--skip-smoke"], h,
+                extra_env=env)
+        check(r.returncode == 0, "init 非交互应成功",
+              f"rc={r.returncode} err={(r.stderr or '')[:100]!r}")
+        check(os.path.isfile(cfg), "init 应写 config")
+        if os.path.isfile(cfg):
+            text = open(cfg, encoding="utf-8").read()
+            check("schema_version" in text and "provider.model" in text
+                  and "permission.profile" in text,
+                  "init config 形状", text[:100])
+            check("API" not in text and "sk-" not in text,
+                  "init config 不得含密钥")
+        r = run(binary, ["init", "--non-interactive", "--skip-smoke"], h,
+                extra_env=env)
+        check(r.returncode == 0 and "existing config" in r.stdout,
+              "init 已有 config 不覆盖",
+              f"rc={r.returncode} out={(r.stdout or '')[:100]!r}")
+        r = run(binary, ["init", "--non-interactive", "--skip-smoke", "--force"],
+                h, extra_env=env)
+        check(r.returncode == 0 and os.path.isfile(cfg + ".bak"),
+              "init --force 应备份旧 config",
+              f"rc={r.returncode}")
+        r = run(binary, ["doctor", "--format", "json"], h, extra_env=env)
+        check(r.returncode == 0, "init 后 doctor 应成功",
+              f"rc={r.returncode}")
+        h2 = tempfile.mkdtemp(prefix="code888-cli-init-json-")
+        try:
+            r = run(binary, ["init", "--non-interactive", "--skip-smoke",
+                             "--format", "json"], h2, extra_env=env)
+            check(r.returncode == 0, "init --format json 应成功",
+                  f"rc={r.returncode}")
+            try:
+                doc = json.loads(r.stdout)
+                check(doc.get("status") == "ok", "init json status")
+                check(doc.get("config", "").endswith("config.toml"),
+                      "init json config path")
+            except Exception as exc:      # noqa: BLE001
+                check(False, "init json 可解析", f"{exc}; out={r.stdout[:100]!r}")
+        finally:
+            shutil.rmtree(h2, ignore_errors=True)
+    finally:
+        shutil.rmtree(h, ignore_errors=True)
+    note("  ok   init non-interactive/guard/force", verbose)
 
 
 def probe_auth_login(binary, home, verbose):
@@ -600,6 +657,8 @@ def main():
         probe_models(binary, home, args.verbose)
         print("check_cli_contract: auth login/status/logout（A01）")
         probe_auth_login(binary, home, args.verbose)
+        print("check_cli_contract: init 非交互（A04）")
+        probe_init(binary, args.verbose)
     finally:
         shutil.rmtree(home, ignore_errors=True)
 

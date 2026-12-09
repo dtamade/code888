@@ -1,0 +1,579 @@
+unit code888.cli.initops;
+
+{**
+ * A04 `code888 init` — first-run onboarding state machine.
+ *
+ * Detect OS/TTY/network, choose provider/model/profile, store the key through
+ * A01, write a minimal config atomically, run a fake smoke turn, and print the
+ * next commands. `--non-interactive` writes a fake-provider config without
+ * prompts; `--force` replaces an existing config after a 0600 backup; any
+ * failure before the atomic rename leaves the existing config untouched.
+ * No secret is written to config, argv, stdout or stderr.
+ *}
+
+{$I nextpas.core.settings.inc}
+
+interface
+
+uses
+  code888.config;
+
+type
+  TInitDecision = (idExisting, idCreateFake, idCreateReal, idNoTTY,
+    idOffline, idBadProvider, idBadProfile, idBadModel);
+
+  TInitProbe = record
+    HasConfig: Boolean;
+    Force: Boolean;
+    NonInteractive: Boolean;
+    IsTTY: Boolean;
+    Offline: Boolean;
+    Online: Boolean;
+    Provider: string;
+    Profile: string;
+  end;
+
+  TInitOptions = record
+    NonInteractive: Boolean;
+    Force: Boolean;
+    Offline: Boolean;
+    SkipSmoke: Boolean;
+    ApiKeyStdin: Boolean;
+    Provider: string;
+    Model: string;
+    Profile: string;
+  end;
+
+{ Pure decision layer (tested without IO). }
+function DecideInit(const AProbe: TInitProbe): TInitDecision;
+function InitProfileValid(const AProfile: string): Boolean;
+
+{ A04 TUI hook: no user config + fake provider + TTY + not opt-out. }
+function InitAutoNeeded(const AConfigPath: string): Boolean;
+
+{ CLI entry. AProviderArg/AModelArg/AProfileArg are the globally extracted
+  --provider/--model/--profile values; ARest carries init-only flags. }
+function CliInit(const ARest: array of string; const AFmt: string;
+  ACfg: TConfig; const AProviderArg, AModelArg, AProfileArg: string;
+  AProviderSeen: Boolean): Integer;
+
+implementation
+
+uses
+  nextpas.core.base,
+  nextpas.core.exception,
+  nextpas.core.fs,
+  nextpas.core.fs.base,
+  nextpas.core.bytes.ops,
+  nextpas.core.net,
+  nextpas.core.os.env,
+  nextpas.core.path,
+  nextpas.core.platform,
+  nextpas.core.platform.console,
+  nextpas.core.text.conv,
+  code888.auth,
+  code888.secrets,
+  code888.session,
+  code888.provider.catalog,
+  code888.provider.assemble,
+  code888.workspace.permission,
+  code888.cli.analyze,
+  code888.cli.authops,
+  code888.cli.base;
+
+const
+  kInitProviders: array[0..4] of string =
+    ('fake', 'anthropic', 'openai', 'gemini', 'grok');
+  kInitProfiles: array[0..2] of string =
+    ('read-only', 'workspace', 'full-access');
+
+function InitProfileValid(const AProfile: string): Boolean;
+var
+  I: Integer;
+  L: string;
+begin
+  L := LowerCase(Trim(AProfile));
+  Result := False;
+  for I := 0 to High(kInitProfiles) do
+    if L = kInitProfiles[I] then
+      Exit(True);
+end;
+
+function DecideInit(const AProbe: TInitProbe): TInitDecision;
+var
+  LProvider, LFamily: string;
+begin
+  if AProbe.HasConfig and (not AProbe.Force) then
+    Exit(idExisting);
+  LProvider := Trim(AProbe.Provider);
+  LFamily := AuthFamilyOf(LProvider);
+  if (LProvider <> '') and (not (LFamily = 'fake')) and
+    (not (LFamily = 'replay')) then
+  begin
+    if (LFamily <> 'anthropic') and (LFamily <> 'openai') and
+      (LFamily <> 'gemini') and (LFamily <> 'grok') then
+      Exit(idBadProvider);
+  end;
+  if (AProbe.Profile <> '') and (not InitProfileValid(AProbe.Profile)) then
+    Exit(idBadProfile);
+  if (not AProbe.NonInteractive) and (not AProbe.IsTTY) then
+    Exit(idNoTTY);
+  if (LFamily <> 'fake') and (LFamily <> 'replay') and
+    (not AProbe.NonInteractive) and AProbe.Offline then
+    Exit(idOffline);
+  if (LFamily = 'fake') or (LFamily = 'replay') or (LProvider = '') then
+    Exit(idCreateFake);
+  Result := idCreateReal;
+end;
+
+function InitAutoNeeded(const AConfigPath: string): Boolean;
+begin
+  Result := (GetEnv('CODE888_NO_ONBOARD') <> '1') and
+    (not FileExists(AConfigPath)) and platform_console_is_terminal(0) and
+    (AuthFamilyOf(ConfiguredProviderName) = 'fake');
+end;
+
+function TomlQuote(const AText: string): string;
+var
+  I: Integer;
+  L: string;
+begin
+  L := AText;
+  Result := '';
+  for I := 1 to Length(L) do
+  begin
+    if (L[I] = '"') or (L[I] = '\') then
+      Result := Result + '\';
+    Result := Result + L[I];
+  end;
+end;
+
+function ConfigText(const AProvider, AModel, AProfile: string): string;
+begin
+  Result := 'schema_version = 1' + #10 +
+    'provider.model = "' + TomlQuote(AModel) + '"' + #10 +
+    'permission.profile = "' + TomlQuote(AProfile) + '"' + #10;
+end;
+
+function ParseInitArgs(const ARest: array of string; out AOpts: TInitOptions;
+  out AErr: string): Boolean;
+var
+  I: Integer;
+  A: string;
+begin
+  AOpts := Default(TInitOptions);
+  AErr := '';
+  I := 0;
+  while I <= High(ARest) do
+  begin
+    A := ARest[I];
+    if A = '--non-interactive' then
+      AOpts.NonInteractive := True
+    else if A = '--force' then
+      AOpts.Force := True
+    else if A = '--offline' then
+      AOpts.Offline := True
+    else if A = '--skip-smoke' then
+      AOpts.SkipSmoke := True
+    else if A = '--api-key-stdin' then
+      AOpts.ApiKeyStdin := True
+    else if A = '--provider' then
+    begin
+      if I >= High(ARest) then
+      begin
+        AErr := '--provider requires a value';
+        Exit(False);
+      end;
+      Inc(I);
+      AOpts.Provider := ARest[I];
+    end
+    else if A = '--model' then
+    begin
+      if I >= High(ARest) then
+      begin
+        AErr := '--model requires a value';
+        Exit(False);
+      end;
+      Inc(I);
+      AOpts.Model := ARest[I];
+    end
+    else if A = '--profile' then
+    begin
+      if I >= High(ARest) then
+      begin
+        AErr := '--profile requires a value';
+        Exit(False);
+      end;
+      Inc(I);
+      AOpts.Profile := ARest[I];
+    end
+    else if (A <> '') and (A[1] = '-') then
+    begin
+      AErr := 'unknown flag: ' + A;
+      Exit(False);
+    end
+    else
+    begin
+      AErr := 'unexpected argument: ' + A;
+      Exit(False);
+    end;
+    Inc(I);
+  end;
+  Result := True;
+end;
+
+function ReadOneLine(out AValue, AErr: string): Boolean;
+begin
+  AValue := '';
+  AErr := '';
+  try
+    ReadLn(AValue);
+    AValue := Trim(AValue);
+    Result := True;
+  except
+    AErr := 'stdin read failed';
+    Result := False;
+  end;
+end;
+
+function ParseChoiceNumber(const AText: string; out ANumber: Integer): Boolean;
+var
+  LCode: Integer;
+begin
+  ANumber := 0;
+  Val(AText, ANumber, LCode);
+  Result := LCode = 0;
+end;
+
+function BoolText(const AValue: Boolean): string;
+begin
+  if AValue then
+    Result := 'true'
+  else
+    Result := 'false';
+end;
+
+function PromptChoice(const APrompt: string; const AChoices: array of string;
+  const ADefault: string; out AValue, AErr: string): Boolean;
+var
+  I, LNum: Integer;
+  LInput: string;
+  LDefault: string;
+begin
+  AValue := '';
+  AErr := '';
+  WriteLn(APrompt);
+  for I := 0 to High(AChoices) do
+    WriteLn('  ', I + 1, ') ', AChoices[I]);
+  LDefault := ADefault;
+  if LDefault = '' then
+    LDefault := AChoices[0];
+  Write('choice [', LDefault, ']: ');
+  Flush(Output);
+  if not ReadOneLine(LInput, AErr) then
+    Exit(False);
+  if LInput = '' then
+  begin
+    AValue := LDefault;
+    Exit(True);
+  end;
+  if ParseChoiceNumber(LInput, LNum) and (LNum >= 1) and
+    (LNum <= Length(AChoices)) then
+  begin
+    AValue := AChoices[LNum - 1];
+    Exit(True);
+  end;
+  for I := 0 to High(AChoices) do
+    if LowerCase(LInput) = LowerCase(AChoices[I]) then
+    begin
+      AValue := AChoices[I];
+      Exit(True);
+    end;
+  AErr := 'invalid choice: ' + LInput;
+  Result := False;
+end;
+
+function ProbeNetwork: Boolean;
+var
+  LConn: ITcpStream;
+begin
+  try
+    LConn := TcpConnect('1.1.1.1', 443, 2000);
+    Result := LConn <> nil;
+  except
+    Result := False;
+  end;
+end;
+
+function BackupConfig(const APath: string; out AErr: string): Boolean;
+var
+  LBytes: TBytes;
+begin
+  AErr := '';
+  try
+    LBytes := ReadFile(APath);
+    WriteAtomic(APath + '.bak', LBytes, TFilePermission($180));
+    Result := True;
+  except
+    AErr := 'config backup failed';
+    Result := False;
+  end;
+end;
+
+function CliInit(const ARest: array of string; const AFmt: string;
+  ACfg: TConfig; const AProviderArg, AModelArg, AProfileArg: string;
+  AProviderSeen: Boolean): Integer;
+var
+  Opts: TInitOptions;
+  Err, Provider, Model, Profile, Family, PathCfg, TmpCfg: string;
+  Probe: TInitProbe;
+  Decision: TInitDecision;
+  Sec: TSecrets;
+  Key: string;
+  Models: TStringArray;
+  Status: TAuthStatus;
+  Text: string;
+  CfgTmp: TConfig;
+  SmokeRc: Integer;
+  I: Integer;
+begin
+  if not ParseInitArgs(ARest, Opts, Err) then
+  begin
+    WriteLn(StdErr, 'error: init: ', Err);
+    Exit(1);
+  end;
+  if AProviderSeen and (Opts.Provider = '') then
+    Opts.Provider := AProviderArg;
+  if Opts.Model = '' then
+    Opts.Model := AModelArg;
+  if Opts.Profile = '' then
+    Opts.Profile := AProfileArg;
+  PathCfg := PathJoinN([Code888Home, 'config.toml']);
+  Probe.HasConfig := FileExists(PathCfg);
+  Probe.Force := Opts.Force;
+  Probe.NonInteractive := Opts.NonInteractive;
+  Probe.IsTTY := platform_console_is_terminal(0);
+  Probe.Offline := Opts.Offline;
+  Probe.Online := not Opts.Offline;
+  Probe.Provider := Trim(Opts.Provider);
+  Probe.Profile := Trim(Opts.Profile);
+  { Existing config is the first decision: never prompt before the no-overwrite
+    guard (A04 reentrant by design). }
+  Decision := DecideInit(Probe);
+  if Decision = idExisting then
+  begin
+    if AFmt = 'json' then
+      WriteLn('{"schema_version":1,"status":"existing","config":"',
+        PathCfg, '"}')
+    else
+    begin
+      WriteLn('existing config: ', PathCfg);
+      WriteLn('next: code888 doctor');
+      WriteLn('to replace: code888 init --force');
+    end;
+    Exit(0);
+  end;
+  if (Probe.Provider = '') and (not Probe.NonInteractive) and Probe.IsTTY then
+  begin
+    if not PromptChoice('Select provider:', kInitProviders, 'fake', Provider, Err) then
+    begin
+      WriteLn(StdErr, 'error: init: ', Err);
+      Exit(2);
+    end;
+    Probe.Provider := Provider;
+  end;
+  Decision := DecideInit(Probe);
+  case Decision of
+    idExisting:
+      begin
+        WriteLn(StdErr, 'error: init: config appeared during init; rerun');
+        Exit(2);
+      end;
+    idNoTTY:
+      begin
+        WriteLn(StdErr, 'error: init requires a TTY; use --non-interactive for CI');
+        Exit(2);
+      end;
+    idOffline:
+      begin
+        WriteLn(StdErr, 'error: init: real provider login needs network; rerun when online or use --provider fake');
+        Exit(2);
+      end;
+    idBadProvider:
+      begin
+        WriteLn(StdErr, 'error: init: unknown provider: ', Probe.Provider);
+        Exit(1);
+      end;
+    idBadProfile:
+      begin
+        WriteLn(StdErr, 'error: init: profile must be read-only|workspace|full-access');
+        Exit(1);
+      end;
+  else
+    ;
+  end;
+  Provider := Trim(Probe.Provider);
+  if Provider = '' then
+  begin
+    Provider := 'fake';
+    if not Probe.NonInteractive then
+    begin
+      if not PromptChoice('Select provider:', kInitProviders, 'fake', Provider, Err) then
+      begin
+        WriteLn(StdErr, 'error: init: ', Err);
+        Exit(2);
+      end;
+    end;
+  end;
+  Family := AuthFamilyOf(Provider);
+  Profile := Trim(Probe.Profile);
+  if Profile = '' then
+  begin
+    if (not Probe.NonInteractive) and Probe.IsTTY then
+    begin
+      if not PromptChoice('Select permission profile:', kInitProfiles,
+        'workspace', Profile, Err) then
+      begin
+        WriteLn(StdErr, 'error: init: ', Err);
+        Exit(2);
+      end;
+    end
+    else
+      Profile := 'workspace';
+  end;
+  if not InitProfileValid(Profile) then
+  begin
+    WriteLn(StdErr, 'error: init: profile must be read-only|workspace|full-access');
+    Exit(1);
+  end;
+  Model := Trim(Opts.Model);
+  if Model = '' then
+    Model := CatalogDefaultForProvider(Family).Model;
+  if (Model <> '') and (not Probe.NonInteractive) and Probe.IsTTY and
+    (Opts.Model = '') then
+  begin
+    Models := CatalogModelsForProvider(Family);
+    if Length(Models) > 1 then
+    begin
+      if not PromptChoice('Select model:', Models, Model, Model, Err) then
+      begin
+        WriteLn(StdErr, 'error: init: ', Err);
+        Exit(2);
+      end;
+    end;
+  end;
+  if Model = '' then
+  begin
+    WriteLn(StdErr, 'error: init: no model for provider ', Family);
+    Exit(1);
+  end;
+  if (Decision = idCreateReal) and (not Opts.SkipSmoke) then
+  begin
+    if (not Probe.NonInteractive) and (not Opts.Offline) and
+      (not ProbeNetwork) then
+    begin
+      WriteLn(StdErr, 'error: init: provider login needs network; use --provider fake or --offline');
+      Exit(2);
+    end;
+  end;
+  if Decision = idCreateReal then
+  begin
+    if Probe.NonInteractive and (not Opts.ApiKeyStdin) then
+    begin
+      WriteLn(StdErr, 'error: init: non-interactive real provider requires --api-key-stdin');
+      Exit(1);
+    end;
+    Sec := TSecrets.Create('');
+    try
+      if Opts.ApiKeyStdin then
+      begin
+        if (not ReadOneLine(Key, Err)) or (Key = '') then
+        begin
+          WriteLn(StdErr, 'error: init: --api-key-stdin requires a non-empty line');
+          Exit(1);
+        end;
+      end
+      else if not ReadSecretLine('API key (input hidden): ', Key, Err) then
+      begin
+        WriteLn(StdErr, 'error: init: ', Err);
+        Exit(2);
+      end;
+      if not AuthStoreApiKey(Sec, Family, Key, Status, Err) then
+      begin
+        WriteLn(StdErr, 'error: init: ', Err);
+        Exit(2);
+      end;
+      if Status.Detail <> '' then
+        WriteLn(StdErr, 'warning: ', Status.Detail);
+    finally
+      Sec.Free;
+    end;
+  end;
+  MkdirAll(Code888Home, TFilePermission($1C0));
+  Text := ConfigText(Family, Model, Profile);
+  TmpCfg := PathCfg + '.init.tmp';
+  try
+    WriteAtomic(TmpCfg, StringToBytes(Text), TFilePermission($180));
+  except
+    WriteLn(StdErr, 'error: init: cannot write config');
+    Exit(2);
+  end;
+  CfgTmp := nil;
+  try
+    CfgTmp := TConfig.Create(TmpCfg);
+  except
+    Remove(TmpCfg);
+    WriteLn(StdErr, 'error: init: generated config invalid');
+    Exit(2);
+  end;
+  try
+    if (not Opts.SkipSmoke) and (AFmt <> 'json') then
+    begin
+      SmokeRc := CliAnalyze(['hello'], csmNone, '', CfgTmp, 'plain', False,
+        [], [], '', '', 'fake', True, ppWorkspace, True, True, '', '');
+      CfgTmp := nil; { CliAnalyze owns/frees ACfg on the local path. }
+      if SmokeRc <> 0 then
+      begin
+        Remove(TmpCfg);
+        WriteLn(StdErr, 'error: init: fake smoke failed');
+        Exit(2);
+      end;
+      WriteLn('smoke: fake ok');
+    end;
+  finally
+    CfgTmp.Free;
+  end;
+  if FileExists(PathCfg) and Opts.Force then
+  begin
+    if not BackupConfig(PathCfg, Err) then
+    begin
+      Remove(TmpCfg);
+      WriteLn(StdErr, 'error: init: ', Err);
+      Exit(2);
+    end;
+  end;
+  try
+    Rename(TmpCfg, PathCfg);
+  except
+    Remove(TmpCfg);
+    WriteLn(StdErr, 'error: init: cannot install config');
+    Exit(2);
+  end;
+  if AFmt = 'json' then
+    WriteLn('{"schema_version":1,"status":"ok","config":"', PathCfg,
+      '","provider":"', Family, '","model":"', Model, '","profile":"',
+      Profile, '","smoke":"', BoolText(not Opts.SkipSmoke and (AFmt <> 'json')),
+      '"}')
+  else
+  begin
+    WriteLn('config: ', PathCfg);
+    WriteLn('provider: ', Family, ' model: ', Model, ' profile: ', Profile);
+    WriteLn('next:');
+    WriteLn('  code888 auth status');
+    WriteLn('  code888 analyze --provider ', Family, ' "hello"');
+    WriteLn('  code888 tui');
+  end;
+  Result := 0;
+end;
+
+end.

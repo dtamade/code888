@@ -70,6 +70,7 @@ const
   ccLogin = code888.cli.base.ccLogin;
   ccLogout = code888.cli.base.ccLogout;
   ccAuth = code888.cli.base.ccAuth;
+  ccInit = code888.cli.base.ccInit;
   ccUnknown = code888.cli.base.ccUnknown;
   csmNone = code888.cli.base.csmNone;
   csmContinue = code888.cli.base.csmContinue;
@@ -137,6 +138,7 @@ uses
   code888.cli.errorsops,
   code888.cli.modelsops,
   code888.cli.authops,
+  code888.cli.initops,
   code888.cli.mcp,
   code888.cli.daemon,
   { P2-164：doctor --json 的终端面（env→caps 单源 + 纯 JSON 编解码）。 }
@@ -404,6 +406,10 @@ begin
   ExplicitConfig := False;
   Fmt := 'plain';
   FmtSeen := False;
+  TuiSock := '';
+  TuiAddr := '';
+  TuiPort := 0;
+  TuiHasTcp := False;
   AllowCls := [];
   DenyCls := [];
   OutputLastMessage := False;
@@ -713,16 +719,17 @@ begin
     PrintHelp;
     Exit(1);
   end;
-  if (Cmd <> ccAnalyze) and ((ReqProfile <> '') or (ReqSandbox <> '')) then
+  if (Cmd <> ccAnalyze) and (Cmd <> ccInit) and
+    ((ReqProfile <> '') or (ReqSandbox <> '')) then
   begin
-    WriteLn(StdErr, 'error: --profile/--sandbox only valid with analyze');
+    WriteLn(StdErr, 'error: --profile/--sandbox only valid with analyze and init');
     Exit(1);
   end;
   if (Cmd in [ccTui, ccCompletion, ccServerLsp, ccServerDaemon,
     ccServerSchema, ccResume, ccContinue, ccSessionId]) and
     (Fmt <> 'plain') then
   begin
-    WriteLn(StdErr, 'error: --format is only supported by analyze, version, doctor, models, login, logout, auth, session list, worktree, mcp and workflow');
+    WriteLn(StdErr, 'error: --format is only supported by analyze, version, doctor, models, init, login, logout, auth, session list, worktree, mcp and workflow');
     Exit(1);
   end;
   if (Cmd = ccVersion) and (Fmt <> 'plain') and (Fmt <> 'json') then
@@ -736,10 +743,10 @@ begin
     WriteLn(StdErr, 'error: models only supports --format plain|json');
     Exit(1);
   end;
-  if (Cmd in [ccLogin, ccLogout, ccAuth]) and (Fmt <> 'plain') and
+  if (Cmd in [ccLogin, ccLogout, ccAuth, ccInit]) and (Fmt <> 'plain') and
     (Fmt <> 'json') then
   begin
-    WriteLn(StdErr, 'error: auth commands only supports --format plain|json');
+    WriteLn(StdErr, 'error: auth/init commands only supports --format plain|json');
     Exit(1);
   end;
   if ((AllowCls <> []) or (DenyCls <> [])) and
@@ -763,12 +770,12 @@ begin
     WriteLn(StdErr, 'error: --local is only supported by analyze');
     Exit(1);
   end;
-  if ProvSeen and not (Cmd in [ccAnalyze, ccWorkflowRun, ccServerDaemon, ccTui, ccModels]) then
+  if ProvSeen and not (Cmd in [ccAnalyze, ccWorkflowRun, ccServerDaemon, ccTui, ccModels, ccInit]) then
   begin
     WriteLn(StdErr, 'error: --provider is only supported by analyze, workflow run and server daemon');
     Exit(1);
   end;
-  if (ModelSeen or EffortSeen) and not (Cmd in [ccAnalyze, ccTui]) then
+  if (ModelSeen or EffortSeen) and not (Cmd in [ccAnalyze, ccTui, ccInit]) then
   begin
     WriteLn(StdErr, 'error: --model/--effort are only supported by analyze and tui');
     Exit(1);
@@ -923,6 +930,9 @@ begin
       end;
     ccModels:
       Exit(CliModels(ReqProvider, Rest, Fmt));
+    ccInit:
+      Exit(CliInit(Rest, Fmt, Cfg, ReqProvider, ReqModel, ReqProfile,
+        ProvSeen));
     ccLogin:
       Exit(CliLogin(Rest, Fmt, Cfg));
     ccLogout:
@@ -946,6 +956,20 @@ begin
         LTuiResumeId := '';
         if SessMode = csmResume then
           LTuiResumeId := SessId;
+        { A04: local TUI first run — no user config, fake provider, TTY.
+          Init runs before the full-screen launch; cancel keeps the fake TUI. }
+        if (not TuiHasTcp) and (TuiSock = '') and (Cfg = nil) and
+          InitAutoNeeded(PathJoinN([Code888Home, 'config.toml'])) then
+        begin
+          if CliInit([], 'plain', nil, '', '', '', False) = 0 then
+          begin
+            try
+              Cfg := TConfig.Create(UserCfg);
+            except
+              Cfg := nil;
+            end;
+          end;
+        end;
         if ProvSeen then
           SetForcedProviderName(ReqProvider);
         if TuiHasTcp then

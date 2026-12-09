@@ -218,7 +218,7 @@ end;
 
 function CompletionCommandWords: string;
 begin
-  Result := 'version help analyze session worktree tui server doctor models login logout auth completion export permission breakpoint jobs turn mcp workflow';
+  Result := 'version help analyze session worktree tui server doctor models init login logout auth completion export permission breakpoint jobs turn mcp workflow';
 end;
 
 function CompletionOptionWords: string;
@@ -228,7 +228,7 @@ begin
     '--output-last-message ' +
     '--stdio --out --addr --port --uds --ref --materializer --mode ' +
     '--session --sanitize --raw --share-link ' +
-    '--api-key-stdin --device --all ' +
+    '--api-key-stdin --device --all --non-interactive --force --offline --skip-smoke ' +
     '--id --tool --input --disabled --approve';
 end;
 
@@ -334,6 +334,9 @@ begin
   WriteLn('  config migrate   Add schema_version=1 to a config file (--path <f> [--write])');
   WriteLn('  models [--provider <name>] [--format plain|json]');
   WriteLn('                   List the builtin model catalog (unknown models stay passthrough)');
+  WriteLn('  init [--provider <name>] [--non-interactive] [--force] [--offline]');
+  WriteLn('                   First-run wizard: detect host, choose provider/model/profile,');
+  WriteLn('                   atomically write ~/.code888/config.toml, fake smoke');
   WriteLn('  login [provider] [--api-key-stdin|--device]');
   WriteLn('                   Store a provider credential (hidden TTY input; --device uses RFC 8628)');
   WriteLn('  logout [provider|--all]  Delete local provider credentials (keyring/file)');
@@ -348,7 +351,7 @@ begin
   WriteLn('  --session-id <-s> <id>     Load existing or create id under workspace-key');
   WriteLn('  --output-last-message      Compatibility flag for analyze (plain is already last-message)');
   WriteLn('  --stdio / --uds <path>     Server transport (server lsp / daemon; mutually exclusive with TCP)');
-  WriteLn('  --format plain|json|jsonl  Output format (analyze: all three; doctor/session list/session rewind/session recover/session replay/session verify/mcp/workflow/login/logout/auth: plain|json; worktree: plain only)');
+  WriteLn('  --format plain|json|jsonl  Output format (analyze: all three; doctor/session list/session rewind/session recover/session replay/session verify/mcp/workflow/init/login/logout/auth: plain|json; worktree: plain only)');
   WriteLn('  --allow/--deny <class>     Permission class override (read|write|exec|net|meta|pure)');
   WriteLn('  --profile <p>              Explicit exec identity (read-only|workspace|full-access; analyze only,');
   WriteLn('                             mismatch with session record -> reject)');

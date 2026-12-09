@@ -1002,6 +1002,15 @@ begin
       Rest[I - 1] := Positional[I];
     Exit;
   end;
+  if A = 'init' then
+  begin
+    Cmd := ccInit;
+    N := PCount - 1;
+    SetLength(Rest, N);
+    for I := 1 to PCount - 1 do
+      Rest[I - 1] := Positional[I];
+    Exit;
+  end;
   if A = 'login' then
   begin
     Cmd := ccLogin;

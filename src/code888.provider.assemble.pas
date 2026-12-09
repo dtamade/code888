@@ -62,6 +62,9 @@ procedure SetOpenAIProviderConfig(const ABaseURL, AAPIKey, AModel,
   注入靠它），清标志必须另有入口。RunCli 边界用它保证 config 值不跨
   调用存活——旧实现无清除路径，同进程第二次 RunCli 会沿用上一次端点。 }
 procedure ClearOpenAIProviderConfig;
+{ A04: config `provider.model` applies to every provider family (env still
+  wins). CLI injects it once; ResetProviderInjection clears both. }
+procedure SetProviderModelOverride(const AModel: string);
 { 门测/排错用：读回最近一次注入的生效值（空 = 未注入）。纯只读。 }
 function InjectedOpenAIConfig(out ABaseURL, AAPIKey, AModel,
   AStream: string): Boolean;
@@ -174,6 +177,20 @@ var
   GInjectModel: string = '';
   GInjectStream: string = '';
   GInjected: Boolean = False;
+  GModelOverride: string = '';
+
+procedure SetProviderModelOverride(const AModel: string);
+begin
+  GModelOverride := Trim(AModel);
+end;
+
+function IsModelEnv(const AEnvName: string): Boolean;
+begin
+  Result := (AEnvName = 'CODE888_CLAUDE_MODEL') or
+    (AEnvName = 'CODE888_OPENAI_MODEL') or
+    (AEnvName = 'CODE888_GEMINI_MODEL') or
+    (AEnvName = 'CODE888_GROK_MODEL');
+end;
 
 { 装配 env 读取唯一入口：注入值（非空）> env > 空。非 OPENAI_* 键原样
   透传 GetEnv（其余 vendor 零影响）。按字段回落而非整体注入标志——
@@ -203,6 +220,9 @@ begin
     four provider API-key env names (API key account, then OAuth token). }
   if Result = '' then
     Result := StoredProviderKey(AEnvName);
+  { A04: config provider.model is the fallback for the four model env names. }
+  if (Result = '') and (GModelOverride <> '') and IsModelEnv(AEnvName) then
+    Result := GModelOverride;
 end;
 
 procedure SetOpenAIProviderConfig(const ABaseURL, AAPIKey, AModel,
@@ -222,6 +242,7 @@ begin
   GInjectModel := '';
   GInjectStream := '';
   GInjected := False;
+  GModelOverride := '';
 end;
 
 function InjectedOpenAIConfig(out ABaseURL, AAPIKey, AModel,

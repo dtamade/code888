@@ -59,4 +59,5 @@ code888 auth migrate-keyring         # 0600 文件 → keyring，store-first
 - 0.3.0 能力矩阵：anthropic/openai/gemini/grok 走 API key；fake/replay 为 builtin。Device code（RFC 8628）默认未对官方 provider 开放；私有网关/测试可用 `CODE888_AUTH_DEVICE_URL`/`TOKEN_URL`/`REVOKE_URL`/`CLIENT_ID`/`SCOPES` 开启并按能力矩阵显示。
 - `auth status` 只输出来源/健康/scope/到期，不输出 key/token；不含 secret 的 JSON schema v1。
 - `auth migrate-keyring`：先把文件值写入 keyring，成功后才删除 0600 文件；store 失败保留原文件（重试安全）。不复制明文备份。
+- `code888 init`（A04）真 provider 走同一登录路径（隐藏输入/`--api-key-stdin`）；config 不含密钥，`--force` 只备份 `config.toml`，不复制 secret。
 - `login/logout` 对 keyring 不可用回退 0600 文件并打印 warning；`logout` 只清本地，不触网。未实现 OAuth 远端 revoke 的强制调用（`TAuthDeviceFlow.Revoke` 可显式调用）。

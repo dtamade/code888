@@ -17,6 +17,8 @@ uses
   code888.cli.base,
   code888.config;
 
+{ Shared hidden/visible secret reader for init and login (TTY raw mode). }
+function ReadSecretLine(const APrompt: string; out ASecret, AErr: string): Boolean;
 function CliLogin(const ARest: array of string; const AFmt: string;
   ACfg: TConfig): Integer;
 function CliLogout(const ARest: array of string; const AFmt: string): Integer;

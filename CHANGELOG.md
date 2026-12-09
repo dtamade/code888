@@ -16,6 +16,15 @@
 - 验证：`test-auth` 7/0/0、`test-secrets` 6/0/0、`test-phase1` 244/0/0、`check-cli-contract` 162 项、PTY 隐藏输入 PASS、`check-modules` edges=3554。
 - 文档：`docs/security/credentials.md`、`docs/user/quickstart.md`、`docs/cli/{README,ARCHITECTURE,CONTRACT}.md`、`docs/module-registry.md`、`docs/testing.md`。
 
+## 2026-12-09 — 0.3.0 W1 A04 首启向导
+
+- 新增 `code888.cli.initops`：纯 `DecideInit` 状态机（existing/noTTY/offline/bad provider/profile）与 `InitAutoNeeded`。
+- `code888 init [--provider] [--model] [--profile] [--non-interactive] [--force] [--offline] [--skip-smoke]`：交互选 provider/model/profile；真 provider 复用 A01 隐藏输入/登录存储；config 先写 `.init.tmp`、`TConfig` schema 校验、fake smoke 通过后原子 rename；`--force` 备份 `config.toml.bak` 0600；已有 config 不覆盖。
+- 本地 `tui` 首次无 config + fake + TTY 自动运行向导（`CODE888_NO_ONBOARD=1` 关闭）；修复 TUI 分支未初始化 `TuiHasTcp` 导致条件随机的问题。
+- `provider.model` 提升为 anthropic/openai/gemini/grok 四族模型回退（env 仍优先）。
+- 验证：`test-init` 6/0/0、PTY `probes/init_pty.py`（fresh/existing/invalid/offline + TUI 首启自动）PASS、`check-cli-contract` 175 项、`init --non-interactive` config/doctor/force backup。
+- 文档：quickstart/user-guide/CLI/credentials/testing/ROADMAP。
+
 ## 2026-12-09 — 0.2.0 Local GA 最终验收与 append-reopen 性能修复
 
 - 验收代码：`2fab3496`（`main`，工作区干净）；核心：`6ddde041c509efbacfa5543f21802eede0825d00`，干净 pinned 检出（`nextPas/.worktrees/os-keyring-20261208/core`）；FPC 3.3.1。

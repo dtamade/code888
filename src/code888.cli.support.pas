@@ -878,6 +878,9 @@ begin
   if (Base = '') and (Key = '') and (Model = '') and (Stream = '') then
     Exit;
   SetOpenAIProviderConfig(Base, Key, Model, Stream);
+  { A04: provider.model is the model fallback for all families; env wins. }
+  if Model <> '' then
+    SetProviderModelOverride(Model);
 end;
 
 procedure ResetProviderInjection;

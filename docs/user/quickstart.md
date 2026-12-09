@@ -17,9 +17,11 @@ code888 analyze "hello"
 The default provider is `fake` until a real provider key/config exists. Use
 `--provider fake` to force it.
 
-## 3. Log in a real provider
+## 3. First-run wizard / provider login
 
 ```bash
+code888 init                         # detect host, choose provider/model/profile,
+                                     # atomically write ~/.code888/config.toml, fake smoke
 code888 login openai                 # hidden TTY input; key never enters argv
 code888 auth status --format json    # source/healthy/scopes/expires_at, no secret
 code888 analyze --provider openai_compat "hello"

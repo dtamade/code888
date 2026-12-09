@@ -22,6 +22,7 @@ PERM_TEST_DIR := $(ROOT)/tests/workspace/permission
 GIT_TEST_DIR := $(ROOT)/tests/workspace/git
 SECRETS_TEST_DIR := $(ROOT)/tests/secrets
 AUTH_TEST_DIR := $(ROOT)/tests/auth
+INIT_TEST_DIR := $(ROOT)/tests/init
 WS_TEST_DIR := $(ROOT)/tests/workspace
 TOOLS_TEST_DIR := $(ROOT)/tests/tools
 RUNTIME_TEST_DIR := $(ROOT)/tests/runtime
@@ -82,7 +83,7 @@ JOBS ?=
 ROUNDS ?=
 BUILD_LOCK := $(BUILD)/.build.lock
 TEST_ONLY ?=
-TEST_ALL := test-protocol test-session test-provider test-catalog test-permission test-git test-secrets test-auth test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
+TEST_ALL := test-protocol test-session test-provider test-catalog test-permission test-git test-secrets test-auth test-init test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
 .PHONY: buildinfo dist release-verify package-assets install uninstall check-release-contract check-release-identity check-release-env check-docs-truth check-plan-id-graph
@@ -292,6 +293,12 @@ test-auth: dirs check-core $(BIN_DIR)/test_auth
 	timeout 600 $(BIN_DIR)/test_auth
 $(BIN_DIR)/test_auth: $(call CLOSURE,test_auth)
 	sh scripts/compile-pas.sh test_auth $(BIN_DIR)/test_auth $(AUTH_TEST_DIR)/test_auth.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_auth)
+
+# A04 首启向导纯状态机（TTY/网络/已有 config/provider/profile 决策）
+test-init: dirs check-core $(BIN_DIR)/test_init
+	timeout 600 $(BIN_DIR)/test_init
+$(BIN_DIR)/test_init: $(call CLOSURE,test_init)
+	sh scripts/compile-pas.sh test_init $(BIN_DIR)/test_init $(INIT_TEST_DIR)/test_init.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_init)
 
 # M7 workspace 父模块门测（Command/Event 总线 + 状态机 + 逻辑根）
 test-workspace: dirs check-core $(BIN_DIR)/test_workspace
