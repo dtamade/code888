@@ -19133,3 +19133,11 @@
 - 验证：`make test-usage` 2/0/0；`make check-usage` 真机 PASS（fake analyze→usage JSON 双跑字节一致、input=1/output=10/total=11/turns=1/unknown=false、无会话 unknown、错误路径）；`check-cli-contract` 193 项；`test-phase1` 244/0/0；docs/check-modules/duplication PASS。
 - 结论：A05 0.3.0 基础 usage/cost 可查可解释、默认不联网；catalog 单价成本估算/完整限额留 0.4。
 - 下一步：D01b（真实 0.3.0 安装/更新切片）。
+
+## Phase 0.3.0-D01b — 真实 0.3.0 安装切片处置（2026-12-10）
+
+- 时间：2026-12-10 08:15–08:35（+0800）
+- 目标：D01b 真实 0.3.0 资产安装/更新，或记录精确外部阻塞。
+- 验证：`gh release view v0.3.0` → `release not found`（v0.2.0 有 6 资产）；`make check-install-channels INSTALL_CHANNELS_RUN=1` **PASS**（signed/unsigned/篡改 SHA/离线/只读 prefix/卸载保留数据；本地 0.3.0 fixture）。
+- 结论：**BLOCKED（external GitHub 0.3.0 assets）**；本地安装代码路径正负控全绿，真实 0.3.0 资产下载/安装身份未验证。解除前置：发布 v0.3.0 资产（D05b/P03c）。
+- 下一步：R01（`code888 bg`）。
