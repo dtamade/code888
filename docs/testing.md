@@ -99,7 +99,7 @@ T.ExpectTrue(Pred, '描述');             // 谓词
 - 规则引言：非必要不得全量门禁/全量基准/全量测试；全量默认锁死，需 `FULL=1` 显式放行，仅限收尾/发布；日常走增量子集；构建缓存默认受保护；多任务并行不拖死机器。
 - 日常子集命令：`make test TEST_ONLY=<mod>`、`make test-quick MOD=<mod>`、`make test-parallel MOD=<mod> JOBS=1..8`（编译仍串行）、`make check-quick`、`make bench-quick`（ROUNDS=1..10 重复轮数，默认 1）、`make smoke-quick`、`make stress-quick`（2 进程×5 key，ROUNDS=1..10 重复轮数，默认 1）；非法 `JOBS`/`ROUNDS` 直接失败。
 - 收尾全量表：`FULL=1 make test`、`FULL=1 make test-full`、`FULL=1 make bench-check`、`FULL=1 make bench-slow`、`FULL=1 make smoke-tui`、`FULL=1 make check-idle-cpu`、`FULL=1 make check-server-e2e`、`FULL=1 make check-crash-matrix`、`FULL=1 make stress-setmeta`、`FULL=1 make release-check`、`FULL=1 make purge`（全清持锁独占；日常用 `make clean` 只清二进制与临时并保留共享缓存）。
-- 增量构建：每个 target 只依赖其传递 `uses` 闭包（`build/closures.mk`，`scripts/dep-closure.sh --all` 从 `scripts/uses-graph.sh` 同一张图生成；Makefile `include` 后自动重生成）。指纹三部分 = 该 target 闭包清单哈希（stat 纳秒快筛 + 命中后验全内容哈希） + 选项/编译器版本哈希 + 依赖 HEAD/脏状态/mtime；删文件/换选项/依赖脏/内容漂移全部失效；改动无关源文件不再触发重编。编译+指纹回写同一 `build/.build.lock` 内原子完成（锁内重读去重，SKIP 路径不回写），锁文件不被 `clean` 删除。首轮闭包生成约 4–5 s，结构未变时 `--prev` 复用约 0.2–1 s；片段缺失时回退 `CODE888_SRC_ALL`。依赖图以同一词法扫描器剥离嵌套注释与单引号字符串（含转义），JSON元数据中的命名空间文本不构成依赖；`check-modules`运行 `tests/tooling/test_uses_graph.py` 检查真实ACP闭包与replay依赖。既有片段生成失败仍可能被Make保留复用，该失败准入缺口另列下一债务。
+- 增量构建：每个 target 只依赖其传递 `uses` 闭包（`build/closures.mk`，`scripts/dep-closure.sh --all` 从 `scripts/uses-graph.sh` 同一张图生成；Makefile `include` 后自动重生成）。指纹三部分 = 该 target 闭包清单哈希（stat 纳秒快筛 + 命中后验全内容哈希） + 选项/编译器版本哈希 + 依赖 HEAD/脏状态/mtime；删文件/换选项/依赖脏/内容漂移全部失效；改动无关源文件不再触发重编。编译+指纹回写同一 `build/.build.lock` 内原子完成（锁内重读去重，SKIP 路径不回写），锁文件不被 `clean` 删除。首轮闭包生成约 4–5 s，结构未变时 `--prev` 复用约 0.2–1 s；片段缺失时先生成；刷新失败通过严格 `include` 使Make非零退出，编译与增量SKIP均不会执行，原片段保留供诊断。无专属闭包变量的目标继续使用 `CODE888_SRC_ALL`。依赖图以同一词法扫描器剥离嵌套注释与单引号字符串（含转义），JSON元数据中的命名空间文本不构成依赖；`check-modules`运行 `tests/tooling/test_uses_graph.py` 检查真实ACP闭包与replay依赖。`check-modules`同时运行 `tests/tooling/test_closure_admission.py`：完整生产Makefile和真实生成器在最小Pascal源夹具中验已有/首次/半写失败、恢复与并行原子刷新；仅编译出口替换为调用观测。严格生成准入适用于所有读取Makefile的目标，修好依赖/生成器后重试即可，已有缓存无需删除。
 - 脚本节流：`--only`/`--quick`/`--seeds`（1..64）/`--events`（1..5000）/`--cycles`（1..5），空输入/超限/缺二进制 `exit 2`；每轮独立临时目录（成功即删、失败保留并打印路径）；输出缓冲 8MB 上限（截断标注）；失败保留证据文件；可复用产物加文件锁（锁内重读去重）。
 
 ## 8. L5-②+④ 跨机与混沌隔离矩阵（文档-only 冻结，不新建编排与 CI job）
@@ -117,3 +117,18 @@ T.ExpectTrue(Pred, '描述');             // 谓词
 - **必需 secrets/vars**：`NEXTPAS_DEPLOY_KEY`（私有 core 只读部署 key）、`FPC331_SHA256`（FPC 资产 SHA256）、`MINISIGN_SECKEY` + `CODE888_RELEASE_PUBKEY`（release 签名）；`PERF_RUNNER`/`CI_RUNNER`/`RELEASE_RUNNER` 控制 runner 选择。
 - **失败可见**：runner 缺失/secret 缺失时 job 直接红，不静默跳过；发布 workflow 无可用 runner 时以 `BLOCKED (external runner)` 记录并附自托管冒烟证据，不以手工发布冒充自动发布。
 - **本地门不变**：自托管只替换 `runs-on`，`FULL=1 make test/check`、`release-verify`、`accept-0.3.0` 的本地口径与阈值不变。
+
+
+### V02 构建生成失败取舍
+
+| 对照仓 | 实际入口与选择 |
+|---|---|
+| codex `b12ac84be` | `codex-rs/code-mode-protocol/build.rs` 中schema生成用Result和`?`向上传播失败；采用依赖生成失败阻断编译。 |
+| opencode `83fffc8b53` | `packages/protocol/script/build.ts` 顶层await编译命令；采用失败非零传播，保留本仓可复用闭包缓存。 |
+| grok-build `2bdd1d6a` | `xai-grok-shell/build.rs` 在需要打包时返回Result、错误即停止；性能/UI锚其按需构建原则，本仓仅缺失/失效片段重建。 |
+| deepseek-harness `fcc0ad46` | `scripts/run-gates.ts` 对失败/跳过依赖阻断下游并返回非零；采用失败准入，保持本仓GNU Make单源。 |
+| t3code `65accaf23c` | `scripts/check-changed.ts` 复用同一影响图与已通过缓存，FAIL/TIMEOUT显式报告；采用有效缓存复用，完整GNU Make可选include案例N/A。 |
+
+本仓选择严格include + 既有PID临时片段/成功原子替换。首次生成或刷新失败都
+在执行编译前结束；生成器恢复后会自然刷新。失败时保留上次完整片段以便诊断，
+只有成功生成的依赖清单参与构建。验证证据：[`closure-admission.log`](plans/verify/closure-admission.log)。

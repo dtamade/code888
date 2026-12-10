@@ -19423,3 +19423,13 @@
 - 验证：真实权限屏障先三断言红；第一次单元旧idle期望导致失败清理时server先释放的测试AV，改期望与测试finally join顺序后21/0/0。CLI十二场景绿；退回79d1bb57原生产host/protocol负控四断言红，SHA host2f900ba5…/protocol16b48bd0…恢复；07:10:26–07:10:57重建make test-acp rc0（15.612秒）21/0/0，真实CLI rc0（15.232秒）十二场景，五个源码hash前后相同。真实Zed停止后同线程新prompt显示fake-reply并落第二user/Idle事件。强化两会话idle与queued取消不影响A的allow_once实际写盘门十二场景全绿（13.60秒）；docs-check/docstruth/CLI docs/CLI contract193/modules rc0（47.07秒），GEN4345、382units/3751edges。证据 `docs/plans/verify/acp-cancel.log`、`docs/plans/verify/zed-acp-cancel/`。
 - 结论：I01a-f DONE，静态门绿，本地提交保存；内部IAcpHost.Prompt增加只读ACancel:IEvent，同轮调用方迁移，CLI/config/session wire保持，无core反哺/新CI/全项目重复门。五项历史ACP修复与CI48581978779/9de83571保留，当前本地SHA不新增CI宣称。Zed第二轮assistant cancelled=true与最终Idle不一致为独立待诊断观察，尚未归因。
 - 下一步：V02闭包刷新失败显式阻断；先真实Make已有片段刷新失败红门，后修复/负控/正常增量。Zed跨进程历史回放与session/delete仍OPEN，D01b/E02外部阻塞保持。
+
+
+## R26 — 构建闭包刷新失败准入（2026-12-11）
+
+- 时间：开始2026-12-11 07:15，结束2026-12-11 07:23（+0800）。
+- 目标：V02真实Make闭包刷新失败时阻断编译/SKIP，保留旧片段与成功恢复。
+- 改动：基线988d60aa单main干净；Makefile严格include替换可选include，沿用既有PID临时片段和成功原子替换；tests/tooling四场景用完整生产Makefile与真实生成器，编译出口仅观测调用，首次/已有/半写失败和恢复/有效缓存/两进程并发刷新。接check-modules；docs/testing五仓/执行迁移、CHANGELOG/卡/路线图/findings/证据同步。产品/core零改动。
+- 验证：先1/3/0红（生成失败后仍rc0并调用编译出口）→4/0/0；退回可选include负控1/3/0，逐字节恢复Makefile SHA f1d13c94…。恢复后实际make code888 rc0，第二次SKIP fingerprint match rc0；make docs-check check-docs-truth check-modules rc0（脚本6+4全绿，GEN4345，382units/3751edges），合计107.25秒。原红夹具缺version/core记录的sed噪声已补齐，原始失败输出保留。git diff--check rc0。完整日志证据 `docs/plans/verify/closure-admission.log`。
+- 结论：V02 DONE；严格生成准入适用于读Makefile的所有目标，修好依赖/生成器后重试，既有缓存无需删除；通用失败传播取GNU Make单源，无core反哺/新依赖/新CI/推送。未受影响的R25真实ACP21/0/0+十二场景沿用。
+- 下一步：I01a-g完整消息取消元数据初始化，源自R25实际Zed事件第二轮Idle成功却cancelled=true；已定位MakeMessage/FinishAssistantMessage遗漏Cancelled默认初始化，先半截取消→同变量完整fold失败门，再构造单源修复与直接消费者回归。完整卡/ROADMAP同向；跨进程UI恢复/session-delete继续OPEN，D01b/E02外部阻塞保持。

@@ -37,12 +37,12 @@ BIN_DIR  := $(BUILD)/bin
 # 增量源闭包（T-58b per-target）：每个二进制只依赖其传递 uses 闭包（lpr + 单元 + inc/helper）。
 # `build/closures.mk` 由 scripts/dep-closure.sh --all 一次生成（复用 uses-graph 同一张图）；
 # 生成规则见下（闭包源或 Makefile 变更即重生成，随后 make 自动重启并重读片段）。
-# 安全网：片段缺失/生成失败的变量为空时回退 CODE888_SRC_ALL（正确性优先，绝不静默漏依赖）。
+# 片段生成失败必须阻断构建；缺失变量的全源回退仅用于没有专属闭包的目标。
 # CODE888_SRC_ALL 只保留给「闭包生成输入 + 回退 + 收尾/发布聚合」，不再逐 target 展开。
 CODE888_SRC_ALL := $(shell find $(ROOT)/src $(ROOT)/tests $(ROOT)/benchmarks $(ROOT)/programs -type f \( -name '*.pas' -o -name '*.inc' -o -name '*.lpr' \) 2>/dev/null)
 CODE888_SRC_DIRS := $(shell find $(ROOT)/src $(ROOT)/tests $(ROOT)/benchmarks $(ROOT)/programs -type d 2>/dev/null)
 CLOSURES_MK := $(BUILD)/closures.mk
--include $(CLOSURES_MK)
+include $(CLOSURES_MK)
 CLOSURE = $(if $(strip $(CLOSURE_$(1))),$(CLOSURE_$(1)),$(CODE888_SRC_ALL))
 
 # core 检出（跟随最新 main，不锁 rev；口径见 docs/nextpas-core-bridge.md §2.4；T-02 案 B）：
@@ -170,6 +170,7 @@ docs-check:
 # 模块化守护：依赖方向朝内（module-registry 分层）+ FPC RTL 禁止 + protocol 零依赖
 check-modules: check-followup
 	@python3 tests/tooling/test_uses_graph.py
+	@python3 tests/tooling/test_closure_admission.py
 	@sh scripts/check-modules.sh
 
 # T-56：src/ 后刀/FOLLOW-UP 零容忍门禁（口径单源 scripts/check-followup.sh）

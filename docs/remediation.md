@@ -537,7 +537,7 @@ code888 0.2.0 的强项是**可验证内核**：
 
 - **处置（R25）**：DONE。原生产权限屏障取消后继续门三断言红；每prompt独立event与jobs锁保护的结算/撤销，空闲cancel零未来所有权、排队逐job取消，Preparing事件检查新runtime令牌窗口；fallback只取当次消息。21/0/0与真实CLI十二场景通过，原生产host/protocol负控四红（含旧文本重放）→逐字节恢复重建后21/0/0与十二场景全绿。真实Zed停止后同线程继续可见fake-reply、第二user与Idle落轨。完整输出与hash `docs/plans/verify/acp-cancel.log`，客户端 `docs/plans/verify/zed-acp-cancel/`。内部IAcpHost.Prompt新增只读ACancel:IEvent；CLI/config/session wire无迁移。下一V02；跨进程UI历史回放继续OPEN。
 
-### V02 依赖闭包刷新失败仍复用旧产物（R24负控派生，OPEN，下一刀）
+### V02 依赖闭包刷新失败仍复用旧产物（R24负控派生，R26 DONE）
 
 - **问题与证据**：R24首次去投影负控仍绿，`r24-negative-build.log`先报 `闭包内单元未登记: code888.action` 后报 `SKIP code888 (incremental, fingerprint match)`。已在 `docs/plans/verify/acp-file-diffs.log`保留；此次结果无效。字符串/嵌套注释提取根因本轮已修并有6项真实工具门，重做负控正确四红。
 - **根因**：Makefile对已有 `build/closures.mk` 使用可选 `-include`；重新生成失败时GNU make继续消费旧片段，CLOSURE的空变量全源回退无法覆盖“旧值非空但已过期”。
@@ -546,6 +546,18 @@ code888 0.2.0 的强项是**可验证内核**：
 - **测试**：临时完整最小Make夹具走真实Makefile逻辑，先成功生成含新依赖的闭包，再注入生成器失败；make必须非0且编译/skip均未执行；恢复生成后重新成功。首次缺片段、既有片段有效、并行原子写与普通局部增量保持；旧可选include负控必须失败。
 - **完成标准**：真实Make路径失败优先门/负控、正常code888构建与图门绿，失败输出/退出码/源码hash和文档同轮提交。
 - **第一步**：先写已有片段且刷新失败仍编译的最小真实make红门，随后收紧include失败准入。
+
+- **处置（R26）**：DONE。完整生产Makefile/真实生成器夹具先1/3/0红（已有/首次/半写失败仍执行编译），严格include后4/0/0；退回可选include负控1/3/0，Makefile SHA f1d13c94…恢复后正式check-modules重跑4/0/0与图6/0/0。真实make code888 rc0、第二次正常SKIP rc0，docs-check/docstruth/modules rc0（382units/3751edges，GEN4345）。失败清临时/旧片段保留、生成恢复含新依赖入编译参数、有效缓存/并发原子刷新均已验；五仓/迁移主源docs/testing.md。证据 `docs/plans/verify/closure-admission.log`；无core/产品语义/CI/推送。下一I01a-g构造元数据失败门。
+
+### I01a-g 完整消息取消元数据初始化（R25实客户端观察，R26定位，下一刀OPEN）
+
+- **问题与证据**：`docs/plans/verify/zed-acp-cancel/events.jsonl`中第二轮正常回复fake-reply且最终Idle，但assistant消息`cancelled=true`。`protocol.types.MakeMessage`逐字段构造时未初始化Cancelled；`protocol.fold.FinishAssistantMessage`的out重用路径也未清该字段。
+- **根因**：TMessage新增取消字段后，完整构造仍使用旧字段赋值清单，托管record自动初始化仅覆盖引用成员，复用存储的普通Boolean可能携带旧值；部分取消折叠会显式置True。构造与输出失败边界缺少全记录初始化。
+- **目标形态**：完整消息构造默认非取消，完整fold输出在成功/失败上确定初始化全部字段；取消半截显式置True保持。字段默认值单源，不在ACP投影层修改持久事实。
+- **范围**：protocol.types/fold及tests/protocol；验证codec序列化与直接provider/runtime消费者，零core/ACP修补。若真实失败门指向别的来源，先调整根因记录再修。
+- **测试**：同一TMessage先取消半截→完整fold，直接MakeMessage复用已取消变量；完整fold坏终态失败输出不留旧元数据；实际RunTurnText取消后继续与事件/释放后恢复比对，旧遗漏初始化负控必须红。
+- **完成标准**：真实构造/fold红绿与负控、受影响protocol及provider/runtime门绿；已取消半截语义不变，文档/卡片/进度/证据同步提交。无协议字段/config迁移。
+- **第一步**：给protocol门补“半截取消后同变量完整fold必须cancelled=false”确定性失败门；再在MakeMessage与完整输出边界收敛默认值，随后真实runtime事件回归。
 
 ### I01a-e ACP EOF 排空与所有者生命周期（R15 复核派生，DONE）
 

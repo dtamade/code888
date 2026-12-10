@@ -337,3 +337,11 @@
 - 21/0/0及真实CLI十二场景通过；旧原生产host/protocol负控四红并hash恢复，恢复后重新make test-acp/CLI全绿，完整原文/源码状态记录 `docs/plans/verify/acp-cancel.log`。第一次单元AV来自旧idle断言失败后的测试finally先free server，已改join顺序，失败证据保留。
 - 真实Zed点击stop后同线程继续显示fake-reply，第二user/Preparing/Idle实际落轨，见 `docs/plans/verify/zed-acp-cancel/`；该成功assistant事件带cancelled=true属于额外观察，尚未定位provider/runtime标志根因，不纳入本轮行为修复宣称。完整UI历史恢复仍未验收。
 - 下一债务V02：Make可选include在已有闭包刷新失败时继续用非空旧值，导致旧产物SKIP；词法提取已R24修，失败准入仍待真实Make门驱动处理。五项旧ACP意见现行源码/真实场景/CLI文档与历史CI证据均在，当前开发不重跑全门或新推CI。
+
+
+## 2026-12-11 R26 / V02 构建失败准入
+
+- 使用完整生产Makefile和真实dep-closure/uses-graph在最小Pascal夹具运行实际make code888；依赖缺失时旧可选include报生成失败后仍调用编译出口，首次/已有/半写失败三门红（1/3/0）。严格include后4/0/0；同生产include退回可选负控1/3/0，Makefile SHA f1d13c94…逐字节恢复。
+- 原子生成机制已存在且保持：PID临时片段、成功mv、失败清tmp，旧完整片段供诊断；生成器恢复后新依赖进入实际编译参数。有效片段复用及两进程并发刷新无半读片段。真实FPC构建与恢复后的正式模块门随后记录于 `docs/plans/verify/closure-admission.log`。
+- 五仓取舍主源docs/testing.md：codex代码生成Result、opencode顶层await、grok按需Result、deepseek依赖失败阻下游、t3影响图有效缓存。复用GNU Make已具备的严格include与原子生成，无新算法/core改动/缓存删除开关。
+- 后继I01a-g来自R25实际Zed事件：完整成功回复携cancelled=true，已定位MakeMessage和FinishAssistantMessage未初始化新增普通Boolean。先半截取消→同变量完整fold失败门再修构造单源，完整卡/ROADMAP/progress同向；该根因仍待失败门确认。

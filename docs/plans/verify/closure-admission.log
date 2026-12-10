@@ -1,0 +1,1254 @@
+R26/V02 closure generation fail-closed admission. Baseline988d60aa; default core29afb unchanged; no product/core edits.
+
+Gate: python3 -u tests/tooling/test_closure_admission.py. Full production Makefile+real generator+uses graph copied into disposable project build fixtures. Only check-core/buildinfo execution dependencies and compile outlet are observed stubs; actual compiler build below separately. No copied admission/include/recipe logic.
+
+
+=== r26-red.log rc=1 sha256=8d1e72500b547e264f455d45a96382a20da46dbb711e82c4eaa0a2edd66f392e ===
+fixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-d2m9jn4p/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-d2m9jn4p/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-d2m9jn4p/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-d2m9jn4p/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-d2m9jn4p/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-d2m9jn4p/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-d2m9jn4p/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-d2m9jn4p/src/code888.version.pas：没有那个文件或目录
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-d2m9jn4p/NEXTPAS_CORE.rev：没有那个文件或目录
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-d2m9jn4p/src/code888.version.pas：没有那个文件或目录
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-d2m9jn4p/NEXTPAS_CORE.rev：没有那个文件或目录
+
+fixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-d2m9jn4p/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-d2m9jn4p/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-d2m9jn4p/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-d2m9jn4p/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-d2m9jn4p/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-d2m9jn4p/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-d2m9jn4p/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-d2m9jn4p/src/code888.version.pas：没有那个文件或目录
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-d2m9jn4p/NEXTPAS_CORE.rev：没有那个文件或目录
+dep-closure: 闭包内单元未登记: code888.absent
+
+Ffixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-bn_vpunn/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-bn_vpunn/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-bn_vpunn/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-bn_vpunn/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-bn_vpunn/src -Fi/home/dtamade/projects/nextPas/core/src -- /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/src/code888.fixture.pas /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/auth/test_auth.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/version/test_version.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_nav_wiring.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_editor_ai_review.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_runner.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_tree.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_sessiontree.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_complete.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_input.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_edits.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_editor_fold.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_diagnostics.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_img.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_layout.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_hover_state.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_scrollback.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_hover_wiring.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_tui_theme.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_stability.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_mermaid.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_info.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_signature_wiring.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_wiring.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_audit.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_semantics.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_mermaid_worker.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_functional.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_editor_buffers.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_editor_ai_multifile.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_selection.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_motion.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_locations.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_editor_merge3.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_editor_fuzz.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_foldpersist.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_client.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_editor.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_requests.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_symbols.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_problems.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_editor_ai_context.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_overlay_state.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_semantics_wiring.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_loop.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_editor_buffers_page.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_editor_ai_queue.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_reference_state.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_link.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_slash.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_assembly.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_editor_semantic_diff.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_hover.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_render.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_rename_wiring.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_editor_recovery.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_rowrender.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_editor_ai_patch.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_session.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/layout_rect_probe.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_review.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_memo.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_promptlib.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_dirty.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_actions.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_blockrender.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_outline_wiring.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_modal.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_actions_wiring.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/roster_probe.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_terminal.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_scroll.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_session.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_app.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_syntax.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/fork_picker_probe.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_sel_session.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_complete.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_editor_commands.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_statusproc.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tui/test_lsp_complete_candidates.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/phase1/test_hooks.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/phase1/test_phase1.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/config/test_config.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/protocol/test_protocol.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tools/test_k8.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tools/test_pty_caps.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/tools/test_tools.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/init/test_init.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/provider/test_catalog.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/provider/test_mapper_extend.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/provider/test_provider.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/workspace/test_worktree.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/workspace/test_workspace.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/workspace/permission/test_permission.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/workspace/worktree.store/test_worktree_store.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/workspace/worktree.util/test_worktree_util.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/workspace/git/test_git.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/review/test_review_fixes.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/secrets/test_secrets.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/runtime/test_coord.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/runtime/test_context_prompt.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/runtime/test_plan.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/runtime/test_activity.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/runtime/test_checkpoint_wire.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/runtime/test_sched.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/runtime/test_parallel.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/runtime/test_retry.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/runtime/test_journal.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/runtime/test_interject.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/runtime/test_workflow.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/runtime/test_compact.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/runtime/test_steer.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/runtime/test_team.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/runtime/test_usage.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/runtime/test_inbox.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/runtime/test_jobs.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/runtime/test_outcome.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/server/test_rpc.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/server/test_daemon_status.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/server/test_daemon.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/server/test_diag_profile.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/server/test_approval_loop.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/server/test_notify.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/server/test_transport.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/server/test_sessions.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/server/test_acp.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/server/test_loopback_freeze.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/server/test_agent.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/server/test_http.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/server/test_superset.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/session/test_session_gc.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/session/test_session.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/tests/promptlib/test_promptlib_contract.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/benchmarks/shared/bench_redact.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/benchmarks/tui/bench_tui.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/benchmarks/phase1/bench_phase1.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/benchmarks/reactor/bench_reactor.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/benchmarks/turn/bench_turn_real.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/benchmarks/turn/bench_turn.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/benchmarks/bench_mcp_wire.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/benchmarks/relay/bench_relay_stats.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/benchmarks/session/bench_session_open.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/benchmarks/session/gen_session_fixture.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/benchmarks/session/bench_session_index.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/benchmarks/sched/bench_sched.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/benchmarks/activity/bench_activity_conn.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/benchmarks/activity/bench_activity.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/programs/editor_probe.lpr /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/programs/code888.lpr
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/src/code888.version.pas：没有那个文件或目录
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-bn_vpunn/NEXTPAS_CORE.rev：没有那个文件或目录
+dep-closure: 闭包内单元未登记: code888.absent
+
+Ffixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-vlzdsm5f/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-vlzdsm5f/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-vlzdsm5f/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-vlzdsm5f/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-vlzdsm5f/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-vlzdsm5f/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-vlzdsm5f/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-vlzdsm5f/src/code888.version.pas：没有那个文件或目录
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-vlzdsm5f/NEXTPAS_CORE.rev：没有那个文件或目录
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-vlzdsm5f/src/code888.version.pas：没有那个文件或目录
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-vlzdsm5f/NEXTPAS_CORE.rev：没有那个文件或目录
+
+fixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-vlzdsm5f/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-vlzdsm5f/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-vlzdsm5f/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-vlzdsm5f/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-vlzdsm5f/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-vlzdsm5f/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-vlzdsm5f/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-vlzdsm5f/src/code888.version.pas：没有那个文件或目录
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-vlzdsm5f/NEXTPAS_CORE.rev：没有那个文件或目录
+injected generation failure after partial output
+
+Ffixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/src/code888.version.pas：没有那个文件或目录
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/NEXTPAS_CORE.rev：没有那个文件或目录
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/src/code888.version.pas：没有那个文件或目录
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/NEXTPAS_CORE.rev：没有那个文件或目录
+
+fixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/src/code888.version.pas：没有那个文件或目录
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/NEXTPAS_CORE.rev：没有那个文件或目录
+
+parallel make rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/src/code888.version.pas：没有那个文件或目录
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/NEXTPAS_CORE.rev：没有那个文件或目录
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/src/code888.version.pas：没有那个文件或目录
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/NEXTPAS_CORE.rev：没有那个文件或目录
+
+parallel make rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/src/code888.version.pas：没有那个文件或目录
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/NEXTPAS_CORE.rev：没有那个文件或目录
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/src/code888.version.pas：没有那个文件或目录
+sed：无法读取 /home/dtamade/projects/code888/build/closure-admission-lj5ivtd4/NEXTPAS_CORE.rev：没有那个文件或目录
+
+.
+======================================================================
+FAIL: test_existing_refresh_failure_blocks_compile_and_recovers (__main__.ClosureAdmissionTests.test_existing_refresh_failure_blocks_compile_and_recovers)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/dtamade/projects/code888/tests/tooling/test_closure_admission.py", line 68, in test_existing_refresh_failure_blocks_compile_and_recovers
+    self.assertNotEqual(result.returncode, 0, 'refresh failure must fail Make')
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 == 0 : refresh failure must fail Make
+
+======================================================================
+FAIL: test_first_generation_failure_blocks_compile (__main__.ClosureAdmissionTests.test_first_generation_failure_blocks_compile)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/dtamade/projects/code888/tests/tooling/test_closure_admission.py", line 83, in test_first_generation_failure_blocks_compile
+    self.assertNotEqual(result.returncode, 0, 'first generation failure must fail Make')
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 == 0 : first generation failure must fail Make
+
+======================================================================
+FAIL: test_partial_generator_output_never_replaces_old_fragment (__main__.ClosureAdmissionTests.test_partial_generator_output_never_replaces_old_fragment)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/dtamade/projects/code888/tests/tooling/test_closure_admission.py", line 101, in test_partial_generator_output_never_replaces_old_fragment
+    self.assertNotEqual(result.returncode, 0, 'partial generator failure must fail Make')
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 == 0 : partial generator failure must fail Make
+
+----------------------------------------------------------------------
+Ran 4 tests in 21.149s
+
+FAILED (failures=3)
+
+
+=== r26-green.log rc=0 sha256=ee7631882681981e26e52e7358d9bb7b12ccdfdc59274af90093db9edefb4b57 ===
+fixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-qp5mh8dl/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-qp5mh8dl/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-qp5mh8dl/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-qp5mh8dl/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-qp5mh8dl/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-qp5mh8dl/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-qp5mh8dl/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+
+fixture make code888 rc=2
+dep-closure: 闭包内单元未登记: code888.absent
+make: *** [Makefile:107：/home/dtamade/projects/code888/build/closure-admission-qp5mh8dl/build/closures.mk] 错误 1
+
+fixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-qp5mh8dl/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-qp5mh8dl/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-qp5mh8dl/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-qp5mh8dl/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-qp5mh8dl/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-qp5mh8dl/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-qp5mh8dl/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.absent.pas src/code888.fixture.pas
+
+.fixture make code888 rc=2
+dep-closure: 闭包内单元未登记: code888.absent
+Makefile:45: /home/dtamade/projects/code888/build/closure-admission-_x1gg1hz/build/closures.mk: 没有那个文件或目录
+make: *** [Makefile:107：/home/dtamade/projects/code888/build/closure-admission-_x1gg1hz/build/closures.mk] 错误 1
+
+.fixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-tnz2v46y/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-tnz2v46y/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-tnz2v46y/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-tnz2v46y/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-tnz2v46y/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-tnz2v46y/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-tnz2v46y/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+
+fixture make code888 rc=2
+injected generation failure after partial output
+make: *** [Makefile:107：/home/dtamade/projects/code888/build/closure-admission-tnz2v46y/build/closures.mk] 错误 1
+
+.fixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+
+fixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+
+parallel make rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+
+parallel make rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-sn2cr0nv/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+
+.
+----------------------------------------------------------------------
+Ran 4 tests in 26.029s
+
+OK
+
+
+=== r26-negative.log rc=1 sha256=7f9f065584fb6d4479c66fa0827800aede0041d3149beb08c035d80e96f0f48c ===
+fixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-qboffelc/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-qboffelc/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-qboffelc/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-qboffelc/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-qboffelc/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-qboffelc/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-qboffelc/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+
+fixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-qboffelc/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-qboffelc/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-qboffelc/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-qboffelc/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-qboffelc/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-qboffelc/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-qboffelc/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+dep-closure: 闭包内单元未登记: code888.absent
+
+Ffixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-_glb9cro/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-_glb9cro/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-_glb9cro/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-_glb9cro/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-_glb9cro/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-_glb9cro/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-_glb9cro/src -Fi/home/dtamade/projects/nextPas/core/src -- /home/dtamade/projects/code888/build/closure-admission-_glb9cro/src/code888.fixture.pas /home/dtamade/projects/code888/build/closure-admission-_glb9cro/src/code888.version.pas /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/auth/test_auth.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/version/test_version.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_nav_wiring.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_editor_ai_review.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_runner.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_tree.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_sessiontree.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_complete.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_input.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_edits.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_editor_fold.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_diagnostics.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_img.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_layout.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_hover_state.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_scrollback.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_hover_wiring.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_tui_theme.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_stability.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_mermaid.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_info.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_signature_wiring.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_wiring.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_audit.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_semantics.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_mermaid_worker.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_functional.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_editor_buffers.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_editor_ai_multifile.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_selection.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_motion.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_locations.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_editor_merge3.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_editor_fuzz.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_foldpersist.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_client.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_editor.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_requests.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_symbols.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_problems.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_editor_ai_context.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_overlay_state.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_semantics_wiring.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_loop.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_editor_buffers_page.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_editor_ai_queue.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_reference_state.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_link.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_slash.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_assembly.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_editor_semantic_diff.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_hover.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_render.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_rename_wiring.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_editor_recovery.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_rowrender.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_editor_ai_patch.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_session.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/layout_rect_probe.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_review.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_memo.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_promptlib.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_dirty.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_actions.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_blockrender.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_outline_wiring.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_modal.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_actions_wiring.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/roster_probe.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_terminal.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_scroll.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_session.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_app.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_syntax.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/fork_picker_probe.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_sel_session.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_complete.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_editor_commands.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_statusproc.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tui/test_lsp_complete_candidates.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/phase1/test_hooks.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/phase1/test_phase1.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/config/test_config.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/protocol/test_protocol.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tools/test_k8.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tools/test_pty_caps.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/tools/test_tools.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/init/test_init.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/provider/test_catalog.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/provider/test_mapper_extend.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/provider/test_provider.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/workspace/test_worktree.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/workspace/test_workspace.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/workspace/permission/test_permission.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/workspace/worktree.store/test_worktree_store.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/workspace/worktree.util/test_worktree_util.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/workspace/git/test_git.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/review/test_review_fixes.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/secrets/test_secrets.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/runtime/test_coord.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/runtime/test_context_prompt.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/runtime/test_plan.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/runtime/test_activity.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/runtime/test_checkpoint_wire.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/runtime/test_sched.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/runtime/test_parallel.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/runtime/test_retry.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/runtime/test_journal.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/runtime/test_interject.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/runtime/test_workflow.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/runtime/test_compact.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/runtime/test_steer.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/runtime/test_team.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/runtime/test_usage.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/runtime/test_inbox.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/runtime/test_jobs.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/runtime/test_outcome.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/server/test_rpc.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/server/test_daemon_status.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/server/test_daemon.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/server/test_diag_profile.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/server/test_approval_loop.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/server/test_notify.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/server/test_transport.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/server/test_sessions.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/server/test_acp.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/server/test_loopback_freeze.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/server/test_agent.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/server/test_http.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/server/test_superset.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/session/test_session_gc.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/session/test_session.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/tests/promptlib/test_promptlib_contract.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/benchmarks/shared/bench_redact.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/benchmarks/tui/bench_tui.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/benchmarks/phase1/bench_phase1.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/benchmarks/reactor/bench_reactor.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/benchmarks/turn/bench_turn_real.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/benchmarks/turn/bench_turn.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/benchmarks/bench_mcp_wire.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/benchmarks/relay/bench_relay_stats.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/benchmarks/session/bench_session_open.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/benchmarks/session/gen_session_fixture.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/benchmarks/session/bench_session_index.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/benchmarks/sched/bench_sched.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/benchmarks/activity/bench_activity_conn.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/benchmarks/activity/bench_activity.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/programs/editor_probe.lpr /home/dtamade/projects/code888/build/closure-admission-_glb9cro/programs/code888.lpr
+dep-closure: 闭包内单元未登记: code888.absent
+
+Ffixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-u8jyh0z2/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-u8jyh0z2/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-u8jyh0z2/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-u8jyh0z2/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-u8jyh0z2/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-u8jyh0z2/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-u8jyh0z2/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+
+fixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-u8jyh0z2/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-u8jyh0z2/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-u8jyh0z2/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-u8jyh0z2/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-u8jyh0z2/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-u8jyh0z2/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-u8jyh0z2/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+injected generation failure after partial output
+
+Ffixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-qpomymhv/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-qpomymhv/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-qpomymhv/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-qpomymhv/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-qpomymhv/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-qpomymhv/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-qpomymhv/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+
+fixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-qpomymhv/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-qpomymhv/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-qpomymhv/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-qpomymhv/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-qpomymhv/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-qpomymhv/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-qpomymhv/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+
+parallel make rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-qpomymhv/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-qpomymhv/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-qpomymhv/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-qpomymhv/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-qpomymhv/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-qpomymhv/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-qpomymhv/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+
+parallel make rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-qpomymhv/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-qpomymhv/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-qpomymhv/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-qpomymhv/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-qpomymhv/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-qpomymhv/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-qpomymhv/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+
+.
+======================================================================
+FAIL: test_existing_refresh_failure_blocks_compile_and_recovers (__main__.ClosureAdmissionTests.test_existing_refresh_failure_blocks_compile_and_recovers)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/dtamade/projects/code888/tests/tooling/test_closure_admission.py", line 70, in test_existing_refresh_failure_blocks_compile_and_recovers
+    self.assertNotEqual(result.returncode, 0, 'refresh failure must fail Make')
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 == 0 : refresh failure must fail Make
+
+======================================================================
+FAIL: test_first_generation_failure_blocks_compile (__main__.ClosureAdmissionTests.test_first_generation_failure_blocks_compile)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/dtamade/projects/code888/tests/tooling/test_closure_admission.py", line 85, in test_first_generation_failure_blocks_compile
+    self.assertNotEqual(result.returncode, 0, 'first generation failure must fail Make')
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 == 0 : first generation failure must fail Make
+
+======================================================================
+FAIL: test_partial_generator_output_never_replaces_old_fragment (__main__.ClosureAdmissionTests.test_partial_generator_output_never_replaces_old_fragment)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/dtamade/projects/code888/tests/tooling/test_closure_admission.py", line 103, in test_partial_generator_output_never_replaces_old_fragment
+    self.assertNotEqual(result.returncode, 0, 'partial generator failure must fail Make')
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 == 0 : partial generator failure must fail Make
+
+----------------------------------------------------------------------
+Ran 4 tests in 22.007s
+
+FAILED (failures=3)
+
+
+Makefile exact restored sha256=f1d13c9471b917053e3c965c3a48d3631b72beb55cdf3ca864d3000be4210231
+Red1passed3failed0skipped; Green4passed0failed0skipped; negative1passed3failed0skipped. Full restore confirmation follows.
+
+=== r26-build.log rc0 sha256=e9c3de0a99b2657448edb4de973c167356cf73bddbf6114abac5bb211f41affc ===
+dep-closure: note: lpr 无 code888 单元播种（core-only）: probes/e3t7_stat_probe.lpr
+core src         : /home/dtamade/projects/nextPas/core/src
+checkout rev     : 29afb32fbeee6a8fd7976f49d2c92e199353071f
+checkout branch  : main (date 2026-12-11)
+src dirty files  : 0
+vs origin/main   : behind 0 / ahead 2
+recorded rev     : 29afb32fbeee6a8fd7976f49d2c92e199353071f (2026-12-11)
+capabilities     : checked 234 (units 119 + symbols 115, scan units+symbols), missing 0
+check-core: PASS (follow latest main; checkout 29afb32fbeee6a8fd7976f49d2c92e199353071f [main] @ 2026-12-11, src dirty 0; record 29afb32fbeee6a8fd7976f49d2c92e199353071f; capabilities checked 234 = units 119 + symbols 115 [scan units+symbols], missing 0)
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/bin/code888 /home/dtamade/projects/code888/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/lib -FE/home/dtamade/projects/code888/build/bin -Fu/home/dtamade/projects/code888/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/generated -Fi/home/dtamade/projects/code888/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.acp.host.pas src/code888.acp.protocol.pas src/code888.acp.toolresult.pas src/code888.auth.pas src/code888.buildinfo.inc src/code888.cli.acpops.pas src/code888.cli.analyze.pas src/code888.cli.authops.pas src/code888.cli.base.pas src/code888.cli.bgops.pas src/code888.cli.configops.pas src/code888.cli.daemon.pas src/code888.cli.daemonstatus.pas src/code888.cli.errorsops.pas src/code888.cli.format.pas src/code888.cli.initops.pas src/code888.cli.mcp.pas src/code888.cli.modelsops.pas src/code888.cli.parse.pas src/code888.cli.pas src/code888.cli.serverops.pas src/code888.cli.sessionops.pas src/code888.cli.support.pas src/code888.cli.usageops.pas src/code888.cli.workflow.pas src/code888.cli.worktreeops.pas src/code888.config.pas src/code888.context.prompt.pas src/code888.diag.profile.pas src/code888.errors.pas src/code888.hooks.pas src/code888.lsp.client.pas src/code888.lsp.transport.pas src/code888.permission.policy.pas src/code888.promptlib.pas src/code888.protocol.codec.pas src/code888.protocol.filechanges.pas src/code888.protocol.fold.pas src/code888.protocol.pas src/code888.protocol.types.pas src/code888.protocol.validate.pas src/code888.provider.adaptercommon.pas src/code888.provider.agentbridge.pas src/code888.provider.anthropic.pas src/code888.provider.assemble.pas src/code888.provider.catalog.pas src/code888.provider.coremapping.pas src/code888.provider.fake.pas src/code888.provider.gateway.pas src/code888.provider.grok.pas src/code888.provider.http.pas src/code888.provider.model.pas src/code888.provider.openai.pas src/code888.provider.pas src/code888.provider.replay.pas src/code888.provider.reqmapping.pas src/code888.provider.responses.pas src/code888.provider.retry.pas src/code888.provider.routing.pas src/code888.provider.sampling.pas src/code888.provider.sse.pas src/code888.provider.transport.pas src/code888.provider.types.pas src/code888.provider.usage.pas src/code888.runtime.activity.pas src/code888.runtime.breakpoint.pas src/code888.runtime.budget.pas src/code888.runtime.cluster.pas src/code888.runtime.compact.pas src/code888.runtime.config.pas src/code888.runtime.confirmctx.pas src/code888.runtime.env.pas src/code888.runtime.hosts.pas src/code888.runtime.inbox.pas src/code888.runtime.jobs.pas src/code888.runtime.journal.pas src/code888.runtime.ops.pas src/code888.runtime.outcome.pas src/code888.runtime.pas src/code888.runtime.pool.pas src/code888.runtime.ports.pas src/code888.runtime.queue.pas src/code888.runtime.request.pas src/code888.runtime.retry.pas src/code888.runtime.sched.pas src/code888.runtime.state.pas src/code888.runtime.steer.pas src/code888.runtime.subagent.pas src/code888.runtime.subagent.seeds.pas src/code888.runtime.tooljournal.pas src/code888.runtime.turn.filelane.pas src/code888.runtime.turn.pas src/code888.runtime.usage.pas src/code888.runtime.workflow.exec.pas src/code888.runtime.workflow.pas src/code888.runtime.workflow.run.pas src/code888.runtime.workflow.spec.pas src/code888.secrets.pas src/code888.server.activity.pas src/code888.server.agent.documents.pas src/code888.server.agent.pas src/code888.server.approval.pas src/code888.server.auth.pas src/code888.server.bg.intf.pas src/code888.server.bg.pas src/code888.server.breakpoint.pas src/code888.server.client.pas src/code888.server.commands.pas src/code888.server.conn.pas src/code888.server.daemon.pas src/code888.server.diag.pas src/code888.server.discover.pas src/code888.server.eventhub.pas src/code888.server.eventstream.pas src/code888.server.facade.pas src/code888.server.gate.pas src/code888.server.http.pas src/code888.server.ide.pas src/code888.server.lifecycle.pas src/code888.server.notify.pas src/code888.server.opid.pas src/code888.server.relay.audit.pas src/code888.server.relay.envelope.pas src/code888.server.relay.link.pas src/code888.server.relay.pas src/code888.server.relay.stats.pas src/code888.server.rpc.pas src/code888.server.schema.pas src/code888.server.sessions.pas src/code888.server.signals.pas src/code888.server.superset.pas src/code888.server.tcprpc.pas src/code888.server.transport.pas src/code888.server.udsrpc.pas src/code888.server.web.pas src/code888.session.checkpoint.pas src/code888.session.core.pas src/code888.session.cursor.pas src/code888.session.export.pas src/code888.session.flightrec.pas src/code888.session.gc.pas src/code888.session.index.pas src/code888.session.integrity.pas src/code888.session.migration.pas src/code888.session.pas src/code888.session.phase.pas src/code888.session.project.pas src/code888.session.pure.pas src/code888.session.replayindex.pas src/code888.shared.consent.pas src/code888.shared.jsonscalar.pas src/code888.shared.permissionprofile.pas src/code888.shared.redact.pas src/code888.shared.shell.pas src/code888.shared.text.pas src/code888.shared.textfit.pas src/code888.shared.tokens.pas src/code888.tools.assemble.pas src/code888.tools.base.pas src/code888.tools.errors.pas src/code888.tools.exec.pas src/code888.tools.fetch.pas src/code888.tools.filechanges.pas src/code888.tools.flock.pas src/code888.tools.fs.pas src/code888.tools.fuzzy.pas src/code888.tools.git.pas src/code888.tools.k8.pas src/code888.tools.lsp.codec.pas src/code888.tools.lsp.pas src/code888.tools.mcp.config.pas src/code888.tools.mcp.oauth.pas src/code888.tools.mcp.pas src/code888.tools.mcp.runtime.pas src/code888.tools.mcp.store.pas src/code888.tools.mcp.wire.pas src/code888.tools.media.pas src/code888.tools.meta.pas src/code888.tools.pas src/code888.tools.patch.pas src/code888.tools.pipeline.pas src/code888.tools.planmode.pas src/code888.tools.question.pas src/code888.tools.registry.pas src/code888.tools.search.pas src/code888.tools.skill.pas src/code888.tools.truncate.pas src/code888.tools.validate.pas src/code888.tui.app.pas src/code888.tui.app.status.pas src/code888.tui.app.view.pas src/code888.tui.blockrender.pas src/code888.tui.clipimage.pas src/code888.tui.cliptext.pas src/code888.tui.complete.pas src/code888.tui.dirty.pas src/code888.tui.editor.ai.context.pas src/code888.tui.editor.ai.patch.pas src/code888.tui.editor.ai.queue.pas src/code888.tui.editor.ai.review.pas src/code888.tui.editor.blame.pas src/code888.tui.editor.buffers.pas src/code888.tui.editor.command.pas src/code888.tui.editor.complete.pas src/code888.tui.editor.completion.ui.pas src/code888.tui.editor.decor.pas src/code888.tui.editor.diagnostics.pas src/code888.tui.editor.diff.semantic.pas src/code888.tui.editor.diskdiff.pas src/code888.tui.editor.doc.pas src/code888.tui.editor.document.pas src/code888.tui.editor.encoding.pas src/code888.tui.editor.find.pas src/code888.tui.editor.findbar.pas src/code888.tui.editor.findbar.ui.pas src/code888.tui.editor.fold.pas src/code888.tui.editor.foldkeys.pas src/code888.tui.editor.gitmark.pas src/code888.tui.editor.gutter.pas src/code888.tui.editor.highlight.pas src/code888.tui.editor.keytables.pas src/code888.tui.editor.lsp.actions.pas src/code888.tui.editor.lsp.complete.pas src/code888.tui.editor.lsp.edits.pas src/code888.tui.editor.lsp.hover.pas src/code888.tui.editor.lsp.hover.state.pas src/code888.tui.editor.lsp.locations.pas src/code888.tui.editor.lsp.overlay.state.pas src/code888.tui.editor.lsp.pas src/code888.tui.editor.lsp.reference.state.pas src/code888.tui.editor.lsp.requests.pas src/code888.tui.editor.lsp.semantics.pas src/code888.tui.editor.lsp.signature.state.pas src/code888.tui.editor.lsp.symbols.pas src/code888.tui.editor.merge3.pas src/code888.tui.editor.mouse.pas src/code888.tui.editor.multi.pas src/code888.tui.editor.multictl.pas src/code888.tui.editor.navkey.pas src/code888.tui.editor.navstate.pas src/code888.tui.editor.options.pas src/code888.tui.editor.pair.pas src/code888.tui.editor.pas src/code888.tui.editor.problems.pas src/code888.tui.editor.recovery.pas src/code888.tui.editor.view.pas src/code888.tui.editor.wrap.pas src/code888.tui.escape.pas src/code888.tui.facade.pas src/code888.tui.filepane.pas src/code888.tui.foldpersist.pas src/code888.tui.img.pas src/code888.tui.input.pas src/code888.tui.keybinds.pas src/code888.tui.launch.pas src/code888.tui.launch.policy.pas src/code888.tui.layout.pas src/code888.tui.lex.pas src/code888.tui.link.pas src/code888.tui.loop.pas src/code888.tui.loop.services.pas src/code888.tui.lsp.bridge.pas src/code888.tui.memo.pas src/code888.tui.memostore.pas src/code888.tui.mermaid.canvas.pas src/code888.tui.mermaid.draw.pas src/code888.tui.mermaid.graph.pas src/code888.tui.mermaid.layout.pas src/code888.tui.mermaid.model.pas src/code888.tui.mermaid.pas src/code888.tui.mermaid.render.pas src/code888.tui.mermaid.worker.pas src/code888.tui.modal.pas src/code888.tui.motion.pas src/code888.tui.port.pas src/code888.tui.render.pas src/code888.tui.render.row.pas src/code888.tui.review.pas src/code888.tui.rowrender.pas src/code888.tui.runtimeport.cells.pas src/code888.tui.runtimeport.pas src/code888.tui.scroll.pas src/code888.tui.scrollback.layout.pas src/code888.tui.scrollback.mermaid.pas src/code888.tui.scrollback.model.pas src/code888.tui.scrollback.projection.pas src/code888.tui.scrollback.types.pas src/code888.tui.scrollback.viewport.pas src/code888.tui.selection.pas src/code888.tui.session.clipboard.pas src/code888.tui.session.clipop.pas src/code888.tui.session.commands.pas src/code888.tui.session.completion.pas src/code888.tui.session.composer.pas src/code888.tui.session.confirm.prompt.pas src/code888.tui.session.confirm.types.pas src/code888.tui.session.derive.pas src/code888.tui.session.editor.pas src/code888.tui.session.escarm.pas src/code888.tui.session.export.pas src/code888.tui.session.filepane.pas src/code888.tui.session.fold.pas src/code888.tui.session.frame.pas src/code888.tui.session.input.pas src/code888.tui.session.keyroute.pas src/code888.tui.session.lsp.pas src/code888.tui.session.memoctl.pas src/code888.tui.session.mermaid.pas src/code888.tui.session.navring.pas src/code888.tui.session.nodemodal.pas src/code888.tui.session.pas src/code888.tui.session.paste.pas src/code888.tui.session.picker.pas src/code888.tui.session.pickerctl.pas src/code888.tui.session.pointerctl.pas src/code888.tui.session.review.pas src/code888.tui.session.state.pas src/code888.tui.session.statusbar.pas src/code888.tui.session.stream.pas src/code888.tui.session.subviews.pas src/code888.tui.session.tree.pas src/code888.tui.session.view.anim.pas src/code888.tui.session.view.commands.pas src/code888.tui.session.view.confirm.pas src/code888.tui.session.view.coord.pas src/code888.tui.session.view.fold.pas src/code888.tui.session.view.frame.pas src/code888.tui.session.view.geom.pas src/code888.tui.session.view.hover.pas src/code888.tui.session.view.image.pas src/code888.tui.session.view.lspinfo.pas src/code888.tui.session.view.modal.pas src/code888.tui.session.view.panel.pas src/code888.tui.session.view.picker.pas src/code888.tui.session.view.problems.pas src/code888.tui.session.view.review.pas src/code888.tui.session.view.seam.pas src/code888.tui.session.view.sel.pas src/code888.tui.session.view.slash.pas src/code888.tui.session.view.status.pas src/code888.tui.session.view.subview.pas src/code888.tui.sessiontree.pas src/code888.tui.sessiontree.view.pas src/code888.tui.settings.pas src/code888.tui.slash.pas src/code888.tui.statusproc.pas src/code888.tui.syntax.pas src/code888.tui.terminal.fix.pas src/code888.tui.terminal.pas src/code888.tui.terminal.runtime.pas src/code888.tui.theme.pas src/code888.tui.themeconfig.pas src/code888.tui.tree.nav.pas src/code888.tui.tree.pas src/code888.tui.udssnap.pas src/code888.version.pas src/code888.workspace.core.pas src/code888.workspace.git.pas src/code888.workspace.permission.accepts.pas src/code888.workspace.permission.gitrisk.pas src/code888.workspace.permission.pas src/code888.workspace.restore.pas src/code888.workspace.worktree.guard.pas src/code888.workspace.worktree.pas src/code888.workspace.worktree.store.pas src/code888.workspace.worktree.util.pas
+Free Pascal Compiler version 3.3.1-19195-gebfc7485b1-dirty [2026/01/07] for x86_64
+Copyright (c) 1993-2025 by Florian Klaempfl and others
+Target OS: Linux for x86-64
+Compiling /home/dtamade/projects/code888/programs/code888.lpr
+Compiling ./src/code888.tui.mermaid.worker.pas
+Compiling ./src/code888.tui.mermaid.pas
+Compiling ./src/code888.tui.mermaid.draw.pas
+Compiling ./src/code888.version.pas
+code888.version.pas(5,51) Warning: Comment level 2 found
+code888.version.pas(422,5) Warning: Unreachable code
+Compiling ./src/code888.tui.mermaid.model.pas
+Compiling ./src/code888.tui.mermaid.canvas.pas
+Compiling ./src/code888.tui.mermaid.graph.pas
+Compiling ./src/code888.tui.mermaid.layout.pas
+Compiling ./src/code888.tui.mermaid.render.pas
+code888.tui.mermaid.render.pas(1180,13) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.mermaid.render.pas(1180,45) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.mermaid.worker.pas(171,24) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.mermaid.worker.pas(174,24) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.mermaid.worker.pas(178,16) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.mermaid.worker.pas(178,41) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.mermaid.worker.pas(179,9) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.mermaid.worker.pas(179,36) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+Compiling ./src/code888.cli.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.workspace.worktree.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.workspace.worktree.guard.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.workspace.permission.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.workspace.permission.pas(1147,28) Warning: Comment level 2 found
+code888.workspace.permission.pas(1150,49) Warning: Comment level 2 found
+code888.workspace.permission.pas(1488,22) Warning: Comment level 2 found
+code888.workspace.permission.pas(1940,21) Warning: Unreachable code
+code888.workspace.permission.pas(1948,6) Note: Local variable "LRank" not used
+code888.workspace.permission.pas(1948,20) Note: Local variable "LPri" not used
+Compiling ./src/code888.workspace.core.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.hooks.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.session.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.session.migration.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.session.core.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.session.core.pas(736,20) Warning: Symbol "platform_env_get_str" is deprecated: "Use platform_env_lookup instead"
+code888.session.core.pas(748,17) Warning: Symbol "platform_env_get_str" is deprecated: "Use platform_env_lookup instead"
+code888.session.core.pas(751,20) Warning: Symbol "platform_env_get_str" is deprecated: "Use platform_env_lookup instead"
+code888.session.core.pas(2134,3) Note: Local variable "Ev" not used
+code888.session.core.pas(2359,5) Warning: Case statement does not handle all possible cases
+code888.session.core.pas(2767,32) Warning: Local variable "NoLines" of a managed type does not seem to be initialized
+code888.session.core.pas(2784,32) Warning: Local variable "NoLines" of a managed type does not seem to be initialized
+Compiling ./src/code888.session.export.pas
+code888.session.export.pas(6,4) Warning: Comment level 2 found
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.session.export.pas(302,18) Warning: Symbol "platform_env_get_str" is deprecated: "Use platform_env_lookup instead"
+Compiling ./src/code888.session.project.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.session.checkpoint.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.session.index.pas
+code888.session.index.pas(7,51) Warning: Comment level 2 found
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.session.index.pas(119,43) Warning: Comment level 2 found
+code888.session.index.pas(251,65) Warning: Comment level 2 found
+code888.session.checkpoint.pas(51,68) Warning: Comment level 2 found
+code888.session.checkpoint.pas(684,21) Warning: Comment level 2 found
+code888.session.checkpoint.pas(684,37) Warning: Comment level 3 found
+code888.workspace.core.pas(1099,3) Warning: Case statement does not handle all possible cases
+code888.workspace.worktree.pas(1943,3) Note: Local variable "LRepo" not used
+code888.workspace.worktree.pas(1944,3) Note: Local variable "LWtExt" not used
+code888.workspace.worktree.pas(1945,3) Note: Local variable "LWtMgr" not used
+Compiling ./src/code888.config.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.config.pas(1304,26) Warning: Function result variable of a managed type does not seem to be initialized
+Compiling ./src/code888.cli.worktreeops.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.cli.format.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.cli.format.pas(59,5) Warning: Symbol "TBufEstimateForJoin" is deprecated: "Use bytes.ops.BuilderCapForJoin - single source bytes.ops"
+code888.cli.format.pas(58,26) Warning: Symbol "TBufEstimateWithMin" is deprecated: "Use bytes.ops.BuilderCapWithMin - single source bytes.ops"
+code888.cli.format.pas(106,5) Warning: Symbol "TBufEstimateForJoin" is deprecated: "Use bytes.ops.BuilderCapForJoin - single source bytes.ops"
+code888.cli.format.pas(105,26) Warning: Symbol "TBufEstimateWithMin" is deprecated: "Use bytes.ops.BuilderCapWithMin - single source bytes.ops"
+code888.cli.format.pas(130,5) Warning: Symbol "TBufEstimateForJoin" is deprecated: "Use bytes.ops.BuilderCapForJoin - single source bytes.ops"
+code888.cli.format.pas(129,26) Warning: Symbol "TBufEstimateWithMin" is deprecated: "Use bytes.ops.BuilderCapWithMin - single source bytes.ops"
+Compiling ./src/code888.cli.support.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.server.udsrpc.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.server.udsrpc.pas(54,55) Warning: Comment level 2 found
+code888.server.udsrpc.pas(64,4) Warning: Comment level 2 found
+code888.server.udsrpc.pas(65,19) Warning: Comment level 2 found
+code888.server.udsrpc.pas(85,38) Warning: Comment level 2 found
+code888.server.udsrpc.pas(112,47) Warning: Comment level 2 found
+Compiling ./src/code888.server.client.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.server.rpc.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.server.rpc.pas(414,5) Warning: Comment level 2 found
+code888.server.client.pas(268,3) Warning: Case statement does not handle all possible cases
+Compiling ./src/code888.auth.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.provider.model.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.auth.pas(856,22) Note: Local variable "LRefresh" not used
+code888.auth.pas(856,32) Note: Local variable "LScope" not used
+code888.auth.pas(856,40) Note: Local variable "LTokenType" not used
+Compiling ./src/code888.server.facade.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.server.schema.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.server.schema.pas(59,9) Warning: Comment level 2 found
+code888.server.schema.pas(59,26) Warning: Comment level 3 found
+code888.server.schema.pas(59,31) Warning: Comment level 4 found
+code888.server.schema.pas(206,71) Warning: Comment level 2 found
+code888.server.schema.pas(276,5) Warning: Comment level 2 found
+Compiling ./src/code888.server.daemon.pas
+Compiling ./src/code888.provider.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.provider.sampling.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.provider.retry.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.provider.sampling.pas(86,7) Warning: Case statement does not handle all possible cases
+code888.provider.pas(451,50) Warning: Symbol "TLLMProvider.ChatCompletion" is deprecated: "use ProviderChatCompletion single entry"
+code888.provider.pas(540,51) Warning: Symbol "TLLMProvider.ChatCompletion" is deprecated: "use ProviderChatCompletion single entry"
+code888.provider.pas(551,48) Warning: Symbol "TLLMProvider.ChatCompletion" is deprecated: "use ProviderChatCompletion single entry"
+Compiling ./src/code888.server.http.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.server.agent.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.tools.mcp.store.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.tools.mcp.store.pas(290,20) Warning: Unreachable code
+code888.tools.mcp.store.pas(307,21) Warning: Unreachable code
+code888.tools.mcp.store.pas(770,28) Warning: Comment level 2 found
+Compiling ./src/code888.runtime.turn.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.runtime.turn.filelane.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.tools.truncate.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.tools.base.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.tools.base.pas(169,50) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.base.pas(202,53) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.base.pas(203,52) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.base.pas(204,85) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.base.pas(363,53) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.base.pas(379,52) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.base.pas(390,85) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+Compiling ./src/code888.tools.registry.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.runtime.sched.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.tools.patch.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.tools.patch.pas(81,49) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+Compiling ./src/code888.tools.fs.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.tools.fs.pas(43,47) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.fs.pas(46,46) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.fs.pas(49,48) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+Compiling ./src/code888.tools.errors.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.tools.fs.pas(87,20) Note: Local variable "DirPart" not used
+code888.tools.fs.pas(486,47) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.fs.pas(553,46) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.fs.pas(636,48) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.patch.pas(1100,49) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.runtime.turn.filelane.pas(134,3) Warning: Case statement does not handle all possible cases
+code888.runtime.sched.pas(466,31) Warning: Unreachable code
+code888.runtime.sched.pas(581,37) Warning: Unreachable code
+code888.runtime.sched.pas(600,23) Warning: Unreachable code
+code888.runtime.sched.pas(629,24) Warning: Unreachable code
+code888.runtime.sched.pas(740,23) Warning: Unreachable code
+code888.runtime.sched.pas(776,30) Warning: Unreachable code
+Compiling ./src/code888.runtime.request.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.runtime.retry.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.shared.tokens.pas
+code888.shared.tokens.pas(71,10) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.shared.tokens.pas(109,21) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.shared.tokens.pas(114,41) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.shared.tokens.pas(116,40) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.shared.tokens.pas(123,21) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.shared.tokens.pas(125,38) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.shared.tokens.pas(129,19) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.shared.tokens.pas(133,19) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.shared.tokens.pas(138,19) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.shared.tokens.pas(140,36) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.shared.tokens.pas(149,19) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.shared.tokens.pas(154,39) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.shared.tokens.pas(156,38) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.runtime.retry.pas(277,3) Note: Local variable "B" not used
+code888.runtime.retry.pas(278,3) Note: Local variable "Ev" not used
+Compiling ./src/code888.runtime.subagent.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.runtime.subagent.pas(148,42) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.runtime.subagent.pas(472,52) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.runtime.subagent.pas(473,51) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+Compiling ./src/code888.tools.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.tools.pas(32,37) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(83,47) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(85,46) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(87,48) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(89,46) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(91,48) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(93,43) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(95,52) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(97,43) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(99,43) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(101,47) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(103,43) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(105,43) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(107,47) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(109,49) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(111,42) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(113,53) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(115,44) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(117,47) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(120,52) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(126,52) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(127,51) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+Compiling ./src/code888.tools.skill.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.tools.skill.pas(131,18) Warning: Comment level 2 found
+code888.tools.skill.pas(132,44) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.skill.pas(280,20) Warning: Symbol "platform_env_get_str" is deprecated: "Use platform_env_lookup instead"
+code888.tools.skill.pas(282,22) Warning: Symbol "platform_env_get_str" is deprecated: "Use platform_env_lookup instead"
+code888.tools.skill.pas(284,22) Warning: Symbol "platform_env_get_str" is deprecated: "Use platform_env_lookup instead"
+code888.tools.skill.pas(286,22) Warning: Symbol "platform_env_get_str" is deprecated: "Use platform_env_lookup instead"
+code888.tools.skill.pas(408,44) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+Compiling ./src/code888.tools.assemble.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.tools.assemble.pas(39,35) Warning: Comment level 2 found
+code888.tools.assemble.pas(40,12) Warning: Comment level 3 found
+Compiling ./src/code888.tools.mcp.wire.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.tools.mcp.wire.pas(502,37) Warning: Comment level 2 found
+code888.tools.mcp.wire.pas(502,61) Warning: Comment level 2 found
+Compiling ./src/code888.tools.mcp.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.tools.mcp.pas(250,19) Warning: Function result variable of a managed type does not seem to be initialized
+code888.tools.assemble.pas(90,9) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.assemble.pas(100,9) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.assemble.pas(110,9) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.assemble.pas(120,9) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.assemble.pas(130,9) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.assemble.pas(140,9) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.assemble.pas(150,9) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.assemble.pas(160,9) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.assemble.pas(170,9) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.assemble.pas(180,9) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.assemble.pas(188,55) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.assemble.pas(205,9) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.assemble.pas(379,85) Warning: Comment level 2 found
+code888.tools.pas(327,47) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(329,13) Warning: Symbol "ToolReadFile" is deprecated: "use ToolReadFile(TExecCtx) narrow slice (via ExecCtxFromToolCtx)"
+code888.tools.pas(332,46) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(334,13) Warning: Symbol "ToolListDir" is deprecated: "use ToolListDir(TExecCtx) narrow slice (via ExecCtxFromToolCtx)"
+code888.tools.pas(337,48) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(342,46) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(347,48) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(349,13) Warning: Symbol "ToolWriteFile" is deprecated: "use ToolWriteFile(TExecCtx) narrow slice (via ExecCtxFromToolCtx)"
+code888.tools.pas(352,43) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(354,13) Warning: Symbol "ToolExec" is deprecated: "use ToolExec(TExecCtx) narrow slice (via ExecCtxFromToolCtx)"
+code888.tools.pas(357,52) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(362,43) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(367,43) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(372,47) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(377,43) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(379,13) Warning: Symbol "ToolGrep" is deprecated: "use ToolGrep(TExecCtx) narrow slice (via ExecCtxFromToolCtx)"
+code888.tools.pas(382,43) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(384,13) Warning: Symbol "ToolGlob" is deprecated: "use ToolGlob(TExecCtx) narrow slice (via ExecCtxFromToolCtx)"
+code888.tools.pas(387,47) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(392,49) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(394,13) Warning: Symbol "ToolApplyPatch" is deprecated: "use ToolApplyPatch(TExecCtx) narrow slice (via ExecCtxFromToolCtx)"
+code888.tools.pas(397,42) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(402,53) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(407,44) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(413,47) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(415,13) Warning: Symbol "ToolFetchUrl" is deprecated: "use ToolFetchUrl(TNetCtx) narrow slice (via NetCtxFromToolCtx)"
+code888.tools.pas(419,52) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(449,52) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.tools.pas(458,51) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.runtime.request.pas(804,3) Note: Local variable "DAccRef" is assigned but never used
+code888.runtime.subagent.pas(491,52) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.runtime.subagent.pas(507,47) Warning: Symbol "ISubagentHost.ChatComplete" is deprecated: "two-param retained one round; forwards via DefaultCompletionOptions to SubagentHostChatComplete"
+code888.runtime.subagent.pas(518,51) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.runtime.subagent.pas(1304,20) Warning: Symbol "FindToolSpec" is deprecated: "use RequireToolSpec with CreateToolRegistry instance (global is deprecated forwarding; REMOVAL_IN next-round)"
+code888.runtime.subagent.pas(1359,17) Warning: Symbol "FindTool" is deprecated: "use RequireToolInvoke with CreateToolRegistry instance (global is deprecated forwarding; REMOVAL_IN next-round)"
+code888.runtime.subagent.pas(1552,42) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.runtime.subagent.pas(1698,54) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+Compiling ./src/code888.runtime.jobs.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.runtime.jobs.pas(651,3) Note: Local variable "I" not used
+code888.runtime.jobs.pas(917,3) Note: Local variable "I" not used
+code888.runtime.turn.pas(78,42) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.runtime.turn.pas(658,16) Warning: Symbol "RegistryFindSpec" is deprecated: "use instance TToolRegistry.RequireSpec via CreateToolRegistry (global is deprecated forwarding; REMOVAL_IN next-round)"
+code888.runtime.turn.pas(828,14) Warning: Symbol "RegistryFindInvoke" is deprecated: "use instance TToolRegistry.RequireInvoke via CreateToolRegistry (global is deprecated forwarding; REMOVAL_IN next-round)"
+code888.runtime.turn.pas(908,13) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.runtime.turn.pas(1476,13) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.runtime.turn.pas(1717,3) Note: Local variable "Scope" is assigned but never used
+code888.runtime.turn.pas(2081,24) Warning: Unreachable code
+code888.runtime.turn.pas(2386,3) Note: Local variable "Scope" is assigned but never used
+code888.runtime.turn.pas(2420,3) Note: Local variable "Scope" is assigned but never used
+Compiling ./src/code888.server.commands.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.server.commands.pas(62,13) Warning: Comment level 2 found
+code888.server.commands.pas(62,26) Warning: Comment level 3 found
+Compiling ./src/code888.server.diag.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.server.bg.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.server.sessions.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.runtime.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.runtime.ports.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.runtime.compact.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.runtime.env.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.runtime.env.pas(42,15) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.runtime.env.pas(72,54) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.runtime.env.pas(91,51) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.runtime.env.pas(111,38) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.runtime.env.pas(326,62) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.runtime.env.pas(407,59) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.runtime.env.pas(498,14) Warning: Symbol "platform_env_get_str" is deprecated: "Use platform_env_lookup instead"
+code888.runtime.env.pas(578,46) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.runtime.compact.pas(425,12) Warning: Symbol "CompactSummarize" is deprecated: "two-param retained one round; forwards via DefaultCompletionOptions to CompactSummarizeOpts"
+code888.runtime.compact.pas(629,12) Warning: Symbol "CompactSummarize" is deprecated: "two-param retained one round; forwards via DefaultCompletionOptions to CompactSummarizeOpts"
+Compiling ./src/code888.runtime.cluster.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.runtime.workflow.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.runtime.config.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.provider.catalog.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.provider.assemble.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.provider.responses.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.provider.reqmapping.pas
+Compiling ./src/code888.provider.adaptercommon.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.provider.responses.pas(800,5) Warning: Symbol "OpenStreamWithRetry" is deprecated: "use cancel-aware overload with ACancel (shared.tokens contract)"
+Compiling ./src/code888.provider.openai.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.provider.openai.pas(803,5) Warning: Symbol "OpenStreamWithRetry" is deprecated: "use cancel-aware overload with ACancel (shared.tokens contract)"
+Compiling ./src/code888.provider.grok.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.provider.anthropic.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.provider.anthropic.pas(695,5) Warning: Symbol "OpenStreamWithRetry" is deprecated: "use cancel-aware overload with ACancel (shared.tokens contract)"
+Compiling ./src/code888.provider.http.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.provider.agentbridge.pas
+code888.provider.agentbridge.pas(188,34) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.provider.agentbridge.pas(252,39) Warning: Symbol "EAgentError.CreateUpstream" is deprecated: "use CreateUpstream(TUpstreamErrorOptions) (single options construction)"
+code888.provider.agentbridge.pas(780,19) Warning: Function result variable of a managed type does not seem to be initialized
+code888.runtime.cluster.pas(183,54) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.runtime.cluster.pas(857,66) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.runtime.cluster.pas(978,3) Warning: Symbol "TOpsShared.GetApproval" is deprecated: "value copy: mutating it outside the lock and calling SetApproval drops concurrent writes; use atomic Approval* methods"
+code888.runtime.cluster.pas(1357,3) Warning: Symbol "RegisterPhase3Tools" is deprecated: "use RegisterPhase3ToolsTo with CreateToolRegistry instance (global is deprecated forwarding; REMOVAL_IN next-round)"
+code888.runtime.cluster.pas(1363,12) Warning: Symbol "ListToolSpecs" is deprecated: "use instance TToolRegistry.ListSpecs via CreateToolRegistry (global is deprecated forwarding; REMOVAL_IN next-round)"
+code888.runtime.cluster.pas(1579,51) Warning: Symbol "TLLMProvider.ChatCompletion" is deprecated: "use ProviderChatCompletion single entry"
+code888.runtime.ports.pas(206,54) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.runtime.ports.pas(712,71) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+code888.runtime.ports.pas(851,3) Warning: Symbol "RegisterPhase3Tools" is deprecated: "use RegisterPhase3ToolsTo with CreateToolRegistry instance (global is deprecated forwarding; REMOVAL_IN next-round)"
+code888.runtime.ports.pas(856,21) Warning: Symbol "ListToolSpecs" is deprecated: "use instance TToolRegistry.ListSpecs via CreateToolRegistry (global is deprecated forwarding; REMOVAL_IN next-round)"
+code888.server.sessions.pas(681,5) Note: Local variable "Pin" is assigned but never used
+code888.server.sessions.pas(695,5) Note: Local variable "Guard" is assigned but never used
+code888.server.sessions.pas(695,24) Note: Local variable "Old" is assigned but never used
+Compiling ./src/code888.server.transport.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.server.agent.pas(372,36) Warning: Comment level 2 found
+code888.server.agent.pas(430,17) Warning: Comment level 2 found
+code888.server.agent.pas(430,67) Warning: Comment level 2 found
+Compiling ./src/code888.server.superset.pas
+code888.server.superset.pas(46,18) Warning: Comment level 2 found
+code888.server.superset.pas(61,42) Warning: Comment level 2 found
+code888.server.superset.pas(459,50) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.server.superset.pas(460,18) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.server.superset.pas(565,41) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.server.superset.pas(566,20) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.server.http.pas(189,3) Warning: Case statement does not handle all possible cases
+code888.server.agent.pas(882,13) Warning: Symbol "StringReplace" is deprecated: "Use nextpas.core.text.utils.StringReplace - single source text.utils (MIGRATION TRAP: omitted here = first-only False, utils omitted = replace-all True; compiler does NOT enforce the flag, always pass explicitly or migration silently flips first->all)"
+code888.server.agent.pas(883,13) Warning: Symbol "StringReplace" is deprecated: "Use nextpas.core.text.utils.StringReplace - single source text.utils (MIGRATION TRAP: omitted here = first-only False, utils omitted = replace-all True; compiler does NOT enforce the flag, always pass explicitly or migration silently flips first->all)"
+code888.server.agent.pas(1895,24) Warning: Symbol "ListToolSpecs" is deprecated: "use instance TToolRegistry.ListSpecs via CreateToolRegistry (global is deprecated forwarding; REMOVAL_IN next-round)"
+code888.server.agent.pas(2463,49) Warning: Comment level 2 found
+code888.server.agent.pas(2464,27) Warning: Comment level 2 found
+code888.server.agent.pas(2628,3) Note: Local variable "Pin" is assigned but never used
+code888.server.agent.pas(2850,3) Note: Local variable "Pin" is assigned but never used
+code888.server.agent.pas(3576,34) Warning: Comment level 2 found
+code888.server.agent.pas(3578,11) Warning: Comment level 2 found
+code888.server.agent.pas(3579,45) Warning: Comment level 2 found
+code888.server.agent.pas(3847,43) Warning: Comment level 2 found
+code888.server.agent.pas(3892,23) Warning: Comment level 2 found
+code888.server.agent.pas(4045,40) Warning: Comment level 2 found
+code888.server.agent.pas(4046,11) Warning: Comment level 2 found
+code888.server.agent.pas(4537,3) Warning: Case statement does not handle all possible cases
+code888.server.agent.pas(4591,3) Note: Local variable "F" not used
+code888.server.agent.pas(4827,3) Note: Local variable "ReadPin" is assigned but never used
+code888.server.agent.pas(5221,3) Note: Local variable "Pin" is assigned but never used
+code888.server.agent.pas(5570,24) Warning: Comment level 2 found
+code888.server.agent.pas(6048,3) Note: Local variable "Pin" is assigned but never used
+code888.server.agent.pas(6454,6) Warning: Symbol "FindToolSpec" is deprecated: "use RequireToolSpec with CreateToolRegistry instance (global is deprecated forwarding; REMOVAL_IN next-round)"
+code888.server.bg.pas(529,9) Note: Local variable "Err" not used
+Compiling ./src/code888.tools.k8.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.cli.serverops.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.cli.workflow.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.runtime.workflow.spec.pas
+code888.runtime.workflow.spec.pas(7,6) Warning: Comment level 2 found
+code888.runtime.workflow.spec.pas(8,10) Warning: Comment level 3 found
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.tui.terminal.runtime.pas
+Compiling ./src/code888.tui.terminal.pas
+Compiling ./src/code888.tui.theme.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.tui.syntax.pas
+code888.tui.terminal.pas(584,12) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(585,12) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(586,11) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(587,11) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(588,12) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(589,12) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(590,12) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(594,11) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(616,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(618,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(620,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(622,7) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(624,7) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(625,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(627,7) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(629,7) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(630,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(632,7) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(634,7) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(635,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(642,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(647,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(652,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(657,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.terminal.pas(664,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+Compiling ./src/code888.cli.daemon.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.cli.mcp.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.cli.initops.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.cli.analyze.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.cli.analyze.pas(36,60) Warning: Comment level 2 found
+code888.cli.analyze.pas(95,30) Warning: Comment level 2 found
+Compiling ./src/code888.cli.authops.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.cli.authops.pas(381,8) Note: Local variable "Provider" not used
+code888.cli.initops.pas(338,3) Note: Local variable "I" not used
+Compiling ./src/code888.cli.modelsops.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.cli.configops.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.cli.configops.pas(160,3) Note: Local variable "Why" not used
+Compiling ./src/code888.cli.acpops.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.acp.host.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.acp.host.pas(367,12) Warning: Symbol "TToolContext" is deprecated: "use TExecCtx/TNetCtx narrow slices (converters ExecCtxFromToolCtx/NetCtxFromToolCtx/ToolCtxFromSlices)"
+Compiling ./src/code888.cli.bgops.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.cli.sessionops.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.cli.sessionops.pas(230,9) Note: Local variable "WKey" is assigned but never used
+code888.cli.sessionops.pas(1119,45) Warning: Comment level 2 found
+code888.cli.sessionops.pas(1119,59) Warning: Comment level 3 found
+code888.cli.sessionops.pas(1890,59) Warning: Local variable "A" of a managed type does not seem to be initialized
+code888.cli.bgops.pas(333,33) Note: Local variable "Addr" not used
+code888.cli.bgops.pas(333,39) Note: Local variable "Err" not used
+code888.cli.bgops.pas(334,6) Note: Local variable "N" not used
+code888.cli.bgops.pas(336,3) Note: Local variable "HasAfter" is assigned but never used
+Compiling ./src/code888.cli.usageops.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+code888.cli.usageops.pas(137,11) Note: Local variable "Err" not used
+Compiling ./src/code888.tui.facade.pas
+Compiling ./src/code888.tui.port.pas
+Compiling ./src/code888.tui.foldpersist.pas
+code888.tui.port.pas(491,13) Warning: Comment level 2 found
+code888.tui.port.pas(502,13) Warning: Comment level 2 found
+code888.tui.port.pas(525,19) Warning: Comment level 2 found
+code888.tui.port.pas(528,32) Warning: Comment level 2 found
+code888.tui.port.pas(730,30) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.port.pas(795,41) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.port.pas(825,17) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.port.pas(867,17) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.port.pas(996,7) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+Compiling ./src/code888.tui.launch.pas
+Compiling ./src/code888.tui.editor.options.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.tui.selection.pas
+Compiling ./src/code888.tui.app.status.pas
+code888.tui.app.status.pas(148,29) Warning: Unreachable code
+code888.tui.app.status.pas(223,15) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(223,50) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(225,15) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(298,11) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(312,11) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(313,11) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(319,11) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(320,11) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(330,13) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(334,15) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(335,15) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(341,13) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(347,13) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(353,13) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(361,13) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(362,13) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(369,11) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(378,11) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(390,13) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(391,13) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(399,13) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(400,13) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(270,7) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.status.pas(262,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.launch.pas(28,76) Warning: Comment level 2 found
+Compiling ./src/code888.tui.motion.pas
+code888.tui.motion.pas(10,22) Warning: Comment level 2 found
+Compiling ./src/code888.tui.loop.pas
+Compiling ./src/code888.tui.loop.services.pas
+Compiling ./src/code888.tui.session.derive.pas
+Compiling ./src/code888.tui.session.export.pas
+Compiling ./src/code888.tui.scrollback.types.pas
+Compiling ./src/code888.tui.img.pas
+code888.tui.img.pas(179,13) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.img.pas(179,39) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.img.pas(225,15) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.img.pas(490,26) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+Compiling ./src/code888.tui.scrollback.model.pas
+Compiling ./src/code888.tui.scrollback.projection.pas
+Compiling ./src/code888.tui.scrollback.layout.pas
+Compiling ./src/code888.tui.tree.pas
+code888.tui.tree.pas(304,25) Warning: Symbol "FormatTokensCompact" is deprecated: "use code888.shared.tokens.FormatTokensCompact (REMOVAL_IN 0.2.0)"
+code888.tui.tree.pas(326,25) Warning: Symbol "FormatTokensCompact" is deprecated: "use code888.shared.tokens.FormatTokensCompact (REMOVAL_IN 0.2.0)"
+code888.tui.tree.pas(286,25) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.tree.pas(288,25) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.tree.pas(290,25) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.tree.pas(328,25) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.tree.pas(331,25) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.tree.pas(333,25) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.export.pas(488,7) Warning: Symbol "FormatTokensCompact" is deprecated: "use code888.shared.tokens.FormatTokensCompact (REMOVAL_IN 0.2.0)"
+code888.tui.session.export.pas(504,7) Warning: Symbol "FormatTokensCompact" is deprecated: "use code888.shared.tokens.FormatTokensCompact (REMOVAL_IN 0.2.0)"
+code888.tui.session.export.pas(516,33) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.export.pas(532,33) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.export.pas(537,13) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.export.pas(539,33) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.export.pas(541,33) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.export.pas(543,33) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.export.pas(554,33) Warning: Symbol "FormatTokensCompact" is deprecated: "use code888.shared.tokens.FormatTokensCompact (REMOVAL_IN 0.2.0)"
+code888.tui.session.export.pas(548,13) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.export.pas(550,33) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.export.pas(552,32) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.export.pas(555,31) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.export.pas(595,12) Warning: Symbol "SessionExportModalBoxH" is deprecated: "use ModalGeom (REMOVAL_IN 0.2.0)"
+code888.tui.session.export.pas(596,9) Warning: Symbol "SessionExportModalBottomY" is deprecated: "use ModalGeom (REMOVAL_IN 0.2.0)"
+code888.tui.session.export.pas(643,20) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.export.pas(717,26) Warning: Function result variable of a managed type does not seem to be initialized
+code888.tui.session.export.pas(727,26) Warning: Function result variable of a managed type does not seem to be initialized
+code888.tui.session.export.pas(738,26) Warning: Function result variable of a managed type does not seem to be initialized
+code888.tui.session.export.pas(751,26) Warning: Function result variable of a managed type does not seem to be initialized
+code888.tui.session.export.pas(776,26) Warning: Function result variable of a managed type does not seem to be initialized
+code888.tui.session.export.pas(792,26) Warning: Function result variable of a managed type does not seem to be initialized
+code888.tui.session.export.pas(859,26) Warning: Function result variable of a managed type does not seem to be initialized
+Compiling ./src/code888.tui.app.pas
+Compiling ./src/code888.tui.app.view.pas
+code888.tui.app.pas(856,18) Note: Call to subroutine "function TuiSnapHandleInit:TTuiSnapHandle;" marked as inline is not inlined
+code888.tui.app.pas(1170,3) Warning: Case statement does not handle all possible cases
+code888.tui.app.pas(1492,63) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.pas(1504,61) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.pas(1506,58) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.app.pas(1576,54) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.derive.pas(236,32) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+Compiling ./src/code888.tui.session.pas
+Compiling ./src/code888.tui.session.view.seam.pas
+Compiling ./src/code888.tui.layout.pas
+Compiling ./src/code888.tui.session.view.modal.pas
+Compiling ./src/code888.tui.session.state.pas
+code888.tui.session.state.pas(1391,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.state.pas(1392,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.state.pas(1398,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.state.pas(1399,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.state.pas(1405,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.state.pas(1406,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.state.pas(1410,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.state.pas(1413,7) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.state.pas(1417,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.state.pas(1422,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.state.pas(1423,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.state.pas(1461,22) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+Compiling ./src/code888.tui.session.view.frame.pas
+Compiling ./src/code888.tui.session.view.panel.pas
+Compiling ./src/code888.tui.complete.pas
+Compiling ./src/code888.tui.session.view.hover.pas
+Compiling ./src/code888.tui.render.pas
+Compiling ./src/code888.tui.rowrender.pas
+code888.tui.rowrender.pas(663,3) Note: Local variable "LPos" not used
+code888.tui.rowrender.pas(663,9) Note: Local variable "LWidth" not used
+code888.tui.rowrender.pas(663,17) Note: Local variable "LStepB" not used
+code888.tui.rowrender.pas(663,25) Note: Local variable "LStepW" not used
+Compiling ./src/code888.tui.editor.highlight.pas
+code888.tui.render.pas(506,10) Warning: Symbol "DispatchBlock" is deprecated: "use DispatchBlockIn with explicit registry (REMOVAL_IN 0.2.0)"
+Compiling ./src/code888.tui.session.view.coord.pas
+Compiling ./src/code888.tui.session.composer.pas
+Compiling ./src/code888.tui.cliptext.pas
+Compiling ./src/code888.tui.session.clipboard.pas
+Compiling ./src/code888.tui.session.keyroute.pas
+Compiling ./src/code888.tui.session.view.sel.pas
+Compiling ./src/code888.tui.session.completion.pas
+Compiling ./src/code888.tui.session.stream.pas
+Compiling ./src/code888.tui.session.frame.pas
+Compiling ./src/code888.tui.session.view.slash.pas
+Compiling ./src/code888.tui.session.subviews.pas
+Compiling ./src/code888.tui.session.navring.pas
+Compiling ./src/code888.tui.session.paste.pas
+Compiling ./src/code888.tui.session.view.image.pas
+Compiling ./src/code888.tui.clipimage.pas
+code888.tui.session.paste.pas(189,45) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.paste.pas(189,45) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.paste.pas(189,45) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.paste.pas(191,41) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.paste.pas(191,41) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.paste.pas(216,36) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+Compiling ./src/code888.tui.session.clipop.pas
+code888.tui.session.clipop.pas(138,3) Warning: Case statement does not handle all possible cases
+Compiling ./src/code888.tui.session.fold.pas
+Compiling ./src/code888.tui.session.statusbar.pas
+Compiling ./src/code888.tui.statusproc.pas
+code888.tui.statusproc.pas(490,33) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.statusproc.pas(500,40) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.statusproc.pas(501,48) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.statusproc.pas(554,53) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.statusproc.pas(556,51) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.statusproc.pas(801,47) Warning: Symbol "TPlatformThreadRecord.Spawn" is deprecated: "Use platform_thread_create instead"
+code888.tui.session.statusbar.pas(334,26) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.statusbar.pas(375,7) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.statusbar.pas(376,7) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.statusbar.pas(380,7) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.statusbar.pas(381,7) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.statusbar.pas(420,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.statusbar.pas(425,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+Compiling ./src/code888.tui.session.memoctl.pas
+Compiling ./src/code888.tui.memo.pas
+code888.tui.memo.pas(8,44) Warning: Comment level 2 found
+code888.tui.memo.pas(83,26) Warning: Comment level 2 found
+code888.tui.memo.pas(355,13) Note: Call to subroutine "function Fnv1a64Update(AHash:QWord;const AData:Pointer;ALen:QWord):System.QWord;" marked as inline is not inlined
+code888.tui.memo.pas(360,13) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.memoctl.pas(509,34) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+Compiling ./src/code888.tui.session.review.pas
+Compiling ./src/code888.tui.session.nodemodal.pas
+Compiling ./src/code888.tui.filepane.pas
+code888.tui.filepane.pas(815,3) Warning: Case statement does not handle all possible cases
+code888.tui.filepane.pas(871,3) Warning: Case statement does not handle all possible cases
+code888.tui.filepane.pas(876,9) Warning: Case statement does not handle all possible cases
+code888.tui.complete.pas(774,40) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.complete.pas(911,30) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.complete.pas(913,30) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.complete.pas(913,51) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.view.slash.pas(136,3) Note: Local variable "LText" not used
+Compiling ./src/code888.tui.session.pickerctl.pas
+Compiling ./src/code888.tui.session.view.picker.pas
+code888.tui.session.pickerctl.pas(970,22) Warning: Unreachable code
+Compiling ./src/code888.tui.session.tree.pas
+code888.tui.session.tree.pas(450,3) Warning: Case statement does not handle all possible cases
+code888.tui.session.tree.pas(530,3) Warning: Case statement does not handle all possible cases
+code888.tui.session.keyroute.pas(275,3) Warning: Case statement does not handle all possible cases
+code888.tui.session.keyroute.pas(1144,3) Warning: Case statement does not handle all possible cases
+code888.tui.session.keyroute.pas(1178,3) Warning: Case statement does not handle all possible cases
+code888.tui.session.keyroute.pas(1551,3) Note: Local variable "LI" not used
+code888.tui.session.nodemodal.pas(752,34) Note: Local variable "LI" not used
+code888.tui.session.nodemodal.pas(1018,19) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.nodemodal.pas(1190,25) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.nodemodal.pas(1205,10) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.frame.pas(439,14) Note: Local variable "LBodyH" not used
+Compiling ./src/code888.tui.session.pointerctl.pas
+code888.tui.session.pointerctl.pas(193,40) Warning: Comment level 2 found
+Compiling ./src/code888.tui.editor.pas
+Compiling ./src/code888.tui.editor.multictl.pas
+Compiling ./src/code888.tui.editor.multi.pas
+Compiling ./src/code888.tui.editor.find.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Compiling ./src/code888.tui.editor.doc.pas
+code888.tui.editor.doc.pas(54,55) Warning: Comment level 2 found
+code888.tui.editor.doc.pas(689,3) Warning: Case statement does not handle all possible cases
+code888.tui.editor.find.pas(202,26) Warning: Function result variable of a managed type does not seem to be initialized
+code888.tui.editor.find.pas(475,36) Note: Local variable "LI" not used
+code888.tui.editor.find.pas(622,26) Warning: Function result variable of a managed type does not seem to be initialized
+Compiling ./src/code888.tui.editor.document.pas
+code888.tui.editor.multictl.pas(162,22) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.editor.multictl.pas(168,22) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.editor.multictl.pas(195,22) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.editor.multictl.pas(212,20) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.editor.multictl.pas(271,20) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+Compiling ./src/code888.tui.editor.decor.pas
+Compiling ./src/code888.tui.editor.command.pas
+Compiling ./src/code888.tui.editor.pair.pas
+Compiling ./src/code888.tui.editor.mouse.pas
+Compiling ./src/code888.tui.editor.view.pas
+Compiling ./src/code888.tui.editor.wrap.pas
+code888.tui.editor.view.pas(762,11) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.editor.view.pas(764,11) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.editor.view.pas(769,15) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.editor.view.pas(771,15) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.editor.command.pas(347,29) Note: Local variable "LNextStart" is assigned but never used
+code888.tui.editor.command.pas(425,3) Note: Local variable "LRepl" not used
+code888.tui.editor.command.pas(614,3) Note: Local variable "LSrc" not used
+code888.tui.editor.pair.pas(157,10) Note: Call to subroutine "function EditorBackspacePair(ALeft:AnsiChar;ARight:AnsiChar):System.Boolean;" marked as inline is not inlined
+code888.tui.editor.pair.pas(221,80) Warning: Comment level 2 found
+code888.tui.editor.decor.pas(132,51) Warning: Comment level 2 found
+code888.tui.editor.pas(123,15) Note: Virtual method "AfterEdit(const TEditorEditSpan);" has a lower visibility (private) than parent class TEditorDecorBase (protected)
+code888.tui.editor.pas(316,3) Warning: Case statement does not handle all possible cases
+code888.tui.editor.pas(380,3) Warning: Case statement does not handle all possible cases
+code888.tui.editor.pas(643,32) Note: Call to subroutine "function EditorPairTrigger(ACh:AnsiChar):System.Boolean;" marked as inline is not inlined
+Compiling ./src/code888.tui.session.editor.pas
+code888.tui.session.editor.pas(960,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.editor.pas(2279,33) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.editor.pas(2280,38) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.editor.pas(2281,31) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.editor.pas(2384,25) Note: Local variable "LTarget" is assigned but never used
+code888.tui.session.editor.pas(3160,11) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.editor.pas(3171,13) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.editor.pas(3802,3) Note: Local variable "LN" not used
+code888.tui.session.editor.pas(3803,3) Note: Local variable "LRow" not used
+code888.tui.session.editor.pas(3804,3) Note: Local variable "LCol" not used
+code888.tui.session.editor.pas(3913,3) Note: Local variable "LPath" not used
+code888.tui.session.editor.pas(4173,3) Note: Local variable "LI" not used
+code888.tui.session.editor.pas(5714,3) Note: Local variable "LOfs" not used
+code888.tui.session.editor.pas(5842,35) Note: Local variable "LCursorW" not used
+code888.tui.session.editor.pas(5844,3) Note: Local variable "LTabN" not used
+code888.tui.session.editor.pas(5849,3) Note: Local variable "LGR" not used
+code888.tui.session.editor.pas(6320,28) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.editor.pas(6449,23) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.editor.pas(6455,33) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.session.editor.pas(6464,39) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+Compiling ./src/code888.tui.session.filepane.pas
+code888.tui.session.filepane.pas(644,5) Warning: Case statement does not handle all possible cases
+code888.tui.session.filepane.pas(671,3) Warning: Case statement does not handle all possible cases
+Compiling ./src/code888.tui.session.view.commands.pas
+code888.tui.session.pas(1174,23) Warning: Comment level 2 found
+code888.tui.session.pas(2971,62) Warning: Comment level 2 found
+code888.tui.session.pas(3349,3) Warning: Case statement does not handle all possible cases
+Compiling ./src/code888.tui.runtimeport.pas
+code888.tui.runtimeport.pas(2149,34) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(2150,9) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(2155,53) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(2169,35) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(2170,7) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(2170,36) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(2812,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(3395,3) Note: Local variable "LStore" not used
+code888.tui.runtimeport.pas(3440,42) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(3445,42) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(3449,40) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(3621,39) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(3624,29) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(3626,29) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(3641,3) Note: Local variable "LBadLine" is assigned but never used
+code888.tui.runtimeport.pas(3692,3) Note: Local variable "LProjRules" not used
+code888.tui.runtimeport.pas(3692,15) Note: Local variable "LEff" not used
+code888.tui.runtimeport.pas(3694,3) Note: Local variable "LBadLine" not used
+code888.tui.runtimeport.pas(3695,3) Note: Local variable "LOk" not used
+code888.tui.runtimeport.pas(3732,31) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(3761,52) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(3765,43) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(3768,33) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(3778,49) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(3854,31) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(3876,40) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(3885,50) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(3991,26) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(3991,64) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(4006,41) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.runtimeport.pas(4284,48) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.loop.services.pas(338,11) Warning: Comment level 2 found
+code888.tui.loop.services.pas(344,48) Warning: Comment level 2 found
+code888.tui.loop.services.pas(1133,25) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.loop.services.pas(1134,5) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.loop.pas(445,67) Warning: Symbol "IRuntimePort" is deprecated: "use IRunPort/ISnapshotPort/IFoldPort/IWorkspacePort (REMOVAL_IN 0.2.0)"
+code888.tui.loop.pas(670,74) Warning: Symbol "IRuntimePort" is deprecated: "use IRunPort/ISnapshotPort/IFoldPort/IWorkspacePort (REMOVAL_IN 0.2.0)"
+code888.tui.loop.pas(855,51) Warning: Comment level 2 found
+code888.tui.loop.pas(1254,3) Warning: Case statement does not handle all possible cases
+code888.tui.loop.pas(1529,56) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.loop.pas(1588,56) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.loop.pas(1589,7) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.loop.pas(1594,54) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.loop.pas(2441,16) Note: Local variable "LText" not used
+code888.tui.loop.pas(2621,41) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.loop.pas(2622,7) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.loop.pas(2672,54) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.loop.pas(2673,20) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.loop.pas(2730,7) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.loop.pas(2752,3) Warning: Case statement does not handle all possible cases
+code888.tui.loop.pas(2767,15) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.loop.pas(2872,34) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.loop.pas(3089,3) Warning: Case statement does not handle all possible cases
+code888.tui.loop.pas(3168,11) Warning: Case statement does not handle all possible cases
+code888.tui.loop.pas(3182,11) Warning: Case statement does not handle all possible cases
+code888.tui.loop.pas(3364,13) Warning: Case statement does not handle all possible cases
+code888.tui.loop.pas(3385,13) Warning: Case statement does not handle all possible cases
+code888.tui.loop.pas(3415,11) Warning: Case statement does not handle all possible cases
+code888.tui.loop.pas(3435,11) Warning: Case statement does not handle all possible cases
+code888.tui.loop.pas(3465,11) Warning: Case statement does not handle all possible cases
+code888.tui.loop.pas(3487,11) Warning: Case statement does not handle all possible cases
+code888.tui.loop.pas(3526,11) Warning: Case statement does not handle all possible cases
+code888.tui.loop.pas(3556,11) Warning: Case statement does not handle all possible cases
+code888.tui.loop.pas(3610,38) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.loop.pas(3627,41) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.loop.pas(3677,42) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.loop.pas(3717,11) Warning: Case statement does not handle all possible cases
+code888.tui.loop.pas(3727,23) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.loop.pas(3730,23) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.loop.pas(3749,11) Warning: Case statement does not handle all possible cases
+code888.tui.loop.pas(3759,23) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.loop.pas(3762,23) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.loop.pas(3791,11) Warning: Case statement does not handle all possible cases
+code888.tui.loop.pas(3813,11) Warning: Case statement does not handle all possible cases
+code888.tui.loop.pas(3919,43) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.launch.pas(275,59) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.launch.pas(398,11) Warning: Symbol "IRuntimePort" is deprecated: "use IRunPort/ISnapshotPort/IFoldPort/IWorkspacePort (REMOVAL_IN 0.2.0)"
+code888.tui.launch.pas(618,46) Warning: Symbol "TuiAppLoop.Create" is deprecated: "use CreateWithPorts with narrow ports (REMOVAL_IN 0.2.0)"
+code888.tui.launch.pas(509,37) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.launch.pas(516,37) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.launch.pas(518,36) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.launch.pas(522,39) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.launch.pas(528,37) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+code888.tui.launch.pas(530,45) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+Linking /home/dtamade/projects/code888/build/bin/code888
+170157 lines compiled, 12.5 sec, 14910976 bytes code, 8689440 bytes data
+465 warning(s) issued
+288 note(s) issued
+
+=== r26-incremental.log rc0 sha256=f0589d12f737cc977b65f2d02bfc3bcef08a2b59dd0ab69181223ad9966f2cf4 ===
+core src         : /home/dtamade/projects/nextPas/core/src
+checkout rev     : 29afb32fbeee6a8fd7976f49d2c92e199353071f
+checkout branch  : main (date 2026-12-11)
+src dirty files  : 0
+vs origin/main   : behind 0 / ahead 2
+recorded rev     : 29afb32fbeee6a8fd7976f49d2c92e199353071f (2026-12-11)
+capabilities     : checked 234 (units 119 + symbols 115, scan units+symbols), missing 0
+check-core: PASS (follow latest main; checkout 29afb32fbeee6a8fd7976f49d2c92e199353071f [main] @ 2026-12-11, src dirty 0; record 29afb32fbeee6a8fd7976f49d2c92e199353071f; capabilities checked 234 = units 119 + symbols 115 [scan units+symbols], missing 0)
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/bin/code888 /home/dtamade/projects/code888/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/lib -FE/home/dtamade/projects/code888/build/bin -Fu/home/dtamade/projects/code888/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/generated -Fi/home/dtamade/projects/code888/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.acp.host.pas src/code888.acp.protocol.pas src/code888.acp.toolresult.pas src/code888.auth.pas src/code888.buildinfo.inc src/code888.cli.acpops.pas src/code888.cli.analyze.pas src/code888.cli.authops.pas src/code888.cli.base.pas src/code888.cli.bgops.pas src/code888.cli.configops.pas src/code888.cli.daemon.pas src/code888.cli.daemonstatus.pas src/code888.cli.errorsops.pas src/code888.cli.format.pas src/code888.cli.initops.pas src/code888.cli.mcp.pas src/code888.cli.modelsops.pas src/code888.cli.parse.pas src/code888.cli.pas src/code888.cli.serverops.pas src/code888.cli.sessionops.pas src/code888.cli.support.pas src/code888.cli.usageops.pas src/code888.cli.workflow.pas src/code888.cli.worktreeops.pas src/code888.config.pas src/code888.context.prompt.pas src/code888.diag.profile.pas src/code888.errors.pas src/code888.hooks.pas src/code888.lsp.client.pas src/code888.lsp.transport.pas src/code888.permission.policy.pas src/code888.promptlib.pas src/code888.protocol.codec.pas src/code888.protocol.filechanges.pas src/code888.protocol.fold.pas src/code888.protocol.pas src/code888.protocol.types.pas src/code888.protocol.validate.pas src/code888.provider.adaptercommon.pas src/code888.provider.agentbridge.pas src/code888.provider.anthropic.pas src/code888.provider.assemble.pas src/code888.provider.catalog.pas src/code888.provider.coremapping.pas src/code888.provider.fake.pas src/code888.provider.gateway.pas src/code888.provider.grok.pas src/code888.provider.http.pas src/code888.provider.model.pas src/code888.provider.openai.pas src/code888.provider.pas src/code888.provider.replay.pas src/code888.provider.reqmapping.pas src/code888.provider.responses.pas src/code888.provider.retry.pas src/code888.provider.routing.pas src/code888.provider.sampling.pas src/code888.provider.sse.pas src/code888.provider.transport.pas src/code888.provider.types.pas src/code888.provider.usage.pas src/code888.runtime.activity.pas src/code888.runtime.breakpoint.pas src/code888.runtime.budget.pas src/code888.runtime.cluster.pas src/code888.runtime.compact.pas src/code888.runtime.config.pas src/code888.runtime.confirmctx.pas src/code888.runtime.env.pas src/code888.runtime.hosts.pas src/code888.runtime.inbox.pas src/code888.runtime.jobs.pas src/code888.runtime.journal.pas src/code888.runtime.ops.pas src/code888.runtime.outcome.pas src/code888.runtime.pas src/code888.runtime.pool.pas src/code888.runtime.ports.pas src/code888.runtime.queue.pas src/code888.runtime.request.pas src/code888.runtime.retry.pas src/code888.runtime.sched.pas src/code888.runtime.state.pas src/code888.runtime.steer.pas src/code888.runtime.subagent.pas src/code888.runtime.subagent.seeds.pas src/code888.runtime.tooljournal.pas src/code888.runtime.turn.filelane.pas src/code888.runtime.turn.pas src/code888.runtime.usage.pas src/code888.runtime.workflow.exec.pas src/code888.runtime.workflow.pas src/code888.runtime.workflow.run.pas src/code888.runtime.workflow.spec.pas src/code888.secrets.pas src/code888.server.activity.pas src/code888.server.agent.documents.pas src/code888.server.agent.pas src/code888.server.approval.pas src/code888.server.auth.pas src/code888.server.bg.intf.pas src/code888.server.bg.pas src/code888.server.breakpoint.pas src/code888.server.client.pas src/code888.server.commands.pas src/code888.server.conn.pas src/code888.server.daemon.pas src/code888.server.diag.pas src/code888.server.discover.pas src/code888.server.eventhub.pas src/code888.server.eventstream.pas src/code888.server.facade.pas src/code888.server.gate.pas src/code888.server.http.pas src/code888.server.ide.pas src/code888.server.lifecycle.pas src/code888.server.notify.pas src/code888.server.opid.pas src/code888.server.relay.audit.pas src/code888.server.relay.envelope.pas src/code888.server.relay.link.pas src/code888.server.relay.pas src/code888.server.relay.stats.pas src/code888.server.rpc.pas src/code888.server.schema.pas src/code888.server.sessions.pas src/code888.server.signals.pas src/code888.server.superset.pas src/code888.server.tcprpc.pas src/code888.server.transport.pas src/code888.server.udsrpc.pas src/code888.server.web.pas src/code888.session.checkpoint.pas src/code888.session.core.pas src/code888.session.cursor.pas src/code888.session.export.pas src/code888.session.flightrec.pas src/code888.session.gc.pas src/code888.session.index.pas src/code888.session.integrity.pas src/code888.session.migration.pas src/code888.session.pas src/code888.session.phase.pas src/code888.session.project.pas src/code888.session.pure.pas src/code888.session.replayindex.pas src/code888.shared.consent.pas src/code888.shared.jsonscalar.pas src/code888.shared.permissionprofile.pas src/code888.shared.redact.pas src/code888.shared.shell.pas src/code888.shared.text.pas src/code888.shared.textfit.pas src/code888.shared.tokens.pas src/code888.tools.assemble.pas src/code888.tools.base.pas src/code888.tools.errors.pas src/code888.tools.exec.pas src/code888.tools.fetch.pas src/code888.tools.filechanges.pas src/code888.tools.flock.pas src/code888.tools.fs.pas src/code888.tools.fuzzy.pas src/code888.tools.git.pas src/code888.tools.k8.pas src/code888.tools.lsp.codec.pas src/code888.tools.lsp.pas src/code888.tools.mcp.config.pas src/code888.tools.mcp.oauth.pas src/code888.tools.mcp.pas src/code888.tools.mcp.runtime.pas src/code888.tools.mcp.store.pas src/code888.tools.mcp.wire.pas src/code888.tools.media.pas src/code888.tools.meta.pas src/code888.tools.pas src/code888.tools.patch.pas src/code888.tools.pipeline.pas src/code888.tools.planmode.pas src/code888.tools.question.pas src/code888.tools.registry.pas src/code888.tools.search.pas src/code888.tools.skill.pas src/code888.tools.truncate.pas src/code888.tools.validate.pas src/code888.tui.app.pas src/code888.tui.app.status.pas src/code888.tui.app.view.pas src/code888.tui.blockrender.pas src/code888.tui.clipimage.pas src/code888.tui.cliptext.pas src/code888.tui.complete.pas src/code888.tui.dirty.pas src/code888.tui.editor.ai.context.pas src/code888.tui.editor.ai.patch.pas src/code888.tui.editor.ai.queue.pas src/code888.tui.editor.ai.review.pas src/code888.tui.editor.blame.pas src/code888.tui.editor.buffers.pas src/code888.tui.editor.command.pas src/code888.tui.editor.complete.pas src/code888.tui.editor.completion.ui.pas src/code888.tui.editor.decor.pas src/code888.tui.editor.diagnostics.pas src/code888.tui.editor.diff.semantic.pas src/code888.tui.editor.diskdiff.pas src/code888.tui.editor.doc.pas src/code888.tui.editor.document.pas src/code888.tui.editor.encoding.pas src/code888.tui.editor.find.pas src/code888.tui.editor.findbar.pas src/code888.tui.editor.findbar.ui.pas src/code888.tui.editor.fold.pas src/code888.tui.editor.foldkeys.pas src/code888.tui.editor.gitmark.pas src/code888.tui.editor.gutter.pas src/code888.tui.editor.highlight.pas src/code888.tui.editor.keytables.pas src/code888.tui.editor.lsp.actions.pas src/code888.tui.editor.lsp.complete.pas src/code888.tui.editor.lsp.edits.pas src/code888.tui.editor.lsp.hover.pas src/code888.tui.editor.lsp.hover.state.pas src/code888.tui.editor.lsp.locations.pas src/code888.tui.editor.lsp.overlay.state.pas src/code888.tui.editor.lsp.pas src/code888.tui.editor.lsp.reference.state.pas src/code888.tui.editor.lsp.requests.pas src/code888.tui.editor.lsp.semantics.pas src/code888.tui.editor.lsp.signature.state.pas src/code888.tui.editor.lsp.symbols.pas src/code888.tui.editor.merge3.pas src/code888.tui.editor.mouse.pas src/code888.tui.editor.multi.pas src/code888.tui.editor.multictl.pas src/code888.tui.editor.navkey.pas src/code888.tui.editor.navstate.pas src/code888.tui.editor.options.pas src/code888.tui.editor.pair.pas src/code888.tui.editor.pas src/code888.tui.editor.problems.pas src/code888.tui.editor.recovery.pas src/code888.tui.editor.view.pas src/code888.tui.editor.wrap.pas src/code888.tui.escape.pas src/code888.tui.facade.pas src/code888.tui.filepane.pas src/code888.tui.foldpersist.pas src/code888.tui.img.pas src/code888.tui.input.pas src/code888.tui.keybinds.pas src/code888.tui.launch.pas src/code888.tui.launch.policy.pas src/code888.tui.layout.pas src/code888.tui.lex.pas src/code888.tui.link.pas src/code888.tui.loop.pas src/code888.tui.loop.services.pas src/code888.tui.lsp.bridge.pas src/code888.tui.memo.pas src/code888.tui.memostore.pas src/code888.tui.mermaid.canvas.pas src/code888.tui.mermaid.draw.pas src/code888.tui.mermaid.graph.pas src/code888.tui.mermaid.layout.pas src/code888.tui.mermaid.model.pas src/code888.tui.mermaid.pas src/code888.tui.mermaid.render.pas src/code888.tui.mermaid.worker.pas src/code888.tui.modal.pas src/code888.tui.motion.pas src/code888.tui.port.pas src/code888.tui.render.pas src/code888.tui.render.row.pas src/code888.tui.review.pas src/code888.tui.rowrender.pas src/code888.tui.runtimeport.cells.pas src/code888.tui.runtimeport.pas src/code888.tui.scroll.pas src/code888.tui.scrollback.layout.pas src/code888.tui.scrollback.mermaid.pas src/code888.tui.scrollback.model.pas src/code888.tui.scrollback.projection.pas src/code888.tui.scrollback.types.pas src/code888.tui.scrollback.viewport.pas src/code888.tui.selection.pas src/code888.tui.session.clipboard.pas src/code888.tui.session.clipop.pas src/code888.tui.session.commands.pas src/code888.tui.session.completion.pas src/code888.tui.session.composer.pas src/code888.tui.session.confirm.prompt.pas src/code888.tui.session.confirm.types.pas src/code888.tui.session.derive.pas src/code888.tui.session.editor.pas src/code888.tui.session.escarm.pas src/code888.tui.session.export.pas src/code888.tui.session.filepane.pas src/code888.tui.session.fold.pas src/code888.tui.session.frame.pas src/code888.tui.session.input.pas src/code888.tui.session.keyroute.pas src/code888.tui.session.lsp.pas src/code888.tui.session.memoctl.pas src/code888.tui.session.mermaid.pas src/code888.tui.session.navring.pas src/code888.tui.session.nodemodal.pas src/code888.tui.session.pas src/code888.tui.session.paste.pas src/code888.tui.session.picker.pas src/code888.tui.session.pickerctl.pas src/code888.tui.session.pointerctl.pas src/code888.tui.session.review.pas src/code888.tui.session.state.pas src/code888.tui.session.statusbar.pas src/code888.tui.session.stream.pas src/code888.tui.session.subviews.pas src/code888.tui.session.tree.pas src/code888.tui.session.view.anim.pas src/code888.tui.session.view.commands.pas src/code888.tui.session.view.confirm.pas src/code888.tui.session.view.coord.pas src/code888.tui.session.view.fold.pas src/code888.tui.session.view.frame.pas src/code888.tui.session.view.geom.pas src/code888.tui.session.view.hover.pas src/code888.tui.session.view.image.pas src/code888.tui.session.view.lspinfo.pas src/code888.tui.session.view.modal.pas src/code888.tui.session.view.panel.pas src/code888.tui.session.view.picker.pas src/code888.tui.session.view.problems.pas src/code888.tui.session.view.review.pas src/code888.tui.session.view.seam.pas src/code888.tui.session.view.sel.pas src/code888.tui.session.view.slash.pas src/code888.tui.session.view.status.pas src/code888.tui.session.view.subview.pas src/code888.tui.sessiontree.pas src/code888.tui.sessiontree.view.pas src/code888.tui.settings.pas src/code888.tui.slash.pas src/code888.tui.statusproc.pas src/code888.tui.syntax.pas src/code888.tui.terminal.fix.pas src/code888.tui.terminal.pas src/code888.tui.terminal.runtime.pas src/code888.tui.theme.pas src/code888.tui.themeconfig.pas src/code888.tui.tree.nav.pas src/code888.tui.tree.pas src/code888.tui.udssnap.pas src/code888.version.pas src/code888.workspace.core.pas src/code888.workspace.git.pas src/code888.workspace.permission.accepts.pas src/code888.workspace.permission.gitrisk.pas src/code888.workspace.permission.pas src/code888.workspace.restore.pas src/code888.workspace.worktree.guard.pas src/code888.workspace.worktree.pas src/code888.workspace.worktree.store.pas src/code888.workspace.worktree.util.pas
+SKIP code888 (incremental, fingerprint match)
+
+=== r26-static.log rc0 sha256=dd33510e24ad78d247b0028a3b7e6bab748bdb2705784b3413d2f85ac039b5e0 ===
+light_targets=29
+light_binaries=130
+ttest_entries=4345
+light_list=test-protocol test-outcome test-acp test-inbox test-usage test-session test-session-gc test-provider test-catalog test-permission test-git test-secrets test-auth test-init test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples 
+gen-test-count: PASS
+PASS: tui-suites-check (75 suites: tui-suites.txt == Makefile test-tui ∪ test-tui-nested; run-tui-shards.sh reads the list)
+check-editor-plan: ledger ids=129 unique=129
+check-editor-plan: cards=63 unique=63
+check-editor-plan: card fields missing=0
+check-editor-plan: §9 ids=129 missing=0 extra=0
+check-editor-plan: tasks in §9 not cards=0
+check-editor-plan: cards not in §7=0
+check-editor-plan: cards not in §10.10=0
+PASS: check-editor-plan
+docs: all relative links OK
+PASS: check-docs-truth
+check-followup: PASS (src/ 零后刀/FOLLOW-UP 标记)
+......
+----------------------------------------------------------------------
+Ran 6 tests in 6.080s
+
+OK
+fixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-4mmy0pfo/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-4mmy0pfo/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-4mmy0pfo/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-4mmy0pfo/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-4mmy0pfo/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-4mmy0pfo/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-4mmy0pfo/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+
+fixture make code888 rc=2
+dep-closure: 闭包内单元未登记: code888.absent
+make[1]: *** [Makefile:107：/home/dtamade/projects/code888/build/closure-admission-4mmy0pfo/build/closures.mk] 错误 1
+
+fixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-4mmy0pfo/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-4mmy0pfo/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-4mmy0pfo/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-4mmy0pfo/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-4mmy0pfo/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-4mmy0pfo/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-4mmy0pfo/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.absent.pas src/code888.fixture.pas
+
+.fixture make code888 rc=2
+dep-closure: 闭包内单元未登记: code888.absent
+Makefile:45: /home/dtamade/projects/code888/build/closure-admission-qlherm_n/build/closures.mk: 没有那个文件或目录
+make[1]: *** [Makefile:107：/home/dtamade/projects/code888/build/closure-admission-qlherm_n/build/closures.mk] 错误 1
+
+.fixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-p9kci9ps/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-p9kci9ps/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-p9kci9ps/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-p9kci9ps/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-p9kci9ps/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-p9kci9ps/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-p9kci9ps/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+
+fixture make code888 rc=2
+injected generation failure after partial output
+make[1]: *** [Makefile:107：/home/dtamade/projects/code888/build/closure-admission-p9kci9ps/build/closures.mk] 错误 1
+
+.fixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-4k4dovj3/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-4k4dovj3/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-4k4dovj3/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-4k4dovj3/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-4k4dovj3/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-4k4dovj3/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-4k4dovj3/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+
+fixture make code888 rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-4k4dovj3/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-4k4dovj3/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-4k4dovj3/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-4k4dovj3/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-4k4dovj3/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-4k4dovj3/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-4k4dovj3/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+
+parallel make rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-4k4dovj3/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-4k4dovj3/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-4k4dovj3/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-4k4dovj3/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-4k4dovj3/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-4k4dovj3/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-4k4dovj3/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+
+parallel make rc=0
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/closure-admission-4k4dovj3/build/bin/code888 /home/dtamade/projects/code888/build/closure-admission-4k4dovj3/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/closure-admission-4k4dovj3/build/lib -FE/home/dtamade/projects/code888/build/closure-admission-4k4dovj3/build/bin -Fu/home/dtamade/projects/code888/build/closure-admission-4k4dovj3/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/closure-admission-4k4dovj3/build/generated -Fi/home/dtamade/projects/code888/build/closure-admission-4k4dovj3/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.fixture.pas
+
+.
+----------------------------------------------------------------------
+Ran 4 tests in 26.274s
+
+OK
+check-modules: 382 单元依赖方向朝内、RTL 干净、core 门面 TC-DEP 收敛
+check-modules: programs/tests/benchmarks RTL 干净（豁免：tests/provider/test_provider.lpr）
+check-modules: retired surface gone (Bridge*8/SetSandboxMode/PlaceImageEncoded zero hits)
+check-modules: K16c retired shims gone (TRuntime*31/ws-wo*19 zero hits)
+check-modules: K16c fat bridge confined (RegisterFatBridge only in tools.assemble)
+check-modules: T2 dirty/invert/theme single-source (anim Full, no StyleInverted, explicit theme)
+check-modules: T4 approval single-source (view.approval present, no new refs to old permission/plan/question)
+check-modules: G12 call-site convergence (IRuntimePort confined, loop as-free, block explicit)
+check-modules: D2 tui-server single exception (udssnap only)
+check-modules: G13 image cap single-source (64MB zero consumers)
+check-modules: git new API single-source (StatusDetailed/DiffWorkingTreeEx/DiffWithOptions, no legacy calls)
+check-modules: W2 session single-source (index no facade cycle, no direct track writes, TUI via facade)
+check-modules: D37 frozen (16/144, all lanes + 30s + prefix + dispatch single-source + name exceptions + global-first order)
+check-modules: pool wiring single-source (registry + TUI exempt + subagent default-via-registry)
+check-modules: T7 bare System.* converged (text fold family zero, non-intrinsic frozen <= 33)
+check-modules: T7 editor family pure (no workspace.git/provider/runtime deep deps)
+check-modules: registry coverage (all code888 units registered, no stale rows)
+check-modules: allowlist body freshness PASS — module-allowlist: body 最新 — edges=3751 rows=3746 semantic=12
+check-modules: PASS (all rules + allowlist v2 + body fresh)
+
+Final: restored Makefile sha256=f1d13c9471b917053e3c965c3a48d3631b72beb55cdf3ca864d3000be4210231. Real make code888 rc0; second make code888 SKIP fingerprint match rc0; docs-check/docstruth/modules rc0 (graph6+admission4 tests all green); GEN4345/module382/3751edges. Combined restore/build/static107.25s.
