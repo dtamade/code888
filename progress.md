@@ -19245,3 +19245,4 @@
 - 验证：`make test-usage` 3/0/0；`make check-usage` PASS（单轮 41/100/59、limit 999→used 41/rem 958/tools 9、两轮 82/100/18、stale-meta 82、清限四字段 0、空会话 0）；负控关闭 used/limit 赋值 → 多项字段点名红（`{SCRATCH}/a05g-neg.log`），还原 PASS（`a05g-gate2.log`）；`TMPDIR=/tmp FULL=1 make test` **rc=0**（`full-test-a05g.log`）、`FULL=1 make check` **rc=0**（`full-check-a05g.log`）；clean HEAD `dd737e8a` 启动双跑 `version`/`usage` 逐字节一致（usage used=41/limit=100/rem=59/5）。
 - 结论：A05g DONE（derive→work→derive 第六环）；下一债务 A05h（成本估算缓存感知）；I01a 保持 OPEN。
 - 下一步：A05h；文档/门禁收尾。
+- 推送与 CI：`origin/main` `43a91a83..354b56b6`；GitHub Actions run **48489737249**（HEAD `354b56b6`）conclusion=success。
