@@ -37,3 +37,10 @@ Final delivery SHA 13d5c558 (docs-only delta after 0fdd8ef9):
 - rebuilt with dirty=false, commit=13d5c558e959daa89a8b9d0aa0524331683b8e63
 - version and acp initialize double-runs byte-identical
 - GitHub Actions run 48564875447: completed success (17m27s)
+
+CI flake fix (not product code):
+- run 48573929784 failed only test-tools "P2-3b-wire session echo roundtrip"
+  ("echo session exits" after 2.03s; 404 passed / 1 failed).
+- widened the PTY child-exit wait 2s -> 5s (tests/tools/test_tools.lpr, c46c200f);
+  local make test-tools 405/0/0.
+- replacement run 48576405318 (HEAD c46c200f) concluded success.
