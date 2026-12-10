@@ -52,7 +52,6 @@ type
     Root: string;
     Sess: TSession;
     Rt: TRuntime;
-    CancelEvent: IEvent;
     destructor Destroy; override;
   end;
 
@@ -67,6 +66,7 @@ type
     FActiveSessionId: string;
     FActiveEmit: TAcpUpdateSink;
     FSawDelta: Boolean;
+    FActiveCancel: IEvent;
     function Find(const AId: string): TAcpSession;
     function AddSession(ASess: TSession; ARt: TRuntime;
       out AId: string): Boolean;
@@ -86,7 +86,7 @@ type
     function LoadSession(const AId, ACwd: string; out AErr: string): Boolean;
     function CloseSession(const AId: string; out AErr: string): Boolean;
     function Prompt(const AId, AText: string; const AEmit: TAcpUpdateSink;
-      out AStopReason, AErr: string): Boolean;
+      const ACancel: IEvent; out AStopReason, AErr: string): Boolean;
     procedure Cancel(const AId: string);
     procedure SetPermissionBroker(const ABroker: IAcpPermissionBroker);
     procedure SetUpdateSink(const ASink: TAcpUpdateProc);
@@ -116,13 +116,13 @@ begin
     GAcpHost.ObserveDelta(ADelta);
 end;
 
-function LastAssistantText(const ASess: TSession): string;
+function LastAssistantText(const ASess: TSession; AFromMessage: Integer): string;
 var
   M: TMessage;
   I, J: Integer;
 begin
   Result := '';
-  for I := ASess.MessageCount - 1 downto 0 do
+  for I := ASess.MessageCount - 1 downto AFromMessage do
   begin
     M := ASess.GetMessage(I);
     if M.Role <> mrAssistant then
@@ -275,7 +275,20 @@ var
   Root, Parts, Part: TJsonValue;
   I: Integer;
   Role, Kind: string;
+  S: TAcpSession;
 begin
+  { Preparing is emitted after the runtime creates its new turn token. Recheck
+    the job signal here to close the cancel-before-runtime-admission window. }
+  if (AKind = EK_SESSION_STATE) and (ASessionId = FActiveSessionId) and
+    (FActiveCancel <> nil) and FActiveCancel.IsSet then
+  begin
+    Doc := JsonParse(APayload);
+    if (not Doc.HasError) and (JsonFieldStr(Doc.Root, 'state') = 'Preparing') then
+    begin
+      S := Find(ASessionId);
+      if S <> nil then S.Rt.RequestCancel;
+    end;
+  end;
   if (AKind <> EK_MESSAGE_APPENDED) or (not Assigned(FUpdateSink)) then
     Exit;
   Doc := JsonParse(APayload);
@@ -337,7 +350,6 @@ begin
     S.Root := ASess.Root;
     S.Sess := ASess;
     S.Rt := ARt;
-    S.CancelEvent := Event(True);
     N := Length(FSessions);
     SetLength(FSessions, N + 1);
     FSessions[N] := S;
@@ -520,10 +532,12 @@ begin
 end;
 
 function TAcpRuntimeHost.Prompt(const AId, AText: string;
-  const AEmit: TAcpUpdateSink; out AStopReason, AErr: string): Boolean;
+  const AEmit: TAcpUpdateSink; const ACancel: IEvent;
+  out AStopReason, AErr: string): Boolean;
 var
   Sess: TAcpSession;
   Text: string;
+  MessageCount: Integer;
 begin
   Result := False;
   AStopReason := '';
@@ -534,43 +548,45 @@ begin
     AErr := 'unknown session: ' + AId;
     Exit;
   end;
-  { A cancel can arrive while the prompt job is still queued; honor it before
-    the turn starts instead of resetting the signal away. }
-  if Sess.CancelEvent.IsSet then
+  if (ACancel <> nil) and ACancel.IsSet then
   begin
-    Sess.CancelEvent.Reset;
     AStopReason := 'cancelled';
-    Result := True;
-    Exit;
+    Exit(True);
   end;
-  Sess.CancelEvent.Reset;
+  MessageCount := Sess.Sess.MessageCount;
   FActiveEmit := AEmit;
   FActiveSessionId := AId;
+  FActiveCancel := ACancel;
   FSawDelta := False;
   GAcpHost := Self;
   try
-    Sess.Rt.RunTurnText(AText);
-    if Sess.CancelEvent.IsSet then
-      AStopReason := 'cancelled'
-    else
-      AStopReason := 'end_turn';
-    if (not FSawDelta) and Assigned(AEmit) then
-    begin
-      Text := LastAssistantText(Sess.Sess);
-      if Text <> '' then
-        AEmit(Text);
+    try
+      Sess.Rt.RunTurnText(AText);
+      if (ACancel <> nil) and ACancel.IsSet then
+        AStopReason := 'cancelled'
+      else
+        AStopReason := 'end_turn';
+      if (not FSawDelta) and Assigned(AEmit) and
+        (Sess.Sess.MessageCount > MessageCount) then
+      begin
+        Text := LastAssistantText(Sess.Sess, MessageCount);
+        if Text <> '' then
+          AEmit(Text);
+      end;
+      Result := True;
+    except
+      on E: TObject do
+      begin
+        AErr := 'prompt failed: ' + CurrentExceptionMessage;
+        AStopReason := 'refusal';
+      end;
     end;
-    Result := True;
-  except
-    on E: TObject do
-    begin
-      AErr := 'prompt failed: ' + CurrentExceptionMessage;
-      AStopReason := 'refusal';
-    end;
+  finally
+    FActiveEmit := nil;
+    FActiveSessionId := '';
+    FActiveCancel := nil;
+    GAcpHost := nil;
   end;
-  FActiveEmit := nil;
-  FActiveSessionId := '';
-  GAcpHost := nil;
 end;
 
 procedure TAcpRuntimeHost.Cancel(const AId: string);
@@ -579,10 +595,7 @@ var
 begin
   Sess := Find(AId);
   if Sess <> nil then
-  begin
-    Sess.CancelEvent.SetEvent;
     Sess.Rt.RequestCancel;
-  end;
 end;
 
 function NewAcpRuntimeHost(const ACfg: TConfig): IAcpHost;

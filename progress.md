@@ -19413,3 +19413,13 @@
 - 验证：真实stdio先四断言红（初次TOML夹具错误单独保留），纯面20/0/0+CLI九场景绿；首次负控构建闭包失败仍SKIP，属无效结果并保留。词法6门原失败→绿后重做负控四断言红，逐字节恢复SHA abd2784a…；make test-acp 20/0/0与CLI九场景复绿。Zed真实批准→写入diff red/green+删除red行/实际磁盘与事件一致。docs-check首次因GEN4338→4344漂移红，刷新生成块后docs-check/docstruth/CLI docs/CLI contract193/modules全rc0（45.87秒，GEN4344、382units/3751edges）；不全项目重跑/不推送/无新CI。
 - 结论：主投影完成；Zed取消后继续验收发现真实缺陷：上一turn CancelEvent残留让下一Prompt early-return，截图/事件保存并转I01a-f，整卡客户端恢复仍OPEN。依赖词法阻塞已修；闭包刷新失败准入派生V02。复用审视：事实codec/路径/JSON/core复用，新增逻辑仅ACP领域投影，无新通用运行时或core反哺。
 - 下一步：I01a-f真实权限屏障取消→同session继续红门与生命周期修复；之后V02闭包刷新失败显式阻断。证据 `docs/plans/verify/acp-file-diffs.log`、`docs/plans/verify/zed-acp-diff/`，路线图/完整卡同向。
+
+
+## R25 — ACP取消后回合准入（2026-12-11）
+
+- 时间：开始2026-12-11 07:00，结束2026-12-11 07:14（+0800）。
+- 目标：I01a-f生产权限屏障取消→继续，消除旧取消吞下一turn及旧文本重放。
+- 改动：基线79d1bb57单main干净；protocol每prompt独立event，jobs锁内结算/撤销，idle取消无未来所有权，queued按当时已接收job结算；host借用signal，Preparing后复查覆盖令牌入场窗口，finally撤回回调，fallback只读当次新增消息。tests/server新增逐job排队取消门，真实stdio三个新场景；ACP/CLI契约、模块登记、GEN4345、卡片/CHANGELOG与证据同步。core/runtime/tools零改动。
+- 验证：真实权限屏障先三断言红；第一次单元旧idle期望导致失败清理时server先释放的测试AV，改期望与测试finally join顺序后21/0/0。CLI十二场景绿；退回79d1bb57原生产host/protocol负控四断言红，SHA host2f900ba5…/protocol16b48bd0…恢复；07:10:26–07:10:57重建make test-acp rc0（15.612秒）21/0/0，真实CLI rc0（15.232秒）十二场景，五个源码hash前后相同。真实Zed停止后同线程新prompt显示fake-reply并落第二user/Idle事件。强化两会话idle与queued取消不影响A的allow_once实际写盘门十二场景全绿（13.60秒）；docs-check/docstruth/CLI docs/CLI contract193/modules rc0（47.07秒），GEN4345、382units/3751edges。证据 `docs/plans/verify/acp-cancel.log`、`docs/plans/verify/zed-acp-cancel/`。
+- 结论：I01a-f DONE，静态门绿，本地提交保存；内部IAcpHost.Prompt增加只读ACancel:IEvent，同轮调用方迁移，CLI/config/session wire保持，无core反哺/新CI/全项目重复门。五项历史ACP修复与CI48581978779/9de83571保留，当前本地SHA不新增CI宣称。Zed第二轮assistant cancelled=true与最终Idle不一致为独立待诊断观察，尚未归因。
+- 下一步：V02闭包刷新失败显式阻断；先真实Make已有片段刷新失败红门，后修复/负控/正常增量。Zed跨进程历史回放与session/delete仍OPEN，D01b/E02外部阻塞保持。

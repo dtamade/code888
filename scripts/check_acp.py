@@ -357,6 +357,147 @@ def scenario_cancel():
             c.proc.kill()
 
 
+def scenario_cancel_continue():
+    """Cancel after a real tool permission barrier, then admit a fresh turn."""
+    _, chome, project = home_dirs()
+    write_config(chome, "permission.rules = ['confirm WriteFile \"acp-approved.txt\"']\n")
+    fixture = os.path.join(BASE, 'seq-cancel-continue.json')
+    with open(fixture, 'w') as f:
+        json.dump(scenario_seq(), f)
+    env = dict(os.environ, CODE888_HOME=chome, CODE888_ACP_PROVIDER='replay',
+               CODE888_REPLAY_FIXTURE=fixture)
+    c = Client(env)
+    try:
+        c.request('initialize', {'protocolVersion': 1})
+        sid = c.request('session/new', {'cwd': project})['result']['sessionId']
+        c.send({'jsonrpc': '2.0', 'id': 900, 'method': 'session/prompt',
+                'params': {'sessionId': sid, 'prompt': [{'type': 'text', 'text': 'cancel at permission'}]}})
+        while c.read('permission barrier').get('method') != 'session/request_permission':
+            pass
+        c.send({'jsonrpc': '2.0', 'method': 'session/cancel', 'params': {'sessionId': sid}})
+        while True:
+            result = c.read('cancelled result')
+            if result.get('id') == 900:
+                break
+        if result.get('result', {}).get('stopReason') != 'cancelled':
+            fail(f'cancel-continue: first turn {result}')
+        doc, updates, _, _ = run_prompt(c, sid, 901, 'continue now', None)
+        if doc.get('result', {}).get('stopReason') != 'end_turn' or updates != ['done']:
+            fail(f'cancel-continue: next admitted turn was lost: result={doc}, text={updates}')
+        # A late/idle stop owns no future prompt.
+        c.send({'jsonrpc': '2.0', 'method': 'session/cancel', 'params': {'sessionId': sid}})
+        doc, updates, _, _ = run_prompt(c, sid, 902, 'after idle cancel', None)
+        if doc.get('result', {}).get('stopReason') != 'end_turn' or updates != ['done']:
+            fail(f'cancel-continue: idle cancel leaked: result={doc}, text={updates}')
+        events = glob.glob(os.path.join(chome, 'sessions', '*', sid, 'events.jsonl'))
+        with open(events[0]) as f:
+            users = [p['text'] for line in f for e in [json.loads(line)]
+                     if e.get('kind') == 'message_appended' and e['payload'].get('role') == 'user'
+                     for p in e['payload']['parts'] if p.get('kind') == 'text']
+        if users != ['cancel at permission', 'continue now', 'after idle cancel']:
+            fail(f'cancel-continue: actual admitted users {users}')
+        if os.path.exists(os.path.join(project, 'acp-approved.txt')):
+            fail('cancel-continue: denied write applied')
+        c.close()
+    finally:
+        if c.proc.poll() is None:
+            c.proc.kill()
+            c.proc.wait(timeout=10)
+
+
+def scenario_cancel_queued():
+    _, chome, project = home_dirs()
+    write_config(chome, "permission.rules = ['confirm WriteFile \"acp-approved.txt\"']\n")
+    fixture = os.path.join(BASE, 'seq-cancel-queued.json')
+    with open(fixture, 'w') as f:
+        json.dump(scenario_seq(), f)
+    c = Client(dict(os.environ, CODE888_HOME=chome, CODE888_ACP_PROVIDER='replay',
+                    CODE888_REPLAY_FIXTURE=fixture))
+    try:
+        c.request('initialize', {'protocolVersion': 1})
+        active = c.request('session/new', {'cwd': project})['result']['sessionId']
+        queued = c.request('session/new', {'cwd': project})['result']['sessionId']
+        c.send({'jsonrpc': '2.0', 'id': 910, 'method': 'session/prompt',
+                'params': {'sessionId': active, 'prompt': [{'type': 'text', 'text': 'hold tool'}]}})
+        while True:
+            permission = c.read('queue permission barrier')
+            if permission.get('method') == 'session/request_permission':
+                break
+        # An idle session owns no permission wait in another session.
+        c.send({'jsonrpc': '2.0', 'method': 'session/cancel', 'params': {'sessionId': queued}})
+        c.send({'jsonrpc': '2.0', 'id': 911, 'method': 'session/prompt',
+                'params': {'sessionId': queued, 'prompt': [{'type': 'text', 'text': 'cancel queued'}]}})
+        c.send({'jsonrpc': '2.0', 'method': 'session/cancel', 'params': {'sessionId': queued}})
+        c.send({'jsonrpc': '2.0', 'id': permission['id'], 'result': {
+            'outcome': {'outcome': 'selected', 'optionId': 'allow_once'}}})
+        results = {}
+        while len(results) < 2:
+            d = c.read('queue cancellation results')
+            if d.get('id') in (910, 911):
+                results[d['id']] = d
+            if d.get('method') == 'session/update' and d['params']['sessionId'] == queued:
+                fail('cancel-queued: queued work emitted updates')
+        if results[910].get('result', {}).get('stopReason') != 'end_turn':
+            fail(f'cancel-queued: other session changed {results[910]}')
+        if results[911].get('result', {}).get('stopReason') != 'cancelled':
+            fail(f'cancel-queued: queued work executed {results[911]}')
+        doc, updates, _, _ = run_prompt(c, queued, 912, 'new after queued cancel', None)
+        if doc.get('result', {}).get('stopReason') != 'end_turn' or updates != ['done']:
+            fail(f'cancel-queued: fresh admission {doc}, {updates}')
+        with open(os.path.join(project, 'acp-approved.txt')) as f:
+            if f.read() != 'acp-write-ok':
+                fail('cancel-queued: other-session approved write changed')
+        event_file = glob.glob(os.path.join(chome, 'sessions', '*', queued, 'events.jsonl'))[0]
+        with open(event_file) as f:
+            text = f.read()
+        if 'cancel queued' in text or 'new after queued cancel' not in text:
+            fail('cancel-queued: persisted users do not match actual admission')
+        c.close()
+    finally:
+        if c.proc.poll() is None:
+            c.proc.kill()
+            c.proc.wait(timeout=10)
+
+
+def scenario_cancel_stale_text():
+    _, chome, project = home_dirs()
+    write_config(chome, "permission.rules = ['confirm WriteFile \"acp-approved.txt\"']\n")
+    fixture = os.path.join(BASE, 'seq-cancel-stale.json')
+    with open(fixture, 'w') as f:
+        json.dump({'responses': [
+            [{'kind': 'text_delta', 'text': 'earlier answer'}, {'kind': 'message_end', 'done': True, 'finish_reason': 'stop'}],
+            tool_round('cancelled_write', 'WriteFile', {'path': 'acp-approved.txt', 'content': 'no'}),
+            [{'kind': 'message_end', 'done': True, 'finish_reason': 'stop'}],
+        ]}, f)
+    c = Client(dict(os.environ, CODE888_HOME=chome, CODE888_ACP_PROVIDER='replay',
+                    CODE888_REPLAY_FIXTURE=fixture))
+    try:
+        c.request('initialize', {'protocolVersion': 1})
+        sid = c.request('session/new', {'cwd': project})['result']['sessionId']
+        _, texts, _, _ = run_prompt(c, sid, 920, 'seed answer', None)
+        if texts != ['earlier answer']:
+            fail(f'cancel-stale: seed missing {texts}')
+        c.send({'jsonrpc': '2.0', 'id': 921, 'method': 'session/prompt',
+                'params': {'sessionId': sid, 'prompt': [{'type': 'text', 'text': 'cancel silent turn'}]}})
+        while c.read('stale permission barrier').get('method') != 'session/request_permission':
+            pass
+        c.send({'jsonrpc': '2.0', 'method': 'session/cancel', 'params': {'sessionId': sid}})
+        texts = []
+        while True:
+            d = c.read('silent cancellation')
+            if d.get('method') == 'session/update' and d['params']['update'].get('sessionUpdate') == 'agent_message_chunk':
+                texts.append(d['params']['update']['content']['text'])
+            if d.get('id') == 921:
+                break
+        if d.get('result', {}).get('stopReason') != 'cancelled' or texts:
+            fail(f'cancel-stale: previous answer replayed {texts}, result={d}')
+        c.close()
+    finally:
+        if c.proc.poll() is None:
+            c.proc.kill()
+            c.proc.wait(timeout=10)
+
+
 def scenario_new_during_prompt():
     """The read loop can add a session while a prompt worker runs."""
     home, chome, project = home_dirs()
@@ -603,6 +744,9 @@ def main():
                          ("approve", scenario_approve),
                          ("reject", scenario_reject),
                          ("cancel", scenario_cancel),
+                         ("cancel-continue", scenario_cancel_continue),
+                         ("cancel-queued", scenario_cancel_queued),
+                         ("cancel-stale-text", scenario_cancel_stale_text),
                          ("new-during-prompt", scenario_new_during_prompt),
                          ("load-restore", scenario_load_restore),
                          ("close-lifecycle", scenario_close_lifecycle),
@@ -627,7 +771,7 @@ def main():
         print(f"{len(fails)} gate(s) failed")
         sys.exit(1)
     print("PASS: check-acp (initialize/new/stream/permission/load/cancel/"
-          "fresh-load/session-race/close-lifecycle/eof-pending/file-diffs/errors)")
+          "fresh-load/session-race/close-lifecycle/eof-pending/file-diffs/cancel-continue/queued/stale-text/errors)")
 
 
 if __name__ == "__main__":

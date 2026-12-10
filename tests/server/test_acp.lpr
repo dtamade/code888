@@ -39,7 +39,7 @@ type
     function NewSession(const ACwd: string; out AId, AErr: string): Boolean;
     function LoadSession(const AId, ACwd: string; out AErr: string): Boolean;
     function Prompt(const AId, AText: string; const AEmit: TAcpUpdateSink;
-      out AStopReason, AErr: string): Boolean;
+      const ACancel: IEvent; out AStopReason, AErr: string): Boolean;
     procedure Cancel(const AId: string);
     function CloseSession(const AId: string; out AErr: string): Boolean;
     procedure SetPermissionBroker(const ABroker: IAcpPermissionBroker);
@@ -51,6 +51,14 @@ type
     property Cancelled: string read FCancelled;
     property Closed: string read FClosed;
     property CancelEvent: IEvent read FCancelEvent;
+  end;
+
+  TManualExecutor = class(TInterfacedObject, IAcpExecutor)
+  private
+    FJobs: array of TAcpJobProc;
+  public
+    procedure Submit(const AJob: TAcpJobProc);
+    procedure RunNext;
   end;
 
   TPoolExecutor = class(TInterfacedObject, IAcpExecutor)
@@ -158,7 +166,7 @@ begin
 end;
 
 function TFakeHost.Prompt(const AId, AText: string; const AEmit: TAcpUpdateSink;
-  out AStopReason, AErr: string): Boolean;
+  const ACancel: IEvent; out AStopReason, AErr: string): Boolean;
 var
   Ok, Always: Boolean;
   Feedback, Err: string;
@@ -224,6 +232,22 @@ begin
   FClosed := AId;
   AErr := '';
   Result := True;
+end;
+
+procedure TManualExecutor.Submit(const AJob: TAcpJobProc);
+begin
+  SetLength(FJobs, Length(FJobs) + 1);
+  FJobs[High(FJobs)] := AJob;
+end;
+
+procedure TManualExecutor.RunNext;
+var Job: TAcpJobProc; I: Integer;
+begin
+  CheckTrue(Length(FJobs) > 0, 'a submitted job exists');
+  Job := FJobs[0];
+  for I := 0 to High(FJobs) - 1 do FJobs[I] := FJobs[I + 1];
+  SetLength(FJobs, Length(FJobs) - 1);
+  Job();
 end;
 
 constructor TPoolExecutor.Create(const APool: IThreadPool);
@@ -393,7 +417,7 @@ begin
   S := TAcpServer.Create(H, @CaptureLine);
   try
     S.HandleLine('{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"sess-1"}}');
-    CheckEqual('sess-1', H.Cancelled, 'host cancel');
+    CheckEqual('', H.Cancelled, 'idle notification has no active host turn');
     CheckEqual(0, CapturedCount, 'cancel has no response');
   finally
     S.Free;
@@ -630,7 +654,7 @@ begin
     { Cancel a different, idle session while sess-1 waits for permission. }
     S.HandleLine('{"jsonrpc":"2.0","method":"session/cancel",' +
       '"params":{"sessionId":"sess-2"}}');
-    CheckEqual('sess-2', H.Cancelled, 'other session cancel reached host');
+    CheckEqual('', H.Cancelled, 'idle other session has no active host turn');
     S.HandleLine('{"jsonrpc":"2.0","id":' + IdJson +
       ',"result":{"outcome":{"outcome":"selected","optionId":"allow_once"}}}');
     CheckTrue(WaitForResult(20, ReqIdx + 1, 5000, ResultLine),
@@ -650,8 +674,9 @@ begin
     CheckTrue(Pos('approved', Texts) > 0,
       'allow_once still approved after other-session cancel');
   finally
-    S.Free;
+    S.CancelActive;
     Exec.Shutdown;
+    S.Free;
   end;
 end;
 
@@ -831,6 +856,48 @@ begin
   end;
 end;
 
+procedure TestQueuedCancelOwnership;
+var
+  H: TFakeHost;
+  S: TAcpServer;
+  Manual: TManualExecutor;
+  Executor: IAcpExecutor;
+  Doc: IJsonDocument;
+  I: Integer;
+begin
+  ResetCapture;
+  H := TFakeHost.Create;
+  Manual := TManualExecutor.Create;
+  Executor := Manual;
+  S := TAcpServer.Create(H, @CaptureLine, Executor);
+  try
+    for I := 70 to 71 do
+      S.HandleLine('{"jsonrpc":"2.0","id":' + IntToStr(I) +
+        ',"method":"session/prompt","params":{"sessionId":"sess-1",' +
+        '"prompt":[{"type":"text","text":"queued"}]}}');
+    S.HandleLine('{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"sess-1"}}');
+    for I := 0 to 1 do
+    begin
+      Manual.RunNext;
+      Doc := LastJson;
+      CheckEqual('cancelled', Doc.Root.ObjectGet('result').ObjectGet('stopReason').AsStr.ToString,
+        'each accepted queued job owns cancellation');
+    end;
+    CheckEqual(0, H.PromptCalls, 'cancelled queued work never invokes host');
+    S.HandleLine('{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"sess-1"}}');
+    S.HandleLine('{"jsonrpc":"2.0","id":72,"method":"session/prompt",' +
+      '"params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"fresh"}]}}');
+    Manual.RunNext;
+    Doc := LastJson;
+    CheckEqual('end_turn', Doc.Root.ObjectGet('result').ObjectGet('stopReason').AsStr.ToString,
+      'new admission owns a fresh signal');
+    CheckEqual(1, H.PromptCalls, 'fresh turn reaches host after idle cancel');
+    CheckTrue(S.WaitIdle(0), 'all job ownership drained');
+  finally
+    S.Free;
+  end;
+end;
+
 function ProjectResult(const AFacts, ARoot: string): IJsonDocument;
 var Input: IJsonDocument;
 begin
@@ -1007,6 +1074,7 @@ begin
   T.Test('tool result workspace boundary', @TestToolResultPathBoundary);
   T.Test('tool result invalid facts', @TestToolResultInvalidFacts);
   T.Test('tool result snapshot budgets', @TestToolResultBudget);
+  T.Test('queued cancellation owns accepted jobs only', @TestQueuedCancelOwnership);
   T.Test('initialize golden', @TestInitializeGolden);
   T.Test('EOF drain retains active and skips queued', @TestDrainRetainsActiveAndSkipsQueued);
   T.Test('EOF drain waits for response write', @TestDrainWaitsForResponseWrite);

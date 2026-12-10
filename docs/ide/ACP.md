@@ -4,7 +4,7 @@
 > 真实 Zed 握手/审批/写盘 DONE；I01a-c 切片（resume capability +
 > `tool_call`/`tool_call_update` 事件 + 顺序门）DONE**（2026-12-11）。
 > `session/close` 空闲卸载与磁盘恢复 DONE；已应用文件 diff content 与 Zed 真实写入/删除显示 DONE（R24）；
-> `session/delete` 与 Zed 跨进程 UI 恢复仍待后继验收。
+> Zed取消后继续 DONE（R25）；`session/delete` 与 Zed 跨进程 UI 恢复仍待后继验收。
 > 主线卡 [`docs/remediation.md`](../remediation.md) I01a。传输：stdio，
 > newline-delimited JSON-RPC（每行一个对象；不是 LSP Content-Length 帧）。
 
@@ -21,7 +21,7 @@ code888 acp
 | `session/new` | params `cwd`/`mcpServers` → `{sessionId}`；host 创建真实 `TSession` + `TRuntime`，装配 phase3 工具表（与 TUI 同一 `EnablePhase3Tools` 入口） |
 | `session/prompt` | worker 泵执行 turn；assistant `text_delta` 逐帧发 `session/update{agent_message_chunk}`，终态回 `{stopReason}`（`end_turn`/`cancelled`/`refusal`） |
 | `session/request_permission` | 工具需确认时向客户端发**反向请求**（toolCall + 三选项），等待 `result.outcome`；`allow_once`/`allow_always`/`reject_once`/`cancelled` 映射到 runtime 确认通道；超时 fail-closed |
-| `session/cancel` | notification；置取消位并打断在飞 turn/在等的权限请求，prompt 收尾为 `stopReason:"cancelled"`，无响应帧 |
+| `session/cancel` | notification；标记当时已接收的目标回合，打断在飞 turn/在等权限，后续新prompt独立准入；收尾为 `stopReason:"cancelled"`，无响应帧 |
 | `session/load` | params `sessionId`/`cwd` → `{}`；复用已加载或磁盘会话（跨进程恢复门已覆盖） |
 | `session/close` | `{sessionId}` → `{}`；空闲释放内存并保留磁盘历史，目标 session 活动/排队时 `-32000`；未知/重复幂等，空 id `-32602` |
 | `session/resume` | `sessionCapabilities.resume` 声明的同名方法；与 `session/load` 共用磁盘恢复路径，跨进程 resume 门已覆盖 |
@@ -160,3 +160,31 @@ I01a-d2（R18）已交付 tools 的执行拥有文件变更快照：真实写入
 - unknown/truncated/omitted显示标准`{type:"content",content:{type:"text",text:<具名提示>}}`，不以空文本伪完整diff；坏schema/超wire帽同样降级，原错误状态和rawOutput继续发。单次失败工具的已应用事实仍显示，dry-run/拒绝/零应用不产生diff。预算单源protocol.filechanges（64项、64KiB/侧、256KiB decoded合计、2MiB wire）。
 - 五仓选择：grok-build2bdd1d6a6369 `shell/src/session/acp_conversion.rs`438–459逐result文件构造Diff，采用结果拥有内容；opencode83fffc8b53de `cli/src/acp/permission.ts::diff/withCompletedDiffs`标准path/oldText/newText和拒脚本事后读取，采用已提交事实边界；deepseek-harnessfcc0ad462172 `acp/acp/src/updates.ts::toolResultUpdate`由committed结果保留failed/completed，采用；codexb12ac84be9b5 `core/src/tools/handlers/apply_patch.rs`错误带committed_delta，采用部分失败保留，ACP wire同形N/A；t3code65accaf23cc5 `effect-acp/src/_generated/schema-v1.gen.ts::ToolCallContent`5203–5240标准内容schema，采用，newText保持必string。无对照仓依赖。
 - 验收：真实CLI连续覆盖每call旧新像+实际磁盘；create/update/delete/部分失败/未知/dry-run；纯投影坏类型/预算/越根/缺事实字节兼容；漏content负控必须红。Zed真实打开工具卡检查diff与删除元数据效果，UI取消恢复单独记录实际可达范围。配置/CLI参数/会话格式无迁移。
+
+
+## 取消所有权（I01a-f，R25）
+
+每个已接收prompt拥有独立手动复位event，生命周期从提交登记到响应写完。
+`session/cancel`在同一jobs互斥内标记当时已接收的目标会话回合；活动回合
+同步请求runtime取消并解除其权限等待，排队回合在进入host前结算cancelled。
+空闲cancel没有未来回合所有权；取消后新增prompt具有新的event。收尾判定
+与撤销活动注册共用同一临界区，已结算回合不会把取消带给后续准入。
+
+host的 `IAcpHost.Prompt` 增加只读借用 `ACancel:IEvent`（内部接口迁移，调用方
+server与测试host同轮更新）。host入口检查该signal；runtime的Preparing事件在
+新令牌创建后再次检查，覆盖取消早于runtime令牌创建的窗口。原无delta文本回退
+只查当次新增消息，取消不会重放前轮答案。所有回调/active signal在finally撤销。
+
+五仓取舍：grok-build `acp_session_impl/cancel.rs::CancelledTurn`以prompt_id/epoch
+绑定取消与收尾，采用回合所有权；deepseek-harness `acp/acp/src/session.ts`每次
+prompt建InflightPrompt/admissionController，采用独立准入signal；opencode
+`cli/src/acp/turn.ts::cancel`移除当前session的FiberMap任务，空闲后续不受影响，采用；
+codex `app-server/src/request_processors/thread_lifecycle.rs`独立oneshot与stale turn
+Interrupted归属，采用取消作用域，ACP同形N/A；t3code `effect-acp/src/client.ts`
+promptCompletions在ensuring按同一completion身份删除，采用按身份结算。性能/UI锚
+grok，Pascal实现复用core event/mutex与现有单worker，零新线程/取消框架。
+
+CLI/config/会话格式保持；内部host实现须接收对应prompt event并保持只读，server
+负责设置取消。完整跨进程Zed历史回放继续OPEN，wire load/resume与UI恢复分开验收。
+
+R25验证：`make test-acp` 21/0/0，真实CLI十二场景全绿；旧生产host/protocol负控四断言红并逐字节恢复。真实Zed停止后同线程继续显示fake-reply，证据 [`zed-acp-cancel`](../plans/verify/zed-acp-cancel/README.md) 与 [`acp-cancel.log`](../plans/verify/acp-cancel.log)。

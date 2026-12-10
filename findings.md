@@ -329,3 +329,11 @@
 - acp.toolresult纯叶复用protocol.filechanges严格decoder/预算；host根取实际runtime.ToolLogicalRoot；不读磁盘，部分失败已完成操作与重复顺序保持。无facts字节兼容，未知/超帽/越根明确降级；20/0/0与真实CLI九场景绿，去content负控四红并恢复。
 - 首次负控无效根因为uses图把 `code888.action` 字符串当单元，已有闭包刷新失败后make继续SKIP；词法扫描增加字符串/双单引号转义及嵌套注释，6项脚本门含实际ACP闭包/replay依赖。重做负控真实四红，修复后图382单元/3751边。Make失败准入残余列V02，避免以手工清缓存掩盖。
 - 实Zed1.32批准写入显示before/after红绿，ApplyPatch纯删除红行，事件/实际磁盘一致。UI停止延迟turn成功落Cancelled，下一prompt无assistant且事件轨无第二user；host入口读到上一轮CancelEvent后返回，I01a-f以生产权限屏障红门起步。完整UI历史恢复仍未验收。证据单源 `docs/plans/verify/acp-file-diffs.log` 与 `docs/plans/verify/zed-acp-diff/`。
+
+
+## 2026-12-11 R25 回合取消所有权
+
+- 真实WriteFile权限屏障后cancel再prompt，旧host把下一次直接结算cancelled且无第二user，三断言红。取消信号从session移至每个已接收prompt；protocol的jobs锁保护取消、结算与撤销身份，active/queued/idle同源，host借只读signal。runtime新token创建后的Preparing事件再次检查；无delta时只取本次消息避免旧答案fallback。
+- 21/0/0及真实CLI十二场景通过；旧原生产host/protocol负控四红并hash恢复，恢复后重新make test-acp/CLI全绿，完整原文/源码状态记录 `docs/plans/verify/acp-cancel.log`。第一次单元AV来自旧idle断言失败后的测试finally先free server，已改join顺序，失败证据保留。
+- 真实Zed点击stop后同线程继续显示fake-reply，第二user/Preparing/Idle实际落轨，见 `docs/plans/verify/zed-acp-cancel/`；该成功assistant事件带cancelled=true属于额外观察，尚未定位provider/runtime标志根因，不纳入本轮行为修复宣称。完整UI历史恢复仍未验收。
+- 下一债务V02：Make可选include在已有闭包刷新失败时继续用非空旧值，导致旧产物SKIP；词法提取已R24修，失败准入仍待真实Make门驱动处理。五项旧ACP意见现行源码/真实场景/CLI文档与历史CI证据均在，当前开发不重跑全门或新推CI。
