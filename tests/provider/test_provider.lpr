@@ -9995,6 +9995,51 @@ begin
   P.Free;
 end;
 
+{ I01a：多轮 replay 序列——每次 ChatCompletion 推进一段，耗尽后保持末段。 }
+procedure TestReplaySequence;
+var
+  Seq: TReplayDeltaSequence;
+  P: TReplayProvider;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+const
+  Json =
+    '{"responses":[[' +
+    '{"kind":"text_delta","text":"first"},' +
+    '{"kind":"message_end","finish_reason":"stop","done":true}],[' +
+    '{"kind":"text_delta","text":"second"},' +
+    '{"kind":"message_end","finish_reason":"stop","done":true}]]}';
+begin
+  CheckTrue(TryParseReplaySequence(Json, Seq), 'sequence parses');
+  CheckEqual(Int64(2), Int64(Length(Seq)), 'two responses');
+  CheckEqual('first', Seq[0][0].Text, 'first text');
+  CheckEqual('second', Seq[1][0].Text, 'second text');
+  SetLength(Msgs, 1);
+  Msgs[0] := MakeTextMessage('m', mrUser, 'x');
+  SetLength(Tools, 0);
+  P := TReplayProvider.CreateSequence(Seq);
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  CheckEqual('first', Deltas[0].Text, 'turn one replays first');
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  CheckEqual('second', Deltas[0].Text, 'turn two replays second');
+  Comp := P.ChatCompletion(Msgs, Tools);
+  Deltas := DrainCompletion(Comp);
+  CheckEqual('second', Deltas[0].Text, 'exhausted keeps last');
+  Comp := nil;
+  P.Free;
+  CheckFalse(TryParseReplaySequence('{}', Seq), 'missing responses rejected');
+  CheckFalse(TryParseReplaySequence('{"responses":[]}', Seq),
+    'empty sequence rejected');
+  CheckFalse(TryParseReplaySequence('{"responses":[{"x":1}]}', Seq),
+    'non-array entry rejected');
+  CheckFalse(TryParseReplaySequence('{"responses":[[{"kind":"nope"}]]}', Seq),
+    'unknown kind rejected');
+end;
+
 { D4⑥：推送预取消——Cancel 后的活流完成拒绝 StartPush（False），调用方
   回退拉路径仍得 frCancelled（与 §2.2b 推拉互斥同源；确定性，无线程）。 }
 type
@@ -10542,6 +10587,7 @@ begin
   T.Test('D4 live cancel mid-stream', @TestD4LiveCancelMidStream);
   T.Test('D4 replay fixture loads', @TestD4ReplayFixtureLoads);
   T.Test('D4 replay tool frames', @TestD4ReplayToolFrames);
+  T.Test('D4 replay sequence advances', @TestReplaySequence);
   T.Test('D4 push pre-cancel refuses', @TestD4PushPreCancelRefuses);
 
   { T-23：模型与推理强度面 }

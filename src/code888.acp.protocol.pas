@@ -1,9 +1,13 @@
-{ acp.protocol — minimal Agent Client Protocol v1 JSON-RPC engine (I01a golden layer).
+{ acp.protocol — Agent Client Protocol v1 JSON-RPC engine (I01a).
 
   Transport-agnostic: the CLI feeds newline-delimited JSON and receives encoded
   JSON lines through a write callback. Hosts implement IAcpHost (session
-  create/load/prompt/cancel); this unit owns wire shapes, ids, errors and
-  session/update notifications. Golden tests drive it with a fake host. }
+  create/load/prompt/cancel) and receive an IAcpPermissionBroker so a turn can
+  ask the editor through session/request_permission (bidirectional requests:
+  prompt jobs run on an executor while the read loop routes responses back).
+
+  Writes are serialized (worker + read loop); permission outcomes are matched
+  by JSON-RPC request id and bounded by PermissionTimeoutMs. }
 unit code888.acp.protocol;
 
 {$I nextpas.core.settings.inc}
@@ -12,6 +16,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.sync,
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.types,
@@ -22,6 +27,21 @@ type
   TAcpWriteProc = procedure(const ALine: string);
   TAcpUpdateSink = procedure(const AText: string) of object;
 
+  { Prompt jobs are executed by an injected executor (CLI: one pool worker)
+    so the read loop stays free to route permission responses. }
+  TAcpJobProc = reference to procedure;
+
+  IAcpExecutor = interface
+    ['{C0DE8880-AC01-4F01-9E11-000000000002}']
+    procedure Submit(const AJob: TAcpJobProc);
+  end;
+
+  IAcpPermissionBroker = interface
+    ['{C0DE8880-AC01-4F01-9E11-000000000003}']
+    function Ask(const ASessionId, AToolName, AReason: string;
+      out AApproved, AAlways: Boolean; out AFeedback, AErr: string): Boolean;
+  end;
+
   IAcpHost = interface
     ['{C0DE8880-AC01-4F01-9E11-000000000001}']
     function NewSession(const ACwd: string; out AId, AErr: string): Boolean;
@@ -29,13 +49,39 @@ type
     function Prompt(const AId, AText: string; const AEmit: TAcpUpdateSink;
       out AStopReason, AErr: string): Boolean;
     procedure Cancel(const AId: string);
+    procedure SetPermissionBroker(const ABroker: IAcpPermissionBroker);
   end;
 
-  TAcpServer = class
+  TAcpBrokerProxy = class;
+
+  TAcpServer = class(TInterfacedObject)
   private
     FHost: IAcpHost;
     FWrite: TAcpWriteProc;
+    FExecutor: IAcpExecutor;
+    FBroker: IAcpPermissionBroker;
+    FWriteMu: INativeMutex;
+    FPendingMu: INativeMutex;
+    FJobsMu: INativeMutex;
+    FPendingEvent: IEvent;
+    FPendingId: Int64;
+    FPendingDone: Boolean;
+    FPendingOutcome: string;
+    FPendingErr: string;
+    FNextReqId: Int64;
     FUpdateSessionId: string;
+    FActivePromptId: string;
+    FPermissionTimeoutMs: Int64;
+    FJobsActive: Integer;
+    FIdleEvent: IEvent;
+    procedure WriteLine(const ALine: string);
+    procedure BeginJob;
+    procedure EndJob;
+    procedure RunPromptJob(const ASessionId, AText, AReqIdJson: string);
+    procedure SubmitPromptJob(const ASessionId, AText, AReqIdJson: string);
+    procedure HandleClientResponse(const ADoc: IJsonDocument);
+    procedure WritePermissionRequest(const AReqId: Int64;
+      const ASessionId, AToolName, AReason: string);
     procedure EmitUpdate(const AText: string);
     function HandleRequest(const ADoc: IJsonDocument; const AIdJson: string;
       const AMethod: string): Boolean;
@@ -43,19 +89,95 @@ type
     procedure WriteError(const AIdJson: string; ACode: Integer;
       const AMessage: string);
     procedure WriteUpdate(const ASessionId, AText: string);
+    procedure ResolvePendingCancel;
   public
-    constructor Create(const AHost: IAcpHost; const AWrite: TAcpWriteProc);
+    constructor Create(const AHost: IAcpHost; const AWrite: TAcpWriteProc;
+      const AExecutor: IAcpExecutor = nil);
+    destructor Destroy; override;
     { Feed one JSON line. Returns False only when the line is empty/EOF. }
     function HandleLine(const ALine: string): Boolean;
+    { Bounded drain for CLI EOF: wait until queued prompt jobs finish. }
+    function WaitIdle(const ATimeoutMs: Int64): Boolean;
+    { Cancel the in-flight prompt (permission wait included) before draining. }
+    procedure CancelActive;
+    function Ask(const ASessionId, AToolName, AReason: string;
+      out AApproved, AAlways: Boolean;
+      out AFeedback, AErr: string): Boolean;
+    property PermissionTimeoutMs: Int64 read FPermissionTimeoutMs
+      write FPermissionTimeoutMs;
+  end;
+
+  { The host holds this proxy instead of the server itself: a direct
+    server<->host interface cycle would auto-destroy the server at refcount 0
+    while its explicit destructor is still running. }
+  TAcpBrokerProxy = class(TInterfacedObject, IAcpPermissionBroker)
+  private
+    FServer: TAcpServer;
+  public
+    constructor Create(AServer: TAcpServer);
+    function Ask(const ASessionId, AToolName, AReason: string;
+      out AApproved, AAlways: Boolean;
+      out AFeedback, AErr: string): Boolean;
   end;
 
 implementation
 
-constructor TAcpServer.Create(const AHost: IAcpHost; const AWrite: TAcpWriteProc);
+const
+  kAcpPermissionTimeoutMs = 300000;
+
+constructor TAcpServer.Create(const AHost: IAcpHost;
+  const AWrite: TAcpWriteProc; const AExecutor: IAcpExecutor);
 begin
   inherited Create;
   FHost := AHost;
   FWrite := AWrite;
+  FExecutor := AExecutor;
+  FWriteMu := Mutex;
+  FPendingMu := Mutex;
+  FJobsMu := Mutex;
+  FIdleEvent := Event(True);
+  FIdleEvent.SetEvent;
+  FPermissionTimeoutMs := kAcpPermissionTimeoutMs;
+  if FHost <> nil then
+  begin
+    FBroker := TAcpBrokerProxy.Create(Self);
+    FHost.SetPermissionBroker(FBroker);
+  end;
+end;
+
+destructor TAcpServer.Destroy;
+begin
+  { Drop the host's broker reference before the object memory goes away: the
+    host may otherwise release a dangling interface after Free. }
+  if FHost <> nil then
+    FHost.SetPermissionBroker(nil);
+  FBroker := nil;
+  inherited Destroy;
+end;
+
+constructor TAcpBrokerProxy.Create(AServer: TAcpServer);
+begin
+  inherited Create;
+  FServer := AServer;
+end;
+
+function TAcpBrokerProxy.Ask(const ASessionId, AToolName, AReason: string;
+  out AApproved, AAlways: Boolean;
+  out AFeedback, AErr: string): Boolean;
+begin
+  Result := FServer.Ask(ASessionId, AToolName, AReason, AApproved, AAlways,
+    AFeedback, AErr);
+end;
+
+procedure TAcpServer.WriteLine(const ALine: string);
+begin
+  FWriteMu.Acquire;
+  try
+    if Assigned(FWrite) then
+      FWrite(ALine);
+  finally
+    FWriteMu.Release;
+  end;
 end;
 
 procedure TAcpServer.WriteResult(const AIdJson, AResultJson: string);
@@ -68,8 +190,7 @@ begin
   B.Key('id'); B.RawJson(AIdJson);
   B.Key('result'); B.RawJson(AResultJson);
   B.EndObject;
-  if Assigned(FWrite) then
-    FWrite(B.ToString);
+  WriteLine(B.ToString);
 end;
 
 procedure TAcpServer.WriteError(const AIdJson: string; ACode: Integer;
@@ -86,8 +207,7 @@ begin
   B.Key('message'); B.Str(AMessage);
   B.EndObject;
   B.EndObject;
-  if Assigned(FWrite) then
-    FWrite(B.ToString);
+  WriteLine(B.ToString);
 end;
 
 procedure TAcpServer.WriteUpdate(const ASessionId, AText: string);
@@ -109,13 +229,321 @@ begin
   B.EndObject;
   B.EndObject;
   B.EndObject;
-  if Assigned(FWrite) then
-    FWrite(B.ToString);
+  WriteLine(B.ToString);
 end;
 
 procedure TAcpServer.EmitUpdate(const AText: string);
 begin
   WriteUpdate(FUpdateSessionId, AText);
+end;
+
+procedure TAcpServer.BeginJob;
+begin
+  FJobsMu.Acquire;
+  try
+    Inc(FJobsActive);
+    FIdleEvent.Reset;
+  finally
+    FJobsMu.Release;
+  end;
+end;
+
+procedure TAcpServer.EndJob;
+begin
+  FJobsMu.Acquire;
+  try
+    Dec(FJobsActive);
+    if FJobsActive <= 0 then
+    begin
+      FJobsActive := 0;
+      FIdleEvent.SetEvent;
+    end;
+  finally
+    FJobsMu.Release;
+  end;
+end;
+
+function TAcpServer.WaitIdle(const ATimeoutMs: Int64): Boolean;
+begin
+  Result := FIdleEvent.WaitTimeout(ATimeoutMs * 1000000);
+end;
+
+procedure TAcpServer.CancelActive;
+var
+  Id: string;
+begin
+  FJobsMu.Acquire;
+  try
+    Id := FActivePromptId;
+  finally
+    FJobsMu.Release;
+  end;
+  if Id <> '' then
+  begin
+    FHost.Cancel(Id);
+    ResolvePendingCancel;
+  end;
+end;
+
+procedure TAcpServer.ResolvePendingCancel;
+begin
+  FPendingMu.Acquire;
+  try
+    if (FPendingId <> 0) and (not FPendingDone) then
+    begin
+      FPendingDone := True;
+      FPendingOutcome := 'cancelled';
+      if FPendingEvent <> nil then
+        FPendingEvent.SetEvent;
+    end;
+  finally
+    FPendingMu.Release;
+  end;
+end;
+
+{ Tool kind is advisory display vocabulary in ACP; map the safe tool families
+  without importing tools units into this transport layer. }
+function AcpToolKind(const AToolName: string): string;
+var
+  L: string;
+begin
+  L := LowerCase(AToolName);
+  if (L = 'readfile') or (L = 'listdir') or (L = 'glob') then
+    Result := 'read'
+  else if (L = 'grep') then
+    Result := 'search'
+  else if (L = 'writefile') or (L = 'editfile') or (L = 'patch') then
+    Result := 'edit'
+  else if (L = 'exec') then
+    Result := 'execute'
+  else if (L = 'fetch') then
+    Result := 'fetch'
+  else
+    Result := 'other';
+end;
+
+procedure TAcpServer.WritePermissionRequest(const AReqId: Int64;
+  const ASessionId, AToolName, AReason: string);
+var
+  B: IJsonBuilder;
+  Title: string;
+begin
+  if AReason <> '' then
+    Title := AToolName + ': ' + AReason
+  else
+    Title := AToolName;
+  B := JsonBuilder(512);
+  B.BeginObject;
+  B.Key('jsonrpc'); B.Str('2.0');
+  B.Key('id'); B.Int(AReqId);
+  B.Key('method'); B.Str('session/request_permission');
+  B.Key('params'); B.BeginObject;
+  B.Key('sessionId'); B.Str(ASessionId);
+  B.Key('toolCall'); B.BeginObject;
+  B.Key('toolCallId'); B.Str('acp-call-' + IntToStr(AReqId));
+  B.Key('title'); B.Str(Title);
+  B.Key('kind'); B.Str(AcpToolKind(AToolName));
+  B.Key('status'); B.Str('pending');
+  B.EndObject;
+  B.Key('options'); B.BeginArray;
+  B.BeginObject;
+  B.Key('optionId'); B.Str('allow_once');
+  B.Key('name'); B.Str('Allow once');
+  B.Key('kind'); B.Str('allow_once');
+  B.EndObject;
+  B.BeginObject;
+  B.Key('optionId'); B.Str('allow_always');
+  B.Key('name'); B.Str('Always allow');
+  B.Key('kind'); B.Str('allow_always');
+  B.EndObject;
+  B.BeginObject;
+  B.Key('optionId'); B.Str('reject_once');
+  B.Key('name'); B.Str('Reject');
+  B.Key('kind'); B.Str('reject_once');
+  B.EndObject;
+  B.EndArray;
+  B.EndObject;
+  B.EndObject;
+  WriteLine(B.ToString);
+end;
+
+function TAcpServer.Ask(const ASessionId, AToolName, AReason: string;
+  out AApproved, AAlways: Boolean; out AFeedback, AErr: string): Boolean;
+var
+  LOutcome: string;
+  LWoke: Boolean;
+  LReqId: Int64;
+begin
+  Result := False;
+  AApproved := False;
+  AAlways := False;
+  AFeedback := '';
+  AErr := '';
+  FPendingMu.Acquire;
+  try
+    Inc(FNextReqId);
+    LReqId := FNextReqId;
+    FPendingId := LReqId;
+    FPendingDone := False;
+    FPendingOutcome := '';
+    FPendingErr := '';
+    FPendingEvent := Event(True);
+  finally
+    FPendingMu.Release;
+  end;
+  WritePermissionRequest(LReqId, ASessionId, AToolName, AReason);
+  LWoke := FPendingEvent.WaitTimeout(FPermissionTimeoutMs * 1000000);
+  FPendingMu.Acquire;
+  try
+    if (not LWoke) or (not FPendingDone) then
+    begin
+      FPendingId := 0;
+      AErr := 'permission request timed out';
+      Exit;
+    end;
+    FPendingId := 0;
+    LOutcome := FPendingOutcome;
+    if LOutcome = 'error' then
+    begin
+      AErr := FPendingErr;
+      if AErr = '' then
+        AErr := 'permission request failed';
+      Exit;
+    end;
+  finally
+    FPendingMu.Release;
+  end;
+  if LOutcome = 'allow_once' then
+  begin
+    AApproved := True;
+    Result := True;
+  end
+  else if LOutcome = 'allow_always' then
+  begin
+    AApproved := True;
+    AAlways := True;
+    Result := True;
+  end
+  else if (LOutcome = 'reject_once') or (LOutcome = 'cancelled') then
+    Result := True
+  else
+  begin
+    AErr := 'unexpected permission outcome: ' + LOutcome;
+  end;
+end;
+
+procedure TAcpServer.HandleClientResponse(const ADoc: IJsonDocument);
+var
+  Root, IdV, ResV, ErrV, OutcomeV, KindV, OptV, MsgV: TJsonValue;
+  LId: Int64;
+  LOutcome, LErr: string;
+begin
+  Root := ADoc.Root;
+  IdV := Root.ObjectGet('id');
+  if (not IdV.IsValid) or (IdV.Kind <> jnkInt) then
+    Exit;
+  LId := IdV.AsInt;
+  LOutcome := '';
+  LErr := '';
+  ErrV := Root.ObjectGet('error');
+  ResV := Root.ObjectGet('result');
+  if ErrV.IsValid and ErrV.IsObject then
+  begin
+    LOutcome := 'error';
+    MsgV := ErrV.ObjectGet('message');
+    if MsgV.IsValid and (MsgV.Kind = jnkString) then
+      LErr := MsgV.AsStr.ToString
+    else
+      LErr := 'permission request failed';
+  end
+  else if ResV.IsValid and ResV.IsObject then
+  begin
+    OutcomeV := ResV.ObjectGet('outcome');
+    if OutcomeV.IsValid and OutcomeV.IsObject then
+    begin
+      KindV := OutcomeV.ObjectGet('outcome');
+      if KindV.IsValid and (KindV.Kind = jnkString) then
+      begin
+        if KindV.AsStr.ToString = 'selected' then
+        begin
+          OptV := OutcomeV.ObjectGet('optionId');
+          if OptV.IsValid and (OptV.Kind = jnkString) then
+            LOutcome := OptV.AsStr.ToString
+          else
+            LOutcome := 'error';
+        end
+        else if KindV.AsStr.ToString = 'cancelled' then
+          LOutcome := 'cancelled'
+        else
+          LOutcome := 'error';
+      end;
+    end;
+  end
+  else
+    Exit;
+  FPendingMu.Acquire;
+  try
+    if (FPendingId <> LId) or FPendingDone then
+      Exit;
+    FPendingDone := True;
+    FPendingOutcome := LOutcome;
+    FPendingErr := LErr;
+    if FPendingEvent <> nil then
+      FPendingEvent.SetEvent;
+  finally
+    FPendingMu.Release;
+  end;
+end;
+
+procedure TAcpServer.RunPromptJob(const ASessionId, AText,
+  AReqIdJson: string);
+var
+  Stop, Err: string;
+begin
+  FUpdateSessionId := ASessionId;
+  try
+    if FHost.Prompt(ASessionId, AText, @EmitUpdate, Stop, Err) then
+    begin
+      if Stop = '' then
+        Stop := 'end_turn';
+      WriteResult(AReqIdJson, '{"stopReason":"' + Stop + '"}');
+    end
+    else
+      WriteError(AReqIdJson, -32603, Err);
+  finally
+    FUpdateSessionId := '';
+    FJobsMu.Acquire;
+    try
+      FActivePromptId := '';
+    finally
+      FJobsMu.Release;
+    end;
+    EndJob;
+  end;
+end;
+
+procedure TAcpServer.SubmitPromptJob(const ASessionId, AText,
+  AReqIdJson: string);
+var
+  Job: TAcpJobProc;
+begin
+  FJobsMu.Acquire;
+  try
+    FActivePromptId := ASessionId;
+  finally
+    FJobsMu.Release;
+  end;
+  BeginJob;
+  if FExecutor = nil then
+  begin
+    RunPromptJob(ASessionId, AText, AReqIdJson);
+    Exit;
+  end;
+  Job := procedure
+    begin
+      RunPromptJob(ASessionId, AText, AReqIdJson);
+    end;
+  FExecutor.Submit(Job);
 end;
 
 function RequestIdJson(const ADoc: IJsonDocument): string;
@@ -127,14 +555,6 @@ begin
     Result := V.RawSlice.ToString
   else
     Result := 'null';
-end;
-
-function RequestIdIsInt(const ADoc: IJsonDocument): Boolean;
-var
-  V: TJsonValue;
-begin
-  V := ADoc.Root.ObjectGet('id');
-  Result := V.IsValid and (V.Kind = jnkInt);
 end;
 
 function ParamsString(const ADoc: IJsonDocument; const AKey: string): string;
@@ -164,7 +584,7 @@ begin
     Exit;
   for I := 0 to Integer(Prompt.ArrayLen) - 1 do
   begin
-    Item := Prompt.ArrayGet(I);
+    Item := Prompt.ArrayGet(UInt32(I));
     if not (Item.IsValid and Item.IsObject) then
       Continue;
     V := Item.ObjectGet('type');
@@ -183,8 +603,7 @@ end;
 function TAcpServer.HandleRequest(const ADoc: IJsonDocument;
   const AIdJson: string; const AMethod: string): Boolean;
 var
-  Id, Cwd, Text, Err, Stop: string;
-  CwdJson, ResultJson: string;
+  Id, Cwd, Text, Err: string;
   B: IJsonBuilder;
 begin
   Result := True;
@@ -263,22 +682,7 @@ begin
       WriteError(AIdJson, -32602, 'prompt text is required');
       Exit;
     end;
-    FUpdateSessionId := Id;
-    Stop := '';
-    if not FHost.Prompt(Id, Text, @EmitUpdate, Stop, Err) then
-    begin
-      FUpdateSessionId := '';
-      WriteError(AIdJson, -32603, Err);
-      Exit;
-    end;
-    FUpdateSessionId := '';
-    if Stop = '' then
-      Stop := 'end_turn';
-    B := JsonBuilder(128);
-    B.BeginObject;
-    B.Key('stopReason'); B.Str(Stop);
-    B.EndObject;
-    WriteResult(AIdJson, B.ToString);
+    SubmitPromptJob(Id, Text, AIdJson);
     Exit;
   end;
 
@@ -286,7 +690,10 @@ begin
   begin
     Id := ParamsString(ADoc, 'sessionId');
     if Id <> '' then
+    begin
       FHost.Cancel(Id);
+      ResolvePendingCancel;
+    end;
     { ACP cancel is a notification: no response. }
     Exit;
   end;
@@ -314,6 +721,13 @@ begin
   MethodV := Root.ObjectGet('method');
   if not (MethodV.IsValid and (MethodV.Kind = jnkString)) then
   begin
+    IdV := Root.ObjectGet('id');
+    if IdV.IsValid and (Root.ObjectGet('result').IsValid or
+      Root.ObjectGet('error').IsValid) then
+    begin
+      HandleClientResponse(Doc);
+      Exit;
+    end;
     WriteError(RequestIdJson(Doc), -32600, 'invalid request');
     Exit;
   end;
@@ -323,7 +737,10 @@ begin
   begin
     { Notification. Only cancel is meaningful in this slice. }
     if Method = 'session/cancel' then
+    begin
       FHost.Cancel(ParamsString(Doc, 'sessionId'));
+      ResolvePendingCancel;
+    end;
     Exit;
   end;
   IdJson := RequestIdJson(Doc);

@@ -408,7 +408,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：握手 ≤200ms；事件 p95 ≤50ms；无 per-session 进程。
 - **兼容·迁移**：新增；server/LSP 不变；session 格式复用。
 - **完成标准**：ACP 客户端完成编辑+审批+取消+恢复；golden/真实证据；文档。
-- **处置（2026-12-10 复核 + golden 切片）**：**外部阻塞已解除（client/display 均在场）**——`docs/plans/verify/blockers-2026-12-10/i01a.log`：`zed 1.32.0` 已安装且进程运行（`DISPLAY=:1`），`nvim v0.11.6` 在场，Zed `agent_servers` 已配置。**已交付 golden slice**：`code888.acp.protocol`（v1 JSON-RPC 引擎：initialize/new/load/prompt/cancel/update/errors）+ `code888.acp.host`（真实 session/runtime，tools off）+ `code888.cli.acpops`（stdio `code888 acp`）+ `tests/server/test_acp.lpr` 5/0/0 + 真进程 initialize→new→prompt→cancel→load 探针。状态 **OPEN（golden DONE；真实 Zed/权限/流式未交付）**；文档 [`docs/ide/ACP.md`](ide/ACP.md)。下一步：权限双向 request 泵 + Zed 真实握手（项目级/隔离配置，未改用户全局配置）。
+- **处置（2026-12-10 复核 + 二次切片）**：**外部阻塞已解除（client/display 均在场）**——`docs/plans/verify/blockers-2026-12-10/i01a.log`：`zed 1.32.0` 已安装且进程运行（`DISPLAY=:1`），`nvim v0.11.6` 在场，Zed `agent_servers` 已配置。**已交付**：`code888.acp.protocol`（v1 JSON-RPC 引擎 + `session/request_permission` 双向泵/超时/取消）+ `code888.acp.host`（真实 session/runtime，phase3 工具表、确认回调、assistant delta 流式）+ `code888.cli.acpops`（stdio `code888 acp`，单 worker 池）+ `tests/server/test_acp.lpr` **9/0/0** + 真进程 `make check-acp`（approve/写文件/load/二轮 prompt/reject/延迟 cancel/协议负控）+ replay 多轮序列（`test-provider` 252/0/0）。状态 **OPEN（协议/权限/流式/load DONE；真实 Zed 握手、session/resume/编辑 diff 未交付）**；文档 [`docs/ide/ACP.md`](ide/ACP.md)。下一步：隔离 Zed 配置真实握手 + `session/resume`/`tool_call` 事件映射。
 
 ### I02 官方 VS Code 扩展
 

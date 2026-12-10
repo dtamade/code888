@@ -3,11 +3,17 @@ program test_acp;
 {$I nextpas.core.settings.inc}
 
 uses
+  nextpas.core.thread.init,
   nextpas.core.base,
   nextpas.core.test,
+  nextpas.core.sync,
+  nextpas.core.thread,
+  nextpas.core.thread.intf,
+  nextpas.core.time,
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.types,
+  nextpas.core.text.conv,
   code888.acp.protocol;
 
 var
@@ -17,27 +23,85 @@ type
   TFakeHost = class(TInterfacedObject, IAcpHost)
   private
     FCancelled: string;
+    FBroker: IAcpPermissionBroker;
+    FCancelEvent: IEvent;
   public
+    constructor Create;
     function NewSession(const ACwd: string; out AId, AErr: string): Boolean;
     function LoadSession(const AId, ACwd: string; out AErr: string): Boolean;
     function Prompt(const AId, AText: string; const AEmit: TAcpUpdateSink;
       out AStopReason, AErr: string): Boolean;
     procedure Cancel(const AId: string);
+    procedure SetPermissionBroker(const ABroker: IAcpPermissionBroker);
     property Cancelled: string read FCancelled;
+    property CancelEvent: IEvent read FCancelEvent;
+  end;
+
+  TPoolExecutor = class(TInterfacedObject, IAcpExecutor)
+  private
+    FPool: IThreadPool;
+  public
+    constructor Create(const APool: IThreadPool);
+    procedure Submit(const AJob: TAcpJobProc);
   end;
 
 var
   GCaptured: TStringArray;
+  GCaptureMu: INativeMutex;
 
 procedure CaptureLine(const ALine: string);
 begin
-  SetLength(GCaptured, Length(GCaptured) + 1);
-  GCaptured[High(GCaptured)] := ALine;
+  GCaptureMu.Acquire;
+  try
+    SetLength(GCaptured, Length(GCaptured) + 1);
+    GCaptured[High(GCaptured)] := ALine;
+  finally
+    GCaptureMu.Release;
+  end;
 end;
 
 procedure ResetCapture;
 begin
-  GCaptured := nil;
+  GCaptureMu.Acquire;
+  try
+    GCaptured := nil;
+  finally
+    GCaptureMu.Release;
+  end;
+end;
+
+function CapturedCount: Integer;
+begin
+  GCaptureMu.Acquire;
+  try
+    Result := Length(GCaptured);
+  finally
+    GCaptureMu.Release;
+  end;
+end;
+
+function CapturedAt(const AIndex: Integer): string;
+begin
+  GCaptureMu.Acquire;
+  try
+    if (AIndex >= 0) and (AIndex < Length(GCaptured)) then
+      Result := GCaptured[AIndex]
+    else
+      Result := '';
+  finally
+    GCaptureMu.Release;
+  end;
+end;
+
+constructor TFakeHost.Create;
+begin
+  inherited Create;
+  FCancelEvent := Event(True);
+end;
+
+procedure TFakeHost.SetPermissionBroker(const ABroker: IAcpPermissionBroker);
+begin
+  FBroker := ABroker;
 end;
 
 function TFakeHost.NewSession(const ACwd: string; out AId, AErr: string): Boolean;
@@ -57,6 +121,9 @@ end;
 
 function TFakeHost.Prompt(const AId, AText: string; const AEmit: TAcpUpdateSink;
   out AStopReason, AErr: string): Boolean;
+var
+  Ok, Always: Boolean;
+  Feedback, Err: string;
 begin
   AErr := '';
   AStopReason := 'end_turn';
@@ -66,6 +133,33 @@ begin
     AErr := 'unknown session: ' + AId;
     Exit;
   end;
+  if (AText = 'ask allow') or (AText = 'ask reject') or (AText = 'ask timeout')
+    or (AText = 'ask cancel') then
+  begin
+    if FBroker = nil then
+    begin
+      AErr := 'no permission broker';
+      Result := False;
+      Exit;
+    end;
+    FBroker.Ask(AId, 'WriteFile', 'write file', Ok, Always, Feedback, Err);
+    if Err <> '' then
+    begin
+      AErr := Err;
+      Result := False;
+      Exit;
+    end;
+    if Assigned(AEmit) then
+    begin
+      if Ok then
+        AEmit('approved')
+      else
+        AEmit('denied');
+    end;
+    if CancelEvent.IsSet then
+      AStopReason := 'cancelled';
+    Exit;
+  end;
   if Assigned(AEmit) then
     AEmit('hello ' + AText);
 end;
@@ -73,13 +167,89 @@ end;
 procedure TFakeHost.Cancel(const AId: string);
 begin
   FCancelled := AId;
+  FCancelEvent.SetEvent;
+end;
+
+constructor TPoolExecutor.Create(const APool: IThreadPool);
+begin
+  inherited Create;
+  FPool := APool;
+end;
+
+procedure TPoolExecutor.Submit(const AJob: TAcpJobProc);
+begin
+  FPool.Submit(procedure
+    begin
+      AJob();
+    end);
 end;
 
 function LastJson: IJsonDocument;
 begin
-  Result := JsonParse(GCaptured[High(GCaptured)]);
+  Result := JsonParse(CapturedAt(CapturedCount - 1));
 end;
 
+function WaitForMethod(const AMethod: string; const AFrom: Integer;
+  const ATimeoutMs: Integer; out AIndex: Integer): Boolean;
+var
+  T0: UInt64;
+  I: Integer;
+  Doc: IJsonDocument;
+  MV: TJsonValue;
+begin
+  Result := False;
+  AIndex := -1;
+  T0 := GetTickCount64;
+  repeat
+    for I := AFrom to CapturedCount - 1 do
+    begin
+      Doc := JsonParse(CapturedAt(I));
+      if Doc.HasError then
+        Continue;
+      MV := Doc.Root.ObjectGet('method');
+      if MV.IsValid and (MV.Kind = jnkString) and
+        (MV.AsStr.ToString = AMethod) then
+      begin
+        AIndex := I;
+        Exit(True);
+      end;
+    end;
+    SleepMs(5);
+  until GetTickCount64 - T0 > UInt64(ATimeoutMs);
+end;
+
+function WaitForResult(const AId: Int64; const AFrom: Integer;
+  const ATimeoutMs: Integer; out ALine: string): Boolean;
+var
+  T0: UInt64;
+  I: Integer;
+  Doc: IJsonDocument;
+  IdV: TJsonValue;
+begin
+  Result := False;
+  ALine := '';
+  T0 := GetTickCount64;
+  repeat
+    for I := AFrom to CapturedCount - 1 do
+    begin
+      Doc := JsonParse(CapturedAt(I));
+      if Doc.HasError then
+        Continue;
+      IdV := Doc.Root.ObjectGet('id');
+      if IdV.IsValid and (IdV.Kind = jnkInt) and
+        (IdV.AsInt = AId) and
+        (Doc.Root.ObjectGet('result').IsValid or
+         Doc.Root.ObjectGet('error').IsValid) then
+      begin
+        ALine := CapturedAt(I);
+        Exit(True);
+      end;
+    end;
+    SleepMs(5);
+  until GetTickCount64 - T0 > UInt64(ATimeoutMs);
+end;
+
+{ Existing golden frames run with the inline executor (no worker thread). }
 procedure TestInitializeGolden;
 var
   H: TFakeHost;
@@ -93,7 +263,7 @@ begin
   try
     CheckTrue(S.HandleLine('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}'),
       'initialize handled');
-    CheckEqual(1, Length(GCaptured), 'one initialize frame');
+    CheckEqual(1, CapturedCount, 'one initialize frame');
     Doc := LastJson;
     CheckTrue(not Doc.HasError, 'initialize json');
     Root := Doc.Root;
@@ -140,15 +310,15 @@ begin
   try
     S.HandleLine('{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":' +
       '{"sessionId":"sess-1","prompt":[{"type":"text","text":"world"}]}}');
-    CheckEqual(2, Length(GCaptured), 'update then result');
-    Doc := JsonParse(GCaptured[0]);
+    CheckEqual(2, CapturedCount, 'update then result');
+    Doc := JsonParse(CapturedAt(0));
     CheckTrue(not Doc.HasError, 'update json');
     CheckEqual('session/update', Doc.Root.ObjectGet('method').AsStr.ToString,
       'update method');
     CheckEqual('hello world',
       Doc.Root.ObjectGet('params').ObjectGet('update').ObjectGet('content').ObjectGet('text').AsStr.ToString,
       'update text');
-    Doc := JsonParse(GCaptured[1]);
+    Doc := JsonParse(CapturedAt(1));
     CheckEqual('end_turn',
       Doc.Root.ObjectGet('result').ObjectGet('stopReason').AsStr.ToString,
       'stop reason');
@@ -168,7 +338,7 @@ begin
   try
     S.HandleLine('{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"sess-1"}}');
     CheckEqual('sess-1', H.Cancelled, 'host cancel');
-    CheckEqual(0, Length(GCaptured), 'cancel has no response');
+    CheckEqual(0, CapturedCount, 'cancel has no response');
   finally
     S.Free;
   end;
@@ -202,13 +372,191 @@ begin
   end;
 end;
 
+procedure TestPermissionAllowGolden;
+var
+  H: TFakeHost;
+  S: TAcpServer;
+  Exec: IThreadPool;
+  SrvExec: IAcpExecutor;
+  Doc, ResDoc: IJsonDocument;
+  ReqIdx, ResIdx: Integer;
+  ReqLine, ResultLine, IdJson, Outcome: string;
+  Params, Opts: TJsonValue;
 begin
+  ResetCapture;
+  Exec := ThreadPool(1);
+  H := TFakeHost.Create;
+  SrvExec := TPoolExecutor.Create(Exec);
+  S := TAcpServer.Create(H, @CaptureLine, SrvExec);
+  try
+    CheckTrue(S.HandleLine('{"jsonrpc":"2.0","id":10,"method":"session/prompt","params":' +
+      '{"sessionId":"sess-1","prompt":[{"type":"text","text":"ask allow"}]}}'),
+      'prompt accepted');
+    CheckTrue(WaitForMethod('session/request_permission', 0, 5000, ReqIdx),
+      'permission request emitted');
+    ReqLine := CapturedAt(ReqIdx);
+    Doc := JsonParse(ReqLine);
+    IdJson := Doc.Root.ObjectGet('id').RawSlice.ToString;
+    Params := Doc.Root.ObjectGet('params');
+    CheckEqual('sess-1', Params.ObjectGet('sessionId').AsStr.ToString,
+      'permission session id');
+    CheckEqual('pending',
+      Params.ObjectGet('toolCall').ObjectGet('status').AsStr.ToString,
+      'tool call pending');
+    CheckEqual('edit',
+      Params.ObjectGet('toolCall').ObjectGet('kind').AsStr.ToString,
+      'tool kind edit');
+    Opts := Params.ObjectGet('options');
+    CheckTrue(Opts.IsArray and (Opts.ArrayLen = 3), 'three options');
+    CheckEqual('allow_once',
+      Opts.ArrayGet(0).ObjectGet('optionId').AsStr.ToString, 'option id');
+    CheckTrue(S.HandleLine('{"jsonrpc":"2.0","id":' + IdJson +
+      ',"result":{"outcome":{"outcome":"selected","optionId":"allow_once"}}}'),
+      'response accepted');
+    CheckTrue(WaitForResult(10, ReqIdx + 1, 5000, ResultLine),
+      'prompt result emitted');
+    ResDoc := JsonParse(ResultLine);
+    CheckEqual('end_turn',
+      ResDoc.Root.ObjectGet('result').ObjectGet('stopReason').AsStr.ToString,
+      'stop reason');
+    Outcome := '';
+    ResIdx := ReqIdx + 1;
+    while ResIdx < CapturedCount do
+    begin
+      Doc := JsonParse(CapturedAt(ResIdx));
+      if not Doc.HasError and Doc.Root.ObjectGet('method').IsValid and
+        (Doc.Root.ObjectGet('method').AsStr.ToString = 'session/update') then
+        Outcome := Doc.Root.ObjectGet('params').ObjectGet('update').
+          ObjectGet('content').ObjectGet('text').AsStr.ToString;
+      Inc(ResIdx);
+    end;
+    CheckTrue(Pos('approved', Outcome) > 0, 'approved text streamed');
+  finally
+    S.Free;
+    Exec.Shutdown;
+  end;
+end;
+
+procedure TestPermissionRejectGolden;
+var
+  H: TFakeHost;
+  S: TAcpServer;
+  Exec: IThreadPool;
+  SrvExec: IAcpExecutor;
+  ReqIdx: Integer;
+  Doc: IJsonDocument;
+  IdJson, ResultLine: string;
+begin
+  ResetCapture;
+  Exec := ThreadPool(1);
+  H := TFakeHost.Create;
+  SrvExec := TPoolExecutor.Create(Exec);
+  S := TAcpServer.Create(H, @CaptureLine, SrvExec);
+  try
+    S.HandleLine('{"jsonrpc":"2.0","id":11,"method":"session/prompt","params":' +
+      '{"sessionId":"sess-1","prompt":[{"type":"text","text":"ask reject"}]}}');
+    CheckTrue(WaitForMethod('session/request_permission', 0, 5000, ReqIdx),
+      'permission request emitted');
+    Doc := JsonParse(CapturedAt(ReqIdx));
+    IdJson := Doc.Root.ObjectGet('id').RawSlice.ToString;
+    S.HandleLine('{"jsonrpc":"2.0","id":' + IdJson +
+      ',"result":{"outcome":{"outcome":"selected","optionId":"reject_once"}}}');
+    CheckTrue(WaitForResult(11, ReqIdx + 1, 5000, ResultLine),
+      'rejected prompt completed');
+    Doc := JsonParse(ResultLine);
+    CheckEqual('end_turn',
+      Doc.Root.ObjectGet('result').ObjectGet('stopReason').AsStr.ToString,
+      'stop reason after rejection');
+    CheckFalse(Pos('approved', CapturedAt(ReqIdx + 1)) > 0,
+      'no approval update after rejection');
+  finally
+    S.Free;
+    Exec.Shutdown;
+  end;
+end;
+
+procedure TestPermissionTimeout;
+var
+  H: TFakeHost;
+  S: TAcpServer;
+  Exec: IThreadPool;
+  SrvExec: IAcpExecutor;
+  ReqIdx: Integer;
+  Doc: IJsonDocument;
+  ResultLine: string;
+begin
+  ResetCapture;
+  Exec := ThreadPool(1);
+  H := TFakeHost.Create;
+  SrvExec := TPoolExecutor.Create(Exec);
+  S := TAcpServer.Create(H, @CaptureLine, SrvExec);
+  try
+    S.PermissionTimeoutMs := 150;
+    S.HandleLine('{"jsonrpc":"2.0","id":12,"method":"session/prompt","params":' +
+      '{"sessionId":"sess-1","prompt":[{"type":"text","text":"ask timeout"}]}}');
+    CheckTrue(WaitForMethod('session/request_permission', 0, 5000, ReqIdx),
+      'permission request emitted');
+    CheckTrue(WaitForResult(12, ReqIdx + 1, 5000, ResultLine),
+      'timeout completes prompt');
+    Doc := JsonParse(ResultLine);
+    CheckTrue(Doc.Root.ObjectGet('error').IsValid, 'timeout is an error');
+    CheckEqual(Int64(-32603), Doc.Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'host failure code');
+    CheckTrue(Pos('timed out',
+      Doc.Root.ObjectGet('error').ObjectGet('message').AsStr.ToString) > 0,
+      'timeout message');
+  finally
+    S.Free;
+    Exec.Shutdown;
+  end;
+end;
+
+procedure TestCancelDuringPermission;
+var
+  H: TFakeHost;
+  S: TAcpServer;
+  Exec: IThreadPool;
+  SrvExec: IAcpExecutor;
+  ReqIdx: Integer;
+  Doc: IJsonDocument;
+  ResultLine: string;
+begin
+  ResetCapture;
+  Exec := ThreadPool(1);
+  H := TFakeHost.Create;
+  SrvExec := TPoolExecutor.Create(Exec);
+  S := TAcpServer.Create(H, @CaptureLine, SrvExec);
+  try
+    S.PermissionTimeoutMs := 30000;
+    S.HandleLine('{"jsonrpc":"2.0","id":13,"method":"session/prompt","params":' +
+      '{"sessionId":"sess-1","prompt":[{"type":"text","text":"ask cancel"}]}}');
+    CheckTrue(WaitForMethod('session/request_permission', 0, 5000, ReqIdx),
+      'permission request emitted');
+    S.HandleLine('{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"sess-1"}}');
+    CheckTrue(WaitForResult(13, ReqIdx + 1, 5000, ResultLine),
+      'cancel resolves prompt');
+    Doc := JsonParse(ResultLine);
+    CheckEqual('cancelled',
+      Doc.Root.ObjectGet('result').ObjectGet('stopReason').AsStr.ToString,
+      'cancelled stop reason');
+  finally
+    S.Free;
+    Exec.Shutdown;
+  end;
+end;
+
+begin
+  GCaptureMu := Mutex;
   T := TTestSuite.Create('code888.acp.protocol');
   T.Test('initialize golden', @TestInitializeGolden);
   T.Test('session/new golden', @TestSessionNewGolden);
   T.Test('prompt golden', @TestPromptGolden);
   T.Test('cancel notification', @TestCancelNotification);
   T.Test('errors golden', @TestErrorsGolden);
+  T.Test('permission allow golden', @TestPermissionAllowGolden);
+  T.Test('permission reject', @TestPermissionRejectGolden);
+  T.Test('permission timeout', @TestPermissionTimeout);
+  T.Test('cancel during permission', @TestCancelDuringPermission);
   if not T.Run then
     Halt(1);
 end.

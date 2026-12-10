@@ -1,0 +1,45 @@
+# I01a-b ACP permission/streaming gate evidence (2026-12-10)
+head: cc8b682e (+ uncommitted I01a-b slice)
+host: Linux x86_64; FPC 3.3.1; core a038c292abfe
+TMPDIR: /home/dtamade/.cache/gotmp/code888-testtmp (shared /tmp was full)
+
+$ make test-acp
+> code888.acp.protocol (9 tests)
+  + initialize golden
+  + session/new golden
+  + prompt golden
+  + cancel notification
+  + errors golden
+  + permission allow golden (10ms)
+  + permission reject (10ms)
+  + permission timeout (153ms)
+  + cancel during permission (10ms)
+  9 passed, 0 failed, 0 skipped
+
+$ python3 scripts/check_acp.py build/bin/code888
+ok: acp approve
+ok: acp reject
+ok: acp cancel
+ok: acp negative
+PASS: check-acp (initialize/new/stream/permission/load/cancel/errors)
+
+$ make test-provider
+  + D4 replay fixture loads
+  + D4 replay tool frames
+  + D4 replay sequence advances
+  252 passed, 0 failed, 0 skipped
+
+Negative control (ACP initialize protocolVersion 1 -> 2):
+$ make test-acp
+    protocol version: expected: 1
+  4 passed, 1 failed, 0 skipped
+  (rc=2; source restored)
+
+Real-process check-acp details:
+- approve: streamed text deltas "writing " + "file" before tool, permission
+  request toolCall.kind=edit/status=pending/3 options, allow_once -> WriteFile
+  writes acp-approved.txt, stopReason=end_turn, session/load then repeat prompt.
+- reject: reject_once -> no file, stopReason=end_turn.
+- cancel: delayed fake turn + session/cancel notification -> stopReason=cancelled.
+- negative: bad JSON -32700, unknown method -32601, missing prompt -32602,
+  unknown session load -32602.

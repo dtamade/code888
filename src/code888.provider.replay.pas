@@ -13,13 +13,20 @@ uses
   code888.provider;
 
 type
+  TReplayDeltaSequence = array of TStreamDeltaArray;
+
   TReplayProvider = class(TInterfacedObject, TLLMProvider)
   private
     FAPIKey: string;
     FBaseURL: string;
     FDeltas: TStreamDeltaArray;
+    { 多轮脚本：按 ChatCompletion 调用序推进；耗尽后重复最后一段
+      （单段夹具 = 旧行为逐字不变）。 }
+    FSequence: array of TStreamDeltaArray;
+    FSeqIndex: Integer;
   public
     constructor Create(const ADeltas: array of TStreamDelta);
+    constructor CreateSequence(const ASequence: array of TStreamDeltaArray);
     class function FromAssistantText(const AText: string): TReplayProvider; static;
     procedure SetAPIKey(const Key: string);
     function APIKey: string;
@@ -45,6 +52,11 @@ procedure EnsureReplayRegisteredFromEnv;
 function TryParseReplayFixture(const AJson: string;
   out ADeltas: TStreamDeltaArray): Boolean;
 
+{ 多轮回放夹具：{"responses":[[delta,...],[delta,...]]}——每次 ChatCompletion
+  取下一段；单轮夹具仍走 TryParseReplayFixture（deltas 键）。 }
+function TryParseReplaySequence(const AJson: string;
+  out AResponses: TReplayDeltaSequence): Boolean;
+
 implementation
 
 uses
@@ -62,6 +74,25 @@ begin
   SetLength(FDeltas, Length(ADeltas));
   for I := 0 to High(ADeltas) do
     FDeltas[I] := ADeltas[I];
+  SetLength(FSequence, 1);
+  FSequence[0] := FDeltas;
+  FSeqIndex := 0;
+  FAPIKey := '';
+  FBaseURL := '';
+end;
+
+constructor TReplayProvider.CreateSequence(
+  const ASequence: array of TStreamDeltaArray);
+var
+  I: Integer;
+begin
+  inherited Create;
+  SetLength(FSequence, Length(ASequence));
+  for I := 0 to High(ASequence) do
+    FSequence[I] := ASequence[I];
+  if Length(FSequence) > 0 then
+    FDeltas := FSequence[High(FSequence)]; { empty-fallback not used }
+  FSeqIndex := 0;
   FAPIKey := '';
   FBaseURL := '';
 end;
@@ -106,8 +137,18 @@ end;
 
 function TReplayProvider.ChatCompletion(const Messages: array of TMessage;
   const Tools: array of TToolSpec): ILLMCompletion;
+var
+  D: TStreamDeltaArray;
 begin
-  Result := TBufferedCompletion.Create(FDeltas);
+  if Length(FSequence) = 0 then
+    D := FDeltas
+  else
+  begin
+    D := FSequence[FSeqIndex];
+    if FSeqIndex < High(FSequence) then
+      Inc(FSeqIndex);
+  end;
+  Result := TBufferedCompletion.Create(D);
 end;
 
 function TReplayProvider.APIKey: string;
@@ -137,6 +178,7 @@ procedure EnsureReplayRegisteredFromEnv;
 var
   Path, Text: string;
   Deltas: TStreamDeltaArray;
+  Seq: TReplayDeltaSequence;
   P: TLLMProvider;
 begin
   if ProviderRegistered('replay') then
@@ -146,6 +188,12 @@ begin
   begin
     try
       Text := ReadFileText(Path);
+      if TryParseReplaySequence(Text, Seq) then
+      begin
+        P := TReplayProvider.CreateSequence(Seq);
+        RegisterProvider('replay', P);
+        Exit;
+      end;
       if TryParseReplayFixture(Text, Deltas) then
       begin
         P := TReplayProvider.Create(Deltas);
@@ -160,11 +208,10 @@ begin
   EnsureReplayRegistered;
 end;
 
-function TryParseReplayFixture(const AJson: string;
+function ParseReplayDeltas(const Arr: TJsonValue;
   out ADeltas: TStreamDeltaArray): Boolean;
 var
-  Doc: IJsonDocument;
-  Root, Arr, Item: TJsonValue;
+  Item: TJsonValue;
   I, N: Integer;
   KindStr, TextStr, ReasonStr, CodeStr, MsgStr: string;
   K: TStreamDeltaKind;
@@ -173,15 +220,6 @@ var
 begin
   Result := False;
   ADeltas := nil;
-  Doc := JsonParse(AJson);
-  if Doc.HasError then
-    Exit;
-  Root := Doc.Root;
-  if not Root.IsObject then
-    Exit;
-  if not Root.ObjectHas('deltas') then
-    Exit;
-  Arr := Root.ObjectGet('deltas');
   if not Arr.IsArray then
     Exit;
   N := Integer(Arr.ArrayLen);
@@ -289,6 +327,59 @@ begin
     end;
     ADeltas[I] := D;
   end;
+  Result := True;
+end;
+
+function TryParseReplayFixture(const AJson: string;
+  out ADeltas: TStreamDeltaArray): Boolean;
+var
+  Doc: IJsonDocument;
+  Root, Arr: TJsonValue;
+begin
+  Result := False;
+  ADeltas := nil;
+  Doc := JsonParse(AJson);
+  if Doc.HasError then
+    Exit;
+  Root := Doc.Root;
+  if not Root.IsObject then
+    Exit;
+  if not Root.ObjectHas('deltas') then
+    Exit;
+  Arr := Root.ObjectGet('deltas');
+  Result := ParseReplayDeltas(Arr, ADeltas);
+end;
+
+function TryParseReplaySequence(const AJson: string;
+  out AResponses: TReplayDeltaSequence): Boolean;
+var
+  Doc: IJsonDocument;
+  Root, Arr: TJsonValue;
+  I, N: Integer;
+begin
+  Result := False;
+  AResponses := nil;
+  Doc := JsonParse(AJson);
+  if Doc.HasError then
+    Exit;
+  Root := Doc.Root;
+  if not Root.IsObject then
+    Exit;
+  if not Root.ObjectHas('responses') then
+    Exit;
+  Arr := Root.ObjectGet('responses');
+  if not Arr.IsArray then
+    Exit;
+  N := Integer(Arr.ArrayLen);
+  if N <= 0 then
+    Exit;
+  SetLength(AResponses, N);
+  for I := 0 to N - 1 do
+    if not ParseReplayDeltas(Arr.ArrayGet(UInt32(I)), AResponses[I]) then
+    begin
+      AResponses := nil;
+      Exit;
+    end;
   Result := True;
 end;
 

@@ -1,9 +1,12 @@
-{ acp.host — runtime-backed ACP host (I01a golden slice).
+{ acp.host — runtime-backed ACP host (I01a).
 
-  One Host owns a small map of ACP session ids -> TSession/TRuntime. Prompt is
-  synchronous in this slice: RunTurnText then emit the last assistant text as
-  one agent_message_chunk. Tools stay off so no permission prompt is needed;
-  permission remains a later I01a slice. }
+  One Host owns a small map of ACP session ids -> TSession/TRuntime. Prompt
+  runs the real turn with the built-in tool table; permission decisions go
+  through the broker installed by TAcpServer (session/request_permission).
+  Assistant deltas stream through SetAssistantStreamCallback; a turn without
+  deltas falls back to the final assistant text. Prompts are serialized by the
+  server executor, so the active-session pointer below sees one turn at a
+  time. }
 unit code888.acp.host;
 
 {$I nextpas.core.settings.inc}
@@ -23,11 +26,17 @@ uses
   nextpas.core.exception,
   nextpas.core.id.uuid,
   nextpas.core.id.v7.monotonic,
+  nextpas.core.sync,
+  nextpas.core.os.env,
+  nextpas.core.text.conv,
   code888.protocol.types,
   code888.session,
   code888.runtime,
   code888.provider,
-  code888.provider.assemble;
+  code888.provider.assemble,
+  code888.runtime.env,
+  code888.tools.base,
+  code888.workspace.permission;
 
 type
   TAcpSession = record
@@ -35,6 +44,7 @@ type
     Root: string;
     Sess: TSession;
     Rt: TRuntime;
+    CancelEvent: IEvent;
   end;
 
   TAcpRuntimeHost = class(TInterfacedObject, IAcpHost)
@@ -42,8 +52,18 @@ type
     FHome: string;
     FCfg: TConfig;
     FSessions: array of TAcpSession;
+    FBroker: IAcpPermissionBroker;
+    FActiveSessionId: string;
+    FActiveEmit: TAcpUpdateSink;
+    FSawDelta: Boolean;
     function Find(const AId: string): Integer;
     function AddSession(ASess: TSession; ARt: TRuntime): string;
+    procedure SetupRuntime(ARt: TRuntime; ASess: TSession;
+      const ARoot: string);
+    function AskPermission(const AToolName, AReason: string;
+      out AApproved: Boolean; out AFeedback: string;
+      out AAlways: Boolean): Boolean;
+    procedure ObserveDelta(const ADelta: TStreamDelta);
   public
     constructor Create(const ACfg: TConfig);
     destructor Destroy; override;
@@ -52,7 +72,32 @@ type
     function Prompt(const AId, AText: string; const AEmit: TAcpUpdateSink;
       out AStopReason, AErr: string): Boolean;
     procedure Cancel(const AId: string);
+    procedure SetPermissionBroker(const ABroker: IAcpPermissionBroker);
   end;
+
+var
+  { Permission and delta callbacks are plain procedure pointers (no context
+    argument), so the serialized prompt path publishes the active host here. }
+  GAcpHost: TAcpRuntimeHost = nil;
+
+function AcpConfirm(const AToolName, AReason: string;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
+begin
+  AApproved := False;
+  AFeedback := '';
+  AAlways := False;
+  if GAcpHost = nil then
+    Exit(False);
+  Result := GAcpHost.AskPermission(AToolName, AReason, AApproved, AFeedback,
+    AAlways);
+end;
+
+procedure AcpDelta(const ADelta: TStreamDelta);
+begin
+  if GAcpHost <> nil then
+    GAcpHost.ObserveDelta(ADelta);
+end;
 
 function LastAssistantText(const ASess: TSession): string;
 var
@@ -89,6 +134,7 @@ destructor TAcpRuntimeHost.Destroy;
 var
   I: Integer;
 begin
+  GAcpHost := nil;
   for I := 0 to High(FSessions) do
   begin
     FSessions[I].Rt.Free;
@@ -96,6 +142,36 @@ begin
   end;
   SetLength(FSessions, 0);
   inherited Destroy;
+end;
+
+procedure TAcpRuntimeHost.SetPermissionBroker(
+  const ABroker: IAcpPermissionBroker);
+begin
+  FBroker := ABroker;
+end;
+
+function TAcpRuntimeHost.AskPermission(const AToolName, AReason: string;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
+var
+  Err: string;
+begin
+  AApproved := False;
+  AFeedback := '';
+  AAlways := False;
+  if FBroker = nil then
+    Exit(False);
+  Result := FBroker.Ask(FActiveSessionId, AToolName, AReason, AApproved,
+    AAlways, AFeedback, Err);
+end;
+
+procedure TAcpRuntimeHost.ObserveDelta(const ADelta: TStreamDelta);
+begin
+  if (ADelta.Kind = sdkTextDelta) and Assigned(FActiveEmit) then
+  begin
+    FSawDelta := True;
+    FActiveEmit(ADelta.Text);
+  end;
 end;
 
 function TAcpRuntimeHost.Find(const AId: string): Integer;
@@ -108,7 +184,8 @@ begin
   Result := -1;
 end;
 
-function TAcpRuntimeHost.AddSession(ASess: TSession; ARt: TRuntime): string;
+function TAcpRuntimeHost.AddSession(ASess: TSession;
+  ARt: TRuntime): string;
 var
   N: Integer;
 begin
@@ -118,7 +195,43 @@ begin
   FSessions[N].Root := ASess.Root;
   FSessions[N].Sess := ASess;
   FSessions[N].Rt := ARt;
+  FSessions[N].CancelEvent := Event(True);
   Result := ASess.Id;
+end;
+
+procedure TAcpRuntimeHost.SetupRuntime(ARt: TRuntime; ASess: TSession;
+  const ARoot: string);
+var
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  ProvName: string;
+  Prof: TPermissionProfile;
+begin
+  { ACP-local provider seam for editor smoke tests: the editor launches the
+    agent with no args, so CODE888_ACP_PROVIDER selects a named provider. }
+  ProvName := Trim(GetEnv('CODE888_ACP_PROVIDER'));
+  if ProvName = '' then
+    ProvName := ConfiguredProviderName;
+  ARt.SetProvider(ResolveNamedProvider(ProvName));
+  if FCfg <> nil then
+    ARt.Assembly.ApplyConfig(FCfg);
+  ARt.BindSession(ASess, False);
+  { Editor sessions default to the trusted workspace profile; an explicit
+    permission.profile (read-only/workspace/full-access) still wins. }
+  Prof := PermissionProfileFromConfig(FCfg);
+  if Prof = ppUnspecified then
+    Prof := ppWorkspace;
+  PermCtx := BuildDefaultPermissionContext(Prof, FCfg);
+  PermCtx.LogicalRoot := ARoot;
+  PermCtx.CanonicalRoot := ARoot;
+  ToolCtx := Default(TToolContext);
+  ToolCtx.LogicalRoot := ARoot;
+  ARt.Assembly.SetToolContext(ToolCtx);
+  { Registers the phase3 tool table (same entry point as TUI) and installs the
+    permission context; MCP tools join when configured. }
+  ARt.Assembly.EnablePhase3Tools(PermCtx);
+  ARt.Assembly.SetConfirmCallback(@AcpConfirm);
+  ARt.Assembly.SetAssistantStreamCallback(@AcpDelta);
 end;
 
 function TAcpRuntimeHost.NewSession(const ACwd: string; out AId,
@@ -147,11 +260,7 @@ begin
   Rt := TRuntime.Create;
   try
     try
-      Rt.SetProvider(ResolveNamedProvider(ConfiguredProviderName));
-      if FCfg <> nil then
-        Rt.Assembly.ApplyConfig(FCfg);
-      Rt.BindSession(Sess, False);
-      Rt.SetTools([]);
+      SetupRuntime(Rt, Sess, Root);
     except
       on E: TObject do
       begin
@@ -175,13 +284,17 @@ function TAcpRuntimeHost.LoadSession(const AId, ACwd: string;
 var
   Sess: TSession;
   Rt: TRuntime;
+  Root: string;
 begin
   Result := False;
   AErr := '';
   if Find(AId) >= 0 then
     Exit(True);
+  Root := ACwd;
+  if Root = '' then
+    Root := '.';
   try
-    Sess := LoadSessionByIdInWorkspace(FHome, EncodeWorkspaceKey(ACwd), AId);
+    Sess := LoadSessionByIdInWorkspace(FHome, EncodeWorkspaceKey(Root), AId);
   except
     on E: TObject do
     begin
@@ -192,11 +305,7 @@ begin
   Rt := TRuntime.Create;
   try
     try
-      Rt.SetProvider(ResolveNamedProvider(ConfiguredProviderName));
-      if FCfg <> nil then
-        Rt.Assembly.ApplyConfig(FCfg);
-      Rt.BindSession(Sess, False);
-      Rt.SetTools([]);
+      SetupRuntime(Rt, Sess, Root);
     except
       on E: TObject do
       begin
@@ -230,12 +339,32 @@ begin
     AErr := 'unknown session: ' + AId;
     Exit;
   end;
+  { A cancel can arrive while the prompt job is still queued; honor it before
+    the turn starts instead of resetting the signal away. }
+  if FSessions[I].CancelEvent.IsSet then
+  begin
+    FSessions[I].CancelEvent.Reset;
+    AStopReason := 'cancelled';
+    Result := True;
+    Exit;
+  end;
+  FSessions[I].CancelEvent.Reset;
+  FActiveEmit := AEmit;
+  FActiveSessionId := AId;
+  FSawDelta := False;
+  GAcpHost := Self;
   try
     FSessions[I].Rt.RunTurnText(AText);
-    Text := LastAssistantText(FSessions[I].Sess);
-    if Assigned(AEmit) and (Text <> '') then
-      AEmit(Text);
-    AStopReason := 'end_turn';
+    if FSessions[I].CancelEvent.IsSet then
+      AStopReason := 'cancelled'
+    else
+      AStopReason := 'end_turn';
+    if (not FSawDelta) and Assigned(AEmit) then
+    begin
+      Text := LastAssistantText(FSessions[I].Sess);
+      if Text <> '' then
+        AEmit(Text);
+    end;
     Result := True;
   except
     on E: TObject do
@@ -244,6 +373,9 @@ begin
       AStopReason := 'refusal';
     end;
   end;
+  FActiveEmit := nil;
+  FActiveSessionId := '';
+  GAcpHost := nil;
 end;
 
 procedure TAcpRuntimeHost.Cancel(const AId: string);
@@ -252,7 +384,10 @@ var
 begin
   I := Find(AId);
   if I >= 0 then
+  begin
+    FSessions[I].CancelEvent.SetEvent;
     FSessions[I].Rt.RequestCancel;
+  end;
 end;
 
 function NewAcpRuntimeHost(const ACfg: TConfig): IAcpHost;

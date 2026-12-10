@@ -19274,3 +19274,12 @@
 - 验证：`make test-acp` **5/0/0**（initialize/new/prompt/cancel/errors golden）、真进程 `code888 acp` initialize→new→prompt（update `fake-reply` 先于 `stopReason=end_turn`）→cancel→load→unknown method PASS；`check-cli-docs`/`check-cli-contract` 193、protocol 41、check-modules 379 单元、docs-truth/duplication/followup PASS。
 - 结论：**I01a-a golden DONE；I01a 仍 OPEN**（真实 Zed/权限/流式/恢复未交付，如实记录 `docs/ide/ACP.md`）。下一债务 I01a-b。
 - 下一步：I01a-b 权限双向 request 泵 + Zed 真实握手（项目级/隔离配置，未改用户全局配置）。
+
+## Phase 0.3.0-I01a-b — ACP 权限泵/流式/真进程门（2026-12-10）
+
+- 时间：开始 2026-12-10 19:46，结束 2026-12-10 20:41（+0800）
+- 目标：I01a-b 第一段——`session/request_permission` 双向泵（approve/reject/timeout/cancel）、host 工具/确认/流式接线、真进程 e2e 门与负控。
+- 改动：`src/code888.acp.protocol.pas`（反向请求 id/选项/等待/取消/超时 + `IAcpExecutor` 单 worker 泵 + broker proxy 防接口环）；`src/code888.acp.host.pas`（phase3 工具表 `EnablePhase3Tools`、确认回调、`SetAssistantStreamCallback` 流式、取消 stopReason、workspace 默认档、`CODE888_ACP_PROVIDER` 缝）；`src/code888.cli.acpops.pas`（`TPoolRegistry` 单 worker 执行器 + EOF 取消/排空）；`src/code888.provider.replay.pas`（多轮 `responses` 序列）；`tests/server/test_acp.lpr` 9 用例、`tests/provider/test_provider.lpr` 序列用例、`scripts/check_acp.py` + `make check-acp`（check/test-full-inner）；`docs/ide/ACP.md`、module registry、testing 计数、CHANGELOG/ROADMAP。
+- 验证：`make test-acp` **9/0/0**（permission allow/reject/timeout/cancel-during-permission）；`python3 scripts/check_acp.py build/bin/code888` **PASS**（approve 流式两段+权限+写文件+load+二轮、reject 不写、延迟 cancel、`-32700/-32601/-32602` 负控）；`make test-provider` **252/0/0**；负控 `protocolVersion=2` → `test-acp` 点名 `protocol version: expected: 1` 红、还原 9/0/0；证据 `docs/plans/verify/iacp-b-gate.log`。
+- 结论：权限泵/流式/load/cancel DONE；I01a 真实 Zed 握手与 session.resume/编辑 diff 仍 OPEN。下一刀：隔离 Zed 配置真实握手证据。
+- 下一步：Zed 隔离配置（`XDG_CONFIG_HOME` + project）握手；失败则记录 blocker 证据；成功后推导 session.resume/tool_call 事件映射债务。
