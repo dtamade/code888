@@ -148,3 +148,6 @@ await owned records；opencode `packages/cli/src/acp/service.ts` 的 turn.close
 R16 验证：真实 CLI 新门先因“queued turn executed after EOF”失败；当前
 八场景通过。单元 14/0/0；去掉诊断后的 join，慢 host 与输出屏障两门精准
 失败（12/2/0），逐字节还原后复绿。证据：[`iacp-eof.log`](../plans/verify/iacp-eof.log)。
+
+
+I01a-d2（R18）已交付 tools 的执行拥有文件变更快照：真实写入/补丁返回 FileChanges，含有界原像与部分失败事实。当前 ACP 仍只投影状态/rawOutput；先在 I01a-d3 保留 runtime 错误封装中的事实，再按 I01a-d4 完成多目标锁，随后实现 ACP diff/Zed 验收。此轮未新增编辑器 UI 证据。

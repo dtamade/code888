@@ -1379,3 +1379,8 @@ function JsonFieldIsNull(const AValue: TJsonValue; const AKey: string): Boolean;
 - 未 landing（原因见节首）；未 merge、未 push。
 - app 侧接线（T-42b 耐久点切换、T-54b 五处替换、路径族 1/2/3 替换）均属 b 段，待 landing 后启动。
 - 路径族判决为逐族阅读判决（引用 core 在位原语与既有门测），本 lane 未在 app 侧建替换、未跑 app 测试。
+
+
+### I01a-d2 文件变更执行事实消费面
+
+`tools.filechanges` 用 core.fs.Lstat/Stat/Open、core.io.ReadAllLimited、core.bytes.BytesToString 与 core.text.utf8.UTF8ValidString。读取上限在 reader 层生效，原文不转码；异常 ENotFoundError 区分缺席与不可读，IO 失败只降级显示快照。通用读取/编码均复用 core，agent 文件事实 schema/预算复用 protocol.filechanges。无 core 源码改动；消费符号已登记 core-required-symbols。

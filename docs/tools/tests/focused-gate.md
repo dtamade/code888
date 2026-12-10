@@ -564,3 +564,10 @@
 ---
 
 本文件作为 tools 模块的 focused gate 测试规范。所有 P0 用例必须通过后方可进入下一阶段。
+
+
+## I01a-d2 执行文件事实
+
+`test_tools --filter="file facts"` 直接调用生产 ToolWriteFile / ToolApplyPatch：新建与两次覆盖的 call-owned 前后像；空文本/CRLF/UTF-8 BOM/UTF-16 前像；二进制、坏 UTF-8、大文件、不可读前像；逐项 create/update/delete、部分失败、dry-run、总预算与数量 omitted、无效呈现发布。写-only 权限夹具在当前用户仍可读时具名 skip（特权用户/平台语义）；常规 Linux 用户实跑零跳过。
+
+`test_phase1 --filter="runtime tool permission denied"` 从真实 runtime 入口确认拒绝结果没有 FileChanges 且未落文件。负控中和 tools.filechanges 的两处 OldText 赋值，连续调用/patch 生命周期/部分失败/原始换行必须点名失败。完整模块回归 `make test-tools`。

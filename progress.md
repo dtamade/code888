@@ -19340,3 +19340,13 @@
 - 验证：新单元缺席编译红→protocol **97/0/0**；去掉 old-image 编码负控 **95/2/0** 精确红→逐字节恢复 **97/0/0**；session持久化/副本隔离定向 **1/0/0**、provider **252/0/0**、runtime **25/0/0**、tools **405/0/0**、ACP **14/0/0**，合计 **794/0/0**。依赖矩阵旧规则红→49条全过；标准 `make NEXTPAS_CORE=<a038c292ab只读core>/core test-protocol docs-check check-docs-truth check-modules` rc0（380 units/3728 edges），core229/missing0，GEN4299。实际 CLI 重编rc0；八场景6+2分段通过，首次60秒整组被总计时器截断rc124，未把中止算整组绿。证据 `docs/plans/verify/ifilefacts-protocol.log`。
 - 结论：I01a-d protocol 切片 DONE；本地提交、不推送/不跑CI；配置和CLI命令面无变化，无需生成文档迁移。执行捕获/ACP diff/Zed UI证据保持后续模块。
 - 下一步：派生 **I01a-d2 授权后文件变更捕获**。证据 `tools.fs.ToolWriteFile` 目前 WriteFileText 后只回 written bytes，`tools.patch.ToolApplyPatch` 只回 applied；先真实连续覆盖失败门，执行临界区捕获并复用 protocol 预算/codec；完整卡已写 remediation、ROADMAP同向。
+
+
+## R18 — tools 执行拥有文件变更事实（2026-12-11）
+
+- 时间：开始 2026-12-11 03:13，结束 2026-12-11 03:31（+0800）。
+- 目标：I01a-d2 真实 WriteFile/ApplyPatch 返回有界当次前后像，部分失败保留已完成项。
+- 改动：`tools.filechanges` 单源捕获/预算/发布、fs/patch 接线；修复 patch 新文件继承上一文件 EOL；有界原字节前像保留 UTF8 BOM，UTF16 unknown。tools CONTRACT §15 五仓依据、README/ARCH/registry/bridge/能力清单/依赖守卫、测试和下一债务同步。基线 c673b372 单一 main worktree 干净，core 只读 a038c292ab。
+- 验证：真实写门 **1/2/0** 红→3/0/0；真实 patch **5/4/0** 红→9/0/0；BOM前像 **0/1/0** 红→新增事实门 **11/0/0**。最终移除生产旧像负控 **6/5/0**→逐字节还原后 `make NEXTPAS_CORE=<只读core>/core test-tools docs-check check-docs-truth check-modules` rc0：tools **416/0/0**、k8 **7/0/0**，permission 真runtime定向 **1/0/0**，合计 **424/0/0**；core233/missing0，381 units/3738 edges，GEN4310。证据 `docs/plans/verify/ifilefacts-tools.log`；既有deprecated警告保留，无编译错误。
+- 结论：I01a-d2 tools 切片 DONE；真实不可读/二进制/坏UTF8/大小/总量/数量/失败/dry-run 均有门。无 core 源改动、无新配置或 CLI，无迁移；本地提交、不推送/不跑CI，无新增 Zed UI 证据。
+- 下一步：**I01a-d3 runtime 错误封装保留已应用事实**：`RunOneToolCall` 的 MakeToolResultError 会抹掉 partial FileChanges，先写真实补丁部分失败→会话结果失败门；随后 **I01a-d4 多目标路径锁**（现仅首目标）→ACP/Zed diff。两卡问题/根因/范围/门/完成标准已入 remediation，ROADMAP同向。

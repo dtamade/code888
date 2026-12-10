@@ -278,3 +278,7 @@ tools 本身**没有状态机**——它是无状态的工具注册器和执行�
 ---
 
 本文件作为 tools 层架构文档。S1-S10 深化结论已纳入。
+
+### 文件变更执行事实（I01a-d2）
+
+`fs` / `patch` → `tools.filechanges` → `protocol.{types,filechanges}`；core.fs/io/bytes/text.utf8 提供有界原文字节读取与校验。执行结果拥有显示快照，provider 的模型正文保持原形。新写类工具复用 CaptureBeforeWrite / AppliedTextChange / AppendAppliedChange / PublishFileChanges；权限准入由 runtime 承担。严格边界与五仓取舍单源 = CONTRACT §15。

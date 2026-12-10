@@ -1846,6 +1846,14 @@ code888.tools.fetch	nextpas.core.json.types	baseline	-
 code888.tools.fetch	nextpas.core.json.value	baseline	-
 code888.tools.fetch	nextpas.core.net	baseline	-
 code888.tools.fetch	nextpas.core.text.conv	baseline	-
+code888.tools.filechanges	code888.protocol.filechanges	baseline	-
+code888.tools.filechanges	code888.protocol.types	baseline	-
+code888.tools.filechanges	nextpas.core.base	baseline	-
+code888.tools.filechanges	nextpas.core.bytes	baseline	-
+code888.tools.filechanges	nextpas.core.exception	baseline	-
+code888.tools.filechanges	nextpas.core.fs	baseline	-
+code888.tools.filechanges	nextpas.core.io	baseline	-
+code888.tools.filechanges	nextpas.core.text.utf8	baseline	-
 code888.tools.flock	nextpas.core.base	baseline	-
 code888.tools.flock	nextpas.core.json	baseline	-
 code888.tools.flock	nextpas.core.json.types	baseline	-
@@ -1858,6 +1866,7 @@ code888.tools.flock	nextpas.core.time	baseline	-
 code888.tools.fs	code888.protocol	baseline	-
 code888.tools.fs	code888.tools.base	baseline	-
 code888.tools.fs	code888.tools.errors	baseline	-
+code888.tools.fs	code888.tools.filechanges	baseline	-
 code888.tools.fs	code888.tools.truncate	baseline	-
 code888.tools.fs	code888.workspace.permission	baseline	-
 code888.tools.fs	nextpas.core.base	baseline	-
@@ -1996,6 +2005,7 @@ code888.tools.patch	code888.protocol	baseline	-
 code888.tools.patch	code888.shared.jsonscalar	baseline	-
 code888.tools.patch	code888.tools.base	baseline	-
 code888.tools.patch	code888.tools.errors	baseline	-
+code888.tools.patch	code888.tools.filechanges	baseline	-
 code888.tools.patch	code888.tools.fs	baseline	-
 code888.tools.patch	code888.tools.truncate	baseline	-
 code888.tools.patch	nextpas.core.base	baseline	-

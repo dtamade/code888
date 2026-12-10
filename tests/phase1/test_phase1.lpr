@@ -6958,6 +6958,8 @@ begin
     CheckEqual(1, Length(ToolResults), '1 tool result');
     CheckFalse(ToolResults[0].Ok, 'tool result denied');
     CheckTrue(Pos('not trusted', ToolResults[0].Error) > 0, 'deny reason');
+    CheckEqual('', string(ToolResults[0].FileChanges), 'denied invocation has no applied facts');
+    CheckFalse(Exists(PathJoin2(TmpDir, 'evil.txt')), 'denied invocation writes nothing');
   finally
     Rt.Free;
     Sess.Free;

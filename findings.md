@@ -268,3 +268,12 @@
 - 下一债务 I01a-d2：ToolWriteFile 用 WriteFileText 后仅回 written bytes，ToolApplyPatch 只回 applied，尚未产事实。先真实连续覆盖失败门，沿已授权执行点捕获；runtime.RunOneToolCall 与 ACP 映射继续在后续模块验证透传与显示。完整卡见 remediation。
 
 - 模块守卫同步：新增纯叶 filechanges→types，validate/codec 可依赖该叶，fold/facade原直连不变；49边生产谓词矩阵已接 test-protocol，未知protocol叶依赖code888也拒绝。最终 check-modules 380 units/3728 edges PASS。
+
+
+## 2026-12-11 R18 tools 执行文件事实
+
+- `tools.filechanges` 复用 core 的 Lstat/Open/ReadAllLimited/BytesToString/UTF8ValidString，所有预算/schema 来自 protocol.filechanges；fs/patch 共享收集/发布，无 JSON/IO/编码通用副本，无 core 源码变更。
+- WriteFile 在已授权路径内捕获原像，写后填实际文本；ApplyPatch 每次已完成操作单独记录，后项失败仍返回已完成事实。不可读/二进制/坏UTF8/超帽整侧 unknown，无空白伪完整 diff；dry-run/零应用失败无字段。
+- 失败优先额外发现并修复：patch 的 OrigEOL 在新建分支继承上一文件；core.ReadFileText 会剥UTF8 BOM/解码UTF16，呈现前像必须单独走原字节受限读取。BOM原像保持，UTF16侧显式unknown。
+- 证据 `docs/plans/verify/ifilefacts-tools.log`：tools416+k8 7+真实runtime拒绝1=424/0/0；旧像中和负控6/5/0，恢复全绿；core233/缺0、381 units/3738 edges、GEN4310、docs检查通过。仅本地增量验收，无新CI/编辑器UI证据。
+- 派生：I01a-d3 `runtime.turn.RunOneToolCall` 错误重建抹掉 partial FileChanges；I01a-d4 `tools.flock.PatchFirst`/runtime.filelane 仅首目标锁，需全目标排序取锁/取消清理与跨会话屏障门。先d3再d4，随后ACP投影；完整卡在remediation。

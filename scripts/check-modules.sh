@@ -212,7 +212,7 @@ wstools_dom() {
     code888.workspace.core|code888.workspace.git) echo ws-core ;;
     code888.workspace.worktree|code888.workspace.restore) echo ws-ops ;;
     code888.workspace) echo ws-facade ;;
-    code888.tools.base|code888.tools.errors|code888.tools.truncate|code888.tools.fuzzy|code888.tools.graph|code888.tools.mcp|code888.tools.mcp.store|code888.tools.validate|code888.tools.converters) echo tools-base ;;
+    code888.tools.base|code888.tools.errors|code888.tools.truncate|code888.tools.filechanges|code888.tools.fuzzy|code888.tools.graph|code888.tools.mcp|code888.tools.mcp.store|code888.tools.validate|code888.tools.converters) echo tools-base ;;
     code888.tools.registry|code888.tools.assemble) echo tools-reg ;;
     code888.tools.exec|code888.tools.fetch|code888.tools.fs|code888.tools.git|code888.tools.lsp|code888.tools.lsp.codec|code888.tools.media|code888.tools.memory|code888.tools.meta|code888.tools.patch|code888.tools.planmode|code888.tools.question|code888.tools.search|code888.tools.skill|code888.tools.mcp.wire|code888.tools.mcp.oauth) echo tools-impl ;;
     code888.tools) echo tools-facade ;;
@@ -275,9 +275,9 @@ wstools_denied() {
       return 1 ;;
   esac
   case "$unit" in
-    code888.tools.base|code888.tools.errors|code888.tools.truncate|code888.tools.fuzzy|code888.tools.graph|code888.tools.mcp|code888.tools.mcp.store|code888.tools.validate|code888.tools.converters)
+    code888.tools.base|code888.tools.errors|code888.tools.truncate|code888.tools.filechanges|code888.tools.fuzzy|code888.tools.graph|code888.tools.mcp|code888.tools.mcp.store|code888.tools.validate|code888.tools.converters)
       case "$dep" in
-        code888.tools.base|code888.tools.errors|code888.tools.truncate|code888.tools.fuzzy|code888.tools.graph|code888.tools.mcp|code888.tools.mcp.store|code888.tools.validate|code888.tools.converters) return 1 ;;
+        code888.tools.base|code888.tools.errors|code888.tools.truncate|code888.tools.filechanges|code888.tools.fuzzy|code888.tools.graph|code888.tools.mcp|code888.tools.mcp.store|code888.tools.validate|code888.tools.converters) return 1 ;;
       esac
       case "$dep" in
         code888.tools.mcp.wire|code888.tools.mcp.oauth) return 1 ;;
@@ -293,7 +293,7 @@ wstools_denied() {
   case "$unit" in
     code888.tools.exec|code888.tools.fetch|code888.tools.fs|code888.tools.git|code888.tools.lsp|code888.tools.lsp.codec|code888.tools.media|code888.tools.memory|code888.tools.meta|code888.tools.patch|code888.tools.planmode|code888.tools.question|code888.tools.search|code888.tools.skill|code888.tools.mcp.wire|code888.tools.mcp.oauth)
       case "$dep" in
-        code888.tools.base|code888.tools.errors|code888.tools.truncate|code888.tools.fuzzy|code888.tools.graph|code888.tools.mcp|code888.tools.mcp.store|code888.tools.validate|code888.tools.converters) return 1 ;;
+        code888.tools.base|code888.tools.errors|code888.tools.truncate|code888.tools.filechanges|code888.tools.fuzzy|code888.tools.graph|code888.tools.mcp|code888.tools.mcp.store|code888.tools.validate|code888.tools.converters) return 1 ;;
       esac
       case "$dep" in
         code888.tools.exec|code888.tools.fetch|code888.tools.fs|code888.tools.git|code888.tools.lsp|code888.tools.lsp.codec|code888.tools.media|code888.tools.memory|code888.tools.meta|code888.tools.patch|code888.tools.planmode|code888.tools.question|code888.tools.search|code888.tools.skill|code888.tools.mcp.wire|code888.tools.mcp.oauth) return 1 ;;

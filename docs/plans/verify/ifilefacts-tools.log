@@ -1,0 +1,720 @@
+R18 / I01a-d2 tools execution-owned file changes
+Baseline: c673b372; one code888 main worktree, clean at start.
+Environment: Linux uid1000; FPC 3.3.1; read-only core a038c292abfe6f34e9b0121bf45db3212e2455e9.
+Scope: tools module + direct runtime permission-test assertions. No core changes.
+No push, new CI, project-wide full gates, or new Zed/browser UI claim.
+Existing compiler deprecation warnings retained; no compiler errors.
+Numbers below are passed/failed/skipped; baseline tools405 -> final416.
+
+
+=== Initial real ToolWriteFile failure-first: build rc0, --filter="file facts" rc1; 1/2/0 ===
+
+
+> code888.tools (408 tests)
+  x file facts write per call (1ms)
+    applied facts present
+  x file facts unknown images (2ms)
+    applied facts present
+  + file facts write failure (1ms)
+
+  Slowest tests:
+    2ms  file facts unknown images
+    1ms  file facts write per call
+    1ms  file facts write failure
+  1 passed, 2 failed, 0 skipped
+
+
+=== First production write wiring: --filter="file facts" rc0; 3/0/0 ===
+
+
+> code888.tools (408 tests)
+  + file facts write per call (305ms)
+  + file facts unknown images (549ms)
+  + file facts write failure (3ms)
+
+  Slowest tests:
+    549ms  file facts unknown images
+    305ms  file facts write per call
+    3ms  file facts write failure
+  3 passed, 0 failed, 0 skipped
+
+
+=== Real patch failure-first: --filter="file facts" rc1; 5/4/0, including leaked EOL state ===
+
+
+> code888.tools (414 tests)
+  + file facts write per call (2ms)
+  + file facts unknown images (4ms)
+  + file facts write failure (1ms)
+  x file facts patch lifecycle (2ms)
+    applied facts present
+  x file facts partial failure (1ms)
+    applied facts present
+  + file facts no mutation (2ms)
+  x file facts actual EOL (2ms)
+    new file has own LF default: Strings differ at position 6:
+  expected: "fresh
+"
+    actual: "fresh
+"
+                 ^
+  x file facts total budget (9ms)
+    applied facts present
+  + file facts collector limits (2ms)
+
+  Slowest tests:
+    9ms  file facts total budget
+    4ms  file facts unknown images
+    2ms  file facts write per call
+    2ms  file facts patch lifecycle
+    2ms  file facts no mutation
+  5 passed, 4 failed, 0 skipped
+
+
+=== Write-only image and real runtime denial gate: make absolute test_tools/test_phase1 rc0; commands below rc0 ===
+
+
+> code888.tools (415 tests)
+  + file facts write per call (643ms)
+  + file facts unknown images (1.35s)
+  + file facts write failure (7ms)
+  + file facts unreadable before (6ms)
+  + file facts patch lifecycle (3ms)
+  + file facts partial failure (2ms)
+  + file facts no mutation (2ms)
+  + file facts actual EOL (11ms)
+  + file facts total budget (13ms)
+  + file facts collector limits (2ms)
+
+  Slowest tests:
+    1.35s  file facts unknown images
+    643ms  file facts write per call
+    13ms  file facts total budget
+    11ms  file facts actual EOL
+    7ms  file facts write failure
+  10 passed, 0 failed, 0 skipped
+
+
+> code888.phase1 (244 tests)
+  + runtime tool permission denied (S3) (1.09s)
+
+  Slowest tests:
+    1.09s  runtime tool permission denied (S3)
+  1 passed, 0 failed, 0 skipped
+
+Commands: build/bin/test_tools --filter="file facts"; build/bin/test_phase1 --filter="runtime tool permission denied".
+The permission fixture ran as ordinary uid1000: unreadable before, authorized write succeeds.
+
+
+=== Raw encoding regression first: --filter="file facts raw encoding" rc1; 0/1/0 ===
+
+
+> code888.tools (416 tests)
+  x file facts raw encoding (148ms)
+    before is raw BOM bytes: Strings differ at position 1:
+  expected: "﻿one
+"
+    actual: "one
+"
+            ^
+
+  Slowest tests:
+    148ms  file facts raw encoding
+  0 passed, 1 failed, 0 skipped
+
+
+=== Bounded raw capture applied: --filter="file facts" rc0; 11/0/0 ===
+
+
+> code888.tools (416 tests)
+  + file facts write per call (3ms)
+  + file facts unknown images (5ms)
+  + file facts write failure (1ms)
+  + file facts unreadable before (1ms)
+  + file facts patch lifecycle (2ms)
+  + file facts partial failure (2ms)
+  + file facts no mutation (1ms)
+  + file facts actual EOL (1ms)
+  + file facts raw encoding (2ms)
+  + file facts total budget (13ms)
+  + file facts collector limits (2ms)
+
+  Slowest tests:
+    13ms  file facts total budget
+    5ms  file facts unknown images
+    3ms  file facts write per call
+    2ms  file facts patch lifecycle
+    2ms  file facts partial failure
+  11 passed, 0 failed, 0 skipped
+
+
+=== Final-source negative: CaptureBeforeWrite OldText assignment removed; build rc0, --filter="file facts" rc1; 6/5/0 ===
+
+
+> code888.tools (416 tests)
+  x file facts write per call (2ms)
+    first overwrite owns before: Strings differ at position 1:
+  expected: "第一像
+"
+    actual: ""
+            ^
+  + file facts unknown images (12ms)
+  + file facts write failure (1ms)
+  + file facts unreadable before (2ms)
+  x file facts patch lifecycle (6ms)
+    update actual before: Strings differ at position 1:
+  expected: "one
+"
+    actual: ""
+            ^
+  x file facts partial failure (1ms)
+    partial before: Strings differ at position 1:
+  expected: "line one
+line two
+line three
+"
+    actual: ""
+            ^
+  + file facts no mutation (2ms)
+  x file facts actual EOL (2ms)
+    unmodified old bytes: Strings differ at position 1:
+  expected: "one
+"
+    actual: ""
+            ^
+  x file facts raw encoding (2ms)
+    before is raw BOM bytes: Strings differ at position 1:
+  expected: "﻿one
+"
+    actual: ""
+            ^
+  + file facts total budget (17ms)
+  + file facts collector limits (3ms)
+
+  Slowest tests:
+    17ms  file facts total budget
+    12ms  file facts unknown images
+    6ms  file facts patch lifecycle
+    3ms  file facts collector limits
+    2ms  file facts write per call
+  6 passed, 5 failed, 0 skipped
+
+Negative restored exact tools.filechanges bytes sha256=a1618fbe5f34541962089919fea1967517ccc51cbf2e3244da03bb410d0dc9e9.
+
+
+=== Final restored production module gate rc0 ===
+Command: make NEXTPAS_CORE=/home/dtamade/.grok-gate-tmp/core-main-wt/core test-tools docs-check check-docs-truth check-modules
+Build rc0 (the compile log contains existing deprecations); tests/gates follow:
+timeout 600 /home/dtamade/projects/code888/build/bin/test_tools
+
+
+> code888.tools (416 tests)
+  + register and find
+  + K81 registry object semantics
+  + K81 singleton delegation
+  + register empty name fails
+  + register nil function fails
+  + find unknown
+  + overwrite same name
+  + readfile ok (1ms)
+  + readfile outside root (1ms)
+  + R719 outside-root single-source
+  + readfile missing path
+  + readfile large capped (B12) (1ms)
+  + readfile cap boundary (B12) (1ms)
+  + readfile binary refused (B12) (1ms)
+  + readfile empty (B12) (1ms)
+  + readfile page empty (B16) (1ms)
+  + readfile page window (B16) (1ms)
+  + readfile page tail (B16) (1ms)
+  + readfile page no limit (B16) (1ms)
+  + readfile page out of range (B16) (1ms)
+  + readfile page invalid params (B16) (1ms)
+  + readfile legacy untouched (B16) (10ms)
+  + readfile page binary (B16) (1ms)
+  + readfile page byte cap (B16) (2ms)
+  + readfile page crlf (B16) (1ms)
+  + readfile schema paging (B16)
+  + readfile prefix boundary (2ms)
+  + H2 symlink escape via missing parent (3ms)
+  + readfile traversal escape (1ms)
+  + ispathsafe degenerate roots (r2-task1)
+  + listdir ok (1ms)
+  + gitstatus no repo
+  + gitdiff no repo
+  + T4 git status kind equivalence (old/new)
+  + T4 git diff hunk equivalence (old/new)
+  + file facts write per call (2ms)
+  + file facts unknown images (38ms)
+  + file facts write failure (2ms)
+  + file facts unreadable before (4ms)
+  + writefile ok (1ms)
+  + writefile empty content ok (1ms)
+  + writefile outside root (1ms)
+  + writefile prefix boundary (2ms)
+  + exec chain denied
+  + exec missing command
+  + exec command not found
+  + exec runs and captures stdout (1ms)
+  + exec non-zero exit surfaces code
+  + exec unclosed quote rejected
+  + exec tokenize quote edges (B121)
+  + P2-3b terminal cursor codec
+  + P2-3b terminal replay window
+  + P2-3b terminal state machine
+  + P2-3b terminal size gate
+  + P2-3b-wire session echo roundtrip (22ms)
+  + P2-3b-wire session cat write read (22ms)
+  + P2-3b-wire session refuses bad create
+  + P2-3b-tool refuses no sandbox
+  + P2-3b-tool create read kill (22ms)
+  + H4 terminal enforces sandbox (2ms)
+  + M13 terminal table concurrent access (50ms)
+  + H4 sandbox blocks outside write (403ms)
+  + P2-3b-tool bad ops (3ms)
+  + truncate short text
+  + truncation marker text (B104)
+  + tool input snippet (B104)
+  + tool error text (B104)
+  + P2-117 input-shape single-source
+  + P2-120 empty-root single-source
+  + exec invalid input clean error (B104)
+  + truncate exact max lines (B99)
+  + truncate over max lines marker (B99)
+  + truncate double cap honest count (B107) (1ms)
+  + truncate long lines
+  + truncate large bytes
+  + truncate json degrades
+  + truncate error not truncated
+  + progress nil callback
+  + progress callback
+  + progress in invoke (1ms)
+  + register phase 3 tools
+  + narrow exec/net registered + fat bridge
+  + fat bridge routes narrow (2ms)
+  + phase3 surface has no stub wording
+  + todo ok
+  + todo bad status
+  + todo missing content
+  + todo empty content
+  + R718 empty content single-source
+  + todo priority
+  + todo bad priority
+  + todo missing items
+  + todo too many
+  + plan ok
+  + plan missing content
+  + plan empty content
+  + plan too long
+  + register tool cap
+  + find tool capabilities
+  + stream nil callback
+  + stream text chunk
+  + stream file chunk
+  + stream terminal chunk
+  + stream multiple chunks
+  + validate input ok
+  + H1 validate empty collections fast
+  + validate input missing required
+  + validate input type mismatch
+  + validate input unknown field allowed
+  + validate input non-object denied
+  + validate input empty schema skip
+  + validate input null allowed
+  + R924 validate input bad schema
+  + R924 prepare tool input
+  + R704 validate integer vs real
+  + grep basic literal matches (1ms)
+  + grep glob file filter (1ms)
+  + grep case sensitivity (2ms)
+  + grep no match succeeds empty (1ms)
+  + grep empty pattern fails (2ms)
+  + grep skips binary (2ms)
+  + grep skips dot dirs (8ms)
+  + grep max results truncates (3ms)
+  + grep path scope (2ms)
+  + glob recursive pattern (2ms)
+  + glob no match succeeds empty (2ms)
+  + glob max results truncates (1ms)
+  + glob files cap truncates (249ms)
+  + K4.5 fuzzy subsequence recall
+  + K4.5 fuzzy compact scores first
+  + K4.5 fuzzy ignores dot segments
+  + K4.5 fuzzy filter order ignore cap
+  + K4.5 graph null explicit
+  + K6.1 mcp server lifecycle
+  + K6.1 mcp prompts
+  + K6.1 mcp elicit fail-closed
+  + K6.1 mcp auth header
+  + X8 mcp failure table
+  + K3 mcp init state machine
+  + K3 mcp tool qualified name
+  + K3 mcp unreachable backoff
+  + K3 mcp oauth flow
+  + K3 mcp config diff
+  + K3 mcp icon quota
+  + K3 mcp disabled roundtrip
+  + TC-MCP-WIRE empty store no tools
+  + R943 set tool dir rejects bad schema
+  + TC-MCP-WIRE unready fail-closed
+  + TC-MCP-WIRE disabled gate holds
+  + TC-MCP-WIRE gateway truncates error
+  + TC-MCP-WIRE gateway calls wire
+  + TC-MCP-WIRE gateway disabled refuses
+  + TC-MCP-WIRE gateway empty args refuses
+  + TC-MCP-WIRE clamp timeout values
+  + TC-MCP-WIRE cancel preflight refuses
+  + TC-MCP-WIRE args frame guard
+  + TC-MCP-WIRE loopback no net
+  + TC-MCP assembly registers gateway
+  + TC-MCP assembly disabled skips
+  + TC-MCP assembly lane derive
+  + TC-MCP assembly generation claims once
+  + TC-MCP bridge fail-closed holds
+  + TC-MCP bridge handler echo
+  + TC-MCP bridge no provider holds
+  + TC-MCP OAuth pure can step
+  + TC-MCP OAuth known flow
+  + TC-MCP OAuth unknown refused
+  + TC-MCP OAuth refresh reset
+  + TC-MCP OAuth memory header
+  + TC-MCP liveness cooldown
+  + TC-MCP liveness lease expiry
+  + TC-MCP liveness init handshake
+  + TC-MCP liveness tick nil skip
+  + TC-MCP liveness pollonce counts ready
+  + TC-MCP liveness retry single-source
+  + TC-MCP shape dunder rejected
+  + TC-MCP shape split malformed
+  + TC-MCP shape diff three tables
+  + TC-MCP shape diff bad snapshot
+  + TC-MCP shape icon empty true
+  + TC-MCP shape icon over limit
+  + TC-MCP shape disabled roundtrip keeps
+  + TC-MCP shape taxonomy prefix
+  + TC-MCP dual isolation registries
+  + TC-MCP dual stores isolated
+  + TC-MCP bridge install hit
+  + TC-MCP bridge refuse cancelled
+  + TC-MCP bridge installed no-provider holds
+  + TC-MCP close broadcasts
+  + TC-MCP shape raw display check
+  + TC-MCP shape stash forget disabled file (16ms)
+  + TC-MCP assembly lane skips disabled
+  + TC-MCP OAuth transport fake (15ms)
+  + TC-MCP OAuth refresh denied holds ready (8ms)
+  + TC-MCP OAuth persist failure fails closed (1ms)
+  + T-24 mcp config parse
+  + T-24 mcp config fail-fast
+  + T-24 mcp start/list/call (44ms)
+  + T-24 mcp allowlist disabled (32ms)
+  + T-24 mcp start failure isolation (69ms)
+  + T-24 mcp crash recovery (66ms)
+  + T-24b mcp wire failure text observable (101ms)
+  + MCP inputSchema fail-closed e2e (blocker 2) (92ms)
+  + T-24 mcp empty config zero cost
+  + K6.1 registry meta
+  + K6.9 media schema
+  + K6.9 media fail-closed
+  + K6.9 media registered
+  + K13 media inspect gates
+  + K6.2 memory default off
+  + K6.2 memory chunk
+  + K6.2 memory recall loop
+  + K6.2 memory persist versioned (1ms)
+  + K6.2 memory decision on track
+  + question single select roundtrip
+  + question multi select
+  + question headless records and refuses
+  + question invalid label refused
+  + question empty questions fails
+  + question optionless fails
+  + question caps enforced
+  + question single rejects two
+  + file facts patch lifecycle (5ms)
+  + file facts partial failure (4ms)
+  + file facts no mutation (4ms)
+  + file facts actual EOL (2ms)
+  + file facts raw encoding (4ms)
+  + file facts total budget (14ms)
+  + file facts collector limits (2ms)
+  + patch parse modify
+  + patch parse create delete
+  + patch parse garbage fails
+  + patch apply modify exact
+  + patch apply mismatch fails
+  + P2-115 patch hunk prefix single-source
+  + P2-118 patch parse-text single-source
+  + P2-121 patch target-suffix single-source
+  + P2-122 patch assembly-remain single-source
+  + P2-123 patch apply-suffix single-source
+  + patch apply offset gap copy
+  + patch newline preserved
+  + patch dry run validates only (1ms)
+  + patch real apply roundtrip (3ms)
+  + M-P2L1 changeset build splits
+  + M-P2L1 changeset approve all
+  + M-P2L1 changeset approve one
+  + P2-2 changeset apply refuses unapproved (1ms)
+  + P2-2 changeset apply partial refuses (1ms)
+  + P2-2 changeset apply empty refuses (1ms)
+  + P2-2 changeset apply approved roundtrip (1ms)
+  + P2-2 changeset apply dry run (1ms)
+  + patch outside root refused (1ms)
+  + exec timeout kills long run (163ms)
+  + exec cancelled token fails fast (B65)
+  + exec timeout resolve (B17)
+  + exec default timeout bounded (B17) (1ms)
+  + exec stream raise contained (B17) (1ms)
+  + exec cancel adapter infinite event wake
+  + exec cancel adapter pre-cancelled fast
+  + exec cancel adapter finite passthrough
+  + exec cancel adapter local and child
+  + exec cancel adapter nil source
+  + exec sandboxed runs (15ms)
+  + exec sandboxed write outside root rejected (13ms)
+  + sandbox dual refusal wording (M14-L6 F-D)
+  + high-risk matrix (D35)
+  + review verdict parse (D35)
+  + exec high-risk no reviewer (D35)
+  + exec high-risk reject (D35)
+  + exec high-risk review fails (D35)
+  + exec high-risk approve runs (D35) (1ms)
+  + exec high-risk gate off (1ms)
+  + plan_exit invoke
+  + plan mode gate
+  + skill parse ok
+  + skill parse shapes
+  + K6.5 agent parse
+  + K6.5 agent load cache dual-host
+  + skill discover
+  + skill discover dedup
+  + skill tool ok
+  + skill tool errors
+  + P2-157 skill/agent texts single-source (6ms)
+  + P2-158 skill call texts single-source
+  + skill registered
+  + explore gate
+  + lsp frame encode
+  + lsp frame decode split
+  + lsp frame rejects huge
+  + lsp op names
+  + lsp lang map
+  + R752 lsp-texts single-source
+  + lsp symbols doc+info
+  + lsp locations mixed
+  + lsp calls in/out
+  + lsp diagnostics pull
+  + lsp diag block clean
+  + lsp defaults five
+  + lsp config roundtrip
+  + lsp manager symbols via fake (1ms)
+  + lsp manager definition via fake (1ms)
+  + lsp manager diagnostics via fake (2ms)
+  + K3 fetch clamp bytes
+  + K3 fetch clamp timeout
+  + K3 fetch gate bad url
+  + K3 fetch fake body truncate
+  + K3 fetch fake failure
+  + K3 fetch cancelled
+  + K3 fetch resolve precedence
+  + K3 fetch decide to invoke honest path
+  + K3 fetch denylist refused
+  + K3 fetch read-only refused
+  + K3 fetch full-access bypass
+  + K3 fetch configured caps
+  + K4 sandbox unavailable refuses (5ms)
+  + K12 domains atomic
+  + K12 dns postcheck
+  + K12 cache
+  + K12 spill
+  + K13 gates
+  + R709 gate thresholds single-source
+  + R712 terminal unknown-session single-source
+  + R716 terminal unknown-op single-source
+  + R774 terminal state single-source
+  + R775 terminal missing-field single-source
+  + R776 terminal session-exists single-source
+  + R777 terminal create-guard single-source
+  + R778 terminal op-failed single-source
+  + R779 terminal op-names single-source
+  + R780 terminal json-keys single-source
+  + R781 terminal err single-source
+  + R782 terminal input-keys single-source
+  + R783 exec error single-source
+  + R784 exec cmd-validation single-source
+  + R785 exec reviewer-denied single-source
+  + R786 exec denied-limit single-source
+  + R787 exec oom-exit single-source
+  + R788 exec output-limited single-source
+  + R789 exec limit-base single-source
+  + R790 exec in-keys single-source
+  + R791 exec cls-names single-source
+  + R792 exec which-keys single-source
+  + R793 exec overflow-names single-source
+  + R794 exec probe-names single-source
+  + R795 exec verdict-approve single-source
+  + R796 exec risk-rm single-source
+  + R797 exec risk-rmroot single-source
+  + R798 exec risk-disk single-source
+  + R799 exec risk-fork single-source
+  + R800 exec risk-power single-source
+  + R801 exec risk-dropdb single-source
+  + R802 exec risk-del single-source
+  + R803 exec risk-winfmt single-source
+  + R804 exec risk-invoke single-source
+  + R805 terminal cursor-sep single-source
+  + R806 exec limit-default single-source
+  + R807 exec limit-tail single-source
+  + R808 exec sandbox-unavailable single-source
+  + H3 landlock spec args layout
+  + R809 exec offloaded-hint single-source
+  + R810 exec landlock-flag single-source
+  + R811 exec landlock-ro single-source
+  + R812 terminal tool-name single-source
+  + R813 exec cls-sep-len single-source
+  + R814 terminal caps single-source
+  + R815 fs binary-refused single-source (1ms)
+  + R816 fs missing-field single-source (1ms)
+  + R817 flock reason-texts single-source (6ms)
+  + R818 fetch loopback-literal single-source
+  + M9 fetch max_bytes pushed to transport
+  + H13 literal intranet v4-mapped v6
+  + R931 fetch dns postcheck blocks private
+  + R931 fetch redirect same-host only
+  + R931 fetch redirect dns recheck
+  + R819 git no-repo single-source
+  + R820 lsp jsonrpc-version single-source
+  + K13 fixtures
+  + K2.1 jsonscalar single source
+  + K3 fetch preregistered spec
+  + E3 flock mode
+  + E3 flock read shared
+  + E3 flock write exclusive
+  + E3 flock write priority
+  + E3 flock cancel timeout (60ms)
+  + T5 flock writer starvation blocked
+  + T5 flock cancel no phantom (20ms)
+  + E3 flock normalize
+  + D2-T9 flock slot reuse
+  + T3 fuzzy dot backslash
+  + T4 line ending leaf
+  + T4 patch eol preserve
+  + L6 exec mem/cpu resolve deny (codeServer888 §5b) (2ms)
+  + L6 exec mem cap kills child real (codeServer888 §5b) (388ms)
+  + L6 exec max-output/cpu-min linkage (codeServer888 §5b)
+  + E deny and cpu-cap single source
+  + E quota plumbing tri-state (T-E9) (32ms)
+  + F oom grade resolve deny (M14-L6 F-B) (1ms)
+  + F exec overflow offload (M14-L6 F-E) (3ms)
+  + F exec overflow big output (M14-L6 F-E) (131ms)
+  + F exec output limited arm (M14-L6 F-E)
+  + F approval prefix always (M14-L6 F-F)
+  + R-B36 tool always key/scope
+  + T5 exec shell and risk
+  + T6 lsp uri and exe
+  + T7 fetch zone parked
+  + R753 fetch-error-texts single-source
+  + T8 write preserves exec (1ms)
+  + T8 patch devnull
+  + P2-111 converter invoke-nil single-source
+  + P2-112 registry unavailable single-source
+  + P2-113 registry instance-missing single-source
+  + P2-114 question prefix single-source
+  + P2-116 question empty-array single-source
+  + P2-119 question residual single-source
+  + P2-124 question check-suffix single-source
+  + wstools facade injection (ban-first + stamp)
+
+  Slowest tests:
+    403ms  H4 sandbox blocks outside write
+    388ms  L6 exec mem cap kills child real (codeServer888 §5b)
+    249ms  glob files cap truncates
+    163ms  exec timeout kills long run
+    131ms  F exec overflow big output (M14-L6 F-E)
+  416 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_k8
+
+
+> k8 (7 tests)
+  + error quad
+  + stream invariant 3-ctor
+  + caps merge decl
+  + billing version ext search mcp
+  + M-P2L1 billing to microcents
+  + P2-3a usage to billing bridge
+  + P2-3a cost report carries scalar
+  7 passed, 0 failed, 0 skipped
+light_targets=29
+light_binaries=130
+ttest_entries=4310
+light_list=test-protocol test-outcome test-acp test-inbox test-usage test-session test-session-gc test-provider test-catalog test-permission test-git test-secrets test-auth test-init test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
+gen-test-count: PASS
+PASS: tui-suites-check (75 suites: tui-suites.txt == Makefile test-tui ∪ test-tui-nested; run-tui-shards.sh reads the list)
+check-editor-plan: ledger ids=129 unique=129
+check-editor-plan: cards=63 unique=63
+check-editor-plan: card fields missing=0
+check-editor-plan: §9 ids=129 missing=0 extra=0
+check-editor-plan: tasks in §9 not cards=0
+check-editor-plan: cards not in §7=0
+check-editor-plan: cards not in §10.10=0
+PASS: check-editor-plan
+docs: all relative links OK
+PASS: check-docs-truth
+check-followup: PASS (src/ 零后刀/FOLLOW-UP 标记)
+check-modules: 381 单元依赖方向朝内、RTL 干净、core 门面 TC-DEP 收敛
+check-modules: programs/tests/benchmarks RTL 干净（豁免：tests/provider/test_provider.lpr）
+check-modules: retired surface gone (Bridge*8/SetSandboxMode/PlaceImageEncoded zero hits)
+check-modules: K16c retired shims gone (TRuntime*31/ws-wo*19 zero hits)
+check-modules: K16c fat bridge confined (RegisterFatBridge only in tools.assemble)
+check-modules: T2 dirty/invert/theme single-source (anim Full, no StyleInverted, explicit theme)
+check-modules: T4 approval single-source (view.approval present, no new refs to old permission/plan/question)
+check-modules: G12 call-site convergence (IRuntimePort confined, loop as-free, block explicit)
+check-modules: D2 tui-server single exception (udssnap only)
+check-modules: G13 image cap single-source (64MB zero consumers)
+check-modules: git new API single-source (StatusDetailed/DiffWorkingTreeEx/DiffWithOptions, no legacy calls)
+check-modules: W2 session single-source (index no facade cycle, no direct track writes, TUI via facade)
+check-modules: D37 frozen (16/144, all lanes + 30s + prefix + dispatch single-source + name exceptions + global-first order)
+check-modules: pool wiring single-source (registry + TUI exempt + subagent default-via-registry)
+check-modules: T7 bare System.* converged (text fold family zero, non-intrinsic frozen <= 33)
+check-modules: T7 editor family pure (no workspace.git/provider/runtime deep deps)
+check-modules: registry coverage (all code888 units registered, no stale rows)
+check-modules: allowlist body freshness PASS — module-allowlist: body 最新 — edges=3738 rows=3733 semantic=12
+check-modules: PASS (all rules + allowlist v2 + body fresh)
+
+
+=== check-core registered consumption rc0; 233 capabilities / missing0 ===
+core src         : /home/dtamade/.grok-gate-tmp/core-main-wt/core/src
+checkout rev     : a038c292abfe6f34e9b0121bf45db3212e2455e9
+checkout branch  : HEAD (date 2026-12-10)
+src dirty files  : 0
+vs origin/main   : behind 0 / ahead 0
+recorded rev     : 6ddde041c509efbacfa5543f21802eede0825d00 (2026-12-08)
+note: checkout != recorded rev (expected: record = last verified point; refresh after a green FULL run: make core-record)
+capabilities     : checked 233 (units 119 + symbols 114, scan units+symbols), missing 0
+check-core: PASS (follow latest main; checkout a038c292abfe6f34e9b0121bf45db3212e2455e9 [HEAD] @ 2026-12-10, src dirty 0; record 6ddde041c509efbacfa5543f21802eede0825d00; capabilities checked 233 = units 119 + symbols 114 [scan units+symbols], missing 0)
+
+
+=== Final source fingerprints ===
+a1618fbe5f34541962089919fea1967517ccc51cbf2e3244da03bb410d0dc9e9  src/code888.tools.filechanges.pas
+60ce062bc99e2c05fe9012f57c264b4cb6e259327c2e14329ea7b37514f33d4a  src/code888.tools.fs.pas
+544628a6723f9df9d78d71e90fb5f7367b136f68f352daffab2266f762c9b242  src/code888.tools.patch.pas
+6f5e81e28db5e8368f740e68b77f90ec80bc040c42f61bdbc10ffb377d9b6036  tests/tools/test_tools.lpr
+df3105a08cb0bb405bf53685e0c99c8ac054f490cd4b501b64da1b59c858bdd0  tests/phase1/test_phase1.lpr
+
+
+Conclusion: tools416 + k8 7 + real-runtime permission1 =424 passed/0 failed/0 skipped.
+New tool facts cases11; no project-wide suite claimed.
+Fixed discovered EOL leak: default LF initialized per file.
+BOM/UTF16: bounded raw before-image is independent of core ReadFileText decoding;
+UTF8 BOM preserved in old_text; UTF16/NUL old side unknown, actual UTF8 after known.
+No applied facts on dry-run, rejected path, failed write/patch before first application.
+Partial patch results retain only completed changes at the tool return boundary.
+Limits: runtime currently reconstructs failed tool results and drops FileChanges;
+I01a-d3 is the next implementation card. ApplyPatch multi-target lane only locks first
+path; I01a-d4 records full-target ordering/cancellation and cross-session gates.
+ACP diff and Zed UI remain OPEN. Model body/schema/config/CLI unchanged.
+
+Final documentation after ROADMAP/progress/remediation/evidence sync:
+Command: make NEXTPAS_CORE=/home/dtamade/.grok-gate-tmp/core-main-wt/core docs-check check-docs-truth
+rc0; gen4310; relative links OK; docs-truth PASS; git diff --check rc0.

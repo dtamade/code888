@@ -69,6 +69,8 @@ end;
 
 工具执行的结果，统一返回格式。
 
+`WriteFile` / `ApplyPatch` 的执行结果可附 `FileChanges`：在授权与路径校验后保存当次前后原文，成功写入后发布；补丁部分成功后失败也保留已完成项。dry-run 和零应用失败不发布。只对完整 UTF-8 文本提供已知侧；二进制、不可读、侧/总量超帽显式降级。模型正文与配置/CLI 保持兼容。接口、预算和当前多目标锁边界见 [CONTRACT §15](CONTRACT.md#15-已应用文件变更事实i01a-d2)。
+
 ### 2.6 WorkspaceCommand 包装
 
 部分工具本身是对 `WorkspaceCommand` 的语义封装（如 WorktreeCreate、WorktreeApply），tools 层负责将用户意图翻译为结构化命令，再由 workspace 执行。

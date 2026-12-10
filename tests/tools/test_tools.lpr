@@ -30,11 +30,13 @@ uses
   code888.config,
   code888.protocol,
   code888.protocol.types,
+  code888.protocol.filechanges,
   code888.tools,
   code888.tools.base,
   code888.tools.errors,
   code888.tools.exec,
   code888.tools.fs,
+  code888.tools.filechanges,
   code888.tools.lsp,
   code888.tools.meta,
   code888.tools.planmode,
@@ -1243,6 +1245,164 @@ begin
     CheckTrue(Pos(FsOutsideRootText('/etc/cron'), Result.Error) > 0, 'writefile leg contains single-source');
   finally
     CleanupTmpDir(TmpDir);
+  end;
+end;
+
+function RunWriteFacts(const ARoot, APath, AText: string;
+  out AResult: TToolResult): Boolean;
+var
+  Ctx: TExecCtx;
+  B: IJsonBuilder;
+  Doc: IJsonDocument;
+begin
+  Ctx := Default(TExecCtx);
+  Ctx.LogicalRoot := ARoot;
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('path'); B.Str(APath);
+  B.Key('content'); B.Str(AText);
+  B.EndObject;
+  CheckTrue(TryJsonParse(B.ToString, Doc), 'write input parses');
+  Result := ToolWriteFile(Ctx, Doc.Root, AResult);
+end;
+
+function DecodeFacts(const AResult: TToolResult): TFileChanges;
+var
+  Err: string;
+begin
+  CheckTrue(AResult.FileChanges <> '', 'applied facts present');
+  CheckTrue(TryFileChangesFromJSON(string(AResult.FileChanges), Result, Err),
+    'applied facts valid: ' + Err);
+end;
+
+procedure TestWriteFileFactsPerCall;
+var
+  Root, Path, FirstSnapshot: string;
+  R1, R2, R3: TToolResult;
+  Facts: TFileChanges;
+begin
+  Root := MakeTmpDir;
+  try
+    Path := PathJoin2(Root, 'sub/facts.txt');
+    CheckTrue(RunWriteFacts(Root, 'sub/facts.txt', '第一像'#13#10, R1), 'create');
+    CheckEqual('第一像'#13#10, ReadFileText(Path), 'created disk bytes');
+    Facts := DecodeFacts(R1);
+    CheckEqual(1, Length(Facts.Files), 'one applied file');
+    CheckEqual('sub/facts.txt', Facts.Files[0].Path, 'display path');
+    CheckEqual(Ord(fcaCreate), Ord(Facts.Files[0].Action), 'create action');
+    CheckTrue(Facts.Files[0].OldKnown and Facts.Files[0].NewKnown, 'complete create');
+    CheckEqual('', Facts.Files[0].OldText, 'create absent before');
+    CheckEqual('第一像'#13#10, Facts.Files[0].NewText, 'create after');
+    CheckFalse(Facts.Files[0].Truncated, 'complete create not truncated');
+    FirstSnapshot := string(R1.FileChanges);
+    CheckTrue(RunWriteFacts(Root, 'sub/facts.txt', 'second', R2), 'first overwrite');
+    Facts := DecodeFacts(R2);
+    CheckEqual(Ord(fcaUpdate), Ord(Facts.Files[0].Action), 'update action');
+    CheckEqual('第一像'#13#10, Facts.Files[0].OldText, 'first overwrite owns before');
+    CheckEqual('second', Facts.Files[0].NewText, 'first overwrite owns after');
+    CheckTrue(RunWriteFacts(Root, 'sub/facts.txt', '', R3), 'second overwrite');
+    CheckEqual('', ReadFileText(Path), 'empty disk after second overwrite');
+    Facts := DecodeFacts(R3);
+    CheckTrue(Facts.Files[0].OldKnown and Facts.Files[0].NewKnown, 'known empty after');
+    CheckEqual('second', Facts.Files[0].OldText, 'second overwrite owns before');
+    CheckEqual('', Facts.Files[0].NewText, 'second overwrite owns after');
+    CheckEqual(FirstSnapshot, string(R1.FileChanges), 'earlier result remains immutable');
+    Facts := DecodeFacts(R2);
+    CheckEqual('second', Facts.Files[0].NewText, 'earlier update not final disk');
+    CheckEqual('written 0 bytes', R3.Text, 'model body preserved');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestWriteFileFactsUnknown;
+var
+  Root, Path, Text: string;
+  R: TToolResult;
+  Facts: TFileChanges;
+begin
+  Root := MakeTmpDir;
+  try
+    Path := PathJoin2(Root, 'facts.txt');
+    Text := StringOfChar('a', kFileChangeTextMaxBytes);
+    CheckTrue(RunWriteFacts(Root, 'facts.txt', Text, R), 'exact cap write');
+    Facts := DecodeFacts(R);
+    CheckTrue(Facts.Files[0].NewKnown, 'exact cap known');
+    CheckEqual(Text, Facts.Files[0].NewText, 'exact cap complete');
+    Text := Text + 'a';
+    CheckTrue(RunWriteFacts(Root, 'facts.txt', Text, R), 'over cap succeeds');
+    Facts := DecodeFacts(R);
+    CheckTrue(Facts.Files[0].OldKnown, 'old exact cap remains known');
+    CheckFalse(Facts.Files[0].NewKnown, 'large new image unknown');
+    CheckEqual('', Facts.Files[0].NewText, 'unknown new has no prefix');
+    CheckTrue(Facts.Files[0].Truncated, 'over cap marked');
+    CheckEqual(Text, ReadFileText(Path), 'large write preserved');
+    CheckTrue(RunWriteFacts(Root, 'facts.txt', 'small', R), 'replace large');
+    Facts := DecodeFacts(R);
+    CheckFalse(Facts.Files[0].OldKnown, 'large before unknown');
+    CheckTrue(Facts.Files[0].NewKnown, 'small after known');
+    WriteFileText(Path, 'binary'#0'old', PermDefault);
+    CheckTrue(RunWriteFacts(Root, 'facts.txt', 'binary'#0'new', R), 'binary write preserved');
+    Facts := DecodeFacts(R);
+    CheckFalse(Facts.Files[0].OldKnown or Facts.Files[0].NewKnown, 'binary sides unknown');
+    CheckEqual('', Facts.Files[0].OldText, 'binary before hidden');
+    CheckEqual('', Facts.Files[0].NewText, 'binary after hidden');
+    CheckTrue(Facts.Files[0].Truncated, 'binary marked incomplete');
+    WriteFileText(Path, #$FF#$FE'bad', PermDefault);
+    CheckTrue(RunWriteFacts(Root, 'facts.txt', 'valid', R), 'replace invalid utf8');
+    Facts := DecodeFacts(R);
+    CheckFalse(Facts.Files[0].OldKnown, 'invalid utf8 before unknown');
+    CheckEqual('', Facts.Files[0].OldText, 'invalid utf8 not recoded');
+    CheckEqual('valid', Facts.Files[0].NewText, 'valid after');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestWriteFileFactsUnreadable;
+var
+  Root, Path, Text: string;
+  R: TToolResult;
+  Facts: TFileChanges;
+begin
+  Root := MakeTmpDir;
+  Path := PathJoin2(Root, 'private.txt');
+  try
+    WriteFileText(Path, 'private-before', PermDefault);
+    Chmod(Path, &200);
+    if TryReadFileText(Path, Text) then
+      Skip('current user/platform can read a write-only fixture');
+    CheckTrue(RunWriteFacts(Root, 'private.txt', 'authorized-after', R), 'write-only replacement succeeds');
+    Facts := DecodeFacts(R);
+    CheckEqual(Ord(fcaUpdate), Ord(Facts.Files[0].Action), 'unreadable still update');
+    CheckFalse(Facts.Files[0].OldKnown, 'unreadable before unknown');
+    CheckEqual('', Facts.Files[0].OldText, 'no unreadable content invented');
+    CheckTrue(Facts.Files[0].Truncated, 'unreadable incomplete');
+    CheckEqual('authorized-after', Facts.Files[0].NewText, 'actual authorized write after');
+    Chmod(Path, &600);
+    CheckEqual('authorized-after', ReadFileText(Path), 'write-only disk replaced');
+  finally
+    if FileExists(Path) then Chmod(Path, &600);
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestWriteFileFactsFailure;
+var
+  Root: string;
+  R: TToolResult;
+begin
+  Root := MakeTmpDir;
+  try
+    CheckTrue(RunWriteFacts(Root, 'ok', 'first', R), 'seed nonempty result');
+    CheckFalse(RunWriteFacts(Root, '../outside', 'bad', R), 'unsafe rejected');
+    CheckEqual('', string(R.FileChanges), 'unsafe has no facts');
+    MkdirAll(PathJoin2(Root, 'directory'), PermDirDefault);
+    CheckFalse(RunWriteFacts(Root, 'directory', 'bad', R), 'write directory fails');
+    CheckEqual('', string(R.FileChanges), 'failed write has no facts');
+    CheckEqual('first', ReadFileText(PathJoin2(Root, 'ok')), 'unrelated file unchanged');
+  finally
+    CleanupTmpDir(Root);
   end;
 end;
 
@@ -6594,6 +6754,243 @@ begin
     AText := Res.Error;
 end;
 
+function RunPatchFacts(const ARoot, APatch: string; ADry: Boolean;
+  out AResult: TToolResult): Boolean;
+var
+  Ctx: TExecCtx;
+  B: IJsonBuilder;
+  Doc: IJsonDocument;
+begin
+  Ctx := Default(TExecCtx);
+  Ctx.LogicalRoot := ARoot;
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('patch'); B.Str(APatch);
+  B.Key('dry_run'); B.Bool(ADry);
+  B.EndObject;
+  CheckTrue(TryJsonParse(B.ToString, Doc), 'patch input parses');
+  Result := ToolApplyPatch(Ctx, Doc.Root, AResult);
+end;
+
+procedure TestPatchFactsLifecycle;
+const
+  Patch = '--- /dev/null'#10'+++ b/life.txt'#10'@@ -0,0 +1,1 @@'#10'+one'#10 +
+    '--- a/life.txt'#10'+++ b/life.txt'#10'@@ -1,1 +1,1 @@'#10'-one'#10'+two'#10 +
+    '--- a/life.txt'#10'+++ /dev/null'#10'@@ -1,1 +0,0 @@'#10'-two'#10;
+var
+  Root: string;
+  R: TToolResult;
+  Facts: TFileChanges;
+begin
+  Root := MakeTmpDir;
+  try
+    CheckTrue(RunPatchFacts(Root, Patch, False, R), 'apply lifecycle');
+    CheckFalse(Exists(PathJoin2(Root, 'life.txt')), 'delete reached disk');
+    Facts := DecodeFacts(R);
+    CheckEqual(3, Length(Facts.Files), 'one fact per applied operation');
+    CheckEqual(0, Facts.Omitted, 'none omitted');
+    CheckEqual(Ord(fcaCreate), Ord(Facts.Files[0].Action), 'created');
+    CheckTrue(Facts.Files[0].OldKnown and Facts.Files[0].NewKnown, 'known create');
+    CheckEqual('', Facts.Files[0].OldText, 'absent create before');
+    CheckEqual('one'#10, Facts.Files[0].NewText, 'create actual after');
+    CheckEqual(Ord(fcaUpdate), Ord(Facts.Files[1].Action), 'updated');
+    CheckEqual('one'#10, Facts.Files[1].OldText, 'update actual before');
+    CheckEqual('two'#10, Facts.Files[1].NewText, 'update actual after');
+    CheckEqual(Ord(fcaDelete), Ord(Facts.Files[2].Action), 'deleted');
+    CheckEqual('two'#10, Facts.Files[2].OldText, 'delete actual before');
+    CheckTrue(Facts.Files[2].NewKnown, 'known absent after delete');
+    CheckEqual('', Facts.Files[2].NewText, 'delete absent after');
+    CheckEqual('{"dry_run":false,"applied":["life.txt","life.txt","life.txt"]}',
+      string(R.Output), 'model body unchanged');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestPatchFactsPartialFailure;
+var
+  Root: string;
+  R: TToolResult;
+  Facts: TFileChanges;
+begin
+  Root := MakeTmpDir;
+  try
+    WriteFileText(PathJoin2(Root, 'note.txt'), 'line one'#10'line two'#10'line three'#10);
+    CheckFalse(RunPatchFacts(Root, kPatchTwoFiles, False, R), 'later missing target fails');
+    CheckFalse(R.Ok, 'whole result failed');
+    CheckTrue(Pos('other.txt', R.Error) > 0, 'failure names later file');
+    CheckEqual('line one'#10'LINE TWO'#10'line three'#10,
+      ReadFileText(PathJoin2(Root, 'note.txt')), 'first file really applied');
+    Facts := DecodeFacts(R);
+    CheckEqual(1, Length(Facts.Files), 'only completed file recorded');
+    CheckEqual('note.txt', Facts.Files[0].Path, 'completed path');
+    CheckEqual('line one'#10'line two'#10'line three'#10, Facts.Files[0].OldText, 'partial before');
+    CheckEqual('line one'#10'LINE TWO'#10'line three'#10, Facts.Files[0].NewText, 'partial after');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestPatchFactsNoMutation;
+var
+  Root, Before: string;
+  R: TToolResult;
+begin
+  Root := MakeTmpDir;
+  try
+    Before := 'line one'#10'line two'#10'line three'#10;
+    WriteFileText(PathJoin2(Root, 'note.txt'), Before);
+    CheckTrue(RunPatchFacts(Root, kPatchModify, True, R), 'dry run validates');
+    CheckEqual('', string(R.FileChanges), 'dry run has no applied facts');
+    CheckEqual(Before, ReadFileText(PathJoin2(Root, 'note.txt')), 'dry run untouched');
+    WriteFileText(PathJoin2(Root, 'note.txt'), 'mismatch');
+    CheckFalse(RunPatchFacts(Root, kPatchModify, False, R), 'first file mismatch');
+    CheckEqual('', string(R.FileChanges), 'zero applied has no facts');
+    WriteFileText(PathJoin2(Root, 'note.txt'), 'bin'#0'ary');
+    CheckFalse(RunPatchFacts(Root, kPatchModify, False, R), 'binary patch rejected');
+    CheckEqual('', string(R.FileChanges), 'binary rejection has no facts');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestPatchFactsEOL;
+const
+  Patch = '--- a/crlf.txt'#10'+++ b/crlf.txt'#10'@@ -1,1 +1,1 @@'#10'-one'#10'+two'#10 +
+    '--- /dev/null'#10'+++ b/fresh.txt'#10'@@ -0,0 +1,1 @@'#10'+fresh'#10;
+var
+  Root: string;
+  R: TToolResult;
+  Facts: TFileChanges;
+begin
+  Root := MakeTmpDir;
+  try
+    WriteFileText(PathJoin2(Root, 'crlf.txt'), 'one'#13#10);
+    CheckTrue(RunPatchFacts(Root, Patch, False, R), 'apply mixed lifecycle');
+    CheckEqual('two'#13#10, ReadFileText(PathJoin2(Root, 'crlf.txt')), 'updated CRLF kept');
+    CheckEqual('fresh'#10, ReadFileText(PathJoin2(Root, 'fresh.txt')), 'new file has own LF default');
+    Facts := DecodeFacts(R);
+    CheckEqual('one'#13#10, Facts.Files[0].OldText, 'unmodified old bytes');
+    CheckEqual(ReadFileText(PathJoin2(Root, 'crlf.txt')), Facts.Files[0].NewText, 'actual CRLF after');
+    CheckEqual(ReadFileText(PathJoin2(Root, 'fresh.txt')), Facts.Files[1].NewText, 'actual create after');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestPatchFactsRawEncoding;
+const
+  Patch = '--- a/encoded.txt'#10'+++ b/encoded.txt'#10'@@ -1,1 +1,1 @@'#10'-one'#10'+two'#10;
+var
+  Root, Path: string;
+  R: TToolResult;
+  Facts: TFileChanges;
+begin
+  Root := MakeTmpDir;
+  Path := PathJoin2(Root, 'encoded.txt');
+  try
+    WriteFileText(Path, #$EF#$BB#$BF'one'#10);
+    CheckTrue(RunPatchFacts(Root, Patch, False, R), 'patch BOM text');
+    Facts := DecodeFacts(R);
+    CheckTrue(Facts.Files[0].OldKnown, 'UTF8 BOM remains valid text');
+    CheckEqual(#$EF#$BB#$BF'one'#10, Facts.Files[0].OldText, 'before is raw BOM bytes');
+    CheckEqual('two'#10, Facts.Files[0].NewText, 'after is actual write bytes');
+    WriteFileText(Path, #$FF#$FE'o'#0'n'#0'e'#0#10#0);
+    CheckTrue(RunPatchFacts(Root, Patch, False, R), 'existing UTF16 patch behavior preserved');
+    Facts := DecodeFacts(R);
+    CheckFalse(Facts.Files[0].OldKnown, 'binary UTF16 before unknown');
+    CheckEqual('', Facts.Files[0].OldText, 'decoded before not presented as raw');
+    CheckTrue(Facts.Files[0].Truncated, 'binary before marked incomplete');
+    CheckEqual('two'#10, Facts.Files[0].NewText, 'UTF8 actual after');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestPatchFactsTotalBudget;
+var
+  Root, Patch, Text, Err: string;
+  R: TToolResult;
+  Facts: TFileChanges;
+  I, Complete: Integer;
+begin
+  Root := MakeTmpDir;
+  try
+    Text := StringOfChar('z', 49151);
+    Patch := '';
+    for I := 0 to 7 do
+      Patch := Patch + '--- /dev/null'#10'+++ b/f' + IntToStr(I) +
+        '.txt'#10'@@ -0,0 +1,1 @@'#10'+' + Text + #10;
+    CheckTrue(RunPatchFacts(Root, Patch, False, R), 'large batch applies');
+    Facts := DecodeFacts(R);
+    CheckEqual(8, Length(Facts.Files), 'all paths kept');
+    CheckEqual(0, Facts.Omitted, 'text budget uses unknown side');
+    CheckTrue(ValidateFileChanges(Facts, Err), 'aggregate within protocol budget');
+    Complete := 0;
+    for I := 0 to High(Facts.Files) do
+    begin
+      CheckEqual(Text + #10, ReadFileText(PathJoin2(Root, 'f' + IntToStr(I) + '.txt')), 'large disk exact');
+      CheckTrue(Facts.Files[I].OldKnown, 'create absent remains known');
+      if Facts.Files[I].NewKnown then
+      begin
+        Inc(Complete);
+        CheckEqual(Text + #10, Facts.Files[I].NewText, 'complete image only');
+      end
+      else
+      begin
+        CheckEqual('', Facts.Files[I].NewText, 'budget unknown contains no prefix');
+        CheckTrue(Facts.Files[I].Truncated, 'budget omission marked');
+      end;
+    end;
+    CheckEqual(5, Complete, 'deterministic complete-side budget');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestFileFactsCollectorLimits;
+var
+  Root, Err: string;
+  R: TToolResult;
+  Actual, Collected: TFileChanges;
+  Change: TFileChange;
+  I: Integer;
+begin
+  Root := MakeTmpDir;
+  try
+    CheckTrue(RunWriteFacts(Root, 'fact', 'tiny', R), 'real source result');
+    Actual := DecodeFacts(R);
+    Collected := Default(TFileChanges);
+    for I := 1 to kFileChangesMaxFiles + 1 do
+      AppendAppliedChange(Collected, Actual.Files[0]);
+    Change := Actual.Files[0];
+    Change.Path := StringOfChar('p', kFileChangePathMaxBytes + 1);
+    AppendAppliedChange(Collected, Change);
+    PublishFileChanges(Collected, R);
+    Actual := DecodeFacts(R);
+    CheckEqual(kFileChangesMaxFiles, Length(Actual.Files), 'count capped');
+    CheckEqual(2, Actual.Omitted, 'omitted count');
+    CheckTrue(ValidateFileChanges(Actual, Err), 'collector valid');
+    Collected := Default(TFileChanges);
+    AppendAppliedChange(Collected, Change);
+    CheckEqual(0, Length(Collected.Files), 'invalid display path omitted');
+    CheckEqual(1, Collected.Omitted, 'invalid path accounted');
+    Collected.Omitted := -1;
+    PublishFileChanges(Collected, R);
+    CheckTrue(R.Ok, 'display publication error preserves success');
+    CheckEqual('written 4 bytes', R.Text, 'display error preserves model text');
+    CheckEqual('', string(R.FileChanges), 'invalid display degrades to absent');
+    Change := CaptureBeforeWrite(Root, 'directory');
+    CheckFalse(Change.OldKnown, 'nonregular image unknown without reading');
+    Change := CaptureBeforeWrite(PathJoin2(Root, 'missing'), 'missing');
+    CompleteFileWrite(Change, '');
+    CheckEqual(Ord(fcaCreate), Ord(Change.Action), 'verified absent create');
+    CheckTrue(Change.OldKnown and Change.NewKnown, 'empty creation complete');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
 procedure TestPatchParseModify;
 var
   Files: TPatchFileArray;
@@ -10426,6 +10823,10 @@ begin
   T.Test('T4 git diff hunk equivalence (old/new)', @TestT4ToolGitDiffHunkEquivalence);
 
   { WriteFile }
+  T.Test('file facts write per call', @TestWriteFileFactsPerCall);
+  T.Test('file facts unknown images', @TestWriteFileFactsUnknown);
+  T.Test('file facts write failure', @TestWriteFileFactsFailure);
+  T.Test('file facts unreadable before', @TestWriteFileFactsUnreadable);
   T.Test('writefile ok', @TestWriteFileOk);
   T.Test('writefile empty content ok', @TestWriteFileEmptyContentOk);
   T.Test('writefile outside root', @TestWriteFileOutsideRoot);
@@ -10632,6 +11033,13 @@ begin
   T.Test('question single rejects two', @TestQuestionSingleTwo);
 
   { Wave 1 刀 4：补丁工具 ApplyPatch }
+  T.Test('file facts patch lifecycle', @TestPatchFactsLifecycle);
+  T.Test('file facts partial failure', @TestPatchFactsPartialFailure);
+  T.Test('file facts no mutation', @TestPatchFactsNoMutation);
+  T.Test('file facts actual EOL', @TestPatchFactsEOL);
+  T.Test('file facts raw encoding', @TestPatchFactsRawEncoding);
+  T.Test('file facts total budget', @TestPatchFactsTotalBudget);
+  T.Test('file facts collector limits', @TestFileFactsCollectorLimits);
   T.Test('patch parse modify', @TestPatchParseModify);
   T.Test('patch parse create delete', @TestPatchParseCreateDelete);
   T.Test('patch parse garbage fails', @TestPatchParseGarbage);

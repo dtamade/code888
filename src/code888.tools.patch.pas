@@ -162,6 +162,7 @@ uses
   code888.shared.jsonscalar,
   code888.tools.errors,
   code888.tools.fs,
+  code888.tools.filechanges,
   code888.tools.truncate;
 
 const
@@ -897,26 +898,31 @@ end;
 function ToolApplyPatch(const ACtx: TExecCtx; const AInput: TJsonValue;
   out AResult: TToolResult): Boolean; overload;
 
-  function Fail(const AMsg: string): Boolean;
-  begin
-    AResult := MakeErrResultCtx(TOOL_APPLYPATCH, ACtx.LogicalRoot, AInput, AMsg);
-    Result := False;
-  end;
-
 var
   PatchText: string;
   DryRun: Boolean;
   V: TJsonValue;
   Files: TPatchFileArray;
   AppliedList: TStringArray;
-  Err, Target, Full, Content: string;
+  Err, Target, Full, Content, NewContent: string;
   OrigLines, NewLines: TStringArray;
   OrigEnds, NewEnds: Boolean;
   OrigEOL: string;
   FI: Integer;
   B: IJsonBuilder;
+  Change: TFileChange;
+  Changes: TFileChanges;
+
+  function Fail(const AMsg: string): Boolean;
+  begin
+    AResult := MakeErrResultCtx(TOOL_APPLYPATCH, ACtx.LogicalRoot, AInput, AMsg);
+    PublishFileChanges(Changes, AResult);
+    Result := False;
+  end;
+
 begin
   AResult := Default(TToolResult);
+  Changes := Default(TFileChanges);
   if not AInput.IsObject then
     Exit(Fail(ToolInputMustBeObjectText));
   PatchText := GetStrField(AInput, 'patch');
@@ -941,6 +947,8 @@ begin
       if not IsPathSafe(ACtx.LogicalRoot, Target) then
         Exit(Fail(PatchOutsideRootText(Target)));
       Full := PathNormalize(PathJoinN([ACtx.LogicalRoot, Target]));
+      Content := '';
+      OrigEOL := 'lf';
       if Files[FI].IsCreate then
       begin
         if FileExists(Full) then
@@ -950,11 +958,12 @@ begin
       end
       else
       begin
-        OrigEOL := 'lf';
         if not FileExists(Full) then
           Exit(Fail(PatchTargetNotFoundText(Target)));
         if FileSize(Full) > kPatchMaxFileBytes then
           Exit(Fail(PatchTargetTooLargeText(Target)));
+        if not DryRun then
+          Change := CaptureBeforeWrite(Full, Target);
         try
           Content := ReadFileText(Full);
         except
@@ -984,26 +993,40 @@ begin
       end
       else if not DryRun then
       begin
+        NewContent := JoinPatchLines(NewLines, NewEnds, OrigEOL);
         try
           MkdirAll(PathDir(Full), PermDirDefault);
           { T8：覆盖保留原 mode（同 fs.WriteFile；新建走默认）。 }
           if Exists(Full) then
             try
-              WriteFileText(Full, JoinPatchLines(NewLines, NewEnds, OrigEOL), Stat(Full).Permission);
+              WriteFileText(Full, NewContent, Stat(Full).Permission);
             except
               on E: ECore do
-                WriteFileText(Full, JoinPatchLines(NewLines, NewEnds, OrigEOL), PermDefault);
+                WriteFileText(Full, NewContent, PermDefault);
               on E: ENextPasError do
-                WriteFileText(Full, JoinPatchLines(NewLines, NewEnds, OrigEOL), PermDefault);
+                WriteFileText(Full, NewContent, PermDefault);
             end
           else
-            WriteFileText(Full, JoinPatchLines(NewLines, NewEnds, OrigEOL), PermDefault);
+            WriteFileText(Full, NewContent, PermDefault);
         except
           on E: ECore do
             Exit(Fail(PatchWriteFailedText(Target)));
           on E: ENextPasError do
             Exit(Fail(PatchWriteFailedText(Target)));
         end;
+      end;
+      if not DryRun then
+      begin
+        if Files[FI].IsCreate then
+          Change := AppliedTextChange(Target, fcaCreate, '', NewContent)
+        else if Files[FI].IsDelete then
+        begin
+          Change.Action := fcaDelete;
+          CompleteFileWrite(Change, '');
+        end
+        else
+          CompleteFileWrite(Change, NewContent);
+        AppendAppliedChange(Changes, Change);
       end;
       SetLength(AppliedList, Length(AppliedList) + 1);
       AppliedList[High(AppliedList)] := Target;
@@ -1023,6 +1046,7 @@ begin
   B.EndArray;
   B.EndObject;
   AResult := MakeToolResultOkJson('', TOwnedJson(B.ToString));
+  PublishFileChanges(Changes, AResult);
   Result := True;
 end;
 

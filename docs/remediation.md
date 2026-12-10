@@ -460,9 +460,9 @@ code888 0.2.0 的强项是**可验证内核**：
 - **完成标准**：WriteFile/ApplyPatch 的真实已应用变更有单源呈现；Zed 工具卡 diff 可读，所有边界有定向测试，文档同步。本卡按 protocol→tools→ACP 模块串行完成，不扩展到命令执行的全目录追踪。
 - **下一步**：先在 protocol CONTRACT 冻结 additive 文件变更事实与有界 codec，写 roundtrip/坏类型/旧消息缺字段门；再进入 tools 模块，用真实 WriteFile 连续覆盖失败测试钉住两次 call 各自的 old/new。close 与 EOF 生命周期已交付，本卡作为编辑 diff 的阻塞前置。
 
-- **protocol 切片（2026-12-11，R17）**：DONE。`TToolResult.FileChanges` 使用不可变 owned JSON；`protocol.filechanges` 严格有界 codec，Part/Message/view/独立结果同源，构造与清理保证无残留。protocol 97/0/0、session 持久化/隔离门 1/0/0、直接 provider252/runtime25/tools405/ACP14 全绿；删 old-image 编码负控 95/2/0。真实 CLI 八场景 6+2 分段通过；证据 `docs/plans/verify/ifilefacts-protocol.log`。本卡执行捕获和 ACP diff 仍 OPEN；第一执行步细化为 I01a-d2。
+- **protocol 切片（2026-12-11，R17）**：DONE。`TToolResult.FileChanges` 使用不可变 owned JSON；`protocol.filechanges` 严格有界 codec，Part/Message/view/独立结果同源，构造与清理保证无残留。protocol 97/0/0、session 持久化/隔离门 1/0/0、直接 provider252/runtime25/tools405/ACP14 全绿；删 old-image 编码负控 95/2/0。真实 CLI 八场景 6+2 分段通过；证据 `docs/plans/verify/ifilefacts-protocol.log`。执行捕获已由R18 tools切片完成；runtime错误保留/多目标锁/ACP diff 分别依 d3/d4/父卡后续推进。
 
-### I01a-d2 授权后文件变更捕获（protocol 切片派生，下一刀）
+### I01a-d2 授权后文件变更捕获（protocol 切片派生，R18 DONE）
 
 - **问题与证据**：`src/code888.tools.fs.pas::ToolWriteFile` 目前 `WriteFileText` 后只回 `written N bytes`；`src/code888.tools.patch.pas::ToolApplyPatch` 的返回只含 applied 结果。R17 protocol 已有 FileChanges 通道，真实执行层尚未填写，ACP 仍无已应用 diff。
 - **根因**：old/new 生命周期止于执行栈，既有结果正文服务模型，没有独立呈现快照捕获；最终磁盘读取不能区分连续调用。
@@ -472,6 +472,28 @@ code888 0.2.0 的强项是**可验证内核**：
 - **测试**：真实 WriteFile 新建→连续覆盖两次，断言每次 old/new 和实际磁盘一致；patch 新建/修改/删除/dry-run/部分失败；权限拒绝证明捕获点未进入；边界与锁序定向回归。负控去掉旧像记录，点名 old/new 归属失败。
 - **完成标准**：真实工具执行结果包含有界准确事实，所有失败边界通过；tools CONTRACT/README 与证据同步并本地提交。ACP/Zed 显示保持后续模块完成标准。
 - **第一步**：读 tools CONTRACT，先写实际 ToolWriteFile 连续覆盖的失败用例，随后把捕获收敛到权限后、写入锁内的单一 owner。
+
+- **处置（R18）**：tools 切片 DONE。真实写/补丁产生有界快照，部分失败保留已完成项；未知/预算/换行/BOM门覆盖。tools416+k8 7+真实runtime拒绝1=424/0/0，旧像负控6/5/0，证据 `docs/plans/verify/ifilefacts-tools.log`。本地提交，无新CI；runtime错误保留与多目标锁转 d3/d4，ACP/Zed仍OPEN。
+
+### I01a-d3 runtime 错误封装保留已应用事实（R18 派生，下一刀）
+
+- **问题与证据**：R18 的真实 ToolApplyPatch 第二文件缺席用例返回 False，同时首文件已写且 FileChanges 含当次 old/new；`src/code888.runtime.turn.pas::RunOneToolCall` 在 Invoke=False 或 Ok=False 时用 MakeToolResultError 重建，丢掉 FileChanges。
+- **根因**：模型错误归一化重建整个结果；添加显示事实后没有保留独立 payload。
+- **目标形态**：执行结果错误归一化仍保留 owned FileChanges，Id/stage/error 沿旧契约；成功/截断/Part/事件/会话恢复同一路透传，权限拒绝和未执行分支没有事实。
+- **范围**：runtime 单模块 RunOneToolCall 与相关波次结果归一化；复用 protocol/types 和 tools 的已实现快照；测试在 tests/phase1 经过真实 runtime + 真实补丁。工具文件锁/ACP 投影分别后继。
+- **测试**：真实 runtime 两文件补丁首项成功/次项失败，断言磁盘、错误、call id、事件/恢复快照一致；连续写不串像；拒绝/dry-run 零事实；负控恢复旧错误重建应点名快照丢失。
+- **完成标准**：生产错误/成功两路保留已应用事实，定向门通过，CONTRACT/证据/进度同轮提交。
+- **第一步**：在现有 runtime 工具测试夹具加入实际 ApplyPatch 部分失败→session tool_result 的失败门。
+
+### I01a-d4 多目标补丁路径锁（R18 派生，OPEN）
+
+- **问题与证据**：`docs/tools/CONTRACT.md` §6.1 与 `tools.flock.PathExtractKindOf/PatchFirst` 当前只提取首个 +++；runtime.filelane 仅持该路径。跨会话写补丁后续目标可并发，执行前像不具跨会话完整隔离。
+- **根因**：文件 lane 用单路径状态承载多目标工具，串行 turn 仅约束本会话。
+- **目标形态**：从生产 patch 解析单源提取全部实际目标（含删除 old path），规范化去重排序后按固定顺序取写锁；失败/取消释放所有已持锁；无递归取同锁，继续复用 SharedPathLockTable。
+- **范围**：tools 的目标提取纯面先闭环，再 runtime.filelane 接线；禁止在 ToolApplyPatch 内叠取 runtime 已持的非重入锁。
+- **测试**：两会话首目标不同/共享后目标时互斥，反序目标无死锁，删除路径/重复目标/取消/失败清槽；旧只锁首目标负控必须失败。
+- **完成标准**：多目标已授权执行拥有全目标锁，现有调度帽与路径安全保持，针对跨会话的屏障门通过。
+- **第一步**：读 tools.flock 与 runtime.filelane CONTRACT，基于 ParseUnifiedPatch 制定全目标提取接口与失败门；在 d3 后、ACP diff 验收前实施。
 
 ### I01a-e ACP EOF 排空与所有者生命周期（R15 复核派生，DONE）
 

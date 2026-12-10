@@ -117,3 +117,6 @@ tools-assemble 阶段修订本 allowlist。`workspace.worktree→workspace` 与
 4. `make test-workspace test-worktree test-tools` 绿；`time sh scripts/check-modules.sh` 与
    `docs/plans/layer-mapping.md` §8 基线差 `≤20%`（脚本仅增注释分支，热路径零改；
    `src/` 注释零热路径，性能零影响）。
+
+
+I01a-d2 增补：`code888.tools.filechanges` 属 tools-base 中性事实捕获叶，只有 protocol + core 依赖；fs/patch 可向它依赖，禁止其回指 tools 实现/注册/门面。现行分类与拒绝规则在 check-modules.sh 同批更新。

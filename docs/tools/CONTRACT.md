@@ -1451,3 +1451,26 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 - 门测：`test_permission` 147/0/0（含 F02 pipeline/reviewer）、`test_phase1` 244/0/0（真实 ReadFile 收据断言）。
 
 本文件作为 tools 层稳定契约。S1-S10 深化结论已纳入。
+
+## 15. 已应用文件变更事实（I01a-d2）
+
+`ToolWriteFile` / `ToolApplyPatch` 在运行时已完成权限、pre-hook、schema 与 file-lane 准入后才调用。工具在 `IsPathSafe` 成功后捕获前像；每个实际成功写入/删除后，用执行栈内的原文和实际写入文本形成 `TToolResult.FileChanges`。结果正文与旧调用签名保持。
+
+- owner = `tools.filechanges`，调用方 = fs/patch；扩展工具复用同一捕获/预算/发布接口。通用 IO 复用 core.fs + core.io.ReadAllLimited，UTF-8 用 core.text.utf8，schema/上限/编码复用 protocol.filechanges。
+- patch 前像单独复用有界原字节捕获；core ReadFileText 供既有补丁应用语义使用（会剥 BOM/转码），显示快照保持原始 UTF-8 BOM，UTF-16/NUL 显式 unknown。
+- 完整 UTF-8 无 NUL 且侧文本 ≤64KiB 才 known；超帽/二进制/读取失败整侧 unknown、文本空、truncated=true。缺席由 Lstat 的 ENotFoundError 确认，新建前像和删除后像 known 空。未知存在性按 update，保持保守。
+- 发布最多64项、path≤4096B、decoded合计≤256KiB。总预算不足时整侧降为 unknown；路径无效/无剩余元数据预算/数量超帽记 omitted。没有已应用项时字段缺席。捕获/发布异常只影响呈现，保留既有执行结果。
+- dry-run/路径拒绝/零应用失败无事实；批量部分成功后失败仍附已完成项。每次调用单独拥有快照，同文件多次修改不事后读最终磁盘归因。
+- 当前锁边界沿现行 §6.1：WriteFile 单目标受 runtime lane 保护；ApplyPatch 仅首个目标受路径锁，多目标跨会话隔离待下一切片。外部进程可改文件，本功能不宣称文件系统事务或全目录追踪。runtime 错误结果重建的保留与 ACP 投影在后续模块验收。
+
+### 五仓取舍（2026-12-11）
+
+| 对照 | 打开的源码 | 选择与理由 |
+|---|---|---|
+| grok-build | `crates/codegen/xai-grok-tools/src/types/output.rs::ApplyPatchFileResult`、`implementations/opencode/write/mod.rs::run` | 采用 result-owned old/new 与每次写入独立归因；UTF-8 采用严格校验以保留字节真实性。 |
+| codex | `codex-rs/apply-patch/src/lib.rs::AppliedPatchChange` | 采用每次成功写后登记 applied delta；部分失败保留此前事实。 |
+| opencode | `packages/cli/src/acp/permission.ts::withCompletedDiffs` | 采纳同文件多次改写不能用最终磁盘重建的限制；本层直接保留当次实际文本。 |
+| deepseek-harness | `packages/core/tools/src/presentation.ts::DiffResultView` | 采用执行后显示事实与模型正文分离；复用 protocol owned 通道。 |
+| t3code | `packages/provider-opencode/src/server/toolItems.ts` | 采用 provider-neutral 文件变更投影；工具保持独立于编辑器。 |
+
+验证：真实新建→两次覆盖、patch create/update/delete/dry-run/后项失败/CRLF、二进制/坏UTF-8/侧与总量预算、失败与副本隔离；去掉旧像负控须点名连续调用归因失败。迁移：消费方可选读取 FileChanges；模型 wire 与配置/CLI 无变化。

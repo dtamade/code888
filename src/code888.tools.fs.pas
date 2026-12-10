@@ -60,7 +60,8 @@ uses
   nextpas.core.path,
   code888.workspace.permission,
   code888.tools.errors,
-  code888.tools.truncate;
+  code888.tools.truncate,
+  code888.tools.filechanges;
 
 { R719 越根文案单源实现（与 kFsOutsideRootPrefix 同词；改词即三腿同红）。 }
 function FsOutsideRootText(const ARelPath: string): string;
@@ -562,6 +563,8 @@ function ToolWriteFile(const ACtx: TExecCtx; const AInput: TJsonValue; out AResu
 var
   PathVal, ContentVal: TJsonValue;
   RelPath, FullPath, Content: string;
+  Change: TFileChange;
+  Changes: TFileChanges;
 begin
   AResult := Default(TToolResult);
   if not AInput.IsObject then
@@ -594,6 +597,8 @@ begin
     Exit(False);
   end;
   FullPath := PathNormalize(PathJoinN([ACtx.LogicalRoot, RelPath]));
+  Changes := Default(TFileChanges);
+  Change := CaptureBeforeWrite(FullPath, RelPath);
   try
     MkdirAll(PathDir(FullPath), PermDirDefault);
     { T8：覆盖保留原 mode（经 core Stat 门面读旧权限；新建/读失败走默认；
@@ -610,6 +615,9 @@ begin
     else
       WriteFileText(FullPath, Content, PermDefault);
     AResult := MakeToolResultOkText('', 'written ' + IntToStr(Length(Content)) + ' bytes');
+    CompleteFileWrite(Change, Content);
+    AppendAppliedChange(Changes, Change);
+    PublishFileChanges(Changes, AResult);
     Result := True;
   except
     on E: Exception do

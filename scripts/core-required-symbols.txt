@@ -261,3 +261,9 @@ NewSecretServiceStore	-	Linux Secret Service 后端
 NewMacKeychainStore	-	macOS Keychain 后端
 
 UTF8ValidString	a038c292ab	I01a-d protocol.filechanges 完整文本 UTF-8 验证（只读已落 origin/main 能力）
+
+# I01a-d2：有界执行前像（纯消费，core a038c292ab 已有）
+ReadAllLimited	a038c292ab	文件前像增长仍有界，复用 core.io 读取循环
+BytesToString	a038c292ab	原文字节转 owned string（不转码）
+ENotFoundError	a038c292ab	缺席与不可读分开，保守判定 create/update
+Lstat	a038c292ab	检测存在性与特殊文件，失败仅影响呈现
