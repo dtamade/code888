@@ -19393,3 +19393,13 @@
 - 验证：真实ChangeSetBuild缺目标门先红0/1/0→六门6/0/0；首目标负控3/3/0、遗漏delete负控4/2/0，两次恢复SHA256=931ca932…；恢复后make test-tools及绝对phase1/code888构建rc0（36.509秒，tools422/0/0+k8 7/0/0），timeout600 test_phase1 **252/0/0 rc0**（45.994秒），直接消费者合计 **681/0/0**。docs-check/docstruth/modules rc0（GEN4327，381units/3738edges，无新边），git diff--check rc0；证据 `docs/plans/verify/patch-targets.log`。
 - 结论：tools切片DONE、整张d4卡runtime仍OPEN。纯接口零IO/权限/锁；精确去重保解析拼写，根/别名归一留后继；无CLI/config/会话迁移，不复跑刚完成的全项目门、不推送/新CI。R21全量结论对应1eb2cdf4冻结树，当前按影响范围扩展。
 - 下一步：**I01a-d4 runtime多目标路径锁**。先真实FileLaneAcquireBudget后目标/纯删除竞争红门，再双runtime生产ApplyPatch屏障；串行/parallel传实际Invoke相同LogicalRoot，统一身份/去重排序/单剩余预算/取消失败逆序释放。之后ACP/Zed diff；D01b/E02外部阻塞保持。
+
+
+## R23 — runtime补丁跨会话全目标锁（2026-12-11）
+
+- 时间：开始2026-12-11 06:12，结束2026-12-11 06:31（+0800）。
+- 目标：从实际RunTurnText入口确定性复现补丁第二目标和纯删除漏锁，闭环runtime全目标词法锁。
+- 改动：基线8c1bfb83单main干净；runtime.turn.filelane新增FileLanePaths，复用tools.patch解析全目标/core StringsUnique字节排序去重，以实际Invoke上下文快照LogicalRoot统一串行/worker/wave键；PathsHeld/PathCount占位前分配、失败取消异常逆序释放还门。tests/runtime新增8真实竞争+3低层身份/超时/拒绝hook异常门；tools.flock仅更新兼容辅助注释、行为零变。能力登记StringsUnique与5条新依赖边、module-registry、runtime/tools契约/README/focused、ACP下一步、整改卡/路线图/CHANGELOG/testing/findings同步；core零改动。
+- 验证：生产双runtime后目标/删除屏障先红 **0/2/0**（旧表Waiters=0、contender invoked=True）→ **2/0/0**，扩8态 **8/0/0**。原单路径提取裁掉文件名前导空格补门 **2/1/0**→原始文本+表键边界修正后 **3/0/0**。生产退回首目标的第二目标/删除两门、删除root连接的别名门各 **0/1/0**；逐字节恢复lane SHA4ccf0391…。`make test-runtime test-phase1 test-acp <绝对test_agent> code888`rc0（236.593秒，17套572/0/0）；`timeout600 test_agent` **192/0/0 rc0**（42.037秒）；合计 **764/0/0**。真实`python3 scripts/check_acp.py build/bin/code888`八场景通过（11.398秒）；旧五项评审源码/捕获/CI历史核对均在。docs-check/docstruth/modules/core rc0（GEN4338、381units/3743edges，core29afb/234缺0；曾重复登记单元已去重），git diff--check rc0；证据 `docs/plans/verify/runtime-path-locks.log`。
+- 结论：I01a-d4 DONE（R22 tools+R23 runtime），词法路径锁范围与兼容迁移见runtime CONTRACT §3.16；符号链接/硬链接/外部进程写入不在本轮隔离保证内。未改变CLI/config/会话格式；低层lane相对路径调用方需明确绝对根，持有记录不复制。无core改动/推送/新CI/新Zed截图；R21全量4168/0/6仍对应冻结1eb2cdf4，当前按直接影响回归。
+- 下一步：**I01a-d5 ACP已应用文件变更投影**。真实host.EmitToolResult仅status/rawOutput，尚未消费file_changes；先真实连续WriteFile逐call旧新像diff失败门，再有界纯投影/CLI/真实Zed diff/删除/取消恢复。D01b/E02外部阻塞保持，计划命名捕获更新到本轮最终SHA。

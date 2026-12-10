@@ -16,6 +16,7 @@ unit code888.runtime.turn.filelane;
 interface
 
 uses
+  nextpas.core.base,
   nextpas.core.thread.intf,
   nextpas.core.json.value,
   nextpas.core.time,
@@ -27,14 +28,16 @@ uses
   code888.tools.truncate;
 
 type
-  { 通道占位三元（Acquire 占位，Release 归还；GateChannel 为实际占位通道，
+  { PathCount是PathsHeld已成功取锁的前缀；先分配集合再取锁，异常可无分配释放。
+    Acquire 占位，Release 归还；GateChannel 为实际占位通道，
     file=双门其余=单门，Release 据此归还——通道与占位一一对应；
     D2-T6：GateWaitMs 为本次 Acquire 门侧等待毫秒，快径即 0，供审计载荷，
     只加观测不改判定）。 }
   TTurnFileLane = record
     GateHeld: Boolean;
     GateChannel: TSchedChannel;
-    PathHeld: string;
+    PathsHeld: TStringArray;
+    PathCount: Integer;
     PathMode: TPathLockMode;
     GateWaitMs: Int64;
   end;
@@ -46,11 +49,11 @@ type
   { T-22：批内 wave 规划资源键（纯数据；规划器只比较，不占位）。
     Parallel=能力声明可并行且只读且非硬独占通道（exec/agent 恒独占）；
     Channel=SchedChannelOfSpec 真身通道（配额分层）；
-    Path/Exclusive=file 通道同路径冲突键（写独占；读共享）。 }
+    Paths/Exclusive=file 通道全目标冲突键（写独占；读共享）。 }
   TToolWaveItem = record
     Parallel: Boolean;
     Channel: TSchedChannel;
-    Path: string;
+    Paths: TStringArray;
     Exclusive: Boolean;
   end;
 
@@ -63,7 +66,7 @@ type
 { 单调用资源键提取（AInput 须为已解析对象；解析失败传空对象即可——
   file 通道无路径键，仍按通道配额分层）。 }
 function ToolWaveItemOf(const ACall: TToolCall; const ASpec: TToolSpec;
-  const AInput: TJsonValue): TToolWaveItem;
+  const AInput: TJsonValue; const ALogicalRoot: string = ''): TToolWaveItem;
 
 { 两调用能否同 wave（False=必须分层：任一不可并行、或 file 同路径写冲突）。 }
 function ToolWaveItemsConflict(const A, B: TToolWaveItem): Boolean;
@@ -87,7 +90,8 @@ function FileLaneAcquire(var ALane: TTurnFileLane; const ACall: TToolCall;
   const ASpec: TToolSpec; const AInput: TJsonValue; AGate: TSchedGate;
   ATbl: TPathLockTable;
   ACancel: ICancellationToken; AHook: TFileLaneHookFn; AHookCtx: Pointer;
-  out APart: TPart; out AChannel: TSchedChannel; out ARefusal: string): Boolean;
+  out APart: TPart; out AChannel: TSchedChannel; out ARefusal: string;
+  const ALogicalRoot: string = ''): Boolean;
 procedure FileLaneRelease(var ALane: TTurnFileLane; AGate: TSchedGate;
   ATbl: TPathLockTable);
 { D2-T1：exec 单占位判定单源（filelane 已持 scExec 即 True，窄槽跳过二次占位；
@@ -102,18 +106,75 @@ function FileLaneAcquireBudget(var ALane: TTurnFileLane; const ACall: TToolCall;
   ATbl: TPathLockTable;
   ACancel: ICancellationToken; AHook: TFileLaneHookFn; AHookCtx: Pointer;
   ABudgetMs: Int64;
-  out APart: TPart; out AChannel: TSchedChannel; out ARefusal: string): Boolean;
+  out APart: TPart; out AChannel: TSchedChannel; out ARefusal: string;
+  const ALogicalRoot: string = ''): Boolean;
+
+{ 统一准入与wave的有序、去重词法身份；失败无目标集。 }
+function FileLanePaths(const ACall: TToolCall; const AInput: TJsonValue;
+  const ALogicalRoot: string; out APaths: TStringArray; out AError: string): Boolean;
 
 implementation
+
+uses
+  nextpas.core.path,
+  nextpas.core.text.strings,
+  nextpas.core.text.conv,
+  code888.tools.patch;
+
+function FileLanePaths(const ACall: TToolCall; const AInput: TJsonValue;
+  const ALogicalRoot: string; out APaths: TStringArray; out AError: string): Boolean;
+var
+  Kind: TPathExtractKind;
+  Raw: string;
+  I: Integer;
+begin
+  APaths := nil;
+  AError := '';
+  Kind := PathExtractKindOf(ACall.Name);
+  case Kind of
+    pekSingle:
+      begin
+        Raw := code888.tools.patch.GetStrField(AInput, 'path');
+        if (Raw = '') and (LowerCase(ACall.Name) = 'listdir') then Raw := '.';
+        if Raw <> '' then
+        begin
+          SetLength(APaths, 1);
+          APaths[0] := Raw;
+        end;
+      end;
+    pekPatchFirst:
+      begin
+        Raw := code888.tools.patch.GetStrField(AInput, 'patch');
+        if not PatchTargetPaths(Raw, APaths, AError) then Exit(False);
+      end;
+  end;
+  for I := 0 to High(APaths) do
+  begin
+    if not PathIsAbsolute(APaths[I]) then
+    begin
+      if not PathIsAbsolute(ALogicalRoot) then
+      begin
+        APaths := nil;
+        AError := 'file lane: absolute logical root required';
+        Exit(False);
+      end;
+      APaths[I] := PathJoinN([ALogicalRoot, APaths[I]]);
+    end;
+    APaths[I] := Trim(PathToSlash(PathNormalize(APaths[I])));
+  end;
+  APaths := StringsUnique(APaths);
+  Result := True;
+end;
 
 function FileLaneAcquire(var ALane: TTurnFileLane; const ACall: TToolCall;
   const ASpec: TToolSpec; const AInput: TJsonValue; AGate: TSchedGate;
   ATbl: TPathLockTable;
   ACancel: ICancellationToken; AHook: TFileLaneHookFn; AHookCtx: Pointer;
-  out APart: TPart; out AChannel: TSchedChannel; out ARefusal: string): Boolean;
+  out APart: TPart; out AChannel: TSchedChannel; out ARefusal: string;
+  const ALogicalRoot: string): Boolean;
 begin
   Result := FileLaneAcquireBudget(ALane, ACall, ASpec, AInput, AGate, ATbl,
-    ACancel, AHook, AHookCtx, kSchedTurnEnterTimeoutMs, APart, AChannel, ARefusal);
+    ACancel, AHook, AHookCtx, kSchedTurnEnterTimeoutMs, APart, AChannel, ARefusal, ALogicalRoot);
 end;
 
 function ExecLaneAlreadyHeld(const ALane: TTurnFileLane): Boolean;
@@ -139,38 +200,35 @@ begin
 end;
 
 function ToolWaveItemOf(const ACall: TToolCall; const ASpec: TToolSpec;
-  const AInput: TJsonValue): TToolWaveItem;
+  const AInput: TJsonValue; const ALogicalRoot: string): TToolWaveItem;
 var
-  Kind: TPathExtractKind;
+  Err: string;
 begin
+  Result := Default(TToolWaveItem);
   Result.Channel := SchedChannelOfSpec(ASpec);
-  { 只读 + 能力声明 + 非硬独占通道才可并行：写/exec/agent 永不进并行 wave
-    （Exec 通道含终端/长命令，agent 通道由 team 扇出单源承担）。 }
   Result.Parallel := ASpec.Capabilities.Parallel and
     ASpec.Capabilities.IsReadOnly and
     (Result.Channel <> scExec) and (Result.Channel <> scAgent);
-  Result.Path := '';
-  Result.Exclusive := False;
   if Result.Channel = scFile then
   begin
-    Kind := PathExtractKindOf(ACall.Name);
-    if Kind = pekSingle then
-      Result.Path := PathExtractSingle(AInput)
-    else if Kind = pekPatchFirst then
-      Result.Path := PathExtractPatchFirst(AInput);
-    if Result.Path <> '' then
-      Result.Exclusive :=
-        PathLockModeOf(ACall.Name, not ASpec.Capabilities.IsReadOnly) = plmWrite;
+    if not FileLanePaths(ACall, AInput, ALogicalRoot, Result.Paths, Err) then
+      Result.Parallel := False;
+    Result.Exclusive := PathLockModeOf(ACall.Name,
+      not ASpec.Capabilities.IsReadOnly) = plmWrite;
   end;
 end;
 
 function ToolWaveItemsConflict(const A, B: TToolWaveItem): Boolean;
+var
+  I, J: Integer;
 begin
-  if (not A.Parallel) or (not B.Parallel) then
-    Exit(True);
-  { 同路径读读可并行；任一侧写即分层（与 FileLaneAcquire 的锁模式同源）。 }
-  Result := (A.Channel = scFile) and (B.Channel = scFile) and
-    (A.Path <> '') and (A.Path = B.Path) and (A.Exclusive or B.Exclusive);
+  if (not A.Parallel) or (not B.Parallel) then Exit(True);
+  Result := False;
+  if (A.Channel <> scFile) or (B.Channel <> scFile) or
+    not (A.Exclusive or B.Exclusive) then Exit;
+  for I := 0 to High(A.Paths) do
+    for J := 0 to High(B.Paths) do
+      if A.Paths[I] = B.Paths[J] then Exit(True);
 end;
 
 function ToolWavePlan(const AItems: array of TToolWaveItem;
@@ -227,111 +285,82 @@ function FileLaneAcquireBudget(var ALane: TTurnFileLane; const ACall: TToolCall;
   ATbl: TPathLockTable;
   ACancel: ICancellationToken; AHook: TFileLaneHookFn; AHookCtx: Pointer;
   ABudgetMs: Int64;
-  out APart: TPart; out AChannel: TSchedChannel; out ARefusal: string): Boolean;
+  out APart: TPart; out AChannel: TSchedChannel; out ARefusal: string;
+  const ALogicalRoot: string): Boolean;
 var
-  Ch: TSchedChannel;
-  Mode: TPathLockMode;
-  Kind: TPathExtractKind;
-  LockPath: string;
-  GateReason, LockReason: string;
-  GateHeld: Boolean;
+  Paths: TStringArray;
+  Reason: string;
   ToolRes: TToolResult;
-  StartTick, GateWaitMs: Int64;
+  StartTick: QWord;
   LeftMs: Int64;
+  I: Integer;
+
+  function Refuse(const AReason: string): Boolean;
+  begin
+    ARefusal := AReason;
+    FileLaneRelease(ALane, AGate, ATbl);
+    ToolRes := MakeToolResultError(ACall.Id, esExecuting, AReason);
+    TruncateToolResult(ToolRes);
+    APart := MakeToolResultPart(ToolRes);
+    if Assigned(AHook) then
+      AHook(AHookCtx, htPostToolUse, kHookKindToolResult,
+        HookPayloadToolResult(ACall.Name, ToolRes));
+    Result := False;
+  end;
+
 begin
   Result := False;
   APart := Default(TPart);
-  AChannel := scFile;
+  AChannel := SchedChannelOfSpec(ASpec);
   ARefusal := '';
-  ALane.GateHeld := False;
-  ALane.GateChannel := scFile;
-  ALane.PathHeld := '';
-  ALane.GateWaitMs := 0;
-  { T1：调用方传入的真身规格定通道（D2-T4b：显式 lane 优先，
-    tlInherit 回落启发；与 PrepareToolCall 同一 ASpec，无二次查表漂移）。 }
-  Ch := SchedChannelOfSpec(ASpec);
-  AChannel := Ch;
-  GateHeld := False;
-  GateWaitMs := 0;
-  { 通道位（各进各 lane；无路径工具同样占通道位，防通道超配）。
-    D2-T2/T6：有界等待计时（预算可注入，生产恒 30s；取消可打断；
-    EnterTimed 实测等待，快径即 0，供审计；超时具名拒绝）。 }
-  StartTick := Int64(GetTickCount64);
-  if AGate <> nil then
-  begin
-    if AGate.EnterTimed(Ch, 1, ABudgetMs, ACancel, GateReason,
-      GateWaitMs) <> sdRun then
+  ALane := Default(TTurnFileLane);
+  ALane.GateChannel := AChannel;
+  StartTick := GetTickCount64;
+  try
+    if (ACancel <> nil) and ACancel.IsCancelled then
+      Exit(Refuse('file lane cancelled'));
+    if AGate <> nil then
     begin
-      ARefusal := GateReason;
-      ALane.GateWaitMs := GateWaitMs;
-      ToolRes := MakeToolResultError(ACall.Id, esExecuting, GateReason);
-      TruncateToolResult(ToolRes);
-      APart := MakeToolResultPart(ToolRes);
-      if Assigned(AHook) then
-        AHook(AHookCtx, htPostToolUse, kHookKindToolResult,
-          HookPayloadToolResult(ACall.Name, ToolRes));
-      Exit(False);
+      if AGate.EnterTimed(AChannel, 1, ABudgetMs, ACancel, Reason,
+        ALane.GateWaitMs) <> sdRun then Exit(Refuse(Reason));
+      ALane.GateHeld := True;
     end;
-    GateHeld := True;
-    ALane.GateHeld := True;
-    ALane.GateChannel := Ch;
-    ALane.GateWaitMs := GateWaitMs;
-  end;
-  { 同路径锁（仅 file 通道有路径工具；无路径/提取失败跳过；
-    非 file 通道不进路径锁——通道拒绝更不进锁）。
-    D2-T2：路径等待用剩余预算（总预算扣减门段耗时，余量零即时拒；
-    拒绝时归还通道位）。 }
-  Kind := PathExtractKindOf(ACall.Name);
-  LockPath := '';
-  if Ch = scFile then
-  begin
-    if Kind = pekSingle then
-      LockPath := PathExtractSingle(AInput)
-    else if Kind = pekPatchFirst then
-      LockPath := PathExtractPatchFirst(AInput);
-  end;
-  if (LockPath <> '') and (ATbl <> nil) then
-  begin
-    { 锁模式取自同一 ASpec（只读共享/写独占；与通道判定同源）。 }
-    Mode := PathLockModeOf(ACall.Name, not ASpec.Capabilities.IsReadOnly);
-    LeftMs := FileLaneBudgetLeft(ABudgetMs, SchedElapsedMs(QWord(StartTick)));
-    if ATbl.Acquire(LockPath, Mode, LeftMs, ACancel,
-      LockReason) <> pldHold then
+    if (AChannel = scFile) and (ATbl <> nil) then
     begin
-      ARefusal := LockReason;
-      if GateHeld then
+      if not FileLanePaths(ACall, AInput, ALogicalRoot, Paths, Reason) then
+        Exit(Refuse(Reason));
+      ALane.PathsHeld := Paths;
+      ALane.PathMode := PathLockModeOf(ACall.Name, not ASpec.Capabilities.IsReadOnly);
+      for I := 0 to High(Paths) do
       begin
-        AGate.Leave(Ch, 1);
-        ALane.GateHeld := False;
+        if (ACancel <> nil) and ACancel.IsCancelled then
+          Exit(Refuse('file lane cancelled'));
+        LeftMs := FileLaneBudgetLeft(ABudgetMs, SchedElapsedMs(StartTick));
+        if ATbl.Acquire(Paths[I], ALane.PathMode, LeftMs, ACancel, Reason) <> pldHold then
+          Exit(Refuse(Reason));
+        Inc(ALane.PathCount);
       end;
-      ToolRes := MakeToolResultError(ACall.Id, esExecuting, LockReason);
-      TruncateToolResult(ToolRes);
-      APart := MakeToolResultPart(ToolRes);
-      if Assigned(AHook) then
-        AHook(AHookCtx, htPostToolUse, kHookKindToolResult,
-          HookPayloadToolResult(ACall.Name, ToolRes));
-      Exit(False);
     end;
-    ALane.PathHeld := LockPath;
-    ALane.PathMode := Mode;
+    Result := True;
+  finally
+    if not Result then FileLaneRelease(ALane, AGate, ATbl);
   end;
-  Result := True;
 end;
 
 procedure FileLaneRelease(var ALane: TTurnFileLane; AGate: TSchedGate;
   ATbl: TPathLockTable);
 begin
-  if ALane.PathHeld <> '' then
+  while ALane.PathCount > 0 do
   begin
+    Dec(ALane.PathCount);
     if ATbl <> nil then
-      ATbl.Release(ALane.PathHeld, ALane.PathMode);
-    ALane.PathHeld := '';
+      ATbl.Release(ALane.PathsHeld[ALane.PathCount], ALane.PathMode);
   end;
+  ALane.PathsHeld := nil;
   if ALane.GateHeld then
   begin
-    if AGate <> nil then
-      AGate.Leave(ALane.GateChannel, 1);
     ALane.GateHeld := False;
+    if AGate <> nil then AGate.Leave(ALane.GateChannel, 1);
   end;
 end;
 

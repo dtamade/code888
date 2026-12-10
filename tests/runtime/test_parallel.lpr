@@ -16,6 +16,8 @@ program test_parallel;
 uses
   nextpas.core.thread.init,
   nextpas.core.base,
+  nextpas.core.fs,
+  nextpas.core.path,
   nextpas.core.json,
   nextpas.core.json.builder,
   nextpas.core.json.value,
@@ -37,6 +39,9 @@ uses
   code888.tools,
   code888.tools.base,
   code888.tools.registry,
+  code888.tools.patch,
+  code888.tools.fs,
+  code888.tools.flock,
   code888.workspace.permission;
 
 var
@@ -392,9 +397,14 @@ end;
 function MakeItem(AParallel: Boolean; AChannel: TSchedChannel;
   const APath: string; AExclusive: Boolean): TToolWaveItem;
 begin
+  Result := Default(TToolWaveItem);
   Result.Parallel := AParallel;
   Result.Channel := AChannel;
-  Result.Path := APath;
+  if APath <> '' then
+  begin
+    SetLength(Result.Paths, 1);
+    Result.Paths[0] := APath;
+  end;
   Result.Exclusive := AExclusive;
 end;
 
@@ -752,6 +762,269 @@ begin
   ClearTools;
 end;
 
+{ 两个真实runtime共用生产工具注册表和路径表；只在Invoke边界暂停holder。 }
+var
+  LockHolderEntered, LockHolderRelease, LockContenderEntered, LockOtherRead: IEvent;
+  LockInvokeError: Boolean;
+
+type
+  TLockCompetition = (lcSecond, lcDelete, lcAlias, lcRoots, lcReverse, lcCancel, lcRead, lcError);
+  TLockTurnJob = record
+    Rt: TRuntime;
+    Done: IEvent;
+    Error: string;
+  end;
+  PLockTurnJob = ^TLockTurnJob;
+
+procedure LockTurnProc(AData: Pointer);
+var
+  J: PLockTurnJob;
+begin
+  J := PLockTurnJob(AData);
+  try
+    try
+      J^.Rt.RunTurnText('apply real patch under shared path locks');
+    except
+      on E: Exception do J^.Error := E.Message;
+    end;
+  finally
+    J^.Done.SetEvent;
+  end;
+end;
+
+function LockPatchInvoke(const ACtx: TExecCtx; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean;
+begin
+  if Pos('+holder'#10, GetStrField(AInput, 'patch')) > 0 then
+  begin
+    LockHolderEntered.SetEvent;
+    LockHolderRelease.Wait;
+  end
+  else
+  begin
+    LockContenderEntered.SetEvent;
+    if LockInvokeError then raise ECore.Create('patch lock invoke failure');
+  end;
+  Result := code888.tools.patch.ToolApplyPatch(ACtx, AInput, AResult);
+end;
+
+function LockReadInvoke(const ACtx: TExecCtx; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean;
+begin
+  if Pos('shared.txt', GetStrField(AInput, 'path')) > 0 then
+    LockContenderEntered.SetEvent
+  else LockOtherRead.SetEvent;
+  Result := code888.tools.fs.ToolReadFile(ACtx, AInput, AResult);
+end;
+
+function LockPatchInput(const APatch: string): string;
+var B: IJsonBuilder;
+begin
+  B := JsonBuilder;
+  B.BeginObject;
+  B.Key('patch'); B.Str(APatch);
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+procedure SetupLockTurn(out ASess: TSession; out ARt: TRuntime;
+  const AId, ARoot, APatch: string; ATbl: TPathLockTable);
+var
+  P: TScriptProvider;
+  Perm: TPermissionContext;
+  Ctx: TToolContext;
+begin
+  ASess := TSession.Create(AId, ARoot);
+  ARt := TRuntime.Create;
+  ARt.SetTools(ListToolSpecs);
+  ARt.BindSession(ASess, False);
+  P := TScriptProvider.Create;
+  P.AddStep(ToolBatchDeltas(['patch-call'], [TOOL_APPLYPATCH], [LockPatchInput(APatch)]));
+  P.AddStep(TextDeltas('patch finished'));
+  ARt.SetProvider(P);
+  Perm := DefaultPermissionContext;
+  Perm.LogicalRoot := ARoot;
+  Perm.Trusted := True;
+  ARt.Assembly.SetPermissionContext(Perm);
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := ARoot;
+  ARt.Assembly.SetToolContext(Ctx);
+  ARt.SetPathLocks(ATbl);
+end;
+
+procedure RunPatchLockCompetition(AMode: TLockCompetition);
+const
+  HolderPatch = '--- /dev/null'#10'+++ b/holder.txt'#10'@@ -0,0 +1,1 @@'#10'+holder'#10 +
+    '--- a/shared.txt'#10'+++ b/shared.txt'#10'@@ -1,1 +1,1 @@'#10'-one'#10'+two'#10;
+var
+  Root, Root2, Patch, Err, SharedPath: string;
+  S1, S2: TSession;
+  R1, R2: TRuntime;
+  J1, J2: TLockTurnJob;
+  Pool: IThreadPool;
+  Tbl: TPathLockTable;
+  Gate: TSchedGate;
+  Reg: TToolRegistry;
+  Spec: TToolSpec;
+  Prov: TScriptProvider;
+  Entries, Waiters, Running, Queued, Peak: Integer;
+  Deadline: UInt64;
+  Results: TToolResultArray;
+begin
+  Reg := nil;
+  Root := TempDir('', 'code888-patch-lock-');
+  Root2 := Root;
+  R1 := nil; R2 := nil; S1 := nil; S2 := nil; Pool := nil;
+  Tbl := TPathLockTable.Create;
+  Gate := TSchedGate.Create(DefaultSchedLimits);
+  LockHolderEntered := Event(True);
+  LockHolderRelease := Event(True);
+  LockContenderEntered := Event(True);
+  LockOtherRead := Event(True);
+  LockInvokeError := AMode = lcError;
+  try
+    Reg := RequireDefaultRegistry(Err);
+    Reg.Clear;
+    CheckTrue(RegisterPhase3ToolsTo(Reg), 'production tools registered');
+    CheckTrue(RequireToolSpec(Reg, TOOL_APPLYPATCH, Spec, Err), 'production patch spec');
+    CheckTrue(Reg.RegisterExecInvoke(Spec.Name, Spec.Description, Spec.Input,
+      Spec.Class_, Spec.SideEffect, @LockPatchInvoke, Spec.Capabilities), 'barrier delegates production patch');
+    WriteFileText(PathJoin2(Root, 'shared.txt'), 'one'#10);
+    WriteFileText(PathJoin2(Root, 'other.txt'), 'unrelated'#10);
+    SharedPath := 'shared.txt';
+    if AMode = lcAlias then SharedPath := PathJoin2(Root, './shared.txt');
+    if AMode = lcRoots then
+    begin
+      Root2 := TempDir('', 'code888-patch-lock-other-');
+      WriteFileText(PathJoin2(Root2, 'shared.txt'), 'two'#10);
+    end;
+    if AMode = lcDelete then
+      Patch := '--- a/shared.txt'#10'+++ /dev/null'#10'@@ -1,1 +0,0 @@'#10'-two'#10
+    else if AMode = lcReverse then
+      Patch := '--- a/shared.txt'#10'+++ b/shared.txt'#10'@@ -1,1 +1,1 @@'#10'-two'#10'+three'#10 +
+        '--- a/holder.txt'#10'+++ b/holder.txt'#10'@@ -1,1 +1,1 @@'#10'-holder'#10'+changed'#10
+    else
+      Patch := '--- /dev/null'#10'+++ b/contender.txt'#10'@@ -0,0 +1,1 @@'#10'+contender'#10 +
+        '--- ' + SharedPath + #10'+++ ' + SharedPath + #10 +
+        '@@ -1,1 +1,1 @@'#10'-two'#10'+three'#10;
+    SetupLockTurn(S1, R1, 'lock-holder', Root, HolderPatch, Tbl);
+    SetupLockTurn(S2, R2, 'lock-contender', Root2, Patch, Tbl);
+    R1.SetSchedGate(Gate); R2.SetSchedGate(Gate);
+    if AMode = lcRead then
+    begin
+      CheckTrue(RequireToolSpec(Reg, 'ReadFile', Spec, Err), 'real read spec');
+      CheckTrue(Reg.RegisterExecInvoke(Spec.Name, Spec.Description, Spec.Input,
+        Spec.Class_, Spec.SideEffect, @LockReadInvoke, Spec.Capabilities), 'barrier delegates real read');
+      Prov := TScriptProvider.Create;
+      Prov.AddStep(ToolBatchDeltas(['r1','r2'], ['ReadFile','ReadFile'],
+        ['{"path":"shared.txt"}', '{"path":"other.txt"}']));
+      Prov.AddStep(TextDeltas('read finished'));
+      R2.SetProvider(Prov);
+    end;
+    J1 := Default(TLockTurnJob); J1.Rt := R1; J1.Done := Event(True);
+    J2 := Default(TLockTurnJob); J2.Rt := R2; J2.Done := Event(True);
+    Pool := ThreadPool(2);
+    Pool.SubmitDirect(@J1, @LockTurnProc);
+    CheckTrue(LockHolderEntered.WaitTimeout(10000000000), 'holder reached actual Invoke after lane admission');
+    Tbl.Snapshot(Entries, Waiters);
+    CheckTrue(Entries > 0, 'holder owns real path locks before touching disk');
+    Pool.SubmitDirect(@J2, @LockTurnProc);
+    Deadline := GetTickCount64 + 10000;
+    repeat
+      Tbl.Snapshot(Entries, Waiters);
+      if (Waiters > 0) or LockContenderEntered.WaitTimeout(0) or J2.Done.WaitTimeout(0) then Break;
+      MsSleep(1);
+    until GetTickCount64 >= Deadline;
+    WriteLn('patch lock diagnostic: mode=', Ord(AMode), ', queued=', Waiters,
+      ', contender invoked=', LockContenderEntered.WaitTimeout(0));
+    if AMode = lcRoots then
+    begin
+      CheckTrue(J2.Done.WaitTimeout(10000000000), 'different root completes while holder is paused');
+      CheckTrue(LockContenderEntered.WaitTimeout(0), 'different root has independent resource');
+    end
+    else
+    begin
+      CheckFalse(LockContenderEntered.WaitTimeout(0), 'contender must wait before Invoke while shared target held');
+      CheckTrue(Waiters > 0, 'real competing runtime queued on shared target');
+    end;
+    if AMode = lcRead then
+      CheckTrue(LockOtherRead.WaitTimeout(10000000000), 'unrelated real read worker progresses while shared read waits');
+    CheckEqual('one'#10, ReadFileText(PathJoin2(Root, 'shared.txt')), 'no write before holder release');
+    if AMode = lcCancel then
+    begin
+      R2.RequestCancel;
+      CheckTrue(J2.Done.WaitTimeout(10000000000), 'cancelled waiter completes before holder release');
+      CheckFalse(LockContenderEntered.WaitTimeout(0), 'cancelled waiter never invoked');
+      Tbl.Snapshot(Entries, Waiters);
+      CheckEqual(2, Entries, 'partial contender lock returned, only holder remains');
+      CheckEqual(0, Waiters, 'cancelled waiter leaves queue');
+      Gate.SnapshotChannel(scFile, Running, Queued, Peak);
+      CheckEqual(1, Running, 'cancel returns contender gate seat');
+      CheckFalse(Exists(PathJoin2(Root, 'contender.txt')), 'cancel writes nothing');
+    end;
+    LockHolderRelease.SetEvent;
+    CheckTrue(Pool.WaitAllTimeout(20000000000), 'both actual runtime turns completed');
+    CheckEqual('', J1.Error, 'holder runtime error');
+    Results := CollectToolResults(S1.GetMessage(2));
+    CheckEqual(1, Length(Results), 'holder result exists');
+    CheckTrue(Results[0].Ok, 'holder production patch succeeded: ' + Results[0].Error);
+    if AMode = lcError then
+    begin
+      CheckTrue(Pos('patch lock invoke failure', J2.Error) > 0, 'real Invoke exception propagated');
+      CheckEqual('two'#10, ReadFileText(PathJoin2(Root, 'shared.txt')), 'throwing tool never changed disk');
+    end
+    else if AMode <> lcCancel then
+    begin
+      CheckEqual('', J2.Error, 'contender runtime error');
+      Results := CollectToolResults(S2.GetMessage(2));
+      if AMode = lcRead then CheckEqual(2, Length(Results), 'two actual read worker results')
+      else CheckEqual(1, Length(Results), 'contender result exists');
+      CheckTrue(Results[0].Ok, 'contender production tool succeeded: ' + Results[0].Error);
+      if AMode = lcRead then CheckTrue(Results[1].Ok, 'unrelated read succeeded');
+      if AMode = lcDelete then
+        CheckFalse(Exists(PathJoin2(Root, 'shared.txt')), 'delete reached actual disk after lock release')
+      else if AMode <> lcRead then
+        CheckEqual('three'#10, ReadFileText(PathJoin2(Root2, 'shared.txt')), 'patch read committed content');
+      if AMode = lcReverse then
+        CheckEqual('changed'#10, ReadFileText(PathJoin2(Root, 'holder.txt')), 'inverse operation order completed');
+    end;
+    Tbl.Snapshot(Entries, Waiters);
+    CheckEqual(0, Entries, 'all held paths released');
+    CheckEqual(0, Waiters, 'no waiters remain');
+    Gate.SnapshotChannel(scFile, Running, Queued, Peak);
+    CheckEqual(0, Running, 'all gate seats returned');
+    CheckEqual(0, Queued, 'no gate waiters');
+  finally
+    LockHolderRelease.SetEvent;
+    if (Pool <> nil) and not Pool.WaitAllTimeout(20000000000) then Halt(1);
+    Pool := nil;
+    R2.Free; R1.Free; S2.Free; S1.Free;
+    Tbl.Free; Gate.Free;
+    LockHolderEntered := nil; LockHolderRelease := nil; LockContenderEntered := nil; LockOtherRead := nil;
+    LockInvokeError := False;
+    if Reg <> nil then Reg.Clear;
+    RemoveAll(Root);
+    if Root2 <> Root then RemoveAll(Root2);
+  end;
+end;
+
+procedure TestPatchLockSecondTarget;
+begin RunPatchLockCompetition(lcSecond); end;
+procedure TestPatchLockDeleteOnly;
+begin RunPatchLockCompetition(lcDelete); end;
+procedure TestPatchLockAlias;
+begin RunPatchLockCompetition(lcAlias); end;
+procedure TestPatchLockRoots;
+begin RunPatchLockCompetition(lcRoots); end;
+procedure TestPatchLockReverse;
+begin RunPatchLockCompetition(lcReverse); end;
+procedure TestPatchLockCancel;
+begin RunPatchLockCompetition(lcCancel); end;
+procedure TestPatchLockRead;
+begin RunPatchLockCompetition(lcRead); end;
+procedure TestPatchLockError;
+begin RunPatchLockCompetition(lcError); end;
+
 begin
   ProbeMu := Mutex;
   ProbeSleepMs := 0;
@@ -760,6 +1033,14 @@ begin
   T.Test('wave plan barriers and paths', @TestWavePlanBarriersAndPaths);
   T.Test('wave plan channel/global caps', @TestWavePlanCaps);
   T.Test('wave plan overhead <=2ms/batch', @TestWavePlanOverhead);
+  T.Test('R23 runtime patch locks second target', @TestPatchLockSecondTarget);
+  T.Test('R23 runtime patch locks delete only', @TestPatchLockDeleteOnly);
+  T.Test('R23 runtime patch locks absolute alias', @TestPatchLockAlias);
+  T.Test('R23 runtime patch locks separate roots', @TestPatchLockRoots);
+  T.Test('R23 runtime patch locks inverse order', @TestPatchLockReverse);
+  T.Test('R23 runtime patch locks cancel partial', @TestPatchLockCancel);
+  T.Test('R23 runtime patch locks parallel read', @TestPatchLockRead);
+  T.Test('R23 runtime patch locks Invoke exception', @TestPatchLockError);
   T.Test('turn parallel wall ~ max', @TestTurnParallelWall);
   T.Test('turn mixed read/write exclusive', @TestTurnMixedReadWrite);
   T.Test('turn same-path writes serial', @TestTurnSamePathWrites);

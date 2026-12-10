@@ -446,3 +446,12 @@
 `build/bin/test_phase1 --filter="runtime file facts"` 从真实 RunTurnText→生产 ApplyPatch/WriteFile→规范结果→message_appended→销毁 runtime/session→LoadSession：部分失败、fulfilled Boolean + 失败结果、False 空错误fallback、成功、连续覆盖、dry-run、权限拒绝、真实输出截断八项。元数据来自实际写盘；两个窄调用适配器仅改变 Boolean/错误文本，长正文适配器仅扩模型正文。恢复前再次修改工作文件，证明快照来自持久事件。负控清掉 NormalizeInvokedToolResult 的快照回填须点名三条错误路径失败。
 
 受影响回归：test_phase1 全套（工具loop/审批/错误/事件）、test_runtime、test_parallel（共享私有归一化被波次worker调用）、test_acp。没有新增 CLI/config/公开API，继续保持文件事实协议与 provider wire 分离。
+
+
+## I01a-d4 全目标锁与根身份（R23）
+
+`test_parallel --filter="R23 runtime patch locks"` 通过双真实RunTurnText→权限→lane→生产ApplyPatch/ReadFile。Invoke适配器只暂停holder并委托实际工具；锁表等待计数作为竞争已到达的屏障见证。覆盖第二目标、纯删除、相对/绝对别名、不同根同名、反序、已部分取锁时取消、真实并行读与Invoke异常；释放后检查磁盘/结果/通道席位/路径清槽。finally先释放屏障并join，drain失败fail-fast，避免释放仍被worker引用的夹具。
+
+`test_sched --filter="R23 full lane"` 直驱同一FileLanePaths/ToolWaveItemOf/FileLaneAcquireBudget，覆盖全目标排序去重/后目标冲突/原文件名前导空格、后锁超时和拒绝hook异常后的部分归还/重试/重复Release、坏patch拒绝。共11新增门。旧首+++提取两条真runtime负控与遗漏根连接的绝对别名负控必须各红；恢复源码hash一致后跑runtime模块、phase1、ACP与server agent直接消费者。
+
+完整项目门结果继续对应R21冻结提交，后继局部增量采用最小充分回归。无新配置；lane低层相对路径调用方补显式绝对LogicalRoot，绝对键调用与无路径工具保持兼容。

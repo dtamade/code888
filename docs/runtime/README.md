@@ -206,3 +206,15 @@ Protocol (Message / Part / Event / ToolSpec)
 ---
 
 本文件作为 runtime 层导航。后续所有模块契约都必须与此对齐。
+
+
+### 文件lane全目标所有权（I01a-d4）
+
+串行与并行worker在权限通过后取得Invoke快照，用其LogicalRoot对完整目标集取锁。文件lane调用者明确传末尾根参数；低层例子：
+
+```pascal
+FileLaneAcquire(Lane, Call, Spec, Input, Gate, Locks, Cancel,
+  Hook, HookCtx, Part, Channel, Refusal, ExecCtx.LogicalRoot);
+```
+
+成功后以同一ExecCtx执行工具，在finally调用FileLaneRelease；lane保持单owner，不复制持有中的集合。实现与词法身份边界见 [CONTRACT §3.16](CONTRACT.md#316-i01a-d4-全目标文件laner23)。门和表的生命周期由调用方持有，无配置/会话格式迁移。

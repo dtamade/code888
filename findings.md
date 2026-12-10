@@ -313,3 +313,12 @@
 - PatchTargetPaths直接复用ParseUnifiedPatch，不再新增header扫描；delete旧路径/create或update新路径与ToolApplyPatch、ChangeSetBuild共用TryPatchTargetPath。成功精确去重保首次顺序，操作数组/事实仍保留重复；错误/32文件/1MiB超帽无部分集合。ChangeSetBuild旧版会给缺+++文件生成空Path已被真实失败门证实，当前False且保现有执行目标错误文面。
 - 六门含混合create/update/delete/同目标二次写、旧新header不同仍与实际写盘和FileChanges一致、纯删除、后项错误、预算、CRLF/点段/tab拼写；纯面不自行归一/读文件/授权，后继runtime使用实际根身份。证据 `docs/plans/verify/patch-targets.log`：红0/1→绿6/0，首目标负控3/3、遗漏delete4/2，SHA931ca932…恢复后tools422+k8 7+phase1 252=681/0/0，CLI构建rc0；GEN4327、文档/模块守卫通过，无新uses边/core改动/CI。
 - 复用审视：新能力属于工具补丁领域，同一单元内三消费方单源；解析/路径/IO沿已有core facade，无通用算法/锁副本。五仓单源tools CONTRACT §16。runtime.filelane仍PathHeld:string且AcquireBudget仍只用PathExtractPatchFirst，无全目标隔离宣称；下一红门与串行/worker/root/wave/取消释放矩阵已细化至remediation卡，ROADMAP/progress同向。
+
+
+## 2026-12-11 R23 runtime全目标路径锁
+
+- 双实际RunTurnText→权限→lane→生产ApplyPatch，holder在已过lane的Invoke边界扣住；旧首目标锁对第二目标和纯删除均Waiters=0/竞争Invoke=True，稳定0/2红。完整目标改为共享FileLanePaths，实际执行快照root用于串行与worker；core StringsUnique形成全序唯一词法键，同一锁不会因重复/点段/相对绝对拼写被递归获取。
+- lane只记录预分配集合中已成功持有的前缀，获取失败/取消/拒绝hook异常与实际Invoke异常均先放全部路径再还门。8态真实竞争包括相对绝对、不同根同名、逆序、部分获取取消与并行ReadFile；3低层门验证规划同键、超时/异常重试/重复释放/坏patch。补门发现旧PathExtractSingle.Trim裁掉真实文件名前导空格，现消费原始path并统一表键边界。
+- 证据 `docs/plans/verify/runtime-path-locks.log`：原0/2→矩阵8/0；旧首目标第二目标/删除、缺root别名三负控各0/1，SHA4ccf0391…恢复后runtime306+phase1 252+ACP14+agent192=764/0/0、真实ACP8场景通过。模块381/3743边、core234缺0、GEN4338，CLI构建/文档门通过。R21完整门仍是1eb2cdf4的历史冻结验证，本轮按直接影响验收，无新CI/core改动/浏览器或Zed证据。
+- 复用审视：领域目标取tools.patch单源，通用path/排序去重/互斥/条件等待均core facade；零通用算法/锁副本。词法身份显式不覆盖符号链接/硬链接和外部写入。低层PathHeld→PathsHeld/PathCount与wave.Path→Paths迁移同轮完成，默认CLI/config/session兼容。
+- 下一债务I01a-d5来自`acp.host.EmitToolResult`的实际字段缺口：仅ok/text/error→status/rawOutput，未消费已经过codec/执行/事件拥有的file_changes。完整卡含真实逐call连续写失败门、未知/截断/部分失败/删除边界、负控与Zed验收；三进度主源同向。

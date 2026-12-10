@@ -1037,11 +1037,11 @@ function GetState: SessionSnapshot;
 
 ### 3.10 turn.filelane 文件 lane 叶拆分（E3 双门单源）
 
-- `TTurnFileLane`（GateHeld/GateChannel/PathHeld/PathMode 四元；
+- `TTurnFileLane`（GateHeld/GateChannel/PathsHeld/PathCount/PathMode；
   GateChannel 为实际占位通道，file=双门其余=单门，Release 据此归还——
   通道与占位一一对应）+ `FileLaneAcquire`/`FileLaneRelease`
   实现单源 = `code888.runtime.turn.filelane`（turn 协议叶；仅 `nextpas.core.*` +
-  `protocol/sched/flock/registry/truncate/hooks`，永不反指 `runtime.turn`）；
+  `protocol/sched/flock/patch/registry/truncate/hooks`，永不反指 `runtime.turn`）；
   `TTurnRunner` 仅 `FFileLane` 聚合态 + `inline` 薄转发（`AcquireFileLane/ReleaseFileLane`）+ `TurnFileLaneHookFire` plain-proc 钩子桥（`TProcSegment` 同形）；
   `RunOneToolCall` 调用序不变（权限/确认 → lane）。
 - 保留/拆分：双门语义逐字一致（file 通道位 + 同路径锁；拒绝具名 `esExecuting` +
@@ -1097,3 +1097,13 @@ function GetState: SessionSnapshot;
 - 门测：`test_context_prompt` 13/0/0（快照文本/hash/预算、无变更字节相同、失效/重注入 epoch、内容变化 hash、禁用空文本）。
 
 本文件作为 runtime 层稳定契约。
+
+
+### 3.16 I01a-d4 全目标文件lane（R23）
+
+- 实际权限/确认通过后，串行与并行worker先取得本次Invoke的执行上下文快照，以同一个LogicalRoot交给FileLaneAcquire；工具执行仍持原快照。完整目标取tools.patch.PatchTargetPaths（删除取OldPath），单目标保留实际工具path原始文本（含文件名前导空格），ListDir空path取根。提取错误明确esExecuting拒绝，零Invoke。
+- FileLanePaths统一准入/wave资源身份：相对路径以绝对LogicalRoot连接，绝对路径保留；core PathNormalize/PathToSlash后对齐锁表Trim边界，再由core StringsUnique按字节序排序去重。同一目标点段/相对绝对合一，不同根同名分离。此键为词法身份；符号链接/硬链接和外部进程写入不在本轮锁隔离保证内，工具IsPathSafe继续独立检查。
+- TTurnFileLane只持PathsHeld集合/PathCount/PathMode、GateHeld/GateChannel/GateWaitMs；集合在取锁前分配，PathCount只在成功授锁后递增。全目标持齐才Invoke；一个开始时刻和剩余预算覆盖门与全部路径，取消/拒绝/异常逆序归还已持锁再还门位，重复Release幂等。调用方保留表/门生命周期，禁止复制持有中的lane或重入Acquire。
+- FileLaneAcquire/Budget和ToolWaveItemOf新增末尾可选LogicalRoot参数；低层旧绝对键调用可省，相对键必须提供绝对根。同步/worker生产调用均明确传入。低层读取者将PathHeld改为PathsHeld/PathCount，将TToolWaveItem.Path改为Paths；持有中的lane保持单owner。工具层不再叠取锁；写工具仍串行wave，读共享/写独占、通道帽与现有门文面保持。
+- 验收：真实双runtime生产ApplyPatch holder屏障下，第二目标及纯删除竞争方必须进入同表等待且零Invoke；释放后真实写盘结果/最终tool_result与清槽验证。相对绝对/不同根/反序去重、取消/超时部分释放、异常/坏patch拒绝与并行读面按直接门覆盖。
+- 五仓：codex ApplyPatchAction全目标绝对PathUri、opencode file-mutation共享host字节排序去重全事务锁、deepseek planPatch根与canonical targetKey，采用全目标/身份/有序所有权；grok file_operation_lock取消授锁回滚采用，无关路径保持并行；t3code toolItems上游file_change投影边界执行锁N/A。源码/版本与已打开证据单源tools CONTRACT §16；无参考仓编译依赖，通用排序/IO/锁均core复用。

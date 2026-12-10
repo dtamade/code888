@@ -267,3 +267,5 @@ ReadAllLimited	a038c292ab	文件前像增长仍有界，复用 core.io 读取循
 BytesToString	a038c292ab	原文字节转 owned string（不转码）
 ENotFoundError	a038c292ab	缺席与不可读分开，保守判定 create/update
 Lstat	a038c292ab	检测存在性与特殊文件，失败仅影响呈现
+
+StringsUnique	29afb32fbe	R23 路径集合排序去重core单源

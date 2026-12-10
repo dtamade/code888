@@ -19,8 +19,10 @@ uses
   nextpas.core.thread.intf,
   nextpas.core.json,
   nextpas.core.json.value,
+  nextpas.core.json.builder,
   nextpas.core.text.conv,
   nextpas.core.time,
+  code888.hooks,
   code888.protocol,
   code888.protocol.types,
   code888.session,
@@ -834,7 +836,7 @@ begin
       Tbl.Release('/tmp/d37-dualgate.txt', plmWrite);
       CheckTrue(FileLaneAcquire(Lane, Call, Spec, Doc.Root, G, Tbl,
         nil, nil, nil, Part, Ch, Refusal), 'reader admitted after free');
-      CheckEqual('/tmp/d37-dualgate.txt', Lane.PathHeld, 'path held');
+      CheckEqual('/tmp/d37-dualgate.txt', Lane.PathsHeld[0], 'path held');
       FileLaneRelease(Lane, G, Tbl);
       G.SnapshotChannel(scFile, R, Q, P);
       CheckEqual(Int64(0), Int64(R), 'file drained');
@@ -1689,7 +1691,7 @@ begin
       Call := MakeToolCall('c-exec-nopath', 'Exec', '{}', tsPending);
       CheckTrue(FileLaneAcquire(Lane, Call, Spec, Doc.Root, G, Tbl,
         nil, nil, nil, Part, Ch, Refusal), 'exec admitted');
-      CheckEqual('', Lane.PathHeld, 'no path held');
+      CheckEqual(0, Length(Lane.PathsHeld), 'no path held');
       Tbl.Snapshot(E, W);
       CheckEqual(Int64(0), Int64(E), 'zero path entries');
       CheckEqual(Int64(0), Int64(W), 'zero path waiters');
@@ -1764,8 +1766,137 @@ begin
     kSchedExecMaxQueued, 0, 0, 4096, Ram2G)) > 0, 'nil shed reason named');
 end;
 
+function MultiLockPatchInput(const APatch: string): IJsonDocument;
+var B: IJsonBuilder;
+begin
+  B := JsonBuilder;
+  B.BeginObject; B.Key('patch'); B.Str(APatch); B.EndObject;
+  CheckTrue(TryJsonParse(B.ToString, Result), 'multi-lock input parses');
+end;
+
+procedure TestFullLaneIdentity;
+var
+  Call: TToolCall;
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Paths: TStringArray;
+  Err: string;
+  Item, Other: TToolWaveItem;
+begin
+  Call := MakeToolCall('p', 'ApplyPatch', '{}', tsPending);
+  Doc := MultiLockPatchInput('--- /dev/null'#10'+++ b/z'#10 +
+    '--- /dev/null'#10'+++ b/./a'#10 +
+    '--- a/z'#10'+++ /lane/z'#10);
+  CheckTrue(FileLanePaths(Call, Doc.Root, '/lane', Paths, Err), 'full identity');
+  CheckEqual(2, Length(Paths), 'root/absolute/duplicate unified');
+  CheckEqual('/lane/a', Paths[0], 'byte-sorted first key');
+  CheckEqual('/lane/z', Paths[1], 'byte-sorted second key');
+  Spec := Default(TToolSpec); Spec.Class_ := pcWrite;
+  Spec.SideEffect := seFilesystem;
+  Spec.Capabilities := DefaultToolCapabilities;
+  Spec.Capabilities.Parallel := True;
+  Spec.Capabilities.IsReadOnly := True;
+  Item := ToolWaveItemOf(Call, Spec, Doc.Root, '/lane');
+  CheckEqual(Paths[1], Item.Paths[1], 'planner uses same full identity');
+  Item.Exclusive := True;
+  Call := MakeToolCall('r', 'ReadFile', '{}', tsPending);
+  CheckTrue(TryJsonParse('{"path":"z"}', Doc), 'read input');
+  Other := ToolWaveItemOf(Call, Spec, Doc.Root, '/lane');
+  CheckTrue(ToolWaveItemsConflict(Item, Other), 'later key conflict seen by planner');
+  Other := ToolWaveItemOf(Call, Spec, Doc.Root, '/other');
+  CheckFalse(ToolWaveItemsConflict(Item, Other), 'separate roots do not conflict');
+  CheckFalse(FileLanePaths(Call, Doc.Root, '', Paths, Err), 'relative key requires actual root');
+  CheckEqual(0, Length(Paths), 'no root no keys');
+  CheckTrue(TryJsonParse('{"path":" leading.txt"}', Doc), 'space name input');
+  CheckTrue(FileLanePaths(Call, Doc.Root, '/lane', Paths, Err), 'real raw path identity');
+  CheckEqual('/lane/ leading.txt', Paths[0], 'leading space is part of executed filename');
+end;
+
+procedure FullLaneRefusalRaises(AData: Pointer; AType: THookType;
+  const AKind, APayload: string);
+begin
+  raise ECore.Create('refusal hook failure');
+end;
+
+procedure RunFullLaneUnwind(ARaisingHook: Boolean);
+var
+  G: TSchedGate;
+  Tbl: TPathLockTable;
+  Lane: TTurnFileLane;
+  Call: TToolCall;
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Part: TPart;
+  Ch: TSchedChannel;
+  Reason, Refusal: string;
+  ErrRaised: Boolean;
+  E, W, R, Q, P: Integer;
+begin
+  G := TSchedGate.Create(DefaultSchedLimits);
+  Tbl := TPathLockTable.Create;
+  Lane := Default(TTurnFileLane);
+  try
+    Spec := Default(TToolSpec);
+    Spec.Class_ := pcWrite; Spec.SideEffect := seFilesystem;
+    Spec.Capabilities := DefaultToolCapabilities;
+    Call := MakeToolCall('p', 'ApplyPatch', '{}', tsPending);
+    Doc := MultiLockPatchInput('--- /dev/null'#10'+++ b/a'#10 +
+      '--- /dev/null'#10'+++ b/z'#10);
+    CheckEqual(Ord(pldHold), Ord(Tbl.TryAcquire('/lane/z', plmWrite, Reason)), 'later lock planted');
+    if ARaisingHook then
+    begin
+      ErrRaised := False;
+      try
+        FileLaneAcquireBudget(Lane, Call, Spec, Doc.Root, G, Tbl,
+          nil, @FullLaneRefusalRaises, nil, 20, Part, Ch, Refusal, '/lane');
+      except
+        on Ex: ECore do ErrRaised := Pos('refusal hook failure', Ex.Message) > 0;
+      end;
+      CheckTrue(ErrRaised, 'real refusal hook raised');
+    end
+    else
+    begin
+      CheckFalse(FileLaneAcquireBudget(Lane, Call, Spec, Doc.Root, G, Tbl,
+        nil, nil, nil, 20, Part, Ch, Refusal, '/lane'), 'last lock times out');
+      CheckTrue(Pos('timeout', Refusal) > 0, 'real lock timeout reported');
+    end;
+    G.SnapshotChannel(scFile, R, Q, P);
+    CheckEqual(0, R, 'failure returns channel seat');
+    CheckEqual(0, Lane.PathCount, 'no partially held paths');
+    CheckEqual(0, Length(Lane.PathsHeld), 'failure clears ownership array');
+    CheckEqual(Ord(pldHold), Ord(Tbl.TryAcquire('/lane/a', plmWrite, Reason)), 'earlier lock was released');
+    Tbl.Release('/lane/a', plmWrite);
+    Tbl.Release('/lane/z', plmWrite);
+    CheckTrue(FileLaneAcquireBudget(Lane, Call, Spec, Doc.Root, G, Tbl,
+      nil, nil, nil, 20, Part, Ch, Refusal, '/lane'), 'same call can proceed after failure');
+    CheckEqual(2, Lane.PathCount, 'both locks held on success');
+    FileLaneRelease(Lane, G, Tbl);
+    FileLaneRelease(Lane, G, Tbl);
+    Tbl.Snapshot(E, W); G.SnapshotChannel(scFile, R, Q, P);
+    CheckEqual(0, E, 'all path slots free');
+    CheckEqual(0, W, 'all path waiters free');
+    CheckEqual(0, R, 'all channel seats free');
+    Doc := MultiLockPatchInput('--- a/no-target'#10);
+    CheckFalse(FileLaneAcquireBudget(Lane, Call, Spec, Doc.Root, G, Tbl,
+      nil, nil, nil, 20, Part, Ch, Refusal, '/lane'), 'bad patch rejected at lane');
+    G.SnapshotChannel(scFile, R, Q, P);
+    CheckEqual(0, R, 'parse failure returns channel');
+  finally
+    FileLaneRelease(Lane, G, Tbl);
+    Tbl.Free; G.Free;
+  end;
+end;
+
+procedure TestFullLaneTimeout;
+begin RunFullLaneUnwind(False); end;
+procedure TestFullLaneHookException;
+begin RunFullLaneUnwind(True); end;
+
 begin
   T := TTestSuite.Create('sched');
+  T.Test('R23 full lane identity', @TestFullLaneIdentity);
+  T.Test('R23 full lane timeout unwind', @TestFullLaneTimeout);
+  T.Test('R23 full lane hook exception unwind', @TestFullLaneHookException);
   T.Test('defaults frozen', @TestDefaults);
   T.Test('channel map', @TestChannelMap);
   T.Test('admit run', @TestAdmitRun);

@@ -1119,9 +1119,14 @@ code888.runtime.turn.filelane	code888.hooks	baseline	-
 code888.runtime.turn.filelane	code888.protocol	baseline	-
 code888.runtime.turn.filelane	code888.runtime.sched	baseline	-
 code888.runtime.turn.filelane	code888.tools.flock	baseline	-
+code888.runtime.turn.filelane	code888.tools.patch	baseline	-
 code888.runtime.turn.filelane	code888.tools.registry	baseline	-
 code888.runtime.turn.filelane	code888.tools.truncate	baseline	-
+code888.runtime.turn.filelane	nextpas.core.base	baseline	-
 code888.runtime.turn.filelane	nextpas.core.json.value	baseline	-
+code888.runtime.turn.filelane	nextpas.core.path	baseline	-
+code888.runtime.turn.filelane	nextpas.core.text.conv	baseline	-
+code888.runtime.turn.filelane	nextpas.core.text.strings	baseline	-
 code888.runtime.turn.filelane	nextpas.core.thread.intf	baseline	-
 code888.runtime.turn.filelane	nextpas.core.time	baseline	-
 code888.runtime.usage	code888.protocol.types	baseline	-

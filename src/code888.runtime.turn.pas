@@ -288,7 +288,7 @@ type
       file 通道叠路径锁（同路径串行，写独占）；
       任一拒绝归还已占位，不进 Invoke。实现单源 filelane，本方法仅 inline 薄转发。 }
     function AcquireFileLane(const ACall: TToolCall; const ASpec: TToolSpec;
-      const AInput: TJsonValue; out APart: TPart): Boolean; inline;
+      const AInput: TJsonValue; const ALogicalRoot: string; out APart: TPart): Boolean; inline;
     procedure ReleaseFileLane; inline;
     { D 章 T4：调度审计落轨（只审计不恢复；载荷见 protocol.types EK_* 注记）。
       拒绝即 EK_SCHED_SHED；占位成功且通道峰值刷新即 EK_SCHED_PEAK。
@@ -905,6 +905,8 @@ var
   ExecErr, RegErr: string;
   LReg: TToolRegistry;
   ExecSnap: TExecCtx;
+  ToolSnap: TToolContext;
+  LockRoot: string;
   UseNarrow: Boolean;
   LOomMb: Int64;
   LExecEffMb: Int64;
@@ -1017,21 +1019,30 @@ begin
     跨会话/后台并发时真正排队；拒绝具名 fail-closed，不静默丢）。
     路径提取失败（无路径工具）只走通道门；通道拒绝不进路径锁；
     路径拒绝归还通道位；Invoke 在 finally 释放两席位。 }
-  if not AcquireFileLane(ACall, Spec, InputVal, APart) then
+  LReg := RequireRegistry(RegErr);
+  UseNarrow := (LReg <> nil) and
+    RequireToolExecInvoke(LReg, ACall.Name, ExecInv, ExecErr);
+  if UseNarrow then
+  begin
+    ExecSnap := FToolCtx.AcquireExecCtx();
+    LockRoot := ExecSnap.LogicalRoot;
+  end
+  else
+  begin
+    ToolSnap := FToolCtx.AcquireToolCtx();
+    LockRoot := ToolSnap.LogicalRoot;
+  end;
+  if not AcquireFileLane(ACall, Spec, InputVal, LockRoot, APart) then
     Exit(True);
   try
     ToolRes := Default(TToolResult);
     { L6 T2：窄槽优先（env 执行上限经 AcquireExecCtx 覆盖；旧槽回落兼容；
       Prepare 已做权限/确认/hook/校验，此处只选调用槽）。 }
-    LReg := RequireRegistry(RegErr);
-    UseNarrow := (LReg <> nil) and
-      RequireToolExecInvoke(LReg, ACall.Name, ExecInv, ExecErr);
     { X8 补刀：非窄路时 LExecEffMb 保持确定初值，SchedOomShouldFire(False分支不读该值，传值仍确定）。 }
     LExecEffMb := 0;
     LOomMb := 0;
     if UseNarrow then
     begin
-      ExecSnap := FToolCtx.AcquireExecCtx();
       { T-24：逐工具分发（MCP server__tool）经上下文读被调名；非 MCP 零消费。 }
       ExecSnap.ToolName := ACall.Name;
       { L6 T4 + D2-T1/T6/E-T6：RAM 乘法纯判定 + exec 槽非阻塞占位。
@@ -1082,7 +1093,7 @@ begin
       end;
     end
     else
-      InvokeOk := Invoke(FToolCtx.AcquireToolCtx(), InputVal, ToolRes);
+      InvokeOk := Invoke(ToolSnap, InputVal, ToolRes);
     NormalizeInvokedToolResult(ACall.Id, InvokeOk, ToolRes);
   finally
     ReleaseFileLane;
@@ -1159,7 +1170,7 @@ begin
 end;
 
 function TTurnRunner.AcquireFileLane(const ACall: TToolCall;
-  const ASpec: TToolSpec; const AInput: TJsonValue; out APart: TPart): Boolean; inline;
+  const ASpec: TToolSpec; const AInput: TJsonValue; const ALogicalRoot: string; out APart: TPart): Boolean; inline;
 var
   Gate: TSchedGate;
   Tbl: TPathLockTable;
@@ -1175,7 +1186,7 @@ begin
   if CancelSrc <> nil then
     CancelTok := CancelSrc.Token;
   Result := FileLaneAcquire(FFileLane, ACall, ASpec, AInput, Gate, Tbl, CancelTok,
-    @TurnFileLaneHookFire, Self, APart, LaneCh, LaneRefusal);
+    @TurnFileLaneHookFire, Self, APart, LaneCh, LaneRefusal, ALogicalRoot);
   if not Result then
     AppendSchedShed(LaneCh, LaneRefusal, FFileLane.GateWaitMs)
   else
@@ -1422,6 +1433,7 @@ end;
 function TTurnRunner.BuildToolWaves(
   const ACalls: TToolCallArray): TToolWaveSpanArray;
 var
+  Ctx: TExecCtx;
   Items: array of TToolWaveItem;
   I: Integer;
   Spec: TToolSpec;
@@ -1430,6 +1442,7 @@ var
   LReg: TToolRegistry;
   RegErr: string;
 begin
+  Ctx := FToolCtx.AcquireExecCtx();
   SetLength(Items, Length(ACalls));
   LReg := RequireRegistry(RegErr);
   for I := 0 to High(ACalls) do
@@ -1445,7 +1458,7 @@ begin
         TryJsonParse('{}', Doc);
         InputVal := Doc.Root;
       end;
-      Items[I] := ToolWaveItemOf(ACalls[I], Spec, InputVal);
+      Items[I] := ToolWaveItemOf(ACalls[I], Spec, InputVal, Ctx.LogicalRoot);
     end;
   end;
   Result := ToolWavePlan(Items, FTeam.SchedGate);
@@ -1460,6 +1473,8 @@ var
   S: PToolWaveSlot;
   ExecInv: TExecToolInvoke;
   ExecSnap: TExecCtx;
+  ToolSnap: TToolContext;
+  LockRoot: string;
   ExecErr, RegErr: string;
   LReg: TToolRegistry;
   Doc: IJsonDocument;
@@ -1482,9 +1497,22 @@ begin
       TryJsonParse('{}', Doc);
       InputVal := Doc.Root;
     end;
+    LReg := RequireRegistry(RegErr);
+    S^.UseNarrow := (LReg <> nil) and
+      RequireToolExecInvoke(LReg, S^.Call.Name, ExecInv, ExecErr);
+    if S^.UseNarrow then
+    begin
+      ExecSnap := FToolCtx.AcquireExecCtx();
+      LockRoot := ExecSnap.LogicalRoot;
+    end
+    else
+    begin
+      ToolSnap := FToolCtx.AcquireToolCtx();
+      LockRoot := ToolSnap.LogicalRoot;
+    end;
     if not FileLaneAcquire(S^.Lane, S^.Call, S^.Spec, InputVal,
       FTeam.SchedGate, FTeam.PathLocks, CancelTok, nil, nil,
-      S^.Part, S^.Channel, S^.Refusal) then
+      S^.Part, S^.Channel, S^.Refusal, LockRoot) then
     begin
       S^.Refused := True;
       S^.WaitMs := S^.Lane.GateWaitMs;
@@ -1494,18 +1522,14 @@ begin
     S^.WaitMs := S^.Lane.GateWaitMs;
     try
       ToolRes := Default(TToolResult);
-      LReg := RequireRegistry(RegErr);
-      S^.UseNarrow := (LReg <> nil) and
-        RequireToolExecInvoke(LReg, S^.Call.Name, ExecInv, ExecErr);
       if S^.UseNarrow then
       begin
-        ExecSnap := FToolCtx.AcquireExecCtx();
         ExecSnap.ToolName := S^.Call.Name;
         S^.ExecEffMb := SchedExecEffectiveMb(ExecSnap.ExecMemLimitMb);
         InvokeOk := ExecInv(ExecSnap, InputVal, ToolRes);
       end
       else
-        InvokeOk := S^.Invoke(FToolCtx.AcquireToolCtx(), InputVal, ToolRes);
+        InvokeOk := S^.Invoke(ToolSnap, InputVal, ToolRes);
       NormalizeInvokedToolResult(S^.Call.Id, InvokeOk, ToolRes);
       S^.ToolRes := ToolRes;
     finally

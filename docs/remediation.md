@@ -501,7 +501,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **后继完整验收**：`1eb2cdf4` FULL test4168/0/6（110可见套件）、FULL check rc0，冻结源码/默认core29afb前后相同，启动version/usage双跑一致、dirty=false；证据 `docs/plans/verify/full-1eb2cdf4.log`。原R20失败继续留存，未追认其精确阻塞点，无新CI。
 - **下一步**：产品后继I01a-d4，先tools全目标提取，再runtime多锁。
 
-### I01a-d4 多目标补丁路径锁（R18/R19派生；tools DONE / runtime OPEN）
+### I01a-d4 多目标补丁路径锁（R18/R19派生；R22/R23 DONE）
 
 - **问题与证据**：`docs/tools/CONTRACT.md` §6.1 与 `tools.flock.PathExtractKindOf/PatchFirst` 当前只提取首个 +++；runtime.filelane 仅持该路径。跨会话写补丁后续目标可并发，执行前像不具跨会话完整隔离。R19 复核还确认 PatchFirstPath 跳过 /dev/null，纯删除补丁零路径锁；FileLaneAcquireBudget 将输入相对路径直接交给锁表，NormalizePath 仅做词法规范化，未接收 LogicalRoot，同文件相对/绝对拼写可能分裂、不同workspace同名可能误互斥。
 - **根因**：文件 lane 用单路径状态承载多目标工具，串行 turn 仅约束本会话。
@@ -509,8 +509,19 @@ code888 0.2.0 的强项是**可验证内核**：
 - **范围**：tools 的目标提取纯面先闭环，再 runtime.filelane 接线；禁止在 ToolApplyPatch 内叠取 runtime 已持的非重入锁。
 - **测试**：两会话首目标不同/共享后目标时互斥，反序目标无死锁，删除路径/重复目标/同文件相对绝对别名/不同workspace同名/取消/失败清槽；旧只锁首目标负控必须失败。
 - **完成标准**：多目标已授权执行拥有全目标锁，现有调度帽与路径安全保持，针对跨会话的屏障门通过。
-- **tools处置（R22）**：DONE。`tools.patch.PatchTargetPaths`复用ParseUnifiedPatch提取全部实际目标，精确去重保序；实际执行/ChangeSetBuild共用目标选择与空目标错误，后者缺目标不再产可审批空路径。六门6/0/0含真实磁盘/FileChanges对照；首目标负控3/3/0、遗漏删除负控4/2/0，逐字节恢复后tools422+k8 7+phase1 252=681/0/0，CLI构建rc0，文档/模块门通过，无core更改。证据 `docs/plans/verify/patch-targets.log`。当前runtime锁覆盖仍为原首目标，整卡保持OPEN。
-- **下一步（runtime）**：先在`tests/runtime/test_sched.lpr`对真实FileLaneAcquireBudget加入“后目标/纯删除目标已被他会话持有时必须等待或拒绝”的红门，再补两实例RunTurnText/生产ApplyPatch屏障；从`TTurnRunner.AcquireFileLane`及`ExecuteWaveSlot`传入与实际Invoke相同的执行上下文LogicalRoot。ALane持有路径集合，规范化后去重排序、门位与每把路径锁共用一段剩余预算；取消/超时/异常逆序释放已取锁并清槽，保持权限→lane→Invoke次序。规划/wave与准入使用同一身份函数；注册新依赖边，不在flock中反引patch IO实现。具体双会话/别名/反序/失败矩阵按本卡测试，ACP diff仍依赖本卡。
+- **tools处置（R22）**：DONE。`tools.patch.PatchTargetPaths`复用ParseUnifiedPatch提取全部实际目标，精确去重保序；实际执行/ChangeSetBuild共用目标选择与空目标错误，后者缺目标不再产可审批空路径。六门6/0/0含真实磁盘/FileChanges对照；首目标负控3/3/0、遗漏删除负控4/2/0，逐字节恢复后tools422+k8 7+phase1 252=681/0/0，CLI构建rc0，文档/模块门通过，无core更改。证据 `docs/plans/verify/patch-targets.log`。该tools切片仅交付纯面；后继runtime完成情况见下条R23。
+- **runtime处置（R23）**：DONE。真实RunTurnText双会话第二目标/纯删除屏障先红0/2/0；FileLanePaths复用tools完整目标与core StringsUnique，按实际Invoke快照的LogicalRoot形成有序去重词法键，串行/并行同源。PathsHeld/PathCount记录已持锁前缀，取消/超时/异常逆序释放并还门。8态真实竞争+3低层门绿；首目标第二目标/删除负控和缺根连接别名负控各0/1/0，源码hash逐字节恢复；runtime306+phase1 252+ACP14+agent192=764/0/0，真实ACP八场景通过，GEN4338、core234缺0、模块3743边。证据 `docs/plans/verify/runtime-path-locks.log`；词法保证覆盖相对/绝对/点段与不同根，符号链接/硬链接/外部进程写入仍无隔离保证，见runtime CONTRACT §3.16。无新CI/全项目重跑。
+- **下一步**：I01a-d5 ACP当次文件事实→content diff投影。先真实WriteFile连续覆盖CLI失败门，再单源纯投影与Zed可读diff/删除/取消恢复验收。
+
+### I01a-d5 ACP 已应用文件变更投影（R23派生，下一刀 OPEN）
+
+- **问题与证据**：`acp.host.EmitToolResult`仅从工具part取ok/text/error并发status/rawOutput；整个acp.host未消费file_changes。R17–R19已把有界owned快照送入tool_result事件，R23补全执行临界区锁，编辑器仍看不到逐调用diff。`docs/ide/ACP.md`明确content未映射。
+- **根因**：host映射器仍停在文本结果协议，缺少provider-neutral文件事实→ACP content纯投影；事后读取最终磁盘会混淆连续写或部分失败。
+- **目标形态**：acp模块以protocol.filechanges的有界decoder消费当次事实，按协商ACP schema映射合法create/update/delete内容，toolCallId和completed/failed沿原结果。完整已知像才发完整diff；unknown/truncated/omitted显式降级，零新文件读取/权限请求/模型正文变更。失败工具已应用事实继续显示，避免隐去部分成功。
+- **范围**：先acp模块的单一纯投影与真实host.EmitToolResult接线，随后同模块golden/CLI和Zed证据；复用已交付codec/预算，不反向改runtime/tools或扩大到Exec全目录变更追踪。根路径使用已绑定会话执行上下文，不为显示再扫描文件。
+- **测试**：从真实TAcpRuntimeHost/stdio prompt执行生产WriteFile连续覆盖及ApplyPatch create/update/delete/部分失败，检查各call的旧新像/磁盘实际值/工具状态与事件顺序；拒绝/dry-run零diff；unknown/二进制/超帽/坏快照保status/rawOutput且不伪完整内容；跨进程load/resume与close/cancel回归。负控跳过file_changes投影必须点名真实连续写/删除diff缺失。
+- **完成标准**：纯投影+真实host+CLI边界绿、负控红→逐字节恢复、相关CONTRACT/ACP/CLI文档与证据同轮提交；真实Zed工具卡验证可读diff/删除/取消后恢复，环境不足时明确BLOCKED并保留未验证项。CI继续按当前开发节奏，不自动推送。
+- **第一步**：打开acp CONTRACT与Zed当前支持的ACP content schema；在现有真实CLI权限审批夹具加入“同文件两次WriteFile各自有当次old/new diff”失败门，然后实现单一投影。五仓设计比较在acp契约中随实现落盘。
 
 ### I01a-e ACP EOF 排空与所有者生命周期（R15 复核派生，DONE）
 

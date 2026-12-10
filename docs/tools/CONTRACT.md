@@ -488,7 +488,7 @@ libgit2 非线程安全——通过 `Capabilities.Parallel=False` 自然禁止 G
 > 通道映射见 `code888.runtime.sched.SchedChannelOf`（D 章 T1：注册表真身定通道，
 > file 双门、exec/net/media/meta 单门，未知 fail-closed 落 file 桶）。
 
-### 6.1 文件 lane 路径锁（E3 冻结）
+### 6.1 文件 lane 路径锁（E3；R23全目标接线）
 
 > 实现单元 `code888.tools.flock`（tools-impl 叶，仅 base 中性类型 + core facade；
 > 无 IO、无线程创建）。turn 接线见 runtime CONTRACT §3.8 E3 段。
@@ -500,9 +500,9 @@ libgit2 非线程安全——通过 `Capabilities.Parallel=False` 自然禁止 G
 - **有界**：路径表 1024 条目帽 + 同路径 64 等待者帽；超帽具名拒绝，不无界增长。
 - **取消/超时**：具名退出无计数残留（`path lock cancelled/timeout: <path>`）。
 - **锁模式**（`PathLockModeOf`）：WriteFile/ApplyPatch 独占，其余共享（名判定稳于 schema）。
-- **路径提取**（`PathExtractKindOf/Single/PatchFirst`）：单路径工具取 `path`；
-  ApplyPatch 取首个 `+++` 目标（多目标只锁首个，余量由串行 turn 覆盖，便当版冻结）；
-  无路径工具返回空（不锁，只走通道位）。
+- **路径提取**：runtime.FileLanePaths单源处理实际执行上下文LogicalRoot与全目标集合；
+  ApplyPatch复用tools.patch.PatchTargetPaths，包含delete的OldPath；规范化/去重/字节序取全部锁。
+  单目标取实际path；ListDir空path锁根，无路径工具只走通道位。旧PathExtractSingle/PatchFirst保留原工具兼容辅助语义，生产runtime已不调用它们。
 - **进程共享默认表**（`SharedPathLockTable`）：跨会话同路径互斥须全局；
   测试自建实例隔离。空条目（无持有无等待）回收，防表无界增长。
 - 门测：`tests/tools/test_tools.lpr` **E3 七项**
@@ -942,7 +942,7 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 | 执行 | shell 启动表见 Exec 行；Windows 高危集见 Exec 行；`TryLookPath` 经 core `pathresolve`（PATHEXT/盘符语义以 core 为准）；`bwrap` 缺席 fail-closed（mac/win 无替代隔离面，书面） |
 | LSP | 可执行查找经 `LspFindExeWithSuffixes`（PATH 经 `platform_env_get_str` 与 skill 同源；Windows 后缀表由调用方传入）；URI 经 `FilePathToUri` 单源（空格/`%`/`#`/盘符转义；`rootUri` 经 `JsonQuote` 组包）；POSIX 行为零变 |
 | 联网 | 字面量内网门以 `NetHostIsLiteralIntranet` 为准（10/8、172.16/12、192.168/16、回环、链路本地、未指定、组播、保留、CGNAT 全覆盖，无需 tools 侧第二表）；**R931** DNS 解析后验已接入生产路（具名主机解析后任一 IP 落内网即拒，解析失败亦拒，传输零调用；无 `allow_local` 通路，显式回环同样拒）；重定向只跟随精确同 host 且每跳重跑 DNS 后验，跨 host/降级一律不跟随；zone（含 `%`）主机与 IP 永不经 `allow_local` 放行；取消语义冻结（执行前已取消即拒；超时即取消） |
-| 文件 | 覆盖保留原 mode（经 core `Stat` 门面；新建/读失败走默认；Windows 语义以 core 为准；门测 `T8 write preserves exec`）；空设备单源（`/dev/null`、`dev/null`、`NUL` 大小写不敏感；`patch.IsDevNull` 与 `flock.PatchFirstPath` 同义） |
+| 文件 | 覆盖保留原 mode（经 core `Stat` 门面；新建/读失败走默认；Windows 语义以 core 为准；门测 `T8 write preserves exec`）；空设备单源（`/dev/null`、`dev/null`、`NUL` 大小写不敏感；`patch.IsDevNull` 与兼容辅助 `flock.PatchFirstPath` 同义） |
 | 全局发现 | 见 skill 行回退链 |
 
 ## 11. 错误契约- `ToolResult.error` 含阶段（与 protocol 一致）
@@ -1461,7 +1461,7 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 - 完整 UTF-8 无 NUL 且侧文本 ≤64KiB 才 known；超帽/二进制/读取失败整侧 unknown、文本空、truncated=true。缺席由 Lstat 的 ENotFoundError 确认，新建前像和删除后像 known 空。未知存在性按 update，保持保守。
 - 发布最多64项、path≤4096B、decoded合计≤256KiB。总预算不足时整侧降为 unknown；路径无效/无剩余元数据预算/数量超帽记 omitted。没有已应用项时字段缺席。捕获/发布异常只影响呈现，保留既有执行结果。
 - dry-run/路径拒绝/零应用失败无事实；批量部分成功后失败仍附已完成项。每次调用单独拥有快照，同文件多次修改不事后读最终磁盘归因。
-- 当前锁边界沿现行 §6.1：WriteFile 单目标受 runtime lane 保护；ApplyPatch 仅首个目标受路径锁，多目标跨会话隔离待下一切片。外部进程可改文件，本功能不宣称文件系统事务或全目录追踪。runtime 错误结果重建的保留与 ACP 投影在后续模块验收。
+- 当前锁边界沿§6.1与runtime CONTRACT §3.16：WriteFile单目标、ApplyPatch全部解析目标受runtime lane保护，含删除；词法相对/绝对/点段身份合一，符号链接/硬链接别名与外部进程写入仍无隔离保证。外部进程可改文件，本功能不宣称文件系统事务或全目录追踪。runtime 错误结果重建的保留与 ACP 投影在后续模块验收。
 
 ### 五仓取舍（2026-12-11）
 
@@ -1482,7 +1482,7 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 
 - 归属tools.patch；调用者为补丁变更集与后继runtime多目标lane。通用解析/路径/IO仍用现有core facade；本接口零文件读取、不授权、不取锁。大小写/点段/相对绝对/根路径身份在runtime接线时统一，当前仅精确字符串去重。
 - ChangeSetBuild对解析成功但缺失有效实际目标的输入返回False/空集合，避免生成可审批的空路径条目；ToolApplyPatch保留现有错误文面与部分应用语义。合法补丁无迁移，配置/CLI/会话格式不变。
-- 路径安全继续在已授权执行入口IsPathSafe检查；纯提取允许路径安全由调用者后续裁决。现行首目标锁范围维持§6.1，多目标执行隔离待runtime切片，禁止工具内叠取runtime非重入锁。
+- 路径安全继续在已授权执行入口IsPathSafe检查；纯提取允许路径安全由调用者后续裁决。多目标锁范围见§6.1与runtime CONTRACT §3.16，禁止工具内叠取runtime非重入锁。
 - 门：混合create/update/delete与重复；解析器预算/错误后零集合；缺空目标；与真实ToolApplyPatch实际写盘、删除及FileChanges同值。负控退化为只取首目标/遗漏delete必须红。
 
 五仓取舍（2026-12-11，只读打开）：codex b12ac84be9b5 `apply-patch/src/lib.rs::ApplyPatchAction`完整PathUri变更映射、逐hunk cwd解析，采用完整解析数据；opencode 83fffc8b53de `core/src/tool/plugin/patch.ts`79–87/296与`file-mutation.ts`110–127以全目标、共享host身份、去重排序包围实际变更，采用单源全目标/后继有序锁；grok-build 2bdd1d6a6369 `editor_infra/file_operation_lock.rs`取消授锁回滚采用，整域独占粒度不用于本仓无关路径；deepseek-harness fcc0ad462172 `fs/tool-fs/src/patch/plan.ts::planPatch`按session cwd/canonical targetKey保留全部操作，采用目标身份与操作顺序分层；t3code 65accaf23cc5 `provider-opencode/src/server/toolItems.ts`仅投影上游file_change，执行锁N/A，保留工具执行/显示边界。完整锁原子性不从解析或显示结构推断，后继用本仓真实双会话屏障验收。

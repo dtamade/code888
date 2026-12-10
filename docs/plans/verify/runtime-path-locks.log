@@ -1,0 +1,1051 @@
+R23 / I01a-d4 runtime full-target lexical path locks
+Baseline8c1bfb8329ab8aa8de82c59cd054557824e2837f, clean sole main worktree; FPC3.3.1, default core29afb32fbeee6a8fd7976f49d2c92e199353071f clean unchanged. Default execution dependencies/HOME/config/cache retained. No core edits/push/new CI/full-project rerun/new browser or Zed UI claim.
+
+Design: FileLanePaths uses production tools.patch.PatchTargetPaths and core.path + core.text.strings.StringsUnique. Serial and parallel invocation capture the execution context once, use its LogicalRoot for all locks and the same snapshot for Invoke. Owned lock prefix and gate unwind on refusal/cancel/exception; all paths locked before actual tool.
+Boundary: lexical same-process cooperating calls only. Symlink/hardlink aliases and external-process writes remain unverified/unsupported by this lock identity. Low-level relative callers require absolute root; PathHeld->PathsHeld/PathCount and wave.Path->Paths migration documented in CONTRACT3.16. No CLI/config/session schema change.
+Five-source comparison and exact paths/versions: tools CONTRACT16, runtime CONTRACT3.16; not compile dependencies.
+R21 full-project evidence applies to frozen1eb2cdf4, not automatically to this local increment.
+
+=== Executed commands, exit codes, and byte-exact restoration ===
+{
+  "source_sha256": "4ccf03911cdc8b5261bbf80b10bf06eb94db1970aea8d5e98a95d4709a90ea88",
+  "results": [
+    {
+      "name": "r23-neg-first-build.log",
+      "rc": 0,
+      "elapsed_s": 10.795
+    },
+    {
+      "name": "r23-neg-second-target.log",
+      "rc": 1,
+      "elapsed_s": 0.065
+    },
+    {
+      "name": "r23-neg-delete-only.log",
+      "rc": 1,
+      "elapsed_s": 0.033
+    },
+    {
+      "name": "r23-neg-root-build.log",
+      "rc": 0,
+      "elapsed_s": 10.342
+    },
+    {
+      "name": "r23-neg-alias.log",
+      "rc": 1,
+      "elapsed_s": 0.064
+    },
+    {
+      "name": "r23-regression.log",
+      "rc": 0,
+      "elapsed_s": 236.593
+    },
+    {
+      "name": "r23-agent.log",
+      "rc": 0,
+      "elapsed_s": 42.037
+    },
+    {
+      "name": "r23-acp-real.log",
+      "rc": 0,
+      "elapsed_s": 11.398
+    }
+  ]
+}
+
+=== Real shipped-path RED: absolute test_parallel buildrc0; old first-path behavior0/2/0 ===
+Raw output SHA256 861b60cc6556b8cde8fab020e342cd73abe3968b5bc6aea906c8933ea3bfb054
+
+
+> parallel (10 tests)
+  x R23 runtime patch locks second target (22ms)
+    contender must wait before Invoke while shared target held
+  x R23 runtime patch locks delete only (16ms)
+    contender must wait before Invoke while shared target held
+
+  Slowest tests:
+    22ms  R23 runtime patch locks second target
+    16ms  R23 runtime patch locks delete only
+  0 passed, 2 failed, 0 skipped
+patch lock diagnostic: delete=FALSE, queued=0, contender invoked=TRUE
+patch lock diagnostic: delete=TRUE, queued=0, contender invoked=TRUE
+
+=== Initial repaired completion competition2/0/0 ===
+Raw output SHA256 8120fadf6261746d09efcb0a855a76c33348f5e2c6e1b4b4a2dbda1922a4c1b6
+
+
+> parallel (10 tests)
+  + R23 runtime patch locks second target (23ms)
+  + R23 runtime patch locks delete only (17ms)
+
+  Slowest tests:
+    23ms  R23 runtime patch locks second target
+    17ms  R23 runtime patch locks delete only
+  2 passed, 0 failed, 0 skipped
+patch lock diagnostic: delete=FALSE, queued=1, contender invoked=FALSE
+patch lock diagnostic: delete=TRUE, queued=1, contender invoked=FALSE
+
+=== New raw filename identity failure2/1/0 ===
+Raw output SHA256 6c1e4b68facc4c39b6686a19874c8326283737da0259c2308e07346783f365cf
+
+
+> sched (67 tests)
+  x R23 full lane identity
+    leading space is part of executed filename: Strings differ at position 7:
+  expected: "/lane/ leading.txt"
+    actual: "/lane/leading.txt"
+                  ^
+  + R23 full lane timeout unwind (20ms)
+  + R23 full lane hook exception unwind (20ms)
+
+  Slowest tests:
+    20ms  R23 full lane timeout unwind
+    20ms  R23 full lane hook exception unwind
+  2 passed, 1 failed, 0 skipped
+
+=== Restored edge identity/unwind3/0/0 ===
+Raw output SHA256 24964f0f81f0c3936f1786f6cfd003cf1c71ffb30dd214fd2055ceec88949657
+
+
+> sched (67 tests)
+  + R23 full lane identity
+  + R23 full lane timeout unwind (20ms)
+  + R23 full lane hook exception unwind (20ms)
+
+  Slowest tests:
+    20ms  R23 full lane timeout unwind
+    20ms  R23 full lane hook exception unwind
+  3 passed, 0 failed, 0 skipped
+
+=== Eight real runtime modes8/0/0 before final whole-module regression ===
+Raw output SHA256 23bf773cd61c2aed5682bfff5a25c76f09df156a2851782db118c18ef9b6c160
+
+
+> parallel (16 tests)
+  + R23 runtime patch locks second target (23ms)
+  + R23 runtime patch locks delete only (16ms)
+  + R23 runtime patch locks absolute alias (17ms)
+patch lock diagnostic: mode=0, queued=1, contender invoked=FALSE
+patch lock diagnostic: mode=1, queued=1, contender invoked=FALSE
+patch lock diagnostic: mode=2, queued=1, contender invoked=FALSE
+patch lock diagnostic: mode=3, queued=0, contender invoked=TR  + R23 runtime patch locks separate roots (17ms)
+  + R23 runtime patch locks inverse order (16ms)
+  + R23 runtime patch locks cancel partial (35ms)
+  + R23 runtime patch locks parallel read (19ms)
+UE
+patch lock diagnostic: mode=4, queued=1, contender invoked=FALSE
+patch lock diagnostic: mode=5, queued=1, contender invoked=FALSE
+patch lock diagnostic: mode=6, queued=1, contender invoked=FALSE
+patch lock diagnostic: mode=7, queued=1, contender invoked  + R23 runtime patch locks Invoke exception (17ms)
+
+  Slowest tests:
+    35ms  R23 runtime patch locks cancel partial
+    23ms  R23 runtime patch locks second target
+    19ms  R23 runtime patch locks parallel read
+    17ms  R23 runtime patch locks absolute alias
+    17ms  R23 runtime patch locks separate roots
+  8 passed, 0 failed, 0 skipped
+=FALSE
+
+=== Negative restored old first extraction: second target0/1/0 ===
+Raw output SHA256 e61874f79160c2274717185881338ef37276fa4eac1fd389ea8081226a53ab42
+$ timeout 120 build/bin/test_parallel --filter=R23 runtime patch locks second target
+
+
+> parallel (16 tests)
+  x R23 runtime patch locks second target (23ms)
+    contender must wait before Invoke while shared target held
+
+  Slowest tests:
+    23ms  R23 runtime patch locks second target
+  0 passed, 1 failed, 0 skipped
+patch lock diagnostic: mode=0, queued=0, contender invoked=TRUE
+
+=== Negative restored old first extraction: delete target0/1/0 ===
+Raw output SHA256 dbaf1f4fc3cba86594477cc09e3629dd8b2b4a43bda29e2be6b0459696aa7250
+$ timeout 120 build/bin/test_parallel --filter=R23 runtime patch locks delete only
+
+
+> parallel (16 tests)
+  x R23 runtime patch locks delete only (22ms)
+    contender must wait before Invoke while shared target held
+
+  Slowest tests:
+    22ms  R23 runtime patch locks delete only
+  0 passed, 1 failed, 0 skipped
+patch lock diagnostic: mode=1, queued=0, contender invoked=TRUE
+
+=== Negative remove actual root join: absolute alias0/1/0 ===
+Raw output SHA256 ae9f202e316bfa3739cc0be550b63fb76e420f305ff89134a12843cb872e1c94
+$ timeout 120 build/bin/test_parallel --filter=R23 runtime patch locks absolute alias
+
+
+> parallel (16 tests)
+  x R23 runtime patch locks absolute alias (23ms)
+    contender must wait before Invoke while shared target held
+
+  Slowest tests:
+    23ms  R23 runtime patch locks absolute alias
+  0 passed, 1 failed, 0 skipped
+patch lock diagnostic: mode=2, queued=0, contender invoked=TRUE
+
+=== Direct-consumer regression outputs (compiler/CLI JSON noise omitted; all visible test entries/summaries retained) ===
+
+Raw output SHA256 7c0e849c1b4686bd3a30d30d4e5729b446932dd625f438cb97c6dc5cbd4f0d60; r23-regression.log
+> steer (25 tests)
+  + box fifo order
+  + box cap drops oldest
+  + clear resets dropped
+  + target strings
+  + drain records message
+  + blank steer rejected
+  + stNext queues
+  + mid-turn redirect re-infers
+  + cancel preserves steer
+  + R-B82 cancel keeps partial output (5ms)
+  + MC3 activity live snapshot (5ms)
+  + K2 host small interfaces
+  + K2.3 bounded parity
+  + narrow surface ports (8+5)
+  + turn allowed gate surface (H-E) (10ms)
+  + segment scope sync (MC1.0)
+  + segment scope sync failure (MC1.0)
+  + segment scope async reuse (MC1.0)
+  + segment scope immediate done (MC1.0)
+  + L6 BuildExecCtx overlays limits
+  + E sandbox default opportunistic
+  + E engine oom protection once
+  + E quota overlay via BuildExecCtx
+  + budget deduct nil fails closed (R-G10)
+  + R-B20 needs-confirm gate
+  25 passed, 0 failed, 0 skipped
+> runtime activity (MC3) (5 tests)
+  + activity blocks and versions (1ms)
+  + activity attempt resets blocks
+  + activity late delta ignored
+  + activity utf8 cap safe
+  + activity snapshot independent
+  5 passed, 0 failed, 0 skipped
+> team (42 tests)
+  + fork parse variants
+  + fork seed assembly
+  + default opts
+  + run fork recent honored
+  + run max_rounds caps
+  + H8 teams do not share one pool
+  + H7 subagent second round has assistant turn
+  + run mailbox redirect
+  + run member cancel
+  + run confirm fail-closed
+  + SubagentBudget inference tokens charged (T2)
+  + SubagentBudget exhausted hook parity (T2)
+  + R826 budget-exhausted text single-source
+  + spawn validation
+  + team parallel overlap (300ms)
+  + team wait timeout (81ms)
+  + team interrupt
+  + team pool stats drain (D-T6) (300ms)
+  + team pre-spawn cancel (D-T8)
+  + team send message
+  + team pool default shared (Q-T2)
+  + team wait bounded (Q-T5)
+  + team destroy releases registry entry
+  + subagent always settles prefix (M14-L6 F-F) (1ms)
+  + turn fan-out two agents (2ms)
+  + turn mixed batch serial (1ms)
+  + K5.3 registry hammer (1ms)
+  + E OOM hook MB 512 nested path (1ms)
+  + E OOM hook MB 512 nested fat fallback (1ms)
+  + E OOM hook-before-truncate nested (1ms)
+  + E OOM hook MB 512 turn path (3ms)
+  + E OOM hook-before-truncate turn (3ms)
+  + D2-T1 exec single seat turn path (1ms)
+  + P2-92 turn invoke-not-found single-source
+  + P2-95 subagent internal text single-source
+  + P2-96 tool returned-false text single-source
+  + P2-97 input-validation text single-source
+  + P2-98 resilient text single-source
+  + P2-99 prefix text single-source
+  + P2-101 unknown-tool text single-source
+  + P2-105 member-failed text single-source
+  + P2-106 member-missing text single-source
+  42 passed, 0 failed, 0 skipped
+> jobs (37 tests)
+  + background key strict
+  + job start (300ms)
+  + job wait
+  + job wait timeout (80ms)
+  + job cancel
+  + job promote
+  + job drain once (1ms)
+  + job table full (2ms)
+  + job unknown
+  + E2 job gate slot
+  + E2 job gate full rejects
+  + E2 table and gate distinct (2ms)
+  + E2 shared gate registries
+  + E3 turn file lane read (2ms)
+  + job output trunc
+  + turn background roundtrip (2ms)
+  + turn non-bool foreground (1ms)
+  + turn cancel job api (1ms)
+  + K6.4 job validate rejects illegal
+  + P2-125 job input-check single-source
+  + K6.4 job journal replays (10ms)
+  + D-T4 job gate shed audited
+  + Jobs drain terminal once (R-G26)
+  + M-P2L1 job heartbeat tick
+  + P2-4 jobs tick harvest
+  + P2-5 jobs snapshot
+  + J-T1 cancel prev three-valued
+  + J-T1 wait-any first terminal (1ms)
+  + J-T1 extend and clamp
+  + R717 extend texts single-source
+  + J-T2 cancel session silent reason (1ms)
+  + P2-17 breakpoint tool-name-only
+  + P2-57 breakpoint enabled state text
+  + P3-bp breakpoint registry
+  + P3-bptui breakpoint hit policy
+  + P3-bptui breakpoint list note+snapshot
+  + P3-bp-wire breakpoint turn wiring (3ms)
+  37 passed, 0 failed, 0 skipped
+> interject (7 tests)
+  + interject mid-batch
+  + interject pre-batch
+  + interject blank
+  + pref ask deny continues (101ms)
+  + pref ask allow stops (100ms)
+  + pref continue ignores (101ms)
+  + pref stop explicit (100ms)
+  7 passed, 0 failed, 0 skipped
+> compact (22 tests)
+  + plan tail turns
+  + plan preserve recent
+  + plan sparse turns
+  + plan no user
+  + plan tail zero
+  + estimate tokens
+  + default knobs
+  + F05 threshold and checklist
+  + auto fires (1ms)
+  + auto off default
+  + auto veto
+  + post hook
+  + overflow knobs
+  + provider split
+  + prune
+  + no prune
+  + cancel mid summary (1ms)
+  + R826 finish-text budget-hook single-source
+  + R927 compact summary content filter
+  + R929 compact summary length truncation
+  + R929 summarize length truncation
+  + R832 compact hook kinds single-source
+  22 passed, 0 failed, 0 skipped
+> checkpoint-wire (7 tests)
+  + default off (383ms)
+  + config key consumed (T-32) (1.16s)
+  + per prompt (1.05s)
+  + nil host trail (630ms)
+  + joint rollback (1.46s)
+  + real host untracked (34ms)
+  + real host non-git (61ms)
+  7 passed, 0 failed, 0 skipped
+> code888 runtime plan (wave4 knife14) (7 tests)
+  + plan opts default
+  + plan mode denies write
+  + plan mode control runs
+  + plan mode allows readonly
+  + plan mode key forms
+  + explore tier denies write
+  + explore tier allows readonly
+  7 passed, 0 failed, 0 skipped
+> retry (11 tests)
+  + defaults and policy
+  + backoff bounds deterministic
+  + retry delay hint clamp
+  + gate shared free fn and method
+  + cancel-aware wait single source
+  + cancel view delegates single source
+  + emit event and note
+  + R retry event rate-limit detail
+  + hosts five via base shared executor
+  + main sub parity
+  + ops mcp tick nil skips
+  11 passed, 0 failed, 0 skipped
+> sched (67 tests)
+  + R23 full lane identity
+  + R23 full lane timeout unwind (20ms)
+  + R23 full lane hook exception unwind (20ms)
+  + defaults frozen
+  + channel map
+  + admit run
+  + agent lane queues
+  + channel full queues
+  + channel queue full rejects
+  + global dominates
+  + same path serial
+  + fifty agents queue
+  + gate tryenter peak
+  + gate queue wakes
+  + gate queue full rejects
+  + queued other channel does not block run (K79)
+  + gate cancel timeout (60ms)
+  + gate fifty peak (5ms)
+  + gate shared runtimes
+  + meta caps aligned 8/48 (L6)
+  + turn caps frozen
+  + channel tostr frozen seven plus unknown (K补刀)
+  + L6 exec admit multiplies RAM
+  + L6 exec admit falls back to count caps
+  + L6 exec ram bytes live
+  + E effective mem admission plus snapshot refusal
+  + turn lane queue reject
+  + turn default fits C9 tiers
+  + turn gate tryenter leave
+  + pool registry single source
+  + pool registry same-name recap rebuilds
+  + pool registry length class frozen
+  + pool snap three metrics
+  + pool registry edge guards
+  + tool table maps all sides (D-T1/D2-T4b)
+  + filelane exec uses exec lane (D-T1)
+  + filelane gate full refuses (D-T1)
+  + filelane path refusal returns seat (D-T1)
+  + turn pool cap single source (D-T2)
+  + normalize clamps zero (D-T8)
+  + enter timed measures wait (D-T8) (201ms)
+  + cancel tombstone (D-T8) (277ms)
+  + live caps pair (Q-T5)
+  + sched pool snapshot all (Q-T5)
+  + X8 slot template nil and live
+  + X8 oom mb and should-fire
+  + X8 policy-only oom false
+  + net media lane contention (Q-T5)
+  + exec single seat (D2-T1)
+  + nil gate passthrough (D2-T1)
+  + filelane budget left pure (D2-T2)
+  + filelane budget expiry bounded (D2-T2) (161ms)
+  + sched shed wait faces (G0-4) (161ms)
+  + turn shed attributed to global (D2-T3)
+  + unknown tool fail-closed (D2-T4)
+  + live caps follow gate (D2-T6)
+  + last wait mirrors enter (D2-T6) (201ms)
+  + refusal prefix stable (D2-T7)
+  + cap state exhaustive (R-G19/R-G20)
+  + R825 sched tail text single-source
+  + gate switch isolation (D2-T8)
+  + double leave counted (D2-T8)
+  + no path zero lock (D2-T8)
+  + budget constant frozen (D2-T8)
+  + sched elapsed clamp (R-G16)
+  + sched peak single source (E-T2)
+  + nil gate budget enforced (E-T6)
+  67 passed, 0 failed, 0 skipped
+> runtime workflow K11 (22 tests)
+  + default off
+  + host kind CONTRACT names
+  + validate bans eval/sleep/exit/timestamp
+  + constant guards phase/parallel/host
+  + journal record/replay/covers/prune
+  + parallel budget reserve
+  + pause await_user token
+  + R706 pause blocks release
+  + host channels seven
+  + jobs journal compatible D32
+  + P2-154 validate texts single-source
+  + T-31 spec load
+  + T-31 spec rejects (1ms)
+  + T-31 spec discover sorted
+  + T-31 runner two steps order
+  + T-31 runner max_steps fail-fast
+  + T-31 runner phase failure
+  + T-31 runner cancelled at boundary
+  + T-31 runner cancelled mid-phase
+  + T-31 runner no phases
+  + T-31 phase prompt
+  + T-31 status for session (997ms)
+  22 passed, 0 failed, 0 skipped
+> coord (5 tests)
+  + admit queue state
+  + deadline quota
+  + resolution precedence
+  + cancel matrix background
+  + started delegates jobs
+  5 passed, 0 failed, 0 skipped
+> parallel (16 tests)
+  + wave plan parallel groups
+  + wave plan barriers and paths
+  + wave plan channel/global caps
+  + wave plan overhead <=2ms/batch
+  + R23 runtime patch locks second target (25ms)
+  + R23 runtime patch locks delete only (20ms)
+  + R23 runtime patch locks absolute alias (17ms)
+patch lock diagnostic: mode=0, queued=1, contender invoked=FALSE
+patch lock diagnostic: mode=1, queued=1, contender invoked=FALSE
+patch lock diagnostic: mode=2, queued=1, contender invoked=FALSE
+patch lock diagnostic: mode=3, queued=0, contender invoked=TR  + R23 runtime patch locks separate roots (18ms)
+  + R23 runtime patch locks inverse order (18ms)
+  + R23 runtime patch locks cancel partial (39ms)
+  + R23 runtime patch locks parallel read (18ms)
+patch lock diagnostic: mode=4, queued=1, contender invoked=FALSE
+patch lock diagnostic: mode=5, queued=1, contender invoked=FALSE
+patch lock diagnostic: mode=6, queued=1, contender invoked=FALSE
+patch lock diagnostic: mode=7, queued=1, contender invoked  + R23 runtime patch locks Invoke exception (18ms)
+  + turn parallel wall ~ max (403ms)
+  + turn mixed read/write exclusive (182ms)
+  + turn same-path writes serial (81ms)
+  + turn event order deterministic (43ms)
+  16 passed, 0 failed, 0 skipped
+> context-prompt (14 tests)
+  + base prompt deterministic
+  + instruction dirs root->cwd
+  + root->cwd assembly order
+  + override precedence
+  + above root stops at root
+  + disabled zero injection
+  + budget truncation marker
+  + cache stat invalidation + hit cost (40ms)
+  + assembly latency <=5ms (6ms)
+  + runtime injects system text
+  + runtime config disables injection (523ms)
+  + runtime config budget (8ms)
+  + runtime reinjects every turn (1ms)
+  + F06b snapshot/hash/epoch/reinject (21ms)
+  14 passed, 0 failed, 0 skipped
+> runtime-journal (19 tests)
+  + lifecycle intent done (14ms)
+  + failed terminal (16ms)
+  + abandon idempotent (30ms)
+  + claim resume idempotent (28ms)
+  + corrupt line tolerated (25ms)
+  + R910 audit reports damage (25ms)
+  + R914 tool ledger round trip (50ms)
+  + R914 tool ledger in-flight visible (88ms)
+  + R914 tool ledger damage named (20ms)
+  + R914 tool ledger multi-round same call (419ms)
+  + R915 tool ledger max seq across turns (530ms)
+  + R916 tool ledger supersede (49ms)
+  + R914 tool ledger hash single source
+  + key stability
+  + prompt cut (14ms)
+  + seq across reopen (30ms)
+  + latest flag (23ms)
+  + empty persist dir
+  + scan performance (690ms)
+  19 passed, 0 failed, 0 skipped
+> code888.phase1 (252 tests)
+  + core facade linked
+  + protocol types
+  + fake provider deltas + fold
+  + runtime fold main path D21
+  + runtime requires bind
+  + R830 turn guard text single-source
+  + runtime persist turn writes jsonl (498ms)
+  + runtime cancel writes session_state (182ms)
+  + session events.jsonl persist D19 (120ms)
+  + session LoadSessionById scan (895ms)
+  + cli parse
+  + cli resume missing exit 1
+  + cli resume corrupt exit 2 (2.64s)
+  + cli continue empty exit 1
+  + cli continue ok exit 0 (373ms)
+  + cli -s corrupt exit 2 (183ms)
+  + cli fetch config keys (K3) (2ms)
+  + T23 CLI model selection (5.18s)
+  + cli build analyze perm ctx single point (M11/D-Deep7)
+  + cli session list format + parse (D19)
+  + cli worktree parse (B154)
+  + cli worktree pure format (B154)
+  + cli export parse (k18)
+  + cli permission rules parse (P2 knife-1)
+  + cli breakpoint parse (P3-bpcli)
+  + cli breakpoint options (P3-bpcli)
+  + P2-134 cli duplicate prefix single-source
+  + R711 cli duplicate globals single-source
+  + P2-143 cli duplicate-direct single-source
+  + P2-135 cli requires suffix single-source
+  + P2-144 cli requires-direct single-source
+  + P2-145 cli session-required single-source
+  + P2-146 cli breakpoint-required single-source
+  + P2-147 cli mutex-pair single-source
+  + R703 cli export-switch duplicate single-source
+  + P2-148 cli domain-validity single-source
+  + P2-149 cli daemon-port-invalid single-source
+  + P2-136 cli unknown prefix single-source
+  + R827 server-daemon err line single-source
+  + R828 cli session err line single-source (93ms)
+  + P2-137 cli uds-tcp mutex single-source
+  + P2-138 cli tcp pair single-source
+  + P2-139 cli port-invalid single-source
+  + P2-140 cli unknown-endpoint single-source
+  + P2-141 cli unknown-export-state single-source
+  + P2-142 cli uds-path single-source
+  + cli breakpoint prescan (P3-bpcli)
+  + cli breakpoint params json (P3-bpcli)
+  + cli breakpoint list text (P3-bpcli)
+  + cli jobs parse (P2-9)
+  + cli jobs list text (P2-9)
+  + cli turn cancel parse (P2-40)
+  + cli turn cancel params (P2-40)
+  + cli worktree apply mode pure (B172)
+  + runtime default perm ctx factory (M13 assemble)
+  + runtime permission profile from config (M13/D-Deep7)
+  + permission profile without env view (D4)
+  + server trusted profile warning (B79) (1ms)
+  + cli restore session workspace (M7xD19 knife-1) (854ms)
+  + cli doctor binary present (B25)
+  + cli doctor diag rows (B64) (21ms)
+  + daemon limits snapshot line (F-H) (26ms)
+  + cli doctor row wording (B77)
+  + cli safe port parse (B94)
+  + cli loopback address (B100)
+  + cli daemon options strict (B164)
+  + cli lan bind class (M14-L5-2)
+  + cli lan dial host (M14-L5-2)
+  + cli lan non-loopback parity (M14-L5-2)
+  + cli tcp endpoint options (M14-L5-2 T-X2)
+  + cli tui uds override options (P2-15)
+  + cli state options tcp (M14-L5-2 T-X2)
+  + cli rewind options (T-32)
+  + cli replay options (R906)
+  + R913 verify repair options
+  + cli completion (M11)
+  + H15 user config not project layer
+  + env allowlist schema consistency (D3)
+  + hub exec schema keys (L6)
+  + cli status_line schema (K40) (4ms)
+  + cli analyze runs (M11) (1.04s)
+  + cli analyze routing pure (L2-A D5)
+  + cli analyze turn err to exit (L2-A D7)
+  + P2-159 daemon turn texts single-source
+  + cli output-last-message stripped (B177) (606ms)
+  + cli analyze honors session flags (B178) (2.10s)
+  + cli exec context report text (B189)
+  + cli completion words (B191)
+  + cli completion zsh (B192)
+  + workflow cli parse (T-31)
+  + workflow cli e2e (T-31) (8.56s)
+  + session rewind cli e2e (T-32) (1.49s)
+  + session recover cli e2e (T-32) (4.42s)
+  + tui trusted profile confirm (M7xD19 knife-8)
+  + tui launch project roots resolve (R7)
+  + tui launch presentation config resolve (t13r) (13ms)
+  + runtime apply config (M8/M9) (7ms)
+  + runtime apply config defaults (M8/M9) (8ms)
+  + runtime exec timeout config (S12) (128ms)
+  + runtime exec cancel mid-run kills (B65) (207ms)
+  + runtime turn completion states (B66) (4ms)
+  + runtime sandbox mode parse single point (D29)
+  + runtime exec context compare (M7xD19 knife-4)
+  + runtime logical root assembly (M7xD19 knife-5) (912ms)
+  + runtime canonical root symlink guard (M7xD19 knife-6) (684ms)
+  + runtime invalid tool input (S11) (1ms)
+  + R924 runtime malformed tool input (1ms)
+  + R924 malformed input skips approval (1ms)
+  + R925 runtime incomplete tool input (1ms)
+  + R927 content filter fails turn
+  + R929 length truncated text fails turn
+  + runtime tools inject (Phase 3) (388ms)
+  + runtime tool exec loop (S3) (963ms)
+  + runtime subagent nested turn (S32) (635ms)
+  + runtime subagent deny feedback (B85) (1.43s)
+  + runtime subagent plan audit (B86) (764ms)
+  + runtime subagent confirm ladder (B87) (2.03s)
+  + runtime subagent cancel mid drain (B62) (632ms)
+  + runtime plan confirm (B3b) (5ms)
+  + runtime main confirm ladder (B88) (2ms)
+  + K73 drain measures multi think windows
+  + K75 retry hint clamped
+  + K72 subagent break retries succeeds (1ms)
+  + K72 subagent break budget exhausted (1ms)
+  + K72 subagent non-transport not retried (1ms)
+  + K78 resilient first try ok
+  + R927 k78 content filter
+  + R929 k78 truncated text
+  + K78 resilient fold error no retry
+  + K78 resilient transport retry then ok
+  + K78 run text no tools placeholder
+  + K78 run text budget gate
+  + subagent plan audit payload shapes (B128)
+  + subagent async turn cancel legs (B128)
+  + K78 run text unknown tool loop
+  + K79 hook payload tool builders
+  + K79 hook payload session budget
+  + K80 queue bookkeeping
+  + K80 rebuild from events
+  + R708 rebuild dup empty
+  + K83 retry note text
+  + K83 retry note error path
+  + K83 retry note transport path
+  + K88 retry remain now
+  + K88 snapshot remain projection
+  + K85 set session title
+  + runtime file facts partial failure (1.07s)
+  + runtime file facts fulfilled error (836ms)
+  + runtime file facts empty error (671ms)
+  + runtime file facts dry run (559ms)
+  + runtime file facts denied (362ms)
+  + runtime file facts success (300ms)
+  + runtime file facts consecutive writes (306ms)
+  + runtime file facts truncated body (656ms)
+  + runtime tool permission denied (S3) (3.41s)
+  + runtime tool parallel exec (S5) (808ms)
+  + runtime tool write not parallel (S5) (905ms)
+  + runtime tool confirm approved (S10) (837ms)
+  + runtime tool confirm denied (S10) (646ms)
+  + runtime tool confirm cached (S10) (3.2s)
+  + runtime tool confirm always settles (S10/F-F) (1.40s)
+  + runtime always does not cover high risk (R-B34) (1.1s)
+  + approval concurrency (R-B43) (2ms)
+  + runtime once confirm not cached (R-B35) (12.94s)
+  + runtime non-exec always settles (R-B36) (1.19s)
+  + runtime non-exec always scoped by path (R-B36) (927ms)
+  + runtime tool confirm callback fail (S10) (687ms)
+  + runtime budget tokens (M8 S11) (1ms)
+  + runtime input queue admit/run order (M8 ①)
+  + runtime input queue events (M8 ①)
+  + runtime input queue cancel preserves (M8 ①)
+  + runtime input queue restore (M8 ①)
+  + runtime input queue runturn compat (M8 ①)
+  + runtime budget weighted (M8 ②)
+  + runtime budget warn event (M8 ②)
+  + runtime budget warn once per turn (M8 ②) (2ms)
+  + runtime budget tools (M8 S11)
+  + runtime provider error to failed (M8 S12)
+  + runtime step limit (M8 S13)
+  + turn host-lacks text single-source (P2-104)
+  + turn subhost-nil text single-source (P2-108)
+  + runtime doom-loop ask stop (M8 ③)
+  + runtime doom-loop ask continue (M8 ③) (1ms)
+  + runtime doom-loop no callback stops (M8 ③)
+  + runtime subagent registry (M8 ④)
+  + runtime subagent registry fail (M8 ④)
+  + K77 subagent registry lifecycle
+  + K77 subagent registry end states
+  + K77 subagent registry bounds+reset
+  + runtime pre-tool blocked (M10 S4)
+  + runtime pre-tool blocked w/ external executor (M10 §3.2)
+  + runtime pre-tool stop (M10 S4)
+  + runtime hook config (M10 S5) (6ms)
+  + runtime retry rate limited (M8 S14)
+  + runtime retry transport (M8 S14)
+  + K71 stream break retries succeeds
+  + K71 stream break budget exhausted
+  + K71 non-transport break not retried
+  + runtime retry context overflow no (M8 S14)
+  + runtime retry event retry-after (M8 S14)
+  + runtime retry backoff cap event (M8 S14) (5ms)
+  + runtime retry cancel during backoff (M8 S14)
+  + runtime retry re-infer (M8 S14)
+  + runtime retry exhausted (M8 S14)
+  + runtime compaction disabled (M8 S15)
+  + runtime compaction succeeds (M8 S15)
+  + runtime compaction exhausted (M8 S15)
+  + runtime compaction summary fails (M8 S15)
+  + runtime compaction cancel mid summary (B63) (5ms)
+  + runtime stream observer main (M8 S16)
+  + runtime stream observer re-infer (M8 S16) (1ms)
+  + runtime stream observer compaction (M8 S16)
+  + runtime hooks session start/end (M10 S2)
+  + runtime hooks budget exhausted (M10 S2)
+  + runtime hooks pre/post order (M10 S2)
+  + R832 hook kind text single-source
+  + runtime hooks denied no fire (M10 S2) (3ms)
+  + RB3 apply provider config (9ms)
+  + R-B60 provider injection clearable
+  + R-B60 RunCli does not leak injection
+  252 passed, 0 failed, 0 skipped
+> code888.acp.protocol (14 tests)
+  + initialize golden
+  + EOF drain retains active and skips queued (51ms)
+  + EOF drain waits for response write (50ms)
+  + session close golden
+  + session close active and queued guard (10ms)
+  + session/new golden
+  + prompt golden
+  + cancel notification
+  + errors golden
+  + permission allow golden (10ms)
+  + permission reject (10ms)
+  + permission timeout (153ms)
+  + cancel during permission (10ms)
+  + cancel other session keeps permission (10ms)
+  14 passed, 0 failed, 0 skipped
+
+Raw output SHA256 39153aab4376d4240e0845c9834c953fdd5df3e82e92ecb1bdea7cceab68d718; r23-agent.log
+> code888 server agent (M12 S3) (192 tests)
+  + session create (235ms)
+  + create idempotent (22ms)
+  + session table cap 4096 (S-sesscap)
+  + turn run (357ms)
+  + turn missing sessionId -32602
+  + turn unknown session -32602
+  + MC5 notify terminal exactly-once (614ms)
+  + MC5 notify channel failure never load-bearing (3ms)
+  + MC5 notify token-invalid stops delivery (797ms)
+  + MC5 notify unconfigured zero cost (333ms)
+  + MC5 notify control/status observability (13ms)
+  + MC5 notify failure buckets visible (12ms)
+  + MC5 notify retry delivers on next dispatch (15ms)
+  + MC5 notify payload reaches channel (9ms)
+  + MC5 notify hub shared across servers (1.80s)
+  + H6 notify hub not leaked by destroy
+  + MC5 notify tick drains without new turn (2ms)
+  + unknown session text single-source (R710)
+  + session table full single-source (R713)
+  + sessionId required single-source (R714)
+  + state get (410ms)
+  + state get no session lists (L1) (53ms)
+  + L2 daemon list merges disk+memory (codeServer888 L2) (531ms)
+  + queue signals pure (L3)
+  + gate queue depth visible (L3 S1)
+  + D3 dual-end local deepen (S1+S2+S4)
+  + tenant delivery line (L5-⑤)
+  + unknown method -32601
+  + schema covers dispatched methods (B185)
+  + merge order+sources (k16)
+  + merge builtin wins clash (k16)
+  + commands root reserved-empty (k16)
+  + K6.1 commands root mcp real
+  + K6.10 foreign bounded metadata (139ms)
+  + commands/list builtin (k16)
+  + commands/list with skill (k16) (1ms)
+  + ide/context invalid -32602 (k16)
+  + ide/context roundtrip (k16)
+  + P2-155 ide texts single-source
+  + schema snapshot method set (k17) (1ms)
+  + schema snapshot typed params (k17)
+  + schema snapshot events+errors (k17)
+  + turn/cancel result null+idempotent (k17) (234ms)
+  + session/export rpc (k18) (30ms)
+  + multi-turn accumulates (937ms)
+  + session_start event pushed (M12 S4) (58ms)
+  + events on repeated creates (M12 S4) (29ms)
+  + inject truncates large file (M12 S10) (440ms)
+  + inject total budget (M12 S10) (397ms)
+  + turn reads disk file (M12 S9) (364ms)
+  + turn skips outside root (M12 S9) (405ms)
+  + turn inject root sibling rejected (H1) (483ms)
+  + turn skips missing file (M12 S9) (428ms)
+  + turn quoted uri injects (M12 S9) (418ms)
+  + turn backslash content skipped (M12 S9) (421ms)
+  + turn injects open docs (M12 S8) (242ms)
+  + turn injects ide context (P2 knife-16) (162ms)
+  + turn ide empty zero change (P2 knife-16) (168ms)
+  + turn skips unopened docs (M12 S8) (180ms)
+  + turn empty files list (M12 S8) (168ms)
+  + initialize declares text sync (M12 S7)
+  + initialize idempotency cap honest (MC1.4 K1)
+  + turn/run operationId dedup (MC1.4 K2a) (2.47s)
+  + turn/run operationId replay across reload (MC1.4 K2a) (589ms)
+  + approval generation partition (MC1.4 K3 pure)
+  + approval decide generation stale (MC1.4 K3 RPC) (907ms)
+  + state generation read invariant (MC1.4 K3) (1.73s)
+  + didOpen registers document (M12 S7)
+  + didChange/didClose update+remove (M12 S7)
+  + bad didOpen uri ignored (M12 S7)
+  + K5b facet doc store roundtrip
+  + turn/cancel unknown session (M12 S6)
+  + turn/cancel sets state (M12 S6) (371ms)
+  + turn/cancel idempotent (M12 S6) (321ms)
+  + same-session serialized across servers (M12 S13) (1.45s)
+  + multi-session combo gate+FIFO+peak (E4) (308ms)
+  + multi-session shape N16 mixed lanes (T7) (343ms)
+  + non-blocking cancel during turn (M12 S14) (841ms)
+  + K4 pre-start cancel applied after machine start (W0) (859ms)
+  + K4 stale mid-block cancel not latched into next turn (1.30s)
+  + K4 idle cancel not latched into next turn (1.21s)
+  + third-tier sink carries reply flag (MC1.3 backfeed)
+  + async turn error responds -32603 (M12 S14) (512ms)
+  + tool events pushed (M12 S5) (950ms)
+  + tools enabled keeps chat (M12 S5) (565ms)
+  + server profile assembly (M13xD7 knife-9) (779ms)
+  + server config applied all-keys (M13 knife-12) (1.25s)
+  + session load strict (M12 §4.2 knife-17) (537ms)
+  + session fork branch (M12 §4.2 knife-18) (1.07s)
+  + auth required before other methods
+  + auth happy path
+  + auth gate covers notifications (R904)
+  + constant-time token compare (M12 auth)
+  + default server confirm policy (M12 S5)
+  + approval race first wins (S2 pure)
+  + approval decide dual-end (S2 RPC) (1ms)
+  + permission rules daemon (L2-4)
+  + inject truncation cap+marker (M12 S10) (2ms)
+  + event filtering whitelist
+  + initialize subscribes events (31ms)
+  + control ping/status/shutdown
+  + server schema builds
+  + control/status superset row (410ms)
+  + session create with worktree_id (S-worktree) (86ms)
+  + session bind/unbind roundtrip (S-worktree) (106ms)
+  + session bind errors -32602 (S-worktree) (65ms)
+  + session create explicit identity (S-identity) (128ms)
+  + session explicit identity mismatch -32602 (S-identity) (105ms)
+  + session explicit identity validation -32602 (S-identity)
+  + session explicit identity partial (S-identity) (195ms)
+  + turn explicit identity (S-identity) (686ms)
+  + identity params gate direct (S-identity)
+  + session config auto record (S-identity) (81ms)
+  + table narrow create counters (P0-2) (78ms)
+  + table narrow reload counters (P0-2) (3.24s)
+  + deferred free non-blocking (C5 TC-MS-008a)
+  + internal error counter edges (F8)
+  + conn sink tryenqueue nonblocking (F5)
+  + conn sink pending bytes concurrent (H-A) (215ms)
+  + turn submit allowed phases (H-B)
+  + turn wait admit-or-shed refused (H-B)
+  + turn fast submit refused sheds (H-B)
+  + turn shed same shape (R-G14)
+  + drain refused counter edges (H-B)
+  + pump submit allowed phases (H-E)
+  + pump refused counter edges (H-E)
+  + pool pump submit refused (H-E)
+  + turn dropped counter edges (H-F)
+  + drain dropped counter edges (H-F)
+  + async dropped counter edges (H-F)
+  + shutdown drop field selection (H-F)
+  + pool drain bounded drains fast (H-C)
+  + pool drain bounded timeout returns remaining (H-C) (200ms)
+  + shutdown drop count arithmetic (H-C)
+  + drain done counter edges (H-C)
+  + detach orphan lost bytes arithmetic (H-D)
+  + tenant delivery equation (R3 L3b-server)
+  + turn wait shed full drops slowdrop (F12)
+  + turn wait shed closed drops dropclosed (H-H)
+  + out sink cap single source (H2)
+  + P2-1 IDE caps mirror receipt table
+  + P3-bpui1 breakpoint manage RPC (1ms)
+  + P3-bpui1 breakpoint shared+busy (6ms)
+  + P3-bpui2 breakpoint pending pure
+  + P3-bpui2 breakpoint per-hit confirm (45ms)
+  + P3-bpui2 breakpoint decide while gate held (33ms)
+  + P3-bpui2 breakpoint timeout expired (160ms)
+  + P2-18 breakpoint set name-key supply (1ms)
+  + P2-22 breakpoint name-key across conns (1ms)
+  + P2-8 jobs list readonly
+  + R-B41 permission always rpc (1ms)
+  + queue fields snapshot (L3 T1) (25ms)
+  + queue fields plus queued cancel (L3 T1+T2) (149ms)
+  + cross-server cancel interrupt (L3 T3) (317ms)
+  + approval clear session (L3 T4)
+  + replay fallback fail-open (L3 T5) (343ms)
+  + gate broadcast rendezvous (L3 T3)
+  + gate strong cancel registration (MC1)
+  + gate strong cancel snapshot lifetime (MC1)
+  + gate strong cancel table lifetime (MC1)
+  + gate hold timeout forced (L3 T6) (20ms)
+  + kill reload same home (L3 T6) (64ms)
+  + list merge convergence (L3 T7) (209ms)
+  + gate ticket guard (H S1)
+  + state fast path stale (H S1) (15ms)
+  + queue tail frame (H S1) (14ms)
+  + gate patrol release (H S2) (20ms)
+  + W2 MCP dynamic disabled skips
+  + W2 MCP dynamic generation claims
+  + event hub publish/since (P2-161 W4)
+  + event hub ring wrap/reset (P2-161 W4)
+  + event hub payload cap+lru (P2-161 W4) (1ms)
+  + event stream pagination exact (MC2) (17ms)
+  + state snapshot message list full (MC2) (187ms)
+  + state snapshot approval details (MC2) (26ms)
+  + event stream overflow reset rebuild (MC2) (205ms)
+  + event stream restart epoch (MC2) (371ms)
+  + event stream snapshot barrier (MC2) (405ms)
+  + event stream codec (P2-161 W4)
+  + event stream handler (P2-161 W4) (150ms)
+  + event stream mirrors persisted events (R-B84) (401ms)
+  + activity server projection (MC3) (472ms)
+  + activity inbox backpressure (MC3)
+  + activity seq gap reset (MC3)
+  + activity no push before ack (MC3) (1.73s)
+  + activity reconnect mid-stream (MC3) (414ms)
+  + view deterministic from recording (MC4) (164ms)
+  + event stream no hub (P2-161 W4) (24ms)
+  + response reservation preserves total capacity
+  + response reservation minimum and legacy
+  + response reservation concurrent producers (1ms)
+  + turn reply survives notification burst (377ms)
+  192 passed, 0 failed, 0 skipped
+
+Final direct consumers: runtime15 suites306 + phase1 252 + ACP14 + agent192 = 18 summaries764/0/0; all rc0. These include complete final16-test parallel and67-test sched suites. CLI built successfully with same production code.
+
+=== r23-acp-real.log rc0; raw SHA256 4cd3a452b27083aba9b66dc4b0610cfcc7f71a28ddd591e054bfe4eb7f2bc8f6 ===
+$ python3 scripts/check_acp.py build/bin/code888
+ok: acp approve
+ok: acp reject
+ok: acp cancel
+ok: acp new-during-prompt
+ok: acp load-restore
+ok: acp close-lifecycle
+ok: acp eof-pending
+ok: acp negative
+PASS: check-acp (initialize/new/stream/permission/load/cancel/fresh-load/session-race/close-lifecycle/eof-pending/errors)
+
+=== r23-review-audit.log rc0; raw SHA256 8ea9f0d40767521a926aef017e229093a83c15406d41bb3d27c1f9a8522cd243 ===
+PASS: permission-scoped cancellation src/code888.acp.protocol.pas ; anchors= ['FPendingSessionId = ASessionId', 'ResolvePendingCancel(Id);']
+PASS: heap sessions and mutex src/code888.acp.host.pas ; anchors= ['TAcpSession = class', 'FSessionsMu: INativeMutex']
+PASS: real session/new and fresh disk restore scripts/check_acp.py ; anchors= ['new-during-prompt', 'fresh-process post-resume', 'scenario_load_restore']
+PASS: CLI delivered state docs/cli/CONTRACT.md ; anchors= ['phase3', '按 session id 隔离', '跨进程磁盘恢复']
+PASS: historical final CI progress.md ; anchors= ['48581978779', '9de83571']
+PASS: plan-named capture current R22; update R23 after commit: ledger-audit.md
+PASS: plan-named capture current R22; update R23 after commit: next-debt.md
+PASS: plan-named capture current R22; update R23 after commit: delivery.log
+No new push/CI claim; historical48581978779 belongs9de83571. Current user cadence local only.
+
+=== r23-core-final.log rc0; raw SHA256 21e2c87f4b948a8833a050a1ec37189c49c3b3edc1a8223856942b9cf31d22bd ===
+core src         : /home/dtamade/projects/nextPas/core/src
+checkout rev     : 29afb32fbeee6a8fd7976f49d2c92e199353071f
+checkout branch  : main (date 2026-12-11)
+src dirty files  : 0
+vs origin/main   : behind 0 / ahead 2
+recorded rev     : 29afb32fbeee6a8fd7976f49d2c92e199353071f (2026-12-11)
+capabilities     : checked 234 (units 119 + symbols 115, scan units+symbols), missing 0
+check-core: PASS (follow latest main; checkout 29afb32fbeee6a8fd7976f49d2c92e199353071f [main] @ 2026-12-11, src dirty 0; record 29afb32fbeee6a8fd7976f49d2c92e199353071f; capabilities checked 234 = units 119 + symbols 115 [scan units+symbols], missing 0)
+
+=== r23-doc-sync.log rc0; raw SHA256 6440b55cf11fa4b27ba9ff52ad5d9072c4845c922b89f16a80b2f7530af8dfd5 ===
+light_targets=29
+light_binaries=130
+ttest_entries=4338
+light_list=test-protocol test-outcome test-acp test-inbox test-usage test-session test-session-gc test-provider test-catalog test-permission test-git test-secrets test-auth test-init test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
+gen-test-count: PASS
+PASS: tui-suites-check (75 suites: tui-suites.txt == Makefile test-tui ∪ test-tui-nested; run-tui-shards.sh reads the list)
+check-editor-plan: ledger ids=129 unique=129
+check-editor-plan: cards=63 unique=63
+check-editor-plan: card fields missing=0
+check-editor-plan: §9 ids=129 missing=0 extra=0
+check-editor-plan: tasks in §9 not cards=0
+check-editor-plan: cards not in §7=0
+check-editor-plan: cards not in §10.10=0
+PASS: check-editor-plan
+docs: all relative links OK
+PASS: check-docs-truth
+
+=== r23-next-docs.log rc0; raw SHA256 6440b55cf11fa4b27ba9ff52ad5d9072c4845c922b89f16a80b2f7530af8dfd5 ===
+light_targets=29
+light_binaries=130
+ttest_entries=4338
+light_list=test-protocol test-outcome test-acp test-inbox test-usage test-session test-session-gc test-provider test-catalog test-permission test-git test-secrets test-auth test-init test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
+gen-test-count: PASS
+PASS: tui-suites-check (75 suites: tui-suites.txt == Makefile test-tui ∪ test-tui-nested; run-tui-shards.sh reads the list)
+check-editor-plan: ledger ids=129 unique=129
+check-editor-plan: cards=63 unique=63
+check-editor-plan: card fields missing=0
+check-editor-plan: §9 ids=129 missing=0 extra=0
+check-editor-plan: tasks in §9 not cards=0
+check-editor-plan: cards not in §7=0
+check-editor-plan: cards not in §10.10=0
+PASS: check-editor-plan
+docs: all relative links OK
+PASS: check-docs-truth
+
+Static module body:381 units3743 uses edges, allowlist regenerated from single graph; GEN4338. Initial core capability declaration duplicated text.strings entry removed; final234=119 units115 symbols, missing0.
+4ccf03911cdc8b5261bbf80b10bf06eb94db1970aea8d5e98a95d4709a90ea88  src/code888.runtime.turn.filelane.pas
+3e7b112bbf6d40977467173a12faf52b34a41270056c335379f2284bcbe2162e  src/code888.runtime.turn.pas
+10fd52fa8bb0fc21e2c0028139eee611bcddd8a84a2e557d7243dd2af0711abb  tests/runtime/test_parallel.lpr
+e393f4ed521ac7998caf1e4034ec5285b4228a520a0f4275b2c98d45b1d7ef83  tests/runtime/test_sched.lpr
+
+Next I01a-d5: acp.host.EmitToolResult reads ok/text/error and emits status/rawOutput, no file_changes consumer. Start with actual repeated WriteFile stdio diff failure test, then one bounded projection from protocol-owned facts; unknown/truncated/partial/delete/permission boundaries, legacy ACP lifecycle and real Zed verification.
+
+Final documentation/CLI/dependency closure: make docs-check check-docs-truth check-cli-docs check-cli-contract check-modules rc0; CLI193, docs zero drift and two negatives red, GEN4338,381 units3743 edges. git diff --check rc0. Raw closure output SHA256 89792b078a9ee56f1e0b8164ab92bdd24e61d69b260f1b64168f516bf01479e7

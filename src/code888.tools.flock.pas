@@ -92,10 +92,10 @@ type
     procedure Snapshot(out AEntries, AWaiters: Integer);
   end;
 
-  { 文件 lane 路径提取（E3 turn 接线用；tools-base 叶纯函数）：
-    单路径工具取 `path`；ApplyPatch 取首个目标（多目标只锁首个，
-    余量由串行 turn 覆盖，便当版语义冻结）；无路径工具返回 ''（不锁）。
-    输入须为已解析对象；异型/缺失=''''。 }
+  { 兼容路径提取辅助（tools-base 叶纯函数）：Single裁掉首尾空格，
+    PatchFirst仅取首个非空设备+++路径；无路径工具返回空。
+    runtime用本枚举识别工具形状，全目标/实际path/root身份归FileLanePaths，
+    不再用这两个兼容提取器决定执行锁集合。输入异型/缺失为空。 }
   TPathExtractKind = (pekNone, pekSingle, pekPatchFirst);
 
 function PathExtractKindOf(const AToolName: string): TPathExtractKind;

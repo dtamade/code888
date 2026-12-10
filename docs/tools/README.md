@@ -195,7 +195,7 @@ if not PatchTargetPaths(PatchText, Paths, Err) then
   Exit;
 ```
 
-变更集构建与实际执行共用目标选择规则；纯面不读文件或取锁。根路径身份和多目标锁由后继runtime lane接线，当前锁范围见 [CONTRACT §6.1](CONTRACT.md#61-文件-lane-路径锁e3-冻结)。接口与预算单源见 [CONTRACT §16](CONTRACT.md#16-补丁实际目标集i01a-d4-tools-切片)。
+变更集构建与实际执行共用目标选择规则；纯面不读文件或取锁。根路径身份和多目标锁由runtime lane接线，当前锁范围见 [CONTRACT §6.1](CONTRACT.md#61-文件-lane-路径锁e3r23全目标接线)。接口与预算单源见 [CONTRACT §16](CONTRACT.md#16-补丁实际目标集i01a-d4-tools-切片)。
 
 ## 6. 相关文档
 

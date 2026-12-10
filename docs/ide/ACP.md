@@ -103,7 +103,7 @@ session events + 隔离 settings）。关键坑：Zed `--user-data-dir` 的配�
 
 ## 下一步（I01a-c 剩余）
 
-1. I01a-d：protocol 文件变更事实已落类型化通道；先按 I01a-d2 完成工具执行捕获，再映射 `toolCall.content` 编辑 diff。诊断/plan 视图保持后继。
+1. I01a-d5：protocol事实、tools执行捕获、runtime错误保留与全目标词法锁已交付；下一模块将当次FileChanges映射为 `toolCall.content` 编辑diff。诊断/plan视图保持后继。
 2. `session/delete` 复用既有删除/互斥流程。
 3. Zed UI 取消/恢复真实截图（隔离环境）。
 
@@ -150,4 +150,4 @@ R16 验证：真实 CLI 新门先因“queued turn executed after EOF”失败�
 失败（12/2/0），逐字节还原后复绿。证据：[`iacp-eof.log`](../plans/verify/iacp-eof.log)。
 
 
-I01a-d2（R18）已交付 tools 的执行拥有文件变更快照：真实写入/补丁返回 FileChanges，含有界原像与部分失败事实。I01a-d3（R19）已保留 runtime 错误封装中的事实，实际事件与释放后恢复均有门。当前 ACP 仍只投影状态/rawOutput；下一步 I01a-d4 完成多目标锁，随后实现 ACP diff/Zed 验收。此轮未新增编辑器 UI 证据。
+I01a-d2（R18）已交付 tools 的执行拥有文件变更快照：真实写入/补丁返回 FileChanges，含有界原像与部分失败事实。I01a-d3（R19）已保留 runtime 错误封装中的事实，实际事件与释放后恢复均有门。当前 ACP 仍只投影状态/rawOutput；I01a-d4已接入runtime全部目标与根路径词法锁；下一步I01a-d5实现ACP diff/Zed验收。此轮未新增编辑器 UI 证据。
