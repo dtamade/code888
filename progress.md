@@ -19252,6 +19252,6 @@
 - 时间：开始 2026-12-10 15:15，结束 2026-12-10 15:36（+0800）
 - 目标：A05h 卡片达标——catalog cache 单价、cache-aware 估算、0 价保守回退、真实事件负控。
 - 改动：`provider.catalog`（`TModelPrice` 两字段 + `MakeEntry`/catalog JSON + Anthropic/OpenAI 公开单价）；`runtime.usage`（`EstimateCostNanosEx`，旧双参数包装保留）；`cli.usageops`（传 cache token/单价）；`tests/runtime/test_usage.lpr`、`tests/provider/test_catalog.lpr`、`scripts/check_usage.py`（真实 usage_update 注入 cache 1M+1M 断言 40,501,530,000）。
-- 验证：`make test-usage` 3/0/0；`make test-catalog` 5/0/0；`make check-usage` PASS（cache-aware cost 40,501,530,000 vs 旧 1,530,000）；负控改回 input-only → 点名红（`{SCRATCH}/a05h-neg.log`），还原 PASS（`a05h-gate2.log`）。
+- 验证：`make test-usage` 3/0/0；`make test-catalog` 5/0/0；`make check-usage` PASS（cache-aware cost 40,501,530,000 vs 旧 1,530,000）；负控改回 input-only → 点名红（`{SCRATCH}/a05h-neg.log`），还原 PASS（`a05h-gate2.log`）；`TMPDIR=/tmp FULL=1 make test` **rc=0**（`full-test-a05h.log`）、`FULL=1 make check` **rc=0**（`full-check-a05h.log`）；clean `32171754` 启动双跑 `version`/`usage` 逐字节一致（usage used=41/limit=100/rem=59/5）。
 - 结论：A05h DONE（derive→work→derive 第七环）；下一债务 I01a（ACP 服务器；client/display 已解除）。
 - 下一步：I01a ACP 服务器/金帧/真实 Zed 握手。
