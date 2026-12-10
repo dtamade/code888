@@ -109,6 +109,11 @@ type
       limit (legacy meta missing both keys reads as 0). }
     BudgetTokensLimit: Int64;
     BudgetToolsLimit: Int64;
+    { A05e: consumed budget counters persist with the same meta write so a
+      resumed session continues from its real spend (legacy missing keys = 0).
+      Reserved counters stay runtime-only (crash leftovers are not usage). }
+    BudgetTokensUsed: Int64;
+    BudgetToolsUsed: Int64;
   end;
 
   TSessionMetaArray = array of TSessionMeta;
@@ -329,6 +334,9 @@ type
 
     { Budget }
     procedure InitBudget(ATokensLimit, AToolsLimit: Int64);
+    { A05e：只改限额、保留已用/已预留计数（resume/限额重配用；新账户仍走
+      InitBudget=清零）。 }
+    procedure InitBudgetPreserveUsage(ATokensLimit, AToolsLimit: Int64);
     function BudgetRemainingTokens: Int64;
     function BudgetRemainingTools: Int64;
     function BudgetIsExhausted: Boolean;
@@ -980,9 +988,11 @@ begin
   Result.Effort := FEffort;
   Result.ParentSessionId := FParentSessionId;
   Result.ProjectId := FProjectId;
-  { A05d：限额随 meta 落盘（用量仍是运行态，不入 meta）。 }
+  { A05d/A05e：限额与已用随 meta 落盘（reserved 是运行态，不入 meta）。 }
   Result.BudgetTokensLimit := FBudget.TokensLimit;
   Result.BudgetToolsLimit := FBudget.ToolsLimit;
+  Result.BudgetTokensUsed := FBudget.TokensUsed;
+  Result.BudgetToolsUsed := FBudget.ToolsUsed;
   { SESSION-TREE 摘要行只读面：写侧唯一派生点（锁内，消息轨在手）；
     读侧 ListRecent/左树零 IO 取用 }
   SessionSummaryFromMessages(FMessages, Result.LastUserText, Result.Rounds);
@@ -1785,11 +1795,29 @@ procedure TSession.InitBudget(ATokensLimit, AToolsLimit: Int64);
 begin
   if (ATokensLimit < 0) or (AToolsLimit < 0) then
     raise EInvalidArgument.Create('InitBudget: negative limits rejected');
+  { A05e/A05f：InitBudget 只用于新账户；已有用量时清零必须走
+    InitBudgetPreserveUsage，否则 events 真源对账会在 reload 时把旧用量
+    复活（或需要额外 reset 事件）。fail-closed 比静默不一致好。 }
+  if (FBudget.TokensUsed > 0) or (FBudget.ToolsUsed > 0) then
+    raise EInvalidArgument.Create(
+      'InitBudget: account already used; use InitBudgetPreserveUsage');
   FBudget := EmptySessionBudget;
   FBudget.TokensLimit := ATokensLimit;
   FBudget.ToolsLimit := AToolsLimit;
   { A05d：限额随 meta.json 原子落盘，`usage` 在无 budget_updated 事件时也能
     回答配置额；只读装载与无持久会话零写。 }
+  if FPersist and (not FReadOnlyLoad) then
+    SaveMeta;
+end;
+
+procedure TSession.InitBudgetPreserveUsage(ATokensLimit, AToolsLimit: Int64);
+begin
+  if (ATokensLimit < 0) or (AToolsLimit < 0) then
+    raise EInvalidArgument.Create('InitBudgetPreserveUsage: negative limits rejected');
+  { A05e：resume/限额重配只换上限，已用与在飞预留继续有效；新会话两者本为 0，
+    与 InitBudget 等价。 }
+  FBudget.TokensLimit := ATokensLimit;
+  FBudget.ToolsLimit := AToolsLimit;
   if FPersist and (not FReadOnlyLoad) then
     SaveMeta;
 end;
@@ -2822,12 +2850,38 @@ begin
   { SESSION-TREE 摘要行只读面（新键；旧档缺键 → 读侧回落 '' / -1） }
   B.Key('last_user_text'); B.Str(M.LastUserText);
   B.Key('rounds'); B.Int(M.Rounds);
-  { A05d：预算限额（0 = 未设/无限；旧档缺键同义）。 }
+  { A05d/A05e：预算限额与已用（0 = 未设/无限；旧档缺键同义）。 }
   B.Key('budget_tokens_limit'); B.Int(M.BudgetTokensLimit);
   B.Key('budget_tools_limit'); B.Int(M.BudgetToolsLimit);
+  B.Key('budget_tokens_used'); B.Int(M.BudgetTokensUsed);
+  B.Key('budget_tools_used'); B.Int(M.BudgetToolsUsed);
   B.Key('session_format'); B.Int(1);
   B.EndObject;
   Result := B.ToString;
+end;
+
+function TryMetaBudgetInt(const ARoot: TJsonValue; const AKey: string;
+  out AValue: Int64; out AErr: string): Boolean;
+var
+  V: TJsonValue;
+begin
+  AValue := 0;
+  AErr := '';
+  Result := True;
+  if not ARoot.ObjectHas(AKey) then
+    Exit;
+  V := ARoot.ObjectGet(AKey);
+  if (not V.IsValid) or (V.Kind <> jnkInt) then
+  begin
+    AErr := 'meta ' + AKey + ' not integer';
+    Exit(False);
+  end;
+  AValue := V.AsInt;
+  if AValue < 0 then
+  begin
+    AErr := 'meta ' + AKey + ' negative';
+    Exit(False);
+  end;
 end;
 
 function TryMetaFromJSON(const Json: string; out M: TSessionMeta; out Err: string): Boolean;
@@ -2855,6 +2909,8 @@ begin
   M.FormatVersion := 1;
   M.BudgetTokensLimit := 0;
   M.BudgetToolsLimit := 0;
+  M.BudgetTokensUsed := 0;
+  M.BudgetToolsUsed := 0;
   Doc := JsonParse(Json);
   if Doc.HasError then
   begin
@@ -2931,42 +2987,20 @@ begin
     M.Rounds := Integer(Root.ObjectGet('rounds').AsInt)
   else
     M.Rounds := -1;
-  { A05d：缺键 = 旧档未供给限额（0 = 无限）；负数/错误类型拒绝，
-    避免伪造一个不可能运行的预算。 }
-  if Root.ObjectHas('budget_tokens_limit') then
-  begin
-    V := Root.ObjectGet('budget_tokens_limit');
-    if (not V.IsValid) or (V.Kind <> jnkInt) then
-    begin
-      Err := 'meta budget_tokens_limit not integer';
-      Exit(False);
-    end;
-    M.BudgetTokensLimit := V.AsInt;
-    if M.BudgetTokensLimit < 0 then
-    begin
-      Err := 'meta budget_tokens_limit negative';
-      Exit(False);
-    end;
-  end
-  else
-    M.BudgetTokensLimit := 0;
-  if Root.ObjectHas('budget_tools_limit') then
-  begin
-    V := Root.ObjectGet('budget_tools_limit');
-    if (not V.IsValid) or (V.Kind <> jnkInt) then
-    begin
-      Err := 'meta budget_tools_limit not integer';
-      Exit(False);
-    end;
-    M.BudgetToolsLimit := V.AsInt;
-    if M.BudgetToolsLimit < 0 then
-    begin
-      Err := 'meta budget_tools_limit negative';
-      Exit(False);
-    end;
-  end
-  else
-    M.BudgetToolsLimit := 0;
+  { A05d/A05e：缺键 = 旧档未供给（0 = 无限/未用）；负数/错误类型拒绝，
+    避免伪造一个不可能运行的预算账户。 }
+  if not TryMetaBudgetInt(Root, 'budget_tokens_limit',
+    M.BudgetTokensLimit, Err) then
+    Exit(False);
+  if not TryMetaBudgetInt(Root, 'budget_tools_limit',
+    M.BudgetToolsLimit, Err) then
+    Exit(False);
+  if not TryMetaBudgetInt(Root, 'budget_tokens_used',
+    M.BudgetTokensUsed, Err) then
+    Exit(False);
+  if not TryMetaBudgetInt(Root, 'budget_tools_used',
+    M.BudgetToolsUsed, Err) then
+    Exit(False);
   Err := '';
   Result := True;
 end;
@@ -3030,12 +3064,42 @@ begin
   Arr := TmpArr;
 end;
 
+function BudgetUsedFromPayload(const APayload: string; out ATokens,
+  ATools: Int64): Boolean;
+var
+  Doc: IJsonDocument;
+  Root, V: TJsonValue;
+begin
+  Result := False;
+  ATokens := 0;
+  ATools := 0;
+  Doc := JsonParse(APayload);
+  if Doc.HasError then
+    Exit;
+  Root := Doc.Root;
+  if not Root.IsObject then
+    Exit;
+  V := Root.ObjectGet('tokens_used');
+  if not V.IsValid then
+    Exit;
+  ATokens := V.AsInt;
+  V := Root.ObjectGet('tools_used');
+  if not V.IsValid then
+    Exit;
+  ATools := V.AsInt;
+  if (ATokens < 0) or (ATools < 0) then
+    Exit;
+  Result := True;
+end;
+
 function LoadSessionInternal(const AHome, AWorkspaceKey,
   ASessionId: string; AReadOnly: Boolean): TSession;
 var
   Dir, MetaP, EventsP, MetaText, Err: string;
   Loaded: TSession;
   Meta: TSessionMeta;
+  I: Integer;
+  UsedTokens, UsedTools: Int64;
 begin
   RequireValidSessionId(ASessionId, 'LoadSession');
   Dir := SessionPersistPath(AHome, AWorkspaceKey, ASessionId);
@@ -3073,6 +3137,26 @@ begin
     end;
     SetLength(Loaded.FEvents, 0);
     Loaded.LoadEventsFromDisk;
+    { A05d/A05e/A05f：meta 恢复限额与已用；随后以事件真源对账末条
+      budget_updated（FlushPendingOutside 先写 events 后写 meta，崩溃窗口
+      会让 meta 落后）。max() 单调：坏/旧事件只可能让对账结果不变。
+      直接写 FBudget 而不走 InitBudget，保证只读装载零写盘。 }
+    Loaded.FBudget := EmptySessionBudget;
+    Loaded.FBudget.TokensLimit := Meta.BudgetTokensLimit;
+    Loaded.FBudget.ToolsLimit := Meta.BudgetToolsLimit;
+    Loaded.FBudget.TokensUsed := Meta.BudgetTokensUsed;
+    Loaded.FBudget.ToolsUsed := Meta.BudgetToolsUsed;
+    for I := High(Loaded.FEvents) downto 0 do
+      if Loaded.FEvents[I].Kind = EK_BUDGET_UPDATED then
+        if BudgetUsedFromPayload(string(Loaded.FEvents[I].Payload),
+          UsedTokens, UsedTools) then
+        begin
+          if UsedTokens > Loaded.FBudget.TokensUsed then
+            Loaded.FBudget.TokensUsed := UsedTokens;
+          if UsedTools > Loaded.FBudget.ToolsUsed then
+            Loaded.FBudget.ToolsUsed := UsedTools;
+          Break;
+        end;
     { P0 序号源取 WAL 总数（截断窗口不缩水，新 id 不与历史碰撞） }
     Loaded.FSeq := Loaded.FEventTotal;
     { T-11：折叠（messages/life/bind）已由 LoadEventsFromDisk 单环产出，
@@ -3086,11 +3170,6 @@ begin
     Loaded.FModelName := Meta.ModelName;
     Loaded.FEffort := Meta.Effort;
     Loaded.FParentSessionId := Meta.ParentSessionId;
-    { A05d：从 meta 恢复预算限额（不改用量计数——事件重放不重建运行态）；
-      直接写 FBudget 而不走 InitBudget，保证只读装载零写盘。 }
-    Loaded.FBudget := EmptySessionBudget;
-    Loaded.FBudget.TokensLimit := Meta.BudgetTokensLimit;
-    Loaded.FBudget.ToolsLimit := Meta.BudgetToolsLimit;
   except
     Loaded.Free;
     raise;

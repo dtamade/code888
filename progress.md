@@ -19196,3 +19196,21 @@
 - 验证：`make test-session` **260/0/0**（`{SCRATCH}/a05d-test-session.log`，13 shard PASS）；`make test-usage` 3/0/0；`make check-usage` **PASS**（`{SCRATCH}/a05d-gate.log`）；负控禁用 meta 回落 → 三项点名红（`{SCRATCH}/a05d-neg.log`），还原后 PASS。
 - 结论：A05d DONE（derive→work→derive 第三环）；下一债务 A05e（预算用量跨 resume 恢复）。
 - 下一步：A05e。
+
+## Phase 0.3.0-A05e — 预算用量跨 resume 恢复（2026-12-10）
+
+- 时间：开始 2026-12-10 09:56，结束 2026-12-10 10:55（+0800）
+- 目标：A05e 卡片达标——用量持久化、load 恢复、BindSession/限额重配保留、`InitBudget` 新账户语义、负控。
+- 改动：`session.core`（TSessionMeta `BudgetTokensUsed/BudgetToolsUsed`、SnapshotMetaLocked、MetaToJSON/TryMetaFromJSON、LoadSessionInternal 恢复、`InitBudgetPreserveUsage`、`InitBudget` 已有用量 fail-closed）；`runtime.budget`（BindSession/SetBudgetLimits 走 preserve）；`tests/session`、`tests/runtime/test_usage`、`scripts/check_usage.py`；session/CLI 文档。
+- 验证：`make test-usage` 3/0/0（二次 BindSession 保留 41/剩余 59）；`make check-usage` PASS（同会话两轮 analyze：`turns=2`、`used=82`、`remaining=18`；截断 events 后 meta 回落仍 18；meta 字节不变）；`make test-session` **260/0/0** + 13 shard PASS（`{SCRATCH}/a05ef-test-session3.log`）。
+- 结论：A05e DONE（derive→work→derive 第四环）；下一债务 A05f（events/meta 崩溃窗口对账）。
+- 下一步：A05f。
+
+## Phase 0.3.0-A05f — 预算用量崩溃一致性对账（2026-12-10）
+
+- 时间：开始 2026-12-10 10:18，结束 2026-12-10 11:38（+0800）
+- 目标：A05f 卡片达标——events 真源对账 stale meta、坏/旧事件不回退、负控；并派生 A05g。
+- 改动：`session.core`（BudgetUsedFromPayload 单源解析、LoadSessionInternal 倒序末条 `budget_updated` 与 meta 取 max、`InitBudget` 已有用量 fail-closed）；`scripts/check_usage.py`（warning-threshold 崩溃窗口正控）；`tests/session`（stale meta 80/3、meta ahead 90/4）；session/CLI/remediation/ROADMAP/CHANGELOG 文档。
+- 验证：`make test-usage` 3/0/0；`make check-usage` PASS（两轮 used=82 → meta 改 41 → 第三轮预算拒绝、warning 数=1）；负控关闭对账 → `crash budget warnings 2` 红（`{SCRATCH}/a05f-neg.log`），还原 PASS（`a05f-gate3.log`）；`make test-session` **260/0/0** + 13 shard PASS（`{SCRATCH}/a05ef-test-session3.log`）。
+- 结论：A05f DONE（derive→work→derive 第五环）；下一债务 A05g（usage 已用/上限可观测）。
+- 下一步：A05g。

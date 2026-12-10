@@ -118,7 +118,8 @@ begin
   FSession := ASession;
   if (FSession <> nil) and FPendingBudgetSet then
   begin
-    FSession.InitBudget(FPendingTokensLimit, FPendingToolsLimit);
+    { A05e：resume 会话已有持久用量；绑定只换上限，不把账户清零。 }
+    FSession.InitBudgetPreserveUsage(FPendingTokensLimit, FPendingToolsLimit);
     FPendingBudgetSet := False;
   end;
 end;
@@ -133,7 +134,9 @@ begin
     FPendingBudgetSet := True;
     Exit;
   end;
-  FSession.InitBudget(ATokensLimit, AToolsLimit);
+  { A05e：运行中重配限额只换上限，已用与在飞预留保留（预算是累计上限，
+    不是每进程账户）。 }
+  FSession.InitBudgetPreserveUsage(ATokensLimit, AToolsLimit);
 end;
 
 procedure TRuntimeBudget.SetBudgetWarnThreshold(AThreshold: Int64);

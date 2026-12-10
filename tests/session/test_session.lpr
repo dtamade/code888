@@ -416,9 +416,10 @@ procedure TestBudgetLimitsPersistReload;
 const
   kSessionId = 'budget-persist';
 var
-  Home, WKey, MetaP, Before, After, Json, Err: string;
+  Home, WKey, MetaP, UsedMetaP, Before, After, Json, Err: string;
   S, L: TSession;
   M: TSessionMeta;
+  Raised: Boolean;
 begin
   Home := TempHome('code888-budgetmeta-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/budgetmeta');
@@ -449,6 +450,109 @@ begin
   After := ReadFileText(MetaP);
   CheckEqual(Before, After, 'read-only load keeps budget meta bytes');
 
+  { A05e：已用计数随 meta 落盘；只读 load 恢复 used；绑定重配保留 used。 }
+  S := TSession.Create('budget-used', '/ws/budgetmeta');
+  try
+    S.EnablePersist(Home, WKey);
+    S.InitBudget(100, 5);
+    S.BudgetReserve(30, 1);
+    S.BudgetCommitReserved;
+    S.SaveMeta;
+  finally
+    S.Free;
+  end;
+  UsedMetaP := PathJoin2(SessionPersistPath(Home, WKey, 'budget-used'), 'meta.json');
+  CheckTrue(TryMetaFromJSON(ReadFileText(UsedMetaP), M, Err),
+    'used meta parse: ' + Err);
+  CheckEqual(Int64(30), M.BudgetTokensUsed, 'meta tokens used persisted');
+  CheckEqual(Int64(1), M.BudgetToolsUsed, 'meta tools used persisted');
+  Before := ReadFileText(UsedMetaP);
+  L := LoadSessionReadOnly(Home, WKey, 'budget-used');
+  try
+    CheckEqual(Int64(30), L.Budget.TokensUsed, 'load restores tokens used');
+    CheckEqual(Int64(1), L.Budget.ToolsUsed, 'load restores tools used');
+    CheckEqual(Int64(70), L.BudgetRemainingTokens, 'load remaining tokens');
+    CheckEqual(Int64(4), L.BudgetRemainingTools, 'load remaining tools');
+  finally
+    L.Free;
+  end;
+  CheckEqual(Before, ReadFileText(UsedMetaP), 'read-only used load keeps meta bytes');
+
+  S := LoadSession(Home, WKey, 'budget-used');
+  try
+    S.InitBudgetPreserveUsage(120, 6);
+    CheckEqual(Int64(30), S.Budget.TokensUsed, 'preserve keeps tokens used');
+    CheckEqual(Int64(1), S.Budget.ToolsUsed, 'preserve keeps tools used');
+    CheckEqual(Int64(90), S.BudgetRemainingTokens, 'preserve new tokens remaining');
+    CheckEqual(Int64(5), S.BudgetRemainingTools, 'preserve new tools remaining');
+  finally
+    S.Free;
+  end;
+  L := LoadSession(Home, WKey, 'budget-used');
+  try
+    CheckEqual(Int64(120), L.Budget.TokensLimit, 'preserve limit persisted');
+    CheckEqual(Int64(30), L.Budget.TokensUsed, 'preserve used persisted');
+  finally
+    L.Free;
+  end;
+
+  S := LoadSession(Home, WKey, 'budget-used');
+  try
+    { A05e：已有用量的账户禁止 InitBudget 清零（events 真源会让旧用量复活）；
+      只允许 preserve 变体。 }
+    Raised := False;
+    try
+      S.InitBudget(100, 5);
+    except
+      on E: EInvalidArgument do
+        Raised := True;
+    end;
+    CheckTrue(Raised, 'InitBudget rejects used account');
+    CheckEqual(Int64(30), S.Budget.TokensUsed, 'in-memory used kept');
+  finally
+    S.Free;
+  end;
+  L := LoadSession(Home, WKey, 'budget-used');
+  try
+    CheckEqual(Int64(30), L.Budget.TokensUsed, 'used still persisted after reject');
+  finally
+    L.Free;
+  end;
+
+  { A05f：事件真源对账——events 先写、meta 后写，崩溃窗口会留下陈旧 meta；
+    load 取 max(meta, 末条 budget_updated used)，坏/旧事件不回退用量。 }
+  S := LoadSession(Home, WKey, 'budget-used');
+  try
+    S.BudgetReserve(50, 2); { 30/1 -> committed 80/3，并追加 budget_updated }
+    S.BudgetCommitReserved;
+  finally
+    S.Free;
+  end;
+  CheckTrue(TryMetaFromJSON(ReadFileText(UsedMetaP), M, Err),
+    'reconcile meta parse: ' + Err);
+  M.BudgetTokensUsed := 30; { 模拟 events 已落盘、meta 写入前崩溃 }
+  M.BudgetToolsUsed := 1;
+  WriteFileText(UsedMetaP, MetaToJSON(M));
+  L := LoadSessionReadOnly(Home, WKey, 'budget-used');
+  try
+    CheckEqual(Int64(80), L.Budget.TokensUsed, 'event reconciles stale tokens');
+    CheckEqual(Int64(3), L.Budget.ToolsUsed, 'event reconciles stale tools');
+    CheckEqual(Int64(40), L.BudgetRemainingTokens, 'reconciled tokens remaining');
+    CheckEqual(Int64(3), L.BudgetRemainingTools, 'reconciled tools remaining');
+  finally
+    L.Free;
+  end;
+  M.BudgetTokensUsed := 90; { meta 领先事件：max 保留 meta，不回退 }
+  M.BudgetToolsUsed := 4;
+  WriteFileText(UsedMetaP, MetaToJSON(M));
+  L := LoadSessionReadOnly(Home, WKey, 'budget-used');
+  try
+    CheckEqual(Int64(90), L.Budget.TokensUsed, 'meta ahead keeps used');
+    CheckEqual(Int64(4), L.Budget.ToolsUsed, 'meta ahead keeps tools used');
+  finally
+    L.Free;
+  end;
+
   { 重新设限额（0/0 = 解除）也随 meta 更新。 }
   S := LoadSession(Home, WKey, kSessionId);
   try
@@ -469,6 +573,10 @@ begin
   CheckTrue(not TryMetaFromJSON(Json, M, Err), 'negative meta tools rejected');
   Json := '{"id":"x","session_format":1,"budget_tokens_limit":"100"}';
   CheckTrue(not TryMetaFromJSON(Json, M, Err), 'non-integer meta tokens rejected');
+  Json := '{"id":"x","session_format":1,"budget_tokens_used":-1}';
+  CheckTrue(not TryMetaFromJSON(Json, M, Err), 'negative meta tokens used rejected');
+  Json := '{"id":"x","session_format":1,"budget_tools_used":"1"}';
+  CheckTrue(not TryMetaFromJSON(Json, M, Err), 'non-integer meta tools used rejected');
 end;
 
 procedure TestBindOneActive;
@@ -927,9 +1035,11 @@ begin
   { T-23：模型/强度选择 round-trip }
   M.ModelName := 'claude-x';
   M.Effort := 'high';
-  { A05d：预算限额 round-trip }
+  { A05d/A05e：预算限额与已用 round-trip }
   M.BudgetTokensLimit := 12345;
   M.BudgetToolsLimit := 7;
+  M.BudgetTokensUsed := 2345;
+  M.BudgetToolsUsed := 3;
   Json := MetaToJSON(M);
   CheckTrue(TryMetaFromJSON(Json, M2, Err), 'from json: ' + Err);
   CheckEqual(M.Id, M2.Id, 'id');
@@ -946,6 +1056,8 @@ begin
   CheckEqual('high', M2.Effort, 'effort round-trip');
   CheckEqual(Int64(12345), M2.BudgetTokensLimit, 'budget tokens limit round-trip');
   CheckEqual(Int64(7), M2.BudgetToolsLimit, 'budget tools limit round-trip');
+  CheckEqual(Int64(2345), M2.BudgetTokensUsed, 'budget tokens used round-trip');
+  CheckEqual(Int64(3), M2.BudgetToolsUsed, 'budget tools used round-trip');
   { 旧 meta（无 bound_worktree_id 键）向后兼容 → 空 }
   Json := '{"id":"x","workspace_key":"k","root":"/r","title":"","' +
     'event_count":0,"message_count":0,"updated_at":"t","hidden":false}';
@@ -966,9 +1078,11 @@ begin
   { T-23：旧档缺模型键 → 空（读侧回落配置/provider，不编造） }
   CheckEqual('', M2.ModelName, 'legacy meta defaults empty model');
   CheckEqual('', M2.Effort, 'legacy meta defaults empty effort');
-  { A05d：旧档缺预算键 → 0 = 无限额（不阻断加载） }
+  { A05d/A05e：旧档缺预算键 → 0 = 无限额/未用（不阻断加载） }
   CheckEqual(Int64(0), M2.BudgetTokensLimit, 'legacy meta tokens limit 0');
   CheckEqual(Int64(0), M2.BudgetToolsLimit, 'legacy meta tools limit 0');
+  CheckEqual(Int64(0), M2.BudgetTokensUsed, 'legacy meta tokens used 0');
+  CheckEqual(Int64(0), M2.BudgetToolsUsed, 'legacy meta tools used 0');
 end;
 
 { SESSION-TREE 摘要行只读面派生（纯函数直驱）：user 轮数 + 末条 user

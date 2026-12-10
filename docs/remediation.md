@@ -348,13 +348,39 @@ code888 0.2.0 的强项是**可验证内核**：
 
 - **问题**：预算用量（`tokens_used`/`tools_used`）在会话重载/新进程续跑时归零：同一会话连续两次 `analyze -s`（`token_budget=100`）每次 `usage` 都显示 `budget_remaining_tokens=59`，两条 `budget_updated` 事件都是 `tokens_used=41`，而真实累计消耗=82（`input=1/output=10` 两轮；首轮 41 加权 token）。预算可被「每轮起新进程」绕过。
 - **根因**：`LoadSessionInternal` 只从 meta 恢复限额，`FBudget.TokensUsed/ToolsUsed` 仍为 0；`TRuntimeBudget.BindSession` 对暂存限额调用 `TSession.InitBudget`，后者无条件 `FBudget := EmptySessionBudget` 再设限额，把已用计数清零；meta 也未存用量。
-- **目标形态**：meta additive 增 `budget_tokens_used/budget_tools_used`（与限额同一次 `SaveMeta` 原子落盘，`budget_updated` 快照后自然携带）；`LoadSessionInternal` 恢复 used（reserved 仍为 0）；`InitBudget` 保持「新建账户=清零」语义，新增 `InitBudgetPreserveUsage`（只设限额、保留 used/reserved）供 `TRuntimeBudget.BindSession`/`SetBudgetLimits` 使用；`usage` 无事件回落时按 `limit - used` 计算（A05d 的 `UsageBudgetFromSession` 自然生效）。
+- **目标形态**：meta additive 增 `budget_tokens_used/budget_tools_used`（与限额同一次 `SaveMeta` 原子落盘，`budget_updated` 快照后自然携带）；`LoadSessionInternal` 恢复 used（reserved 仍为 0）；`InitBudget` 保持「新建账户=清零」语义（已有用量时 fail-closed 拒绝），新增 `InitBudgetPreserveUsage`（只设限额、保留 used/reserved）供 `TRuntimeBudget.BindSession`/`SetBudgetLimits` 使用；`usage` 无事件回落时按 `limit - used` 计算（A05d 的 `UsageBudgetFromSession` 自然生效）。
 - **涉及范围**：`session.core`（TSessionMeta/MetaToJSON/TryMetaFromJSON/SnapshotMetaLocked/InitBudget/InitBudgetPreserveUsage/LoadSessionInternal）、`runtime.budget`（BindSession/SetBudgetLimits）、`cli.usageops`、`tests/session`/`tests/runtime/test_usage.lpr`、`scripts/check_usage.py`、`docs/session/CONTRACT.md`、`docs/cli/CONTRACT.md`。
 - **API·架构**：meta 缺键=0（旧档兼容）；负数/错类型 fail-closed；reserved 不持久化（恢复后为 0，避免把崩溃时在飞预留当已用）；限额下调后 used 可大于 limit（剩余钳 0，`BudgetIsExhausted` 为真）。
 - **前置依赖**：A05d。
 - **测试与验证**：meta used roundtrip（含 0/旧档）；load 后 remaining=limit-used；`InitBudget` 清零 vs `InitBudgetPreserveUsage` 保留；`TRuntimeBudget` 二次 BindSession 不重置；`check-usage` 连续两次 analyze 后 `turns=2`、`tokens_used=82`、`remaining=18`（负控：重置路径得 59/41，门红）；只读装载仍零写。
 - **完成标准**：用量跨进程恢复/保留语义/事件优先/负控；文档口径。
 - **优先级**：P1（预算不可被重启绕过的安全语义）。
+- **落地结果（2026-12-10）**：meta 增 `budget_tokens_used/budget_tools_used`（与限额同一次 `SaveMeta` 落盘，`SnapshotMetaLocked` 取 `FBudget` 已用；reserved 不持久化）；`LoadSessionInternal` 恢复已用；新增 `InitBudgetPreserveUsage`（只换上限、保留 used/reserved），`TRuntimeBudget.BindSession`/`SetBudgetLimits` 改走它；`InitBudget` 仅限新账户，已有用量时 fail-closed 拒绝（events 真源会在 reload 时复活旧用量，静默清零不可靠）。门测：`test-session` **260/0/0**（A05d/A05e/A05f 预算腿；`{SCRATCH}/a05ef-test-session3.log`，13 shard PASS）、`test-usage` 3/0/0（二次 BindSession 保留 41/剩余 59）、`check-usage` PASS（同一会话连续两次 `analyze -s usage-resume`：`turns=2`、`input=2/output=20`、`used=82`、`remaining=18`；截断 events 后 meta 回落仍 18；meta 字节不变）。**下一债务 A05f**：events 先写、meta 后写的崩溃窗口会让 resume 用量回退。
+
+### A05f 预算用量崩溃一致性对账（A05e 派生，0.3.0 下一刀）
+
+- **问题**：A05e 从 meta 恢复已用；但 `FlushPendingOutside` 先写 `events.jsonl` 再写 `meta.json`，进程在两步之间崩溃/被杀时，末条 `budget_updated` 已记录 `tokens_used=82`，meta 仍可能是 41。resume 只恢复 41，下一轮又从 41 起扣，预算被多给 41。实测（`{SCRATCH}/a05e-home` 的 `usage-resume`）：两轮后事件 used=82；把 meta used 改回 41（模拟崩溃窗口）再跑第三轮 `analyze` 仍 rc=0，最后事件仍是 used=82/remaining=18；真实累计应为 123/remaining=0。
+- **根因**：用量恢复单源只有 meta（派生缓存），未以 events 真源对账；`budget_updated` payload 已含 `tokens_used/tools_used`，但 Load 只读 meta。
+- **目标形态**：`LoadSessionInternal` 恢复 meta 后扫描已装载事件窗的末条 `budget_updated`，`FBudget.TokensUsed/ToolsUsed := max(meta, event)`；事件缺失/坏 payload 保持 meta；reserved 仍为 0。只读装载同样对账（纯读、零写）；`usage` 事件优先不变。
+- **涉及范围**：`session.core`（LoadSessionInternal + `budget_updated` payload 解析单源）、`tests/session/test_session.lpr`、`scripts/check_usage.py`、`docs/session/CONTRACT.md`。
+- **API·架构**：meta 是派生缓存、events 是真相（与 R901 同原则）；`max()` 单调不回退（坏/旧事件不会让用量倒退）；不新增事件类型/CLI 命令。
+- **前置依赖**：A05e。
+- **测试与验证**：单元（meta used=30/event 41 → load remaining 59；meta used=50/event 41 → 保留 50；坏 payload 不阻断；只读零写）；CLI e2e（两轮 analyze used=82 后把 meta used 改回 41，第三轮 `Deduct` 必须拒绝 41（82+41>100），可观测 = `budget_warning` 数保持 1（无对账时会再发第 2 条且第三轮成功）；`usage` remaining 18 与拒绝路径一致，不赊账）；负控（移除对账 → warning 数=2 红）。
+- **完成标准**：事件优先对账/负控/文档。
+- **优先级**：P1（预算不可因崩溃窗口被绕过）。
+- **落地结果（2026-12-10）**：`LoadSessionInternal` 恢复 meta 后倒序扫描已装载事件窗，首条有效 `budget_updated` 的 `tokens_used/tools_used` 与 meta 取 max 写回 `FBudget`（`BudgetUsedFromPayload` 单源解析；坏/旧事件不阻断、不回退）。门测：`test-session` **260/0/0**（stale meta 30/event 80 → load 80/3、remaining 40/3；meta 90 → 保留 90/4；InitBudget 已有用量 fail-closed）、`test-usage` 3/0/0、`check-usage` PASS（两轮 used=82 后把 meta 改回 41 模拟崩溃窗口，第三轮触发预算拒绝：`budget_warning` 数=1；负控移除对账 → 数=2、`check-usage` 点名 `crash budget warnings 2` 红，`{SCRATCH}/a05f-neg.log`）。**下一债务 A05g**：`usage` 只输出余量、不输出已用/上限，排障需读 events/meta。
+
+### A05g usage 预算已用/上限可观测（A05f 派生，0.3.0 下一刀）
+
+- **问题**：`usage` 只输出 `budget_remaining_*`，不输出已用与上限；同样的 `remaining=18` 可能来自「limit 100 / used 82」或「limit 18 / used 0」，用户与门测无法判断预算是否被重置/对账是否生效。A05f 排障只能手读 `events.jsonl` 的 `budget_updated` 与 `meta.json`。
+- **根因**：`TUsageLedger` 只承载 remaining；`UsageBudgetFromEvents` 丢弃 payload 里的 `tokens_used/tools_used`（只取 remaining）；`UsageBudgetFromSession` 也只取 remaining；meta 限额未进入 usage 输出。
+- **目标形态**：JSON/plain additive 增 `budget_tokens_used/budget_tools_used/budget_tokens_limit/budget_tools_limit`。事件优先：末条 `budget_updated` 填 used/remaining；limit 从 load 恢复的会话 budget（meta）。无事件时 used/limit 均取会话 budget（A05d/A05e 已恢复）；`budget_known=false` 时四字段显式 0，不伪造。
+- **涉及范围**：`runtime.usage`（TUsageLedger 四字段 + JSON/plain）、`cli.usageops`（事件/meta/budget 合流）、`tests/runtime/test_usage.lpr`、`scripts/check_usage.py`、`docs/cli/{CONTRACT,README}.md`、`docs/user-guide.md`。
+- **API·架构**：四字段全 Int64；`budget_known` 仍为唯一 known 门；事件 used 与 meta limit 合流只读，不发请求、不写盘。
+- **前置依赖**：A05f。
+- **测试与验证**：`test-usage` ledger JSON/plain 四字段；`check-usage` 两轮后 used=82/limit=100/remaining=18，stale-meta 对账后仍 used=82，清限后四字段 0 且 `budget_known=false`；负控（事件 used 丢弃/limit 不填 → 字段断言红）。
+- **完成标准**：已用/上限可观测、事件优先、未知显式；文档。
+- **优先级**：P1（预算可解释性/回归可观测）。
 
 ### I01 ACP 服务器
 

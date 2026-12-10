@@ -109,7 +109,7 @@ end;
 procedure TestBudgetEmitsUsageEvent;
 var
   S: TSession;
-  B: TRuntimeBudget;
+  B, B2: TRuntimeBudget;
   Delta: TStreamDelta;
   Arr: specialize TArray<TStreamDelta>;
   I, Hits: Integer;
@@ -119,6 +119,7 @@ begin
   B := TRuntimeBudget.Create;
   try
     B.BindSession(S);
+    B.SetBudgetLimits(100, 5);
     { fake 不支持 cache/reasoning：采样必须清零，不伪造。 }
     B.SetUsageProviderName('fake');
     Delta := Default(TStreamDelta);
@@ -150,6 +151,18 @@ begin
         Inc(Hits);
       end;
     CheckEqual(1, Hits, 'one usage event');
+    { A05e：已用预算跨重绑定保留（resume 不得清零账户）。 }
+    B.Deduct(41, 0);
+    CheckEqual(Int64(59), S.BudgetRemainingTokens, 'deduct remaining');
+    B2 := TRuntimeBudget.Create;
+    try
+      B2.SetBudgetLimits(100, 5);
+      B2.BindSession(S);
+      CheckEqual(Int64(41), S.Budget.TokensUsed, 'rebind keeps tokens used');
+      CheckEqual(Int64(59), S.BudgetRemainingTokens, 'rebind keeps remaining');
+    finally
+      B2.Free;
+    end;
   finally
     B.Free;
     S.Free;

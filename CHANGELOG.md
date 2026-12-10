@@ -8,6 +8,16 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-10 — 0.3.0 W1 A05f 预算用量崩溃一致性对账（A05e 派生）
+
+- `LoadSessionInternal` 恢复 meta 后倒序扫描事件窗，末条有效 `budget_updated` 的 `tokens_used/tools_used` 与 meta 取 max；events 先写、meta 后写的崩溃窗口不再让 resume 少算已用（坏/旧事件不回退、不阻断）。`InitBudget` 对已有用量账户 fail-closed，重置语义与事件真源不冲突。
+- 验证：`test-usage` 3/0/0、`check-usage` PASS（两轮 used=82 后 stale meta 41 → 第三轮预算拒绝、warning 数=1；负控移除对账 → warning 数=2 红）。下一债务 A05g（usage 已用/上限可观测）。
+
+## 2026-12-10 — 0.3.0 W1 A05e 预算用量跨 resume 恢复（A05d 派生）
+
+- `TSessionMeta` 增 `budget_tokens_used/budget_tools_used`（与限额同一次 `SaveMeta` 落盘，reserved 不持久化）；`LoadSessionInternal` 恢复已用；新增 `InitBudgetPreserveUsage`，`TRuntimeBudget.BindSession`/`SetBudgetLimits` 改走它，`InitBudget` 仍为新账户清零。
+- 验证：`test-usage` 3/0/0（二次 BindSession 保留 41/剩余 59）、`check-usage` PASS（同一会话两轮 `analyze`：`turns=2`、`used=82`、`remaining=18`；旧行为每轮重置 59）。下一债务 A05f（崩溃窗口对账）。
+
 ## 2026-12-10 — 0.3.0 W1 A05d 预算限额持久化（A05c 派生）
 
 - `TSessionMeta` 增 `budget_tokens_limit/budget_tools_limit`（旧档缺键=0 无限额，负数/错类型 fail-closed）；`InitBudget` 变更后经 `SaveMeta`/`WriteAtomic` 原子落盘，`LoadSessionInternal` 恢复限额。

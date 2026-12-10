@@ -31,12 +31,21 @@ def parse_usage(text):
     return doc
 
 
+def find_meta(home, session_id):
+    base = os.path.join(home, ".code888", "sessions")
+    for dp, _, fs in os.walk(base):
+        if "meta.json" in fs and os.path.basename(dp) == session_id:
+            return os.path.join(dp, "meta.json")
+    return None
+
+
 def main():
     home = tempfile.mkdtemp(prefix="code888-usage-")
     cfg = os.path.join(home, ".code888", "config.toml")
     os.makedirs(os.path.dirname(cfg), exist_ok=True)
     with open(cfg, "w") as f:
-        f.write("[agent]\ntoken_budget = 100\ntool_budget = 5\n")
+        f.write("[agent]\ntoken_budget = 100\ntool_budget = 5\n"
+                "budget_warn_threshold = 18\n")
     r = run(home, ["analyze", "-s", "usage-a", "hello"])
     if r.returncode != 0:
         fail.append(f"analyze failed rc={r.returncode}: {r.stderr[:200]}")
@@ -68,12 +77,7 @@ def main():
             if d.get("budget_remaining_tools") != 5:
                 fail.append(f"budget remaining tools {d.get('budget_remaining_tools')}")
         # A05b: catalog price estimation when provider cost is absent.
-        base = os.path.join(home, ".code888", "sessions")
-        meta = None
-        for dp, _, fs in os.walk(base):
-            if "meta.json" in fs and os.path.basename(dp) == "usage-a":
-                meta = os.path.join(dp, "meta.json")
-                break
+        meta = find_meta(home, "usage-a")
         if not meta:
             fail.append("usage-a meta missing")
         else:
@@ -83,6 +87,11 @@ def main():
                 fail.append(f"meta budget_tokens_limit {doc.get('budget_tokens_limit')}")
             if doc.get("budget_tools_limit") != 5:
                 fail.append(f"meta budget_tools_limit {doc.get('budget_tools_limit')}")
+            # A05e: the consumed weighted tokens (1 + 4*10) are persisted too.
+            if doc.get("budget_tokens_used") != 41:
+                fail.append(f"meta budget_tokens_used {doc.get('budget_tokens_used')}")
+            if doc.get("budget_tools_used") != 0:
+                fail.append(f"meta budget_tools_used {doc.get('budget_tools_used')}")
             doc["provider_name"] = "anthropic"
             doc["model"] = "claude-sonnet-4-20250514"
             # A05d event precedence: a different meta limit must not override the
@@ -120,7 +129,7 @@ def main():
                 d = parse_usage(f.stdout)
                 if d.get("budget_known") is not True:
                     fail.append(f"meta fallback budget_known {d.get('budget_known')}")
-                if d.get("budget_remaining_tokens") != 999:
+                if d.get("budget_remaining_tokens") != 958:
                     fail.append(f"meta fallback tokens {d.get('budget_remaining_tokens')}")
                 if d.get("budget_remaining_tools") != 9:
                     fail.append(f"meta fallback tools {d.get('budget_remaining_tools')}")
@@ -143,6 +152,94 @@ def main():
                 d = parse_usage(g.stdout)
                 if d.get("budget_known") is not False:
                     fail.append(f"no-limit budget_known {d.get('budget_known')}")
+
+            # A05e: a resumed session continues from persisted spend instead of
+            # restarting the account. Two fake turns cost 41 weighted tokens each.
+            r1 = run(home, ["analyze", "-s", "usage-resume", "hello"])
+            if r1.returncode != 0:
+                fail.append(f"resume analyze#1 rc={r1.returncode}: {r1.stderr[:200]}")
+            else:
+                u1 = run(home, ["usage", "--session", "usage-resume", "--format", "json"])
+                d1 = parse_usage(u1.stdout) if u1.returncode == 0 else {}
+                if u1.returncode != 0:
+                    fail.append(f"resume usage#1 rc={u1.returncode}")
+                elif d1.get("budget_remaining_tokens") != 59 or d1.get("turns") != 1:
+                    fail.append(f"resume usage#1 {d1.get('budget_remaining_tokens')}/{d1.get('turns')}")
+                rm = find_meta(home, "usage-resume")
+                if not rm:
+                    fail.append("usage-resume meta missing")
+                else:
+                    md = json.load(open(rm))
+                    if md.get("budget_tokens_used") != 41:
+                        fail.append(f"resume meta used#1 {md.get('budget_tokens_used')}")
+                    r2 = run(home, ["analyze", "-s", "usage-resume", "again"])
+                    if r2.returncode != 0:
+                        fail.append(f"resume analyze#2 rc={r2.returncode}: {r2.stderr[:200]}")
+                    else:
+                        u2 = run(home, ["usage", "--session", "usage-resume", "--format", "json"])
+                        d2 = parse_usage(u2.stdout) if u2.returncode == 0 else {}
+                        if u2.returncode != 0:
+                            fail.append(f"resume usage#2 rc={u2.returncode}")
+                        elif (d2.get("budget_remaining_tokens") != 18
+                              or d2.get("turns") != 2
+                              or d2.get("input_tokens") != 2
+                              or d2.get("output_tokens") != 20):
+                            fail.append(f"resume usage#2 {d2}")
+                        md = json.load(open(rm))
+                        if md.get("budget_tokens_used") != 82:
+                            fail.append(f"resume meta used#2 {md.get('budget_tokens_used')}")
+                        # Meta fallback must agree with the last event snapshot.
+                        before = open(rm, "rb").read()
+                        rev = os.path.join(os.path.dirname(rm), "events.jsonl")
+                        open(rev, "w").close()
+                        u3 = run(home, ["usage", "--session", "usage-resume", "--format", "json"])
+                        if u3.returncode != 0:
+                            fail.append(f"resume fallback rc={u3.returncode}")
+                        else:
+                            d3 = parse_usage(u3.stdout)
+                            if (d3.get("budget_known") is not True
+                                    or d3.get("budget_remaining_tokens") != 18):
+                                fail.append(f"resume fallback {d3}")
+                            if d3.get("unknown") is not True:
+                                fail.append("resume fallback must stay unknown")
+                        if before != open(rm, "rb").read():
+                            fail.append("resume usage rewrote meta")
+
+            # A05f: events are the truth; a stale meta (crash between event and
+            # meta write) must not hand the session a fresh allowance.
+            c1 = run(home, ["analyze", "-s", "usage-crash", "one"])
+            c2 = run(home, ["analyze", "-s", "usage-crash", "two"])
+            if c1.returncode != 0 or c2.returncode != 0:
+                fail.append(f"crash analyze rc={c1.returncode}/{c2.returncode}")
+            else:
+                cm = find_meta(home, "usage-crash")
+                if not cm:
+                    fail.append("usage-crash meta missing")
+                else:
+                    cmdoc = json.load(open(cm))
+                    if cmdoc.get("budget_tokens_used") != 82:
+                        fail.append(f"crash meta used {cmdoc.get('budget_tokens_used')}")
+                    cmdoc["budget_tokens_used"] = 41  # crash-window stale meta
+                    json.dump(cmdoc, open(cm, "w"))
+                    c3 = run(home, ["analyze", "-s", "usage-crash", "three"])
+                    cu = run(home, ["usage", "--session", "usage-crash", "--format", "json"])
+                    if cu.returncode != 0:
+                        fail.append(f"crash usage rc={cu.returncode}")
+                    else:
+                        d = parse_usage(cu.stdout)
+                        if d.get("turns") != 3:
+                            fail.append(f"crash turns {d.get('turns')} (rc={c3.returncode})")
+                        if d.get("budget_remaining_tokens") != 18:
+                            fail.append(f"crash remaining {d.get('budget_remaining_tokens')}")
+                    # With reconciliation the third deduct cannot fit (82+41>100),
+                    # so Deduct exits before the warn check: exactly one warning
+                    # (emitted by the second turn at remaining=18). Without it the
+                    # stale 41 leaves room and emits a second warning.
+                    cev = os.path.join(os.path.dirname(cm), "events.jsonl")
+                    warns = sum(1 for line in open(cev)
+                                if json.loads(line).get("kind") == "budget_warning")
+                    if warns != 1:
+                        fail.append(f"crash budget warnings {warns} (reconcile missing?)")
 
     # No usage/session at all: explicit unknown, zero numbers.
     empty_home = tempfile.mkdtemp(prefix="code888-usage-empty-")
