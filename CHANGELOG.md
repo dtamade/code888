@@ -8,6 +8,12 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-10 — 0.3.0 W1 A05h usage 成本估算缓存感知（A05g 派生）
+
+- `TModelPrice` 增 `CacheReadPerMTok/CacheWritePerMTok`，catalog JSON additive 输出；Anthropic Sonnet/Opus、OpenAI gpt-4o/mini 填公开缓存单价，write 0 或缺价按 input 保守回退。
+- `EstimateCostNanosEx` 按 cache-read/cache-write token 与单价计费；旧 `EstimateCostNanos` 保留为无缓存薄包装；`usage` 传 ledger cache 字段。
+- 验证：`test-usage` 3/0/0、`test-catalog` 5/0/0、`check-usage` PASS（cache 1M+1M → 40,501,530,000 nanos；旧 input-only 1,530,000）；负控改回 input-only → 点名红。下一债务 I01a（ACP 服务器）。
+
 ## 2026-12-10 — 0.3.0 W1 A05g usage 预算已用/上限可观测（A05f 派生）
 
 - `TUsageLedger` 增 `BudgetTokensUsed/BudgetToolsUsed/BudgetTokensLimit/BudgetToolsLimit`，JSON/plain additive 输出。

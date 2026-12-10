@@ -51,6 +51,12 @@ procedure UsageAccumulate(var L: TUsageLedger; const U: TTokenUsage;
 { 单价估算（USD/百万 token；catalog Known=False 或单价<=0 → 0）。 }
 function EstimateCostNanos(AInputTokens, AOutputTokens: Int64;
   AInputPerMTok, AOutputPerMTok: Double; AKnown: Boolean): Int64;
+{ A05h：缓存感知估算。cache 单价 <=0 = 无独立价，按 input 单价保守回退；
+  未知价格/全 0 单价保持 0（不伪造成本）。 }
+function EstimateCostNanosEx(AInputTokens, ACacheReadTokens,
+  ACacheWriteTokens, AOutputTokens: Int64;
+  AInputPerMTok, ACacheReadPerMTok, ACacheWritePerMTok,
+  AOutputPerMTok: Double; AKnown: Boolean): Int64;
 { 合并/差值（会话累计 - 已报累计）。 }
 function UsageSum(const A, B: TUsageLedger): TUsageLedger;
 function UsageDelta(const ATotal, AReported: TUsageLedger): TUsageLedger;
@@ -93,15 +99,38 @@ end;
 
 function EstimateCostNanos(AInputTokens, AOutputTokens: Int64;
   AInputPerMTok, AOutputPerMTok: Double; AKnown: Boolean): Int64;
+begin
+  Result := EstimateCostNanosEx(AInputTokens, 0, 0, AOutputTokens,
+    AInputPerMTok, 0, 0, AOutputPerMTok, AKnown);
+end;
+
+function EstimateCostNanosEx(AInputTokens, ACacheReadTokens,
+  ACacheWriteTokens, AOutputTokens: Int64;
+  AInputPerMTok, ACacheReadPerMTok, ACacheWritePerMTok,
+  AOutputPerMTok: Double; AKnown: Boolean): Int64;
 var
   USD, Nanos: Double;
+  LInputRate, LReadRate, LWriteRate: Double;
 begin
   Result := 0;
   if not AKnown then
     Exit;
-  if (AInputPerMTok <= 0) and (AOutputPerMTok <= 0) then
+  LInputRate := AInputPerMTok;
+  if LInputRate < 0 then
+    LInputRate := 0;
+  { 0/负 cache 单价 = 无独立价：按 input 价保守回退，不伪造缓存折扣。 }
+  LReadRate := ACacheReadPerMTok;
+  if LReadRate <= 0 then
+    LReadRate := LInputRate;
+  LWriteRate := ACacheWritePerMTok;
+  if LWriteRate <= 0 then
+    LWriteRate := LInputRate;
+  if (LInputRate <= 0) and (LReadRate <= 0) and
+    (LWriteRate <= 0) and (AOutputPerMTok <= 0) then
     Exit;
-  USD := (AInputTokens / 1000000.0) * AInputPerMTok +
+  USD := (AInputTokens / 1000000.0) * LInputRate +
+    (ACacheReadTokens / 1000000.0) * LReadRate +
+    (ACacheWriteTokens / 1000000.0) * LWriteRate +
     (AOutputTokens / 1000000.0) * AOutputPerMTok;
   if USD <= 0 then
     Exit;

@@ -76,9 +76,15 @@ begin
   Check(Pos('tools', N[0] + N[1] + N[2] + N[3]) > 0, 'claude tools capability');
   Check(E.Price.Known, 'claude price known');
   Check(E.Price.InputPerMTok > 0, 'claude input price');
+  { A05h：缓存单价随 catalog 公布；写价高于读价。 }
+  Check(E.Price.CacheReadPerMTok > 0, 'claude cache read price');
+  Check(E.Price.CacheWritePerMTok > E.Price.CacheReadPerMTok,
+    'claude cache write price above read');
 
   Check(CatalogResolve('gemini', 'gemini-2.5-flash', E), 'resolve gemini');
   CheckEqual(Int64(1000000), E.ContextTokens, 'gemini context');
+  Check(E.Price.CacheReadPerMTok = 0.0, 'gemini cache read fallback 0');
+  Check(E.Price.CacheWritePerMTok = 0.0, 'gemini cache write fallback 0');
   Check(Pos('images', CatalogCapabilityNames(E.Capabilities)[0] +
     CatalogCapabilityNames(E.Capabilities)[1] +
     CatalogCapabilityNames(E.Capabilities)[2] +

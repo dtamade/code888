@@ -56,6 +56,27 @@ begin
     'cost 3+15 USD = 18 USD');
   CheckEqual(Int64(0), EstimateCostNanos(1000, 1000, 0, 0, True), 'zero price');
   CheckEqual(Int64(0), EstimateCostNanos(1000, 1000, 3, 15, False), 'unknown price');
+  { A05h：缓存单价感知；0 缓存价按 input 保守回退。 }
+  CheckEqual(Int64(3000000000),
+    EstimateCostNanosEx(0, 1000000, 0, 0, 3, 0.30, 3.75, 15, True),
+    'cache read 1M @0.30 = 0.30 USD');
+  CheckEqual(Int64(37500000000),
+    EstimateCostNanosEx(0, 0, 1000000, 0, 3, 0.30, 3.75, 15, True),
+    'cache write 1M @3.75 = 3.75 USD');
+  CheckEqual(Int64(220500000000),
+    EstimateCostNanosEx(1000000, 1000000, 1000000, 1000000,
+      3, 0.30, 3.75, 15, True),
+    'all token kinds 3+0.30+3.75+15 = 22.05 USD');
+  CheckEqual(Int64(240000000000),
+    EstimateCostNanosEx(1000000, 1000000, 1000000, 1000000,
+      3, 0, 0, 15, True),
+    'zero cache rates fall back to input');
+  CheckEqual(Int64(0),
+    EstimateCostNanosEx(1000, 1000, 1000, 1000, 3, 0.3, 3.75, 15, False),
+    'cache-aware unknown price');
+  CheckEqual(Int64(0),
+    EstimateCostNanosEx(1000, 1000, 1000, 1000, 0, 0, 0, 0, True),
+    'cache-aware all-zero price');
   CheckTrue(Pos('"input_tokens":200', UsageLedgerToJson(L)) > 0, 'json input');
   CheckTrue(Pos('"unknown":true', UsageLedgerToJson(L)) > 0, 'json unknown');
   CheckTrue(Pos('"cost_source":"provider"', UsageLedgerToJson(L)) > 0,

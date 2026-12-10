@@ -33,6 +33,10 @@ type
   TModelPrice = record
     InputPerMTok: Double;
     OutputPerMTok: Double;
+    { A05h: 独立缓存单价。0 = 该 provider 未给独立价，成本估算按 input
+      单价保守回退（不伪造折扣）。 }
+    CacheReadPerMTok: Double;
+    CacheWritePerMTok: Double;
     Currency: string;
     Known: Boolean;
   end;
@@ -86,7 +90,8 @@ uses
 
 function MakeEntry(const AProvider, AModel: string;
   AContext, AMaxOutput: Int64; const AEfforts: TStringArray;
-  ACaps: TModelCapabilitySet; AInput, AOutput: Double; APriceKnown: Boolean;
+  ACaps: TModelCapabilitySet; AInput, AOutput: Double;
+  ACacheRead, ACacheWrite: Double; APriceKnown: Boolean;
   AIsDefault: Boolean): TCatalogEntry;
 begin
   Result := Default(TCatalogEntry);
@@ -98,6 +103,8 @@ begin
   Result.Capabilities := ACaps;
   Result.Price.InputPerMTok := AInput;
   Result.Price.OutputPerMTok := AOutput;
+  Result.Price.CacheReadPerMTok := ACacheRead;
+  Result.Price.CacheWritePerMTok := ACacheWrite;
   Result.Price.Currency := 'USD';
   Result.Price.Known := APriceKnown;
   Result.Source := 'builtin';
@@ -134,29 +141,29 @@ begin
   Result := nil;
   SetLength(Result, 10);
   Result[0] := MakeEntry('anthropic', 'claude-sonnet-4-20250514',
-    200000, 8192, EffortTriple, BudgetedCaps, 3.0, 15.0, True, True);
+    200000, 8192, EffortTriple, BudgetedCaps, 3.0, 15.0, 0.30, 3.75, True, True);
   Result[1] := MakeEntry('anthropic', 'claude-opus-4-20250514',
-    200000, 8192, EffortTriple, BudgetedCaps, 15.0, 75.0, True, False);
+    200000, 8192, EffortTriple, BudgetedCaps, 15.0, 75.0, 1.50, 18.75, True, False);
   Result[2] := MakeEntry('openai_compat', 'gpt-4o-mini',
     128000, 16384, MakeStrArray([CModelEffortLow, CModelEffortHigh]),
-    BudgetedCaps, 0.15, 0.60, True, True);
+    BudgetedCaps, 0.15, 0.60, 0.075, 0.0, True, True);
   Result[3] := MakeEntry('openai_compat', 'gpt-4o',
     128000, 16384, MakeStrArray([CModelEffortLow, CModelEffortHigh]),
-    BudgetedCaps, 2.50, 10.00, True, False);
+    BudgetedCaps, 2.50, 10.00, 1.25, 0.0, True, False);
   Result[4] := MakeEntry('openai_responses', 'gpt-4o-mini',
     128000, 16384, MakeStrArray([CModelEffortLow, CModelEffortHigh]),
-    BudgetedCaps, 0.15, 0.60, True, True);
+    BudgetedCaps, 0.15, 0.60, 0.075, 0.0, True, True);
   Result[5] := MakeEntry('gemini', 'gemini-2.5-flash',
-    1000000, 8192, EffortTriple, BudgetedCaps, 0.30, 0.60, True, True);
+    1000000, 8192, EffortTriple, BudgetedCaps, 0.30, 0.60, 0.0, 0.0, True, True);
   Result[6] := MakeEntry('gemini', 'gemini-2.5-pro',
-    1000000, 8192, EffortTriple, BudgetedCaps, 1.25, 5.00, True, False);
+    1000000, 8192, EffortTriple, BudgetedCaps, 1.25, 5.00, 0.0, 0.0, True, False);
   Result[7] := MakeEntry('grok', 'grok-beta',
     131072, 8192, MakeStrArray([CModelEffortLow, CModelEffortHigh]),
-    TextCaps, 0.0, 0.0, False, True);
+    TextCaps, 0.0, 0.0, 0.0, 0.0, False, True);
   Result[8] := MakeEntry('fake', CODE888_PROVIDER_DEFAULT_FAKE_MODEL,
-    0, 0, nil, [], 0.0, 0.0, False, True);
+    0, 0, nil, [], 0.0, 0.0, 0.0, 0.0, False, True);
   Result[9] := MakeEntry('replay', CODE888_PROVIDER_DEFAULT_REPLAY_MODEL,
-    0, 0, nil, [], 0.0, 0.0, False, True);
+    0, 0, nil, [], 0.0, 0.0, 0.0, 0.0, False, True);
 end;
 
 function CatalogResolve(const AProvider, AModel: string;
@@ -281,6 +288,10 @@ begin
   B.Float(AEntry.Price.InputPerMTok);
   B.Key('output_per_mtok');
   B.Float(AEntry.Price.OutputPerMTok);
+  B.Key('cache_read_per_mtok');
+  B.Float(AEntry.Price.CacheReadPerMTok);
+  B.Key('cache_write_per_mtok');
+  B.Float(AEntry.Price.CacheWritePerMTok);
   B.StrField('currency', AEntry.Price.Currency);
   B.Key('known');
   B.Bool(AEntry.Price.Known);

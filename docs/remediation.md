@@ -394,6 +394,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **测试与验证**：cache-read 1M @1USD + input 0 → 1USD；cache-write 1M @2USD → 2USD；0 缓存价回退 input；未知价格 0/unknown；负控（把 cache 当普通 input → 用例红）。
 - **完成标准**：缓存成本可解释/回退显式/负控；文档。
 - **优先级**：P2（成本精度；不阻塞 0.3.0 预算主链）。
+- **落地结果（2026-12-10）**：`TModelPrice` 增 `CacheReadPerMTok/CacheWritePerMTok`（Anthropic Sonnet 0.30/3.75、Opus 1.50/18.75；OpenAI gpt-4o-mini 0.075、gpt-4o 1.25、write 0=按 input；Gemini/Grok/fake/replay 0=回退）；catalog JSON additive 两字段；`EstimateCostNanosEx` 按 cache token/单价计费，cache 单价 0 按 input 保守回退，旧 `EstimateCostNanos` 保留为无缓存薄包装；`usage` 传 ledger 的 cache 字段。门测：`test-usage` 3/0/0（cache read 0.30→3e9、write 3.75→3.75e10、全量 22.05 USD、0 价回退 24 USD、未知/全 0）、`test-catalog` 5/0/0（Anthropic cache 价、Gemini 0 回退）、`check-usage` PASS（真事件注入 cache read/write 各 1M，Sonnet 估算 **40,501,530,000** nanos，旧 input-only 为 **1,530,000**）。负控（改回 input-only 估算 → 点名 `cache-aware cost 1530000 != 40501530000` 红，`{SCRATCH}/a05h-neg.log`）。**下一债务 I01a**：ACP 服务器（外部 client/display 已解除，仍待实现）。
 
 ### I01 ACP 服务器
 

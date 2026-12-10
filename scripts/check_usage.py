@@ -41,6 +41,22 @@ def find_meta(home, session_id):
     return None
 
 
+def add_cache_tokens(events_path, read_tokens, write_tokens):
+    """Inject cache usage into the real usage_update event (A05h path)."""
+    lines = []
+    with open(events_path) as f:
+        for line in f:
+            if not line.strip():
+                continue
+            e = json.loads(line)
+            if e.get("kind") == "usage_update":
+                e["payload"]["cache_read_tokens"] = read_tokens
+                e["payload"]["cache_write_tokens"] = write_tokens
+            lines.append(json.dumps(e, separators=(",", ":")))
+    with open(events_path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
 def main():
     home = tempfile.mkdtemp(prefix="code888-usage-")
     cfg = os.path.join(home, ".code888", "config.toml")
@@ -110,13 +126,25 @@ def main():
             doc["budget_tokens_limit"] = 999
             doc["budget_tools_limit"] = 9
             json.dump(doc, open(meta, "w"))
+            # A05h: real usage event gains cache tokens; catalog cache rates
+            # (Sonnet read 0.30 / write 3.75 per MTok) must be applied.
+            add_cache_tokens(os.path.join(os.path.dirname(meta), "events.jsonl"),
+                             1000000, 1000000)
             e = run(home, ["usage", "--session", "usage-a", "--format", "json"])
             if e.returncode != 0:
                 fail.append(f"estimated usage rc={e.returncode}")
             else:
                 d = parse_usage(e.stdout)
-                if d.get("cost_source") != "estimated" or d["cost_nanos"] <= 0:
+                if d.get("cost_source") != "estimated":
                     fail.append(f"catalog estimate missing: {d}")
+                expected_nanos = round(
+                    ((1 / 1e6) * 3.0 + (10 / 1e6) * 15.0
+                     + (1000000 / 1e6) * 0.30
+                     + (1000000 / 1e6) * 3.75) * 1e10)
+                if abs(d["cost_nanos"] - expected_nanos) > 1000:
+                    fail.append(f"cache-aware cost {d['cost_nanos']} != {expected_nanos}")
+                if d.get("cache_read_tokens") != 1000000 or d.get("cache_write_tokens") != 1000000:
+                    fail.append(f"cache tokens not summed {d.get('cache_read_tokens')}/{d.get('cache_write_tokens')}")
                 if d.get("budget_known") is not True:
                     fail.append(f"limit-change budget_known {d.get('budget_known')}")
                 if d.get("budget_remaining_tokens") != 958:

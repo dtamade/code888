@@ -210,8 +210,10 @@ begin
       if CatalogResolve(S.ProviderName, S.ModelName, Entry) and
         Entry.Price.Known then
       begin
-        L.CostNanos := EstimateCostNanos(L.InputTokens, L.OutputTokens,
-          Entry.Price.InputPerMTok, Entry.Price.OutputPerMTok, True);
+        L.CostNanos := EstimateCostNanosEx(L.InputTokens,
+          L.CacheReadInputTokens, L.CacheWriteInputTokens, L.OutputTokens,
+          Entry.Price.InputPerMTok, Entry.Price.CacheReadPerMTok,
+          Entry.Price.CacheWritePerMTok, Entry.Price.OutputPerMTok, True);
         if L.CostNanos > 0 then
           L.CostSource := ucsEstimated;
       end;

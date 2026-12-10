@@ -19246,3 +19246,12 @@
 - 结论：A05g DONE（derive→work→derive 第六环）；下一债务 A05h（成本估算缓存感知）；I01a 保持 OPEN。
 - 下一步：A05h；文档/门禁收尾。
 - 推送与 CI：`origin/main` `43a91a83..354b56b6`；GitHub Actions run **48489737249**（HEAD `354b56b6`）conclusion=success。
+
+## Phase 0.3.0-A05h — usage 成本估算缓存感知（2026-12-10）
+
+- 时间：开始 2026-12-10 15:15，结束 2026-12-10 15:36（+0800）
+- 目标：A05h 卡片达标——catalog cache 单价、cache-aware 估算、0 价保守回退、真实事件负控。
+- 改动：`provider.catalog`（`TModelPrice` 两字段 + `MakeEntry`/catalog JSON + Anthropic/OpenAI 公开单价）；`runtime.usage`（`EstimateCostNanosEx`，旧双参数包装保留）；`cli.usageops`（传 cache token/单价）；`tests/runtime/test_usage.lpr`、`tests/provider/test_catalog.lpr`、`scripts/check_usage.py`（真实 usage_update 注入 cache 1M+1M 断言 40,501,530,000）。
+- 验证：`make test-usage` 3/0/0；`make test-catalog` 5/0/0；`make check-usage` PASS（cache-aware cost 40,501,530,000 vs 旧 1,530,000）；负控改回 input-only → 点名红（`{SCRATCH}/a05h-neg.log`），还原 PASS（`a05h-gate2.log`）。
+- 结论：A05h DONE（derive→work→derive 第七环）；下一债务 I01a（ACP 服务器；client/display 已解除）。
+- 下一步：I01a ACP 服务器/金帧/真实 Zed 握手。
