@@ -304,3 +304,5 @@
 - 证据 `docs/plans/verify/tui-completion.log`：矩阵3/0/0；旧轮询负控0/1/0，test_loop源码SHA256恢复前后一致3219d383…，恢复后完整bridge154/0/0、CLI构建rc0。静态文档/模块/结构门通过，GEN4321，runtimeport4341L/99M未增长。全量后继另记，无新远程CI/浏览器/Zed UI证明。
 - 复用审视：完成同步/计时/互斥全部来自core facade；零新同步状态、类方法或字段，无core改动。五仓取舍单源TUI CONTRACT §141，事件循环说明同步，配置/协议/会话无迁移。
 - 产品下一刀仍为I01a-d4：tools纯提取先复用ParseUnifiedPatch（create/update取NewPath、delete取OldPath，匹配ToolApplyPatch实际写目标），再runtime根路径身份/全目标排序取锁/单预算/失败取消归还。现有BuildChangeSet与ToolApplyPatch各有同形目标选择，实施时收敛为一个领域目标函数，避免再写header扫描器。完成形态与双会话屏障门在remediation卡。
+
+- R21后继完整验收：1eb2cdf4默认core29afb，两步均rc0；test110可见套件4168/0/6（GEN4321），check含ACP八场景与CLI docs双负控PASS；session内建复验不重复计入。源码bd37e945…与core前后稳定。启动双跑同字节、dirty=false，CLI193/followup补门rc0，core-record刷新已验证rev/date。证据 `docs/plans/verify/full-1eb2cdf4.log`；R20原失败和栈限制继续保留，无新CI。

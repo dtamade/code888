@@ -19374,9 +19374,12 @@
 
 ## R21 — 异步完成等待可重复诊断（2026-12-11）
 
-- 时间：开始2026-12-11 05:04，模块验收结束2026-12-11 05:19（+0800）；后继全量单独记录。
+- 时间：开始2026-12-11 05:04，模块验收2026-12-11 05:19，结束2026-12-11 06:03（+0800）；后继全量单独记录。
 - 目标：优先V01，沿真实RunRequest定位idle after turn，建立可重复屏障并修复完成等待。
 - 改动：tui.runtimeport同步自由函数TuiBridgeWaitIdle复用core池完成条件变量并锁读busy；相同ECore/Exception处理收敛，类字段/方法零增长；test_loop以真实provider屏障覆盖完成/失败/取消、晚等/连续两轮/最终快照，原WaitIdle改消费生产等待；CONTRACT §141/EVENTLOOP、卡片/路线图/CHANGELOG/testing/findings与证据同步。基线42a81010单main干净，core零改动。
 - 验证：默认make check-core PASS（29afb32fbe/233缺0）；首次夹具unknown provider补EnsureFakeRegistered后诊断0/1/0，旧等待提前返回busy=True。修复矩阵3/0/0；旧轮询负控0/1/0（6.333秒），源码SHA256逐字节恢复；make <绝对test_loop> code888 rc0，timeout600完整bridge **154/0/0 rc0**（28.548秒）。docs-check/check-docs-truth/check-editor-structure/check-modules rc0，GEN4321/381units/3738edges；文档收口复核另补。证据 `docs/plans/verify/tui-completion.log`。
 - 结论：V01模块DONE，已确认并修复固定轮询耗尽无条件返回的机制缺陷；core通知链已有真实finally广播。原R20 worker栈未知，原full失败保持历史，后继完整门独立确认；UI非阻塞，无新CI/迁移/浏览器证据。
 - 下一步：修复后一次完整验收；产品I01a-d4按tools全目标提取→runtime LogicalRoot身份/排序多锁/单预算与释放推进，之后ACP/Zed diff。FinishTurn快照异常busy收尾另行失败门驱动审视，本轮未无证扩改。
+
+- 后继全量（冻结提交1eb2cdf4）：05:21:28→05:52:52 FULL test **rc0/1884.472秒/110可见套件4168/0/6**；05:52:52→06:00:50 FULL check **rc0/477.921秒**。session内建第二全套+13分片PASS不重复计；6跳过均既有HTTP环境门。源码摘要bd37e945…前后一致、core29afb干净不变。CLI193/docstruth/followup补验rc0；version/usage双跑同字节且dirty=false；make core-record仅刷新最近验证rev/date。证据 `docs/plans/verify/full-1eb2cdf4.log`。R20历史原失败保留，本轮不推送/不启动CI。
+- 最终下一步：I01a-d4 tools纯目标提取；只采用局部/直接消费者验证，复用此次全量证据的未受影响范围。

@@ -489,7 +489,7 @@ code888 0.2.0 的强项是**可验证内核**：
 
 - **后继全量验收（R20）**：de06cb37默认core29afb32fbe的FULL test rc2，唯一test_loop async turn完成等待断言失败（可见2689/1/0），定向loop151/0/0；独立FULL check rc0（真实ACP八场景PASS），CLI193/启动双跑通过。本轮无源码/配置更改；全量test保持未通过，时序失败最终根因未验证。证据`docs/plans/verify/full-de06cb37.log`。d3模块完成结论与全项目验收分开，下一产品卡d4保持。
 
-### V01 异步回合完成等待（R20派生，R21模块 DONE）
+### V01 异步回合完成等待（R20派生，R21 DONE）
 
 - **问题与证据**：R20完整日志async turn的idle after turn失败；R21真实RunRequest→provider屏障确定性0/1/0，旧WaitIdle在worker未放行时返回（busy=True）。
 - **根因**：测试把固定5000次轮询当完成，循环耗尽后不报告超时；完成通知已有core线程池提供，等待方未使用。原R20精确worker栈仍未知。
@@ -498,7 +498,8 @@ code888 0.2.0 的强项是**可验证内核**：
 - **测试**：真实provider屏障保持超过旧轮询预算，等待不得提前返回；有限timeout=False不改快照/不取消；释放后idle/终态快照，完成后再等、连续调用、失败/取消与析构门；负控恢复旧轮询必须红。
 - **完成标准**：可重复诊断红→绿、直接bridge套件回归、文档证据和本地提交；后继完整门单独确认，不用定向通过覆盖R20失败。
 - **处置（R21）**：DONE。TuiBridgeWaitIdle复用既有pool pending/完成条件变量，随后锁内确认busy；测试辅助等待改走同一生产入口。诊断红0/1/0→矩阵3/0/0；旧轮询负控0/1/0，逐字节恢复后bridge154/0/0。有限超时/晚等待/连续两轮/最终快照/真实provider ECore分类/取消/既有销毁与重入均覆盖；CLI构建rc0，结构4341L/99M不增长。证据 `docs/plans/verify/tui-completion.log`；原R20失败保留，后继全量另记。UI非阻塞、无配置或会话迁移。
-- **下一步**：修复后完整验收单独确认；产品后继I01a-d4保持。
+- **后继完整验收**：`1eb2cdf4` FULL test4168/0/6（110可见套件）、FULL check rc0，冻结源码/默认core29afb前后相同，启动version/usage双跑一致、dirty=false；证据 `docs/plans/verify/full-1eb2cdf4.log`。原R20失败继续留存，未追认其精确阻塞点，无新CI。
+- **下一步**：产品后继I01a-d4，先tools全目标提取，再runtime多锁。
 
 ### I01a-d4 多目标补丁路径锁（R18/R19 派生，下一刀 OPEN）
 
