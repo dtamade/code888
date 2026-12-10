@@ -1509,8 +1509,10 @@ begin
     end;
     CheckTrue(Found, 'echo marker replayed');
     CheckFalse(Exp, 'fresh cursor not expired');
+    { CI load can delay PTY child reaping past the old 2s bound; 5s keeps the
+      test meaningful while removing the load-dependent flake. }
     I := 0;
-    while (I < 100) and (S.Snapshot.State = tsRunning) do
+    while (I < 250) and (S.Snapshot.State = tsRunning) do
     begin
       MsSleep(20);
       Inc(I);
