@@ -19225,5 +19225,6 @@
   - `TMPDIR=/tmp FULL=1 make test` **rc=0**（`{SCRATCH}/full-test-final2-a05ef.log`）：全模块 0 failed；末尾 server http 95 passed/0 failed/6 skipped（既有平台门跳过），phase1 244/0/0，session 260/0/0。
   - `FULL=1 make check` **rc=0**（`{SCRATCH}/full-check-final-a05ef.log`）：check-usage PASS、check-cli-docs 零漂移+双负控红、check-cli-contract、check-config-docs 94/34、check-modules、docs-truth、PWA/protocol/errors 全 PASS。
   - 启动双跑（clean HEAD）：`version --format json` 两次逐字节一致（commit `0d41844a990a`、core `6ddde041c509`、FPC 3.3.1、dirty=false）；`usage --session launch-final2 --format json` 两次一致（input=1/output=10/total=11/turns=1/unknown=false/budget_remaining=59/5）。
+  - 推送 `origin/main`（`fcddd6fe..99f04366`）；GitHub Actions run **48475541336**（HEAD `99f04366`）conclusion=success（`gh run watch --exit-status` rc0）。
 - 结论：A05d/A05e/A05f 全部 DONE， gates 本地全绿；下一债务 A05g 已写卡；D01b/R01/I01a/E02 保持书面 BLOCKED。
 - 下一步：推送 `origin/main` 并观察 CI；A05g（usage 已用/上限可观测）。
