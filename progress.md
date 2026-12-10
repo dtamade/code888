@@ -19283,3 +19283,12 @@
 - 验证：`make test-acp` **9/0/0**（permission allow/reject/timeout/cancel-during-permission）；`python3 scripts/check_acp.py build/bin/code888` **PASS**（approve 流式两段+权限+写文件+load+二轮、reject 不写、延迟 cancel、`-32700/-32601/-32602` 负控）；`make test-provider` **252/0/0**；负控 `protocolVersion=2` → `test-acp` 点名 `protocol version: expected: 1` 红、还原 9/0/0；证据 `docs/plans/verify/iacp-b-gate.log`。
 - 结论：权限泵/流式/load/cancel DONE；I01a 真实 Zed 握手与 session.resume/编辑 diff 仍 OPEN。下一刀：隔离 Zed 配置真实握手证据。
 - 下一步：Zed 隔离配置（`XDG_CONFIG_HOME` + project）握手；失败则记录 blocker 证据；成功后推导 session.resume/tool_call 事件映射债务。
+
+## Phase 0.3.0-I01a-zed — 真实 Zed 握手/审批/写盘 + 下一债务 I01a-c（2026-12-10）
+
+- 时间：开始 2026-12-10 20:48，结束 2026-12-10 21:20（+0800）
+- 目标：用隔离 Zed 配置取得真实客户端证据（initialize/new/prompt/权限审批/写盘），并推导下一债务。
+- 改动：无产品代码；证据落盘 `docs/plans/verify/zed-acp-20261210/`（README + `01-thread-created.png`、`02-permission-request.png`、`03-approved-and-written.png` + `session-events-excerpt.jsonl` + 隔离 `zed-settings-isolated.json`）；`docs/ide/ACP.md`/`docs/remediation.md`（I01a DONE v1 + 新卡 I01a-c）/`ROADMAP.md`/`CHANGELOG.md`/`progress.md`。
+- 验证：Zed 1.32.0（`--user-data-dir=<scratch>/zed-iso/data99` + 私有 `Xvfb :99` + `ZED_ALLOW_EMULATED_GPU=1`；用户全局 `~/.config/zed/settings.json` 未改）→ External Agents 列出 `code888` → 新建线程拉起 `build/bin/code888 acp`（会话 `acp-01a26015a25179df9e144ecbfcfff5c0`）→ prompt `write it` → 审批卡 “WriteFile: permission policy requires confirmation” → Allow once → `done` + `project/zed-approved.txt` = `zed-write-ok`（12 bytes）；关键配置坑：Zed `--user-data-dir` 的 settings 在 `<data>/config/settings.json`（非 `$XDG_CONFIG_HOME/zed/settings.json`）。
+- 结论：I01a **DONE（v1 stdio）**；Zed UI 取消/恢复截图、v2 `session/resume`、`tool_call`/`tool_call_update` + 编辑 diff 明确转下一卡。
+- 下一债务（本轮派生）：**I01a-c ACP 续跑与工具事件**——问题/根因/目标/范围/测试/完成标准已写入 `docs/remediation.md` §3；ROADMAP 下一刀与本节同步指向 I01a-c；第一步 = initialize 声明 resume 能力 + host 把 runtime tool_use/tool_result 映射成 `tool_call`/`tool_call_update`（含 diff content），再用 `check_acp.py` 事件顺序断言 + Zed 取消/恢复截图。

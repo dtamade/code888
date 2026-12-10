@@ -13,7 +13,8 @@
 - `acp.protocol`：新增 `session/request_permission` 反向请求（allow_once/allow_always/reject_once/cancelled、超时 fail-closed）+ 响应 id 路由；prompt 改 worker 泵（`IAcpExecutor`），读循环可回收权限响应；取消同时打断在等权限。
 - `acp.host`：启用 phase3 工具表（`EnablePhase3Tools`，与 TUI 同入口）、确认回调映射 broker、`SetAssistantStreamCallback` 逐 delta 发 `agent_message_chunk`、取消收尾 `stopReason:"cancelled"`、默认 workspace 档、`CODE888_ACP_PROVIDER` 局部装配缝。
 - `provider.replay`：新增多轮序列夹具 `{"responses":[[delta…],…]}`（按调用推进、耗尽保持末段；单轮夹具不变）。
-- 验证：`test-acp` **9/0/0**（permission allow/reject/timeout/cancel-during-permission）；`make check-acp` 真进程 PASS（approve 写文件+load+二轮、reject 不写、延迟 cancel、`-32700/-32601/-32602` 负控）；`test-provider` 252/0/0；负控改 `protocolVersion=2` → `test-acp` 点名红后还原。真实 Zed 握手仍 OPEN，见 `docs/ide/ACP.md`。
+- 验证：`test-acp` **9/0/0**（permission allow/reject/timeout/cancel-during-permission）；`make check-acp` 真进程 PASS（approve 写文件+load+二轮、reject 不写、延迟 cancel、`-32700/-32601/-32602` 负控）；`test-provider` 252/0/0；负控改 `protocolVersion=2` → `test-acp` 点名红后还原。
+- 真实客户端：Zed 1.32.0 隔离配置（`--user-data-dir` + 私有 Xvfb）完成握手→prompt→`session/request_permission` 审批卡→Allow once→`zed-approved.txt` 写入 `zed-write-ok`；证据 `docs/plans/verify/zed-acp-20261210/`，用户全局 Zed 配置未改。I01a v1 **DONE**；v2 resume/tool_call 事件/编辑 diff 转下一债务 I01a-c。
 
 ## 2026-12-10 — 0.3.0 W1 I01a-a ACP golden stdio
 

@@ -1,7 +1,8 @@
 # code888 ACP — Agent Client Protocol v1
 
 > 状态：**stdio v1 引擎 + 真实 runtime + 权限泵 + 流式增量 + load/cancel DONE；
-> 真实 Zed 握手仍 OPEN**（2026-12-10）。
+> 真实 Zed 握手/审批/写盘 DONE**（2026-12-10）。v2 `session/resume`、tool-call
+> 事件与 Zed UI 取消/恢复截图留 I01a-c。
 > 主线卡 [`docs/remediation.md`](../remediation.md) I01a。传输：stdio，
 > newline-delimited JSON-RPC（每行一个对象；不是 LSP Content-Length 帧）。
 
@@ -57,13 +58,28 @@ permission.rules = ["confirm WriteFile \"out.txt\""]
 - replay 夹具新增多轮序列（确定性回归）：`{"responses":[[delta…],[delta…]]}`，
   每次 `ChatCompletion` 推进一段，耗尽后保持末段；单轮 `{"deltas":[…]}` 行为不变。
 
+## 真实 Zed 证据（2026-12-10）
+
+隔离 `--user-data-dir` + 私有 Xvfb（不改用户全局 Zed 配置）完成：
+
+1. Zed “External Agents” 识别 `agent_servers.code888`，新建线程时启动
+   `build/bin/code888 acp` 并创建会话 `acp-01a26015a25179df9e144ecbfcfff5c0`。
+2. Prompt `write it` 触发 `session/request_permission`，Zed 显示
+   “WriteFile: permission policy requires confirmation”（Allow once/Always allow/Reject）。
+3. 点击 **Allow once** 后工具执行，项目内 `zed-approved.txt` 内容
+   `zed-write-ok`（12 bytes），assistant 文本 `done`。
+
+截图与事件摘录：`docs/plans/verify/zed-acp-20261210/`（README + 3 张 PNG +
+session events + 隔离 settings）。关键坑：Zed `--user-data-dir` 的配置在
+`<data>/config/settings.json`，不是 `$XDG_CONFIG_HOME/zed/settings.json`。
+
 ## 明确未做（诚实）
 
-- **真实 Zed 会话联调**：Zed 1.32.0 已安装、`DISPLAY=:1` 在场，但尚未在 Zed UI
-  完成 prompt/审批/取消的真实截图证据；下一步用隔离 `XDG_CONFIG_HOME` +
-  project 级配置发起握手（不改用户全局 Zed 配置）。
-- **session/resume/close/delete、v2 协议**未实现；只冻结 v1 最小面。
-- **编辑 diff/诊断/plan 视图**未映射；本刀只做消息/权限/取消/恢复最小面。
+- **v2 `session/resume`/close/delete** 未实现；v1 以 `session/load` 承载恢复。
+- **tool_call / tool_call_update 事件**未发；编辑器能看到审批卡与最终文本，
+  但看不到逐步工具列表/编辑 diff。
+- **Zed UI 取消/恢复截图**未取；取消与 load 已由 `make check-acp` 真进程覆盖。
+- **编辑 diff/诊断/plan 视图**未映射。
 
 ## 门测（本轮证据）
 
@@ -75,8 +91,9 @@ permission.rules = ["confirm WriteFile \"out.txt\""]
 - 负控：把 `initialize.protocolVersion` 临时改为 2 → `test-acp` 红并点名
   `protocol version: expected: 1`，还原后 9/0/0。
 
-## 下一步
+## 下一步（I01a-c）
 
-1. 隔离 Zed 配置的真实握手证据（initialize/new/prompt/审批/取消截图 + 日志）。
-2. `session/resume` 与 `session/close/delete`；`tool_call`/`tool_call_update` 事件映射。
-3. 编辑 diff 内容（`toolCall.content` diff）与诊断回传。
+1. `session/resume`（v2 capability）与 close/delete；`session/load` 的 Zed
+   thread restore 截图。
+2. `tool_call` / `tool_call_update` 会话事件 + `toolCall.content` 编辑 diff。
+3. Zed UI 取消/恢复真实截图（隔离环境）。

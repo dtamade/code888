@@ -408,7 +408,35 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：握手 ≤200ms；事件 p95 ≤50ms；无 per-session 进程。
 - **兼容·迁移**：新增；server/LSP 不变；session 格式复用。
 - **完成标准**：ACP 客户端完成编辑+审批+取消+恢复；golden/真实证据；文档。
-- **处置（2026-12-10 复核 + 二次切片）**：**外部阻塞已解除（client/display 均在场）**——`docs/plans/verify/blockers-2026-12-10/i01a.log`：`zed 1.32.0` 已安装且进程运行（`DISPLAY=:1`），`nvim v0.11.6` 在场，Zed `agent_servers` 已配置。**已交付**：`code888.acp.protocol`（v1 JSON-RPC 引擎 + `session/request_permission` 双向泵/超时/取消）+ `code888.acp.host`（真实 session/runtime，phase3 工具表、确认回调、assistant delta 流式）+ `code888.cli.acpops`（stdio `code888 acp`，单 worker 池）+ `tests/server/test_acp.lpr` **9/0/0** + 真进程 `make check-acp`（approve/写文件/load/二轮 prompt/reject/延迟 cancel/协议负控）+ replay 多轮序列（`test-provider` 252/0/0）。状态 **OPEN（协议/权限/流式/load DONE；真实 Zed 握手、session/resume/编辑 diff 未交付）**；文档 [`docs/ide/ACP.md`](ide/ACP.md)。下一步：隔离 Zed 配置真实握手 + `session/resume`/`tool_call` 事件映射。
+- **处置（2026-12-10 复核 + 二次切片）**：**外部阻塞已解除（client/display 均在场）**——`docs/plans/verify/blockers-2026-12-10/i01a.log`：`zed 1.32.0` 已安装且进程运行（`DISPLAY=:1`），`nvim v0.11.6` 在场，Zed `agent_servers` 已配置。**已交付**：`code888.acp.protocol`（v1 JSON-RPC 引擎 + `session/request_permission` 双向泵/超时/取消）+ `code888.acp.host`（真实 session/runtime，phase3 工具表、确认回调、assistant delta 流式）+ `code888.cli.acpops`（stdio `code888 acp`，单 worker 池）+ `tests/server/test_acp.lpr` **9/0/0** + 真进程 `make check-acp`（approve/写文件/load/二轮 prompt/reject/延迟 cancel/协议负控）+ replay 多轮序列（`test-provider` 252/0/0）。状态 **DONE（v1 stdio 面）**：真实 Zed 1.32.0 隔离握手 + prompt + `session/request_permission` 审批 + 写盘已取得截图/事件证据（`docs/plans/verify/zed-acp-20261210/`；用户全局 Zed 配置未改），v1 恢复经 `session/load`。文档 [`docs/ide/ACP.md`](ide/ACP.md)。**遗留转 I01a-c**：v2 `session/resume`、`tool_call`/`tool_call_update` 事件与编辑 diff、Zed UI 取消/恢复截图。
+
+### I01a-c ACP 续跑与工具事件（I01a 遗留派生）
+
+- **问题**：`code888 acp` 已能接通 Zed 并完成审批写盘，但会话续跑只有 v1
+  `session/load`；未发 `tool_call`/`tool_call_update` 事件，编辑器看不到逐步
+  工具列表与编辑 diff；Zed UI 取消/恢复无截图证据（G10 尾项）。
+- **根因**：golden 切片只冻结了 text chunk/permission 两类 update；host 未把
+  runtime 的 tool_use/tool_result 事件映射成 ACP 会话更新；initialize 未声明
+  v2 `sessionCapabilities.resume`，也没有 resume 方法。
+- **目标形态**：ACP v1/v2 协商按能力声明；`tool_call`（pending/in_progress/
+  completed）与 `tool_call_update`（含 `content` 编辑 diff）从 runtime 事件单源
+  映射；`session/resume`（v2）与 `session/load` 都可用；Zed 隔离环境完成
+  取消与线程恢复的真实截图。
+- **涉及范围**：`src/code888.acp.protocol.pas`（update 形状/方法）、
+  `src/code888.acp.host.pas`（runtime→ACP 事件映射）、`tests/server/test_acp.lpr`、
+  `scripts/check_acp.py`、`docs/ide/ACP.md`。
+- **API·架构**：事件词汇单源（不复制 runtime 枚举）；toolCall id 与 runtime
+  tool id 一致；权限请求与工具事件同 id 关联；未知 update 类型 fail-closed。
+- **测试与验证**：golden 覆盖 tool_call start/update/end + diff content；
+  真进程脚本断言事件顺序（tool_call pending → permission → completed →
+  message chunk → result）；Zed UI 取消/恢复截图；负控（打乱事件顺序或漏发
+  completed → 门测红）。
+- **性能**：单 turn 事件数线性；无 per-event 新线程（沿用 prompt worker 泵）。
+- **兼容·迁移**：新增 update 类型 additive；v1 客户端忽略未知 update；
+  `session/load` 行为不变。
+- **完成标准**：Zed 中可看到工具卡与 diff、取消后 `stopReason:"cancelled"`、
+  重启 Zed 后线程恢复；golden + 真进程 + 负控；文档。
+- **优先级**：P1（I02 VS Code 扩展的前置事件面）。
 
 ### I02 官方 VS Code 扩展
 
