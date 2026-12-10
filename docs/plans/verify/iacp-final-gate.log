@@ -32,3 +32,8 @@ acp_identical=0
 Negative control: initialize protocolVersion 1 -> 2
 - make test-acp => "protocol version: expected: 1", 4 passed / 1 failed (rc=2)
 - restored => 9 passed / 0 failed
+
+Final delivery SHA 13d5c558 (docs-only delta after 0fdd8ef9):
+- rebuilt with dirty=false, commit=13d5c558e959daa89a8b9d0aa0524331683b8e63
+- version and acp initialize double-runs byte-identical
+- GitHub Actions run 48564875447: completed success (17m27s)

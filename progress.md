@@ -19294,3 +19294,5 @@
 - 下一债务（本轮派生）：**I01a-c ACP 续跑与工具事件**——问题/根因/目标/范围/测试/完成标准已写入 `docs/remediation.md` §3；ROADMAP 下一刀与本节同步指向 I01a-c；第一步 = initialize 声明 resume 能力 + host 把 runtime tool_use/tool_result 映射成 `tool_call`/`tool_call_update`（含 diff content），再用 `check_acp.py` 事件顺序断言 + Zed 取消/恢复截图。
 
 - 最终门证（2026-12-10 22:05）：`TMPDIR=<非满盘> FULL=1 make test` **rc=0**（110 套件汇总 0 failed；test-acp 9/0/0、test-provider 252/0/0、test-phase1 244/0/0；ttest_entries=4287），`FULL=1 make check` **rc=0**（含 check-acp PASS）；clean `0fdd8ef9` 重编后 `version` 双跑与 `acp initialize` 双跑逐字节一致（dirty=false）；证据 `docs/plans/verify/iacp-final-gate.log`。GitHub Actions run **48561053364**（HEAD `0fdd8ef9`）conclusion=**success**（P03b 的 CI-green proof 续证）。收口提交后再次观察最终 SHA 的 CI。
+
+- 收口 CI（2026-12-10 22:30）：最终交付 SHA `13d5c558`（相对 `0fdd8ef9` 仅 docs/证据差异）重编 `dirty=false`，`version`/`acp initialize` 双跑逐字节一致；GitHub Actions run **48564875447** conclusion=**success**（17m27s）。工作树干净，无未提交文件。
