@@ -19370,3 +19370,13 @@
 - 验证：`FULL=1 make test` **rc2**，3642.562秒，58个可见套件摘要 **2689/1/0**；`test_loop` 的async turn断言“idle after turn”失败，原`&&`的check未执行。session261/0/0、内建第二全套及13分片PASS；失败后Make目标未运行，未计为skip/通过。仅同套件定向 `timeout 120 build/bin/test_loop --filter='async turn'` **1/0/0 rc0**，`timeout 600 build/bin/test_loop` **151/0/0 rc0**。随后独立 `FULL=1 make check` **rc0**（577.774秒，ACP八场景/usage/bg/CLI docs双负控/模块/duplication等PASS）；补 `make check-cli-contract check-docs-truth check-core` **rc0**（CLI193）。version/usage JSON各双跑rc0且逐字节一致，commit=de06cb37、core29afb、dirty=false。原始全量失败保持；证据含完整日志指纹、失败片段、全部可见摘要与独立check原文。
 - 结论：**本轮全量test验收未通过**。test_loop/runtimeport自9de83571逐字节未变，WaitIdle为5000次1ms轮询，默认磁盘环境观测jbd2提交等待、IO压力；同套件复验通过，证据指向既有时序窗口，失败瞬间worker栈未捕获，根因最终归属未验证。未以复验覆盖原失败、未猜改无关实现、未重跑相同全量。五项旧复核修复/文档/历史CI均在；当前SHA无新CI，不推送。
 - 下一步：产品继续 **I01a-d4 多目标路径锁**（完整卡、ROADMAP同向）；全量交付仍须处理/定位async turn完成等待的不稳定性并保留当前失败限制。ACP/Zed与D01b/E02状态保持。本轮无接口/配置/行为变化，无迁移文档需求。
+
+
+## R21 — 异步完成等待可重复诊断（2026-12-11）
+
+- 时间：开始2026-12-11 05:04，模块验收结束2026-12-11 05:19（+0800）；后继全量单独记录。
+- 目标：优先V01，沿真实RunRequest定位idle after turn，建立可重复屏障并修复完成等待。
+- 改动：tui.runtimeport同步自由函数TuiBridgeWaitIdle复用core池完成条件变量并锁读busy；相同ECore/Exception处理收敛，类字段/方法零增长；test_loop以真实provider屏障覆盖完成/失败/取消、晚等/连续两轮/最终快照，原WaitIdle改消费生产等待；CONTRACT §141/EVENTLOOP、卡片/路线图/CHANGELOG/testing/findings与证据同步。基线42a81010单main干净，core零改动。
+- 验证：默认make check-core PASS（29afb32fbe/233缺0）；首次夹具unknown provider补EnsureFakeRegistered后诊断0/1/0，旧等待提前返回busy=True。修复矩阵3/0/0；旧轮询负控0/1/0（6.333秒），源码SHA256逐字节恢复；make <绝对test_loop> code888 rc0，timeout600完整bridge **154/0/0 rc0**（28.548秒）。docs-check/check-docs-truth/check-editor-structure/check-modules rc0，GEN4321/381units/3738edges；文档收口复核另补。证据 `docs/plans/verify/tui-completion.log`。
+- 结论：V01模块DONE，已确认并修复固定轮询耗尽无条件返回的机制缺陷；core通知链已有真实finally广播。原R20 worker栈未知，原full失败保持历史，后继完整门独立确认；UI非阻塞，无新CI/迁移/浏览器证据。
+- 下一步：修复后一次完整验收；产品I01a-d4按tools全目标提取→runtime LogicalRoot身份/排序多锁/单预算与释放推进，之后ACP/Zed diff。FinishTurn快照异常busy收尾另行失败门驱动审视，本轮未无证扩改。

@@ -85,6 +85,12 @@ core TApp.Run ──► DoPollEvent(evKey/evMouse/…)  ──► TuiSession.App
 | turn 线程 | 每步 `CancelPending` 自检 → 落 cancelled 事件 → 正常收尾 |
 | turn 结束 | 快照镜像更新（state=Idle）→ UI 状态条复位 |
 
+## 5.1 同步宿主的完成等待（V01）
+
+`TuiBridgeWaitIdle(Bridge, TimeoutNs)` 复用桥线程池的完成条件变量，任务返回后再锁内读取 busy。负值等待排空；非负值传给 core 的 `WaitAllTimeout`，超时返回 False，桥和任务继续存活。调用者持有桥生命周期并串行提交，等待期间保持零新任务；桥 worker 内禁止等待自己。有限等待沿用 core 原语语义，不承诺严格整段墙钟截止。
+
+同步测试先等待完成，再 `PollSnapshot` 检查最终状态与错误。UI 的 `OnTick/PollSnapshot` 保持非阻塞；取消请求的确认与 worker 返回分别观察。完整接口、不变量和五仓取舍见 [CONTRACT §141](CONTRACT.md#141-bridge-完成等待r21--v01)。
+
 ## 6. 切片边界
 
 - S23 交付真事件循环 + 桥 + 主程序 `--tui` 装配；流式体验走「delta → 镜像

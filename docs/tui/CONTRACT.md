@@ -8456,3 +8456,12 @@ cancelled / stop_reason），不能从瞬态状态推导。
 - **活跃保护**：会话装载/写入进程在 `<session>/.session.lock` 持有共享 flock；TUI 既有守卫链（空 Id/绑定中/busy）保留，门面层再以独占 `TryLock` 拒绝删除活跃会话；进程崩溃由内核释放锁，无陈旧标记。GC 候选扫描把活跃会话标记为 protected，永不入选。
 - **确认与审计**：CLI 破坏性调用要求 `--yes`；`--dry-run` 零写盘零审计。实际删除/GC 追加 `sessions/gc-audit.jsonl`（0600）。
 - **门测**：`test-session-gc` 7/0/0（纯计划边界、活跃租约、dry-run/执行、索引/checkpoint/审计、跨 workspace、CLI）；`check-session-integrity` E2E 用 Python 持有共享 flock 断言 CLI 删除 rc=2 且目录不动。
+
+
+## 141. Bridge 完成等待（R21 / V01）
+
+- `TuiBridgeWaitIdle(ABridge, ATimeoutNs)` 供非 UI 的同步宿主/验收使用：先走既有 `FPool.WaitAll`（负值）/`WaitAllTimeout`（非负纳秒），任务已返回后才锁内确认 busy=False。False 表示超时/未idle，调用者保留 owner，不将超时当完成；nil=False。调用方保证桥存活、单提交者且等待中不发新任务；禁止在桥worker内等待自己。
+- completion 单源=core.thread 的 pending谓词与完成条件变量；worker返回后FinishNode广播。结果不代表turn成功，失败需读ErrorText和最终快照；等待涵盖该桥池所有任务（装载/优化/workflow）。有限等待沿用core原语的每次条件等待预算，不承诺严格整段墙钟截止。UI继续PollSnapshot，零帧循环阻塞，无新配置/协议。
+- 旧 tests/tui/test_loop.WaitIdle 固定5000次1ms后无条件取快照，未报告耗尽。实际RunRequest/provider屏障复现“waiter returned=True,busy=True”；R21以条件等待替换测试的伪完成，外层600秒保留卡死防护。有限超时/已完成后再等/第二回合重置/最终快照均走生产桥。
+- 五仓选择：codex `tui/src/chatwidget/protocol.rs::handle_turn_completed_notification`以终态通知驱动；grok-build `xai-grok-shell-terminal/src/streaming_local_terminal.rs::wait_for_terminal_exit`以状态+通知等待，采用；opencode `core/src/session/runner/index.ts::DrainResult.Complete`把完成作为显式结果，采用；deepseek-harness `core/agent/src/index.ts::announce`以finally收生命周期，采用既有池finally广播；t3code `provider-opencode/src/server/status.test.ts`用Deferred屏障/Fiber.join验收，采用屏障测试。核心IO/锁/计时继续复用nextpas.core，不引入第二套完成事件或这些仓依赖。
+- 限制：R20失败瞬间worker栈缺失，不能追认其精确阻塞点。V01锁定并修复可重复的等待机制缺陷；R20原full失败保持历史，后继全量结果另记。FinishTurn快照失败的busy释放异常面单独审视，未在本切片无证改写。

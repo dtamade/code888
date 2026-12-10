@@ -1,0 +1,291 @@
+R21 / V01 synchronous bridge completion wait
+Baseline: 42a81010 (clean, one main worktree). Core default 29afb32fbeee6a8fd7976f49d2c92e199353071f clean; FPC3.3.1.
+No execution dependency/HOME/config/cache override, no core edit, no push/new CI.
+R20 original full-test rc2 remains recorded in full-de06cb37.log. Its exact blocked worker stack was not captured.
+
+Mechanism: old tests/tui/test_loop.WaitIdle unconditionally returned after 5000x1ms polls.
+Real RunRequest -> RunTurnAsync -> held provider NextDelta leaves busy=True; waiter returned before release.
+Existing core thread.pool: RunNode -> finally FinishNode decrements pending under FMutex and broadcasts FDoneCondVar at zero; WaitAll loops on pending under the same mutex.
+Repair reuses this completion source, then BridgeIsBusy locked read. No new completion field/event/class method.
+ATimeoutNs<0 waits unbounded under outer command hang guard; nonnegative delegates per-wait core timeout. No strict total wall-clock deadline claim.
+Caller owns bridge lifetime/serial admission; UI continues polling. Waiting does not imply turn succeeded.
+Core ECore = class(Exception); identical ECore/Exception turn catches collapsed without changing classifier; real provider-error test verifies tbeTurnCore.
+
+Initial fixture compile succeeded but standalone test failed ResolveProvider unknown fake; EnsureFakeRegistered fixed setup before behavioral RED.
+
+=== Behavior RED: make absolute test_loop rc0; timeout120 test_loop --filter="async completion barrier" rc1 (0/1/0) ===
+Captured output sha256 7fb8a71bc41a6400b404c2e7b14bb8c3fd13d84f65570f03987444064a61c16c
+
+
+> code888.tui.runtimeport (152 tests)
+  x async completion barrier (6.08s)
+    idle wait returned before held worker finished
+
+  Slowest tests:
+    6.08s  async completion barrier
+  0 passed, 1 failed, 0 skipped
+completion diagnostic: provider held, waiter returned=TRUE, bridge busy=TRUE
+completion diagnostic: released worker joined safely
+
+
+=== Completion/error/cancel matrix: build rc0; test_loop --filter="async completion" rc0 (3/0/0) ===
+Captured output sha256 a310712584fb77ad42dfcd03dded048d2155c0d3fc51b4e4d80e510880e324a1
+
+
+> code888.tui.runtimeport (154 tests)
+  + async completion barrier (8.75s)
+  + async completion error (246ms)
+  + async completion cancel (315ms)
+
+  Slowest tests:
+    8.75s  async completion barrier
+    315ms  async completion cancel
+    246ms  async completion error
+  3 passed, 0 failed, 0 skipped
+completion diagnostic: provider held, waiter returned=FALSE, bridge busy=TRUE
+completion diagnostic: released worker joined safely
+
+
+=== Negative: only replace test WaitIdle with old 5000x1ms loop; build rc0; rc1 (0/1/0) ===
+Captured output sha256 dd76686fbb52b8b5c76e4bbc911a3821ed151f3b912056ee20973ae58b58ad68
+$ timeout 120 build/bin/test_loop --filter=async completion barrier
+
+
+> code888.tui.runtimeport (154 tests)
+  x async completion barrier (6.28s)
+    idle wait returned before held worker finished
+
+  Slowest tests:
+    6.28s  async completion barrier
+  0 passed, 1 failed, 0 skipped
+completion diagnostic: provider held, waiter returned=TRUE, bridge busy=TRUE
+completion diagnostic: released worker joined safely
+
+
+=== Restored SHA256 identical; make absolute test_loop code888 rc0 (24.748s); timeout600 test_loop rc0 (154/0/0,28.548s) ===
+Captured output sha256 552762aadb06da3f877c1cafba127447e139b55b496f471341eec811103ff252
+$ timeout 600 build/bin/test_loop
+
+
+> code888.tui.runtimeport (154 tests)
+  + initial mirror (423ms)
+  + stream tail channel + phase (k67) (88ms)
+  + workspace restored bound_main (M7xD19 knife-3) (199ms)
+  + workspace stat file fingerprint (E3-T7a) (97ms)
+  + workspace watch adapter (E3-T7a) (304ms)
+  + exec context drift note (M7xD19 knife-4) (654ms)
+  + provider recorded on bound (B193) (472ms)
+  + provider drift note (B193) (197ms)
+  + model selection bridge (T-23) (450ms)
+  + model selection provider drift (T-23) (110ms)
+  + async completion barrier (7.28s)
+  + async completion error (249ms)
+  + async completion cancel (339ms)
+  + async turn (421ms)
+  + run request with image (k57) (2.5s)
+  + reject reentry (466ms)
+  + cancel (432ms)
+  + quit (53ms)
+  + idle poll timeout doubles when doubly-idle (1ms)
+  + run-request tick kick (R836) (1ms)
+  + input syncs tick cadence (R836)
+  + input kick drains burst (R-B76)
+  + ctrl+c quit routing (t13s) (3ms)
+  + quit cancels running turn (320ms)
+  + resume (501ms)
+  + deferred initial load (T-14) (473ms)
+  + deferred initial load failed (T-14) (43ms)
+  + async resume switch (T-14) (1.38s)
+  + begin resume busy rejected (T-14) (311ms)
+  + loop async load pump (T-14) (2ms)
+  + picker list (674ms)
+  + rename bound via exit (K85) (629ms)
+  + rename during busy (K87) (474ms)
+  + bridge move session (K93) (694ms)
+  + bridge move with changes (B83) (358ms)
+  + bridge delete guards (B84) (146ms)
+  + normalize move dst root (B80)
+  + path within root parity (B106)
+  + R720 open-failed single-source
+  + R721 cell-notgit single-source
+  + R722 review-difffailed single-source
+  + R724 review-notgit single-source
+  + R725 review-hookthrow single-source
+  + R729 review-sessionaccepted single-source
+  + R730 review-restorefailed single-source
+  + R731 cell-unavailable single-source
+  + R732 cell-workspace-states single-source
+  + R750 port-diffquery-texts single-source
+  + R757 bridge-destroy-join single-source
+  + aggregate list + foreign resume (K94) (905ms)
+  + new session (477ms)
+  + continue run (744ms)
+  + fold persist bridge (S41) (1.05s)
+  + bridge read raw bytes (T4.7) (64ms)
+  + editor nav persist bridge (T4.6) (721ms)
+  + editor nav persist fail-soft (T4.6) (89ms)
+  + fold persist fail-soft (S41) (763ms)
+  + P2-167 fold warn bridge edge (602ms)
+  + profile override all-chain (M7xD19 knife-8) (494ms)
+  + confirm approve channel (B3a) (76ms)
+  + confirm deny feedback carries (B69) (65ms)
+  + confirm cancel denies (B3a) (74ms)
+  + fake confirm port (B3a)
+  + loop services fold sync (t13a S41)
+  + loop services nav sync (T4.6)
+  + loop services fold sync rebind rejects (D-T1)
+  + loop destroy+quit fail-soft (D-T1) (2ms)
+  + loop synctree self-heal (S45b)
+  + loop synctree rebind rejects (补刀)
+  + loop sync retries on failure (补刀 M1)
+  + loop synctree retries on failure (补刀 M1)
+  + loop services render cache (t13a S45+t07)
+  + fade frame gate (P2-169) (1ms)
+  + theme effects via loop (W1) (21ms)
+  + doctor effects via loop (P2-163) (31ms)
+  + recovery snapshot caret+version (T8.2) (30ms)
+  + recovery async race closed (T8.2) (37ms)
+  + key table latch via loop OnInit (T4.8) (1ms)
+  + theme commit fail-soft (W1) (1ms)
+  + roster fail-soft via loop (W2)
+  + loop services link overlay (t13a 刀21/46+t04)
+  + loop services state pump stream (t13a K65/66)
+  + loop arbitrate tick save tier (R25)
+  + pump should-continue pure (E3-T3)
+  + pump dual criteria integration (E3-T3) (40ms)
+  + loop services state pump snapshot+aux (t13a K67)
+  + resume switch sync pull (S24/K94) (1ms)
+  + esc clears composer via effect wiring (t13o)
+  + tree refresh on turn end (SESSION-TREE) (2ms)
+  + tree fold persist wiring (SESSION-TREE) (2ms)
+  + anim frame cadence (t13d) (10ms)
+  + anim toggle end-to-end (t13j) (6ms)
+  + pty stall evidence (K15)
+  + pty teardown fence (K15)
+  + pty reader separation (K15)
+  + resize note pure (T2 C2)
+  + resize coalesce 16ms (T12 P2)
+  + mermaid triple caps (T12 P2)
+  + startup typeahead filter (U3)
+  + startup noise table (U3)
+  + startup paste stripped inside window (U3 wiring)
+  + startup paste passthrough outside window (U3 wiring)
+  + startup ghost esc swallowed once (U3 wiring)
+  + startup ghost first-key passthrough (U3 wiring)
+  + startup ghost picker guard (U3 wiring)
+  + narrow ports wiring (G12)
+  + breakpoint effects via ports (P3-bptui)
+  + breakpoint prefix parity (P3-bptui)
+  + breakpoint panel pump (P3-panel)
+  + breakpoint bridge name-key (P2-20) (104ms)
+  + breakpoint payload ex (P2-49)
+  + jobs tick pump (P2-6)
+  + jobs list effect via ports (P2-10) (1ms)
+  + permissions effect via ports (R-B37)
+  + permissions mirror to local table (R-B42)
+  + clear permissions reports failure (R-B57) (68ms)
+  + permissions accept effect (R-B51) (1ms)
+  + permissions revoke effect (R-B52)
+  + project pending note via OnInit (R-B52)
+  + project pending note recomputed (R-B52) (1ms)
+  + permission result persists (R-B58)
+  + permissions review before accept (R-B53)
+  + project rules refresh on permissions (R-B54)
+  + revoke list panel (R-B58) (1ms)
+  + read-only panel keys (R-B58) (1ms)
+  + permissions review key route (R-B53)
+  + permissions review race (R-B55) (1ms)
+  + workflow effects via ports (T-31) (2ms)
+  + workflow bridge gates (T-31) (1.10s)
+  + jobs note single source (P2-13)
+  + breakpoint list note single source (P2-24)
+  + breakpoint write-through absent (P2-25)
+  + breakpoint panel follow absent (P2-26)
+  + breakpoint capped derivation (P2-27)
+  + jobs bridge single source (P2-14) (66ms)
+  + notify title seq (G23)
+  + notify bel gated (G23)
+  + d2 uds route pure
+  + d2 uds subscribe req
+  + d2 uds absent fallback
+  + tcp follow absent hard-error (P2-30)
+  + P2-150 tui follow hard-error single-source
+  + d uds resolve sock
+  + d uds poll due
+  + d uds pollfollow absent
+  + d uds follow queue parse (H S5)
+  + follow queue apply (P2-36)
+  + event stream driver (P2-161 W4)
+  + event stream loop wiring (P2-161 W4) (1ms)
+  + follow pump queue clear (P2-36)
+  + follow peer cancel (P2-37)
+  + d uds loop link absent (1ms)
+  + P2-167 fold warn hint edge (P2-167) (1ms)
+  + confirm input handoff (R-B33)
+
+  Slowest tests:
+    7.28s  async completion barrier
+    2.5s  run request with image (k57)
+    1.38s  async resume switch (T-14)
+    1.10s  workflow bridge gates (T-31)
+    1.05s  fold persist bridge (S41)
+  154 passed, 0 failed, 0 skipped
+completion diagnostic: provider held, waiter returned=FALSE, bridge busy=TRUE
+completion diagnostic: released worker joined safely
+
+
+=== Static: make docs-check check-docs-truth check-editor-structure check-modules rc0 (36.10s) ===
+Captured output sha256 470cf88e0a17e8bb9380e573e06adc46ccb951b4e3c38dc762b1a5765e614bdc
+dep-closure: note: skip unknown code888 unit 'code888.phase1' (tests/phase1/test_phase1.lpr)
+dep-closure: note: skip unknown code888 unit 'code888.tui.scrollback' (tests/tui/test_runner.lpr)
+light_targets=29
+light_binaries=130
+ttest_entries=4321
+light_list=test-protocol test-outcome test-acp test-inbox test-usage test-session test-session-gc test-provider test-catalog test-permission test-git test-secrets test-auth test-init test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
+gen-test-count: PASS
+PASS: tui-suites-check (75 suites: tui-suites.txt == Makefile test-tui ∪ test-tui-nested; run-tui-shards.sh reads the list)
+check-editor-plan: ledger ids=129 unique=129
+check-editor-plan: cards=63 unique=63
+check-editor-plan: card fields missing=0
+check-editor-plan: §9 ids=129 missing=0 extra=0
+check-editor-plan: tasks in §9 not cards=0
+check-editor-plan: cards not in §7=0
+check-editor-plan: cards not in §10.10=0
+PASS: check-editor-plan
+docs: all relative links OK
+PASS: check-docs-truth
+PASS: 负控生效（严格 801 行 / 41 方法、冻结 +1 行 / +1 方法、字段多所有者，共 5 组均判红）
+PASS: 负控生效: 23 个严格单元 ≤800 行 / 类 ≤40 常规方法；35 个冻结单元只许减 (code888.tui.session.editor.pas=6521L/257M, code888.tui.editor.complete.pas=1356L/6M, code888.tui.editor.find.pas=909L/0M, code888.tui.lsp.bridge.pas=824L/22M, code888.tui.session.pas=4847L/409M, code888.tui.loop.pas=4477L/84M, code888.tui.runtimeport.pas=4341L/99M, code888.tui.app.pas=2178L/0M, code888.tui.session.nodemodal.pas=2159L/94M, code888.tui.loop.services.pas=2002L/10M, code888.tui.session.keyroute.pas=1773L/28M, code888.tui.rowrender.pas=1626L/12M, code888.tui.render.pas=1529L/25M, code888.tui.session.state.pas=1465L/0M, code888.tui.scrollback.projection.pas=1427L/0M, code888.tui.theme.pas=1369L/0M, code888.tui.mermaid.draw.pas=1368L/0M, code888.tui.mermaid.render.pas=1354L/0M, code888.tui.udssnap.pas=1315L/5M, code888.tui.session.input.pas=1230L/0M, code888.tui.tree.pas=1085L/0M, code888.tui.runtimeport.cells.pas=1064L/0M, code888.tui.port.pas=1048L/0M, code888.tui.session.pickerctl.pas=992L/38M, code888.tui.filepane.pas=962L/0M, code888.tui.sessiontree.pas=931L/0M, code888.tui.complete.pas=923L/1M, code888.tui.syntax.pas=916L/0M, code888.tui.session.export.pas=913L/0M, code888.tui.session.pointerctl.pas=906L/48M, code888.tui.statusproc.pas=894L/12M, code888.tui.session.filepane.pas=884L/38M, code888.tui.selection.pas=856L/0M, code888.tui.session.tree.pas=832L/32M, code888.tui.editor.navstate.pas=831L/0M)；字段单一所有者
+check-followup: PASS (src/ 零后刀/FOLLOW-UP 标记)
+check-modules: 381 单元依赖方向朝内、RTL 干净、core 门面 TC-DEP 收敛
+check-modules: programs/tests/benchmarks RTL 干净（豁免：tests/provider/test_provider.lpr）
+check-modules: retired surface gone (Bridge*8/SetSandboxMode/PlaceImageEncoded zero hits)
+check-modules: K16c retired shims gone (TRuntime*31/ws-wo*19 zero hits)
+check-modules: K16c fat bridge confined (RegisterFatBridge only in tools.assemble)
+check-modules: T2 dirty/invert/theme single-source (anim Full, no StyleInverted, explicit theme)
+check-modules: T4 approval single-source (view.approval present, no new refs to old permission/plan/question)
+check-modules: G12 call-site convergence (IRuntimePort confined, loop as-free, block explicit)
+check-modules: D2 tui-server single exception (udssnap only)
+check-modules: G13 image cap single-source (64MB zero consumers)
+check-modules: git new API single-source (StatusDetailed/DiffWorkingTreeEx/DiffWithOptions, no legacy calls)
+check-modules: W2 session single-source (index no facade cycle, no direct track writes, TUI via facade)
+check-modules: D37 frozen (16/144, all lanes + 30s + prefix + dispatch single-source + name exceptions + global-first order)
+check-modules: pool wiring single-source (registry + TUI exempt + subagent default-via-registry)
+check-modules: T7 bare System.* converged (text fold family zero, non-intrinsic frozen <= 33)
+check-modules: T7 editor family pure (no workspace.git/provider/runtime deep deps)
+check-modules: registry coverage (all code888 units registered, no stale rows)
+check-modules: allowlist body freshness PASS — module-allowlist: body 最新 — edges=3738 rows=3733 semantic=12
+check-modules: PASS (all rules + allowlist v2 + body fresh)
+
+
+Restored product/test SHA256:
+a33e2534c13d2149ed7da409958cb9726084b75ba0f16648ac281a510a8dc749  src/code888.tui.runtimeport.pas
+3219d38338cc6c785992dc98896a9fdbb6a4bcb4c937c468f04f515f4b0f86bd  tests/tui/test_loop.lpr
+
+Negative-control test-loop before/after restoration SHA256: 3219d38338cc6c785992dc98896a9fdbb6a4bcb4c937c468f04f515f4b0f86bd
+No full-project result is inferred from this module run. Post-fix full acceptance is a separate record.
+Next product debt: I01a-d4 ParseUnifiedPatch-driven full target extraction, then LogicalRoot identity/multi-lock lifecycle.
+
+Final documentation closure: make docs-check check-docs-truth check-editor-structure rc0; GEN4321; links/truth PASS; 4341L/99M and five structural negative groups PASS. git diff --check rc0.
+
+Evidence formatting: removed output trailing spaces for git whitespace gate; capture SHA256 values refer to original output bytes.

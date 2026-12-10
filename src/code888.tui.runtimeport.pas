@@ -386,6 +386,8 @@ type
     function _Release: LongInt; cdecl;
   end;
 
+{ Synchronous hosts only; UI keeps polling. Caller owns lifetime and serial admission. }
+function TuiBridgeWaitIdle(ABridge: TRuntimeBridge; ATimeoutNs: Int64): Boolean;
 { B80 迁移目标路径规整单点（K93 实现，见 implementation：
   trim → 绝对化 → 去尾分隔符；调用方空参前置守卫）。
   接口暴露仅供门测直驱契约，生产调用仍走 MoveSessionById。 }
@@ -792,6 +794,14 @@ begin
   finally
     ABridge.FLock.Release;
   end;
+end;
+
+function TuiBridgeWaitIdle(ABridge: TRuntimeBridge; ATimeoutNs: Int64): Boolean;
+begin
+  if ABridge = nil then Exit(False);
+  if ATimeoutNs < 0 then ABridge.FPool.WaitAll
+  else if not ABridge.FPool.WaitAllTimeout(ATimeoutNs) then Exit(False);
+  Result := not BridgeIsBusy(ABridge);
 end;
 
 procedure BridgeLeaveBusy(ABridge: TRuntimeBridge);
@@ -1894,7 +1904,6 @@ var
   Msg: TMessage;
   LText, LUri, LDetail: string;
   I, LKept: Integer;
-
 begin
   try
     { 刀 57：占位符 → 读文件 → data URI 图文消息（锚 grok
@@ -1929,15 +1938,6 @@ begin
     else
       FRuntime.RunTurnText(AText);
   except
-    on E: ECore do
-    begin
-      FLock.Acquire;
-      try
-        BridgeNoteError(Self, BridgeClassifyTurnErr(E, LDetail), LDetail);
-      finally
-        FLock.Release;
-      end;
-    end;
     on E: Exception do
     begin
       FLock.Acquire;

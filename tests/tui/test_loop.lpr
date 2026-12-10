@@ -4,6 +4,7 @@ program test_loop;
 uses
   nextpas.core.thread.init,
   nextpas.core.thread,
+  nextpas.core.sync,
   nextpas.core.base,
   nextpas.core.bytes.ops,
   code888.version,
@@ -19,6 +20,7 @@ uses
   nextpas.core.git,
   code888.provider,
   code888.provider.assemble,
+  code888.provider.fake,
   code888.protocol,
   code888.session,
   code888.session.core,
@@ -60,6 +62,8 @@ var
   { quit-mid-turn 回归探针共享状态（慢排空 fake 写，主线程在池 join 后读） }
   GSlowTotal, GSlowDrained: Integer;
   GSlowStarted: Boolean;
+  GCompletionEntered, GCompletionRelease: IEvent;
+  GCompletionRaise: Boolean;
   { R-B52：快照桩的待接受清单（门测按需灌入；空 = 不提示）。 }
   TestPendingProjectRules: TStringArray;
   { R-B54：刷新调用计数（断言 /permissions 确实先去同步磁盘）。 }
@@ -124,6 +128,12 @@ end;
 function TSlowDrainCompletion.NextDelta(out Delta: TStreamDelta): Boolean;
 begin
   GSlowStarted := True;
+  if GCompletionEntered <> nil then
+  begin
+    GCompletionEntered.SetEvent;
+    GCompletionRelease.Wait;
+    if GCompletionRaise then raise ECore.Create('completion provider failed');
+  end;
   if FLeft > 0 then
   begin
     Dec(FLeft);
@@ -252,15 +262,8 @@ begin
 end;
 
 procedure WaitIdle(const Br: TRuntimeBridge; var Snap: TSessionSnapshot);
-var
-  I: Integer;
 begin
-  I := 0;
-  while (I < 5000) and Br.IsBusy do
-  begin
-    TSleep.ForDuration(TDuration.FromMilliseconds(1));
-    Inc(I);
-  end;
+  CheckTrue(TuiBridgeWaitIdle(Br, -1), 'worker drained and bridge idle');
   Br.PollSnapshot(Snap);
 end;
 
@@ -771,6 +774,158 @@ begin
       RemoveAll(Home);
     except
     end;
+  end;
+end;
+
+type
+  PIdleWaitProbe = ^TIdleWaitProbe;
+  TIdleWaitProbe = record
+    Bridge: TRuntimeBridge;
+    Started, Done: IEvent;
+    Snapshot: TSessionSnapshot;
+  end;
+
+procedure IdleWaitProbeProc(AData: Pointer);
+var
+  P: PIdleWaitProbe;
+begin
+  P := PIdleWaitProbe(AData);
+  P^.Started.SetEvent;
+  try
+    WaitIdle(P^.Bridge, P^.Snapshot);
+  finally
+    P^.Done.SetEvent;
+  end;
+end;
+
+procedure TestAsyncCompletionBarrier;
+var
+  Br: TRuntimeBridge;
+  Prev: TLLMProvider;
+  Pool: IThreadPool;
+  Probe: TIdleWaitProbe;
+  ReturnedEarly: Boolean;
+begin
+  EnsureFakeRegistered;
+  Prev := ResolveProvider('fake');
+  GCompletionEntered := Event(True);
+  GCompletionRelease := Event(True);
+  GSlowTotal := 1;
+  GSlowStarted := False;
+  RegisterProvider('fake', TSlowDrainProvider.Create);
+  Br := nil;
+  Pool := nil;
+  try
+    Br := TRuntimeBridge.Create(GHome, '/ws/completion-barrier');
+    Br.RunRequest('hold real turn before completion');
+    CheckTrue(GCompletionEntered.WaitTimeout(60000000000), 'real provider entered');
+    CheckFalse(TuiBridgeWaitIdle(Br, 0), 'held worker reports explicit timeout');
+    CheckTrue(Br.IsBusy, 'timeout keeps turn running');
+    Probe := Default(TIdleWaitProbe);
+    Probe.Bridge := Br;
+    Probe.Started := Event(True);
+    Probe.Done := Event(True);
+    Pool := ThreadPool(1);
+    Pool.SubmitDirect(@Probe, @IdleWaitProbeProc);
+    CheckTrue(Probe.Started.WaitTimeout(5000000000), 'idle waiter started');
+    ReturnedEarly := Probe.Done.WaitTimeout(6500000000);
+    WriteLn('completion diagnostic: provider held, waiter returned=', ReturnedEarly,
+      ', bridge busy=', Br.IsBusy);
+    CheckFalse(ReturnedEarly, 'idle wait returned before held worker finished');
+    GCompletionRelease.SetEvent;
+    CheckTrue(Probe.Done.WaitTimeout(60000000000), 'waiter observes completion after release');
+    CheckFalse(Br.IsBusy, 'completion publishes idle');
+    CheckTrue(Probe.Snapshot.MessageCount >= 2, 'waiter receives final snapshot');
+    CheckEqual('', Br.ErrorText, 'completed turn has no bridge error');
+    CheckTrue(TuiBridgeWaitIdle(Br, 0), 'late waiter sees completed state');
+    GCompletionEntered.Reset;
+    GCompletionRelease.Reset;
+    Br.RunRequest('second actual round after completed waiter');
+    CheckTrue(GCompletionEntered.WaitTimeout(60000000000), 'second provider entered');
+    CheckFalse(TuiBridgeWaitIdle(Br, 0), 'earlier completion cannot settle next round');
+    GCompletionRelease.SetEvent;
+    WaitIdle(Br, Probe.Snapshot);
+    CheckTrue(Probe.Snapshot.MessageCount >= 4, 'second final snapshot is published');
+    CheckFalse(TuiBridgeWaitIdle(nil, 0), 'nil bridge has no completed work');
+  finally
+    GCompletionRelease.SetEvent;
+    if Pool <> nil then Pool.WaitAll;
+    if Br <> nil then
+    begin
+      Br.Free;
+      WriteLn('completion diagnostic: released worker joined safely');
+    end;
+    RegisterProvider('fake', Prev);
+    GCompletionEntered := nil;
+    GCompletionRelease := nil;
+  end;
+end;
+
+procedure TestAsyncCompletionError;
+var
+  Br: TRuntimeBridge;
+  Prev: TLLMProvider;
+  Snap: TSessionSnapshot;
+begin
+  EnsureFakeRegistered;
+  Prev := ResolveProvider('fake');
+  RegisterProvider('fake', TSlowDrainProvider.Create);
+  GCompletionEntered := Event(True);
+  GCompletionRelease := Event(True);
+  GSlowTotal := 1;
+  GCompletionRaise := True;
+  Br := nil;
+  try
+    Br := TRuntimeBridge.Create(GHome, '/ws/completion-error');
+    Br.RunRequest('actual provider failure');
+    CheckTrue(GCompletionEntered.WaitTimeout(60000000000), 'failing provider entered');
+    CheckFalse(TuiBridgeWaitIdle(Br, 1000000), 'in-flight failure is not completed');
+    GCompletionRelease.SetEvent;
+    WaitIdle(Br, Snap);
+    CheckFalse(Br.IsBusy, 'error completion clears busy');
+    CheckEqual(Ord(tbeTurnCore), Ord(Br.LastErrorCode), 'core classification preserved');
+    CheckTrue(Pos('completion provider failed', Br.ErrorText) > 0, 'worker error preserved');
+    CheckTrue(Pos('completion provider failed', Snap.ErrorText) > 0, 'final error snapshot published');
+  finally
+    GCompletionRelease.SetEvent;
+    Br.Free;
+    GCompletionRaise := False;
+    GCompletionEntered := nil;
+    GCompletionRelease := nil;
+    RegisterProvider('fake', Prev);
+  end;
+end;
+
+procedure TestAsyncCompletionCancel;
+var
+  Br: TRuntimeBridge;
+  Prev: TLLMProvider;
+  Snap: TSessionSnapshot;
+begin
+  EnsureFakeRegistered;
+  Prev := ResolveProvider('fake');
+  RegisterProvider('fake', TSlowDrainProvider.Create);
+  GCompletionEntered := Event(True);
+  GCompletionRelease := Event(True);
+  GSlowTotal := 2;
+  Br := nil;
+  try
+    Br := TRuntimeBridge.Create(GHome, '/ws/completion-cancel');
+    Br.RunRequest('cancel actual held worker');
+    CheckTrue(GCompletionEntered.WaitTimeout(60000000000), 'cancel target entered');
+    Br.CancelRun;
+    CheckFalse(TuiBridgeWaitIdle(Br, 0), 'cancel request does not claim worker has returned');
+    GCompletionRelease.SetEvent;
+    WaitIdle(Br, Snap);
+    CheckFalse(Br.IsBusy, 'cancel worker completed');
+    CheckTrue(Snap.MessageCount >= 1, 'cancelled user message retained');
+    CheckEqual('', Br.ErrorText, 'cancellation completion is clean');
+  finally
+    GCompletionRelease.SetEvent;
+    Br.Free;
+    GCompletionEntered := nil;
+    GCompletionRelease := nil;
+    RegisterProvider('fake', Prev);
   end;
 end;
 
@@ -7532,6 +7687,9 @@ begin
   T.Test('model selection bridge (T-23)', @TestModelSelectionBridge);
   T.Test('model selection provider drift (T-23)',
     @TestModelSelectionProviderDrift);
+  T.Test('async completion barrier', @TestAsyncCompletionBarrier);
+  T.Test('async completion error', @TestAsyncCompletionError);
+  T.Test('async completion cancel', @TestAsyncCompletionCancel);
   T.Test('async turn', @TestAsyncTurn);
   T.Test('run request with image (k57)', @TestRunRequestWithImage);
   T.Test('reject reentry', @TestRejectReentry);
