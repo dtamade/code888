@@ -571,3 +571,10 @@
 `test_tools --filter="file facts"` 直接调用生产 ToolWriteFile / ToolApplyPatch：新建与两次覆盖的 call-owned 前后像；空文本/CRLF/UTF-8 BOM/UTF-16 前像；二进制、坏 UTF-8、大文件、不可读前像；逐项 create/update/delete、部分失败、dry-run、总预算与数量 omitted、无效呈现发布。写-only 权限夹具在当前用户仍可读时具名 skip（特权用户/平台语义）；常规 Linux 用户实跑零跳过。
 
 `test_phase1 --filter="runtime tool permission denied"` 从真实 runtime 入口确认拒绝结果没有 FileChanges 且未落文件。负控中和 tools.filechanges 的两处 OldText 赋值，连续调用/patch 生命周期/部分失败/原始换行必须点名失败。完整模块回归 `make test-tools`。
+
+
+## I01a-d4 全部实际补丁目标（tools）
+
+`test_tools --filter="R22 patch targets"` 直接驱动生产PatchTargetPaths/ChangeSetBuild/ToolApplyPatch。六门覆盖缺目标拒绝、混合create/update/delete/重复且实际磁盘与FileChanges对照、纯删除、后项错误零输出、32文件/1MiB解析器预算及路径拼写保留。别名归一留runtime，重复操作仍保留执行顺序。
+
+两条负控分别只保留首目标、提取循环跳过delete，必须点名失败；逐字节恢复后 `make test-tools` 与直接真实工具消费者 `test_phase1` 回归。新接口不新增IO/权限读取；配置与会话格式无迁移。

@@ -306,3 +306,10 @@
 - 产品下一刀仍为I01a-d4：tools纯提取先复用ParseUnifiedPatch（create/update取NewPath、delete取OldPath，匹配ToolApplyPatch实际写目标），再runtime根路径身份/全目标排序取锁/单预算/失败取消归还。现有BuildChangeSet与ToolApplyPatch各有同形目标选择，实施时收敛为一个领域目标函数，避免再写header扫描器。完成形态与双会话屏障门在remediation卡。
 
 - R21后继完整验收：1eb2cdf4默认core29afb，两步均rc0；test110可见套件4168/0/6（GEN4321），check含ACP八场景与CLI docs双负控PASS；session内建复验不重复计入。源码bd37e945…与core前后稳定。启动双跑同字节、dirty=false，CLI193/followup补门rc0，core-record刷新已验证rev/date。证据 `docs/plans/verify/full-1eb2cdf4.log`；R20原失败和栈限制继续保留，无新CI。
+
+
+## 2026-12-11 R22 tools实际补丁目标单源
+
+- PatchTargetPaths直接复用ParseUnifiedPatch，不再新增header扫描；delete旧路径/create或update新路径与ToolApplyPatch、ChangeSetBuild共用TryPatchTargetPath。成功精确去重保首次顺序，操作数组/事实仍保留重复；错误/32文件/1MiB超帽无部分集合。ChangeSetBuild旧版会给缺+++文件生成空Path已被真实失败门证实，当前False且保现有执行目标错误文面。
+- 六门含混合create/update/delete/同目标二次写、旧新header不同仍与实际写盘和FileChanges一致、纯删除、后项错误、预算、CRLF/点段/tab拼写；纯面不自行归一/读文件/授权，后继runtime使用实际根身份。证据 `docs/plans/verify/patch-targets.log`：红0/1→绿6/0，首目标负控3/3、遗漏delete4/2，SHA931ca932…恢复后tools422+k8 7+phase1 252=681/0/0，CLI构建rc0；GEN4327、文档/模块守卫通过，无新uses边/core改动/CI。
+- 复用审视：新能力属于工具补丁领域，同一单元内三消费方单源；解析/路径/IO沿已有core facade，无通用算法/锁副本。五仓单源tools CONTRACT §16。runtime.filelane仍PathHeld:string且AcquireBudget仍只用PathExtractPatchFirst，无全目标隔离宣称；下一红门与串行/worker/root/wave/取消释放矩阵已细化至remediation卡，ROADMAP/progress同向。

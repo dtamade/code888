@@ -186,6 +186,17 @@ nextpas.core.* (fs, git, process)
 | **hooks** | hooks 可在 PreToolUse / PostToolUse 阶段介入 | tools 本身不感知 hooks，由 Runtime 编排 |
 | **nextpas.core** | 工具实现可委托 `nextpas.core.fs`、`nextpas.core.git` 等 | 通用能力若在 core 更合适，必须反哺 |
 
+### 补丁目标提取（I01a-d4）
+
+`code888.tools.patch.PatchTargetPaths` 纯解析全部实际目标（delete取旧路径），精确去重并保留首次顺序。`False` 时目标集为空，错误由解析器/执行目标规则给出。调用示例：
+
+```pascal
+if not PatchTargetPaths(PatchText, Paths, Err) then
+  Exit;
+```
+
+变更集构建与实际执行共用目标选择规则；纯面不读文件或取锁。根路径身份和多目标锁由后继runtime lane接线，当前锁范围见 [CONTRACT §6.1](CONTRACT.md#61-文件-lane-路径锁e3-冻结)。接口与预算单源见 [CONTRACT §16](CONTRACT.md#16-补丁实际目标集i01a-d4-tools-切片)。
+
 ## 6. 相关文档
 
 | 文档 | 用途 |

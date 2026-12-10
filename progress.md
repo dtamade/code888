@@ -19383,3 +19383,13 @@
 
 - 后继全量（冻结提交1eb2cdf4）：05:21:28→05:52:52 FULL test **rc0/1884.472秒/110可见套件4168/0/6**；05:52:52→06:00:50 FULL check **rc0/477.921秒**。session内建第二全套+13分片PASS不重复计；6跳过均既有HTTP环境门。源码摘要bd37e945…前后一致、core29afb干净不变。CLI193/docstruth/followup补验rc0；version/usage双跑同字节且dirty=false；make core-record仅刷新最近验证rev/date。证据 `docs/plans/verify/full-1eb2cdf4.log`。R20历史原失败保留，本轮不推送/不启动CI。
 - 最终下一步：I01a-d4 tools纯目标提取；只采用局部/直接消费者验证，复用此次全量证据的未受影响范围。
+
+
+## R22 — tools 补丁全目标提取（2026-12-11）
+
+- 时间：开始2026-12-11 06:04，结束2026-12-11 06:09（+0800）。
+- 目标：I01a-d4 tools切片，复用ParseUnifiedPatch提取全部实际目标，执行/变更集/提取共享目标选择；闭环后再runtime多锁。
+- 改动：基线f41eb85b单main干净；tools.patch新增纯PatchTargetPaths、私有TryPatchTargetPath单源覆盖三调用方；ChangeSetBuild缺空目标明确False/空集，合法执行/部分失败旧行为保持。tests/tools六门含真实混合写盘/删除/事件事实对照；tools CONTRACT §16五仓/README示例/focused门、CHANGELOG/ROADMAP/remediation/testing/findings同步。core/环境/锁行为零更改。
+- 验证：真实ChangeSetBuild缺目标门先红0/1/0→六门6/0/0；首目标负控3/3/0、遗漏delete负控4/2/0，两次恢复SHA256=931ca932…；恢复后make test-tools及绝对phase1/code888构建rc0（36.509秒，tools422/0/0+k8 7/0/0），timeout600 test_phase1 **252/0/0 rc0**（45.994秒），直接消费者合计 **681/0/0**。docs-check/docstruth/modules rc0（GEN4327，381units/3738edges，无新边），git diff--check rc0；证据 `docs/plans/verify/patch-targets.log`。
+- 结论：tools切片DONE、整张d4卡runtime仍OPEN。纯接口零IO/权限/锁；精确去重保解析拼写，根/别名归一留后继；无CLI/config/会话迁移，不复跑刚完成的全项目门、不推送/新CI。R21全量结论对应1eb2cdf4冻结树，当前按影响范围扩展。
+- 下一步：**I01a-d4 runtime多目标路径锁**。先真实FileLaneAcquireBudget后目标/纯删除竞争红门，再双runtime生产ApplyPatch屏障；串行/parallel传实际Invoke相同LogicalRoot，统一身份/去重排序/单剩余预算/取消失败逆序释放。之后ACP/Zed diff；D01b/E02外部阻塞保持。

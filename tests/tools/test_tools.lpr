@@ -7298,6 +7298,136 @@ begin
   CheckEqual(Int64(0), Int64(Length(CS)), 'no half set');
 end;
 
+procedure TestPatchTargetsMissingTarget;
+var
+  CS: TChangeSet;
+  Err: string;
+begin
+  CheckFalse(ChangeSetBuild('--- a/missing.txt' + #10, CS, Err),
+    'changeset rejects a parsed file without an execution target');
+  CheckEqual(Int64(0), Int64(Length(CS)), 'invalid target leaves no change set');
+  CheckEqual(PatchNoTargetPathText(0), Err, 'target error matches execution');
+end;
+
+const
+  kPatchTargetMix =
+    '--- /dev/null'#10'+++ b/created.txt'#10'@@ -0,0 +1,1 @@'#10'+one'#10 +
+    '--- a/unused-old.txt'#10'+++ b/updated.txt'#10'@@ -1,1 +1,1 @@'#10'-old'#10'+new'#10 +
+    '--- a/deleted.txt'#10'+++ /dev/null'#10'@@ -1,1 +0,0 @@'#10'-gone'#10 +
+    '--- a/created.txt'#10'+++ b/created.txt'#10'@@ -1,1 +1,1 @@'#10'-one'#10'+two'#10;
+
+procedure TestPatchTargetsActualExecution;
+var
+  Paths: TStringArray;
+  Err, Root: string;
+  CS: TChangeSet;
+  R: TToolResult;
+  Facts: TFileChanges;
+begin
+  CheckTrue(PatchTargetPaths(kPatchTargetMix, Paths, Err), 'extracts mixed patch');
+  CheckEqual('', Err, 'success clears error');
+  CheckEqual(3, Length(Paths), 'all three distinct actual targets');
+  CheckEqual('created.txt', Paths[0], 'first occurrence order');
+  CheckEqual('updated.txt', Paths[1], 'update follows actual new path');
+  CheckEqual('deleted.txt', Paths[2], 'delete follows actual old path');
+  CheckTrue(ChangeSetBuild(kPatchTargetMix, CS, Err), 'same patch changeset');
+  CheckEqual(4, Length(CS), 'operations remain ordered and repeated');
+  CheckEqual(Paths[0], CS[0].Path, 'create selection shared');
+  CheckEqual(Paths[1], CS[1].Path, 'update selection shared');
+  CheckEqual(Paths[2], CS[2].Path, 'delete selection shared');
+  CheckEqual(Paths[0], CS[3].Path, 'duplicate execution preserved');
+  Root := MakeTmpDir;
+  try
+    WriteFileText(PathJoin2(Root, 'updated.txt'), 'old'#10);
+    WriteFileText(PathJoin2(Root, 'deleted.txt'), 'gone'#10);
+    CheckTrue(RunPatchFacts(Root, kPatchTargetMix, False, R), 'real mixed patch applied');
+    CheckEqual('two'#10, ReadFileText(PathJoin2(Root, Paths[0])), 'repeated create/update disk');
+    CheckEqual('new'#10, ReadFileText(PathJoin2(Root, Paths[1])), 'actual update disk');
+    CheckFalse(Exists(PathJoin2(Root, Paths[2])), 'actual deletion disk');
+    CheckFalse(Exists(PathJoin2(Root, 'unused-old.txt')), 'update source header untouched');
+    Facts := DecodeFacts(R);
+    CheckEqual(4, Length(Facts.Files), 'one fact per actual operation');
+    CheckEqual(Paths[0], Facts.Files[0].Path, 'create fact target');
+    CheckEqual(Paths[1], Facts.Files[1].Path, 'update fact target');
+    CheckEqual(Paths[2], Facts.Files[2].Path, 'delete fact target');
+    CheckEqual(Paths[0], Facts.Files[3].Path, 'duplicate fact retained');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+procedure TestPatchTargetsDeleteOnly;
+var
+  Paths: TStringArray;
+  Err: string;
+begin
+  CheckTrue(PatchTargetPaths('--- a/delete-only.txt'#10'+++ NUL'#10 +
+    '@@ -1,1 +0,0 @@'#10'-gone'#10, Paths, Err), 'pure deletion target');
+  CheckEqual(1, Length(Paths), 'deletion has one target');
+  CheckEqual('delete-only.txt', Paths[0], 'old path retained for null destination');
+end;
+
+procedure TestPatchTargetsErrors;
+var
+  Paths: TStringArray;
+  CS: TChangeSet;
+  Err, Bad: string;
+begin
+  CheckTrue(PatchTargetPaths(kPatchTargetMix, Paths, Err), 'seed successful output');
+  Bad := kPatchTargetMix + '--- a/missing.txt'#10;
+  CheckFalse(PatchTargetPaths(Bad, Paths, Err), 'missing later target rejected');
+  CheckEqual(0, Length(Paths), 'target error clears earlier output');
+  CheckEqual(PatchNoTargetPathText(4), Err, 'actual operation index preserved');
+  CheckFalse(ChangeSetBuild(Bad, CS, Err), 'changeset matches target rejection');
+  CheckEqual(0, Length(CS), 'no partial changeset on bad later target');
+  CheckFalse(PatchTargetPaths(kPatchTargetMix + 'unexpected line'#10, Paths, Err),
+    'later parser error rejected');
+  CheckEqual(0, Length(Paths), 'parse error clears all targets');
+  CheckTrue(Err <> '', 'parser error is named');
+  CheckFalse(PatchTargetPaths('', Paths, Err), 'empty patch rejected');
+  CheckEqual(PatchNoFilesText, Err, 'empty parser error preserved');
+  CheckFalse(PatchTargetPaths('--- /dev/null'#10'+++ /dev/null'#10, Paths, Err),
+    'both null rejected by parser');
+  CheckEqual(0, Length(Paths), 'both null no targets');
+end;
+
+procedure TestPatchTargetsCaps;
+var
+  Paths: TStringArray;
+  Patch, Err: string;
+  I: Integer;
+begin
+  Patch := '';
+  for I := 1 to kPatchMaxFiles do
+    Patch := Patch + '--- /dev/null'#10'+++ b/f' + IntToStr(I) + #10 +
+      '@@ -0,0 +1,1 @@'#10'+x'#10;
+  CheckTrue(PatchTargetPaths(Patch, Paths, Err), 'exact parser file cap accepted');
+  CheckEqual(kPatchMaxFiles, Length(Paths), 'all cap targets present');
+  CheckFalse(PatchTargetPaths(Patch + '--- /dev/null'#10'+++ b/overflow'#10 +
+    '@@ -0,0 +1,1 @@'#10'+x'#10, Paths, Err), 'parser file cap enforced');
+  CheckEqual(0, Length(Paths), 'file cap leaves no partial set');
+  CheckEqual(PatchTooManyFilesText(kPatchMaxFiles), Err, 'file cap single source');
+  CheckFalse(PatchTargetPaths(StringOfChar('x', kPatchMaxBytes + 1), Paths, Err),
+    'parser byte cap enforced');
+  CheckEqual(0, Length(Paths), 'byte cap leaves no targets');
+  CheckEqual(PatchTooLargeText(kPatchMaxBytes), Err, 'byte cap single source');
+end;
+
+procedure TestPatchTargetsSpelling;
+var
+  Paths: TStringArray;
+  Err: string;
+begin
+  CheckTrue(PatchTargetPaths('--- /dev/null'#13#10'+++ b/./same.txt'#13#10 +
+    '--- /dev/null'#10'+++ b/same.txt'#10 +
+    '--- /dev/null'#10'+++ b/./same.txt'#10 +
+    '--- /dev/null'#10'+++ b/out.txt'#9'stamp'#10, Paths, Err), 'parser spelling');
+  CheckEqual(3, Length(Paths), 'only exact duplicates removed');
+  CheckEqual('./same.txt', Paths[0], 'dot spelling retained for runtime identity');
+  CheckEqual('same.txt', Paths[1], 'raw alias remains distinct');
+  CheckEqual('out.txt'#9'stamp', Paths[2], 'same header semantics as actual parser');
+end;
+
 procedure TestChangeSetApproveAll;
 var
   CS, Next: TChangeSet;
@@ -11054,6 +11184,12 @@ begin
   T.Test('patch newline preserved', @TestPatchNewline);
   T.Test('patch dry run validates only', @TestPatchDryRun);
   T.Test('patch real apply roundtrip', @TestPatchRoundtrip);
+  T.Test('R22 patch targets missing target', @TestPatchTargetsMissingTarget);
+  T.Test('R22 patch targets actual execution', @TestPatchTargetsActualExecution);
+  T.Test('R22 patch targets delete only', @TestPatchTargetsDeleteOnly);
+  T.Test('R22 patch targets errors', @TestPatchTargetsErrors);
+  T.Test('R22 patch targets caps', @TestPatchTargetsCaps);
+  T.Test('R22 patch targets spelling', @TestPatchTargetsSpelling);
   T.Test('M-P2L1 changeset build splits', @TestChangeSetBuildSplits);
   T.Test('M-P2L1 changeset approve all', @TestChangeSetApproveAll);
   T.Test('M-P2L1 changeset approve one', @TestChangeSetApproveOne);

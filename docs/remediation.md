@@ -501,7 +501,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **后继完整验收**：`1eb2cdf4` FULL test4168/0/6（110可见套件）、FULL check rc0，冻结源码/默认core29afb前后相同，启动version/usage双跑一致、dirty=false；证据 `docs/plans/verify/full-1eb2cdf4.log`。原R20失败继续留存，未追认其精确阻塞点，无新CI。
 - **下一步**：产品后继I01a-d4，先tools全目标提取，再runtime多锁。
 
-### I01a-d4 多目标补丁路径锁（R18/R19 派生，下一刀 OPEN）
+### I01a-d4 多目标补丁路径锁（R18/R19派生；tools DONE / runtime OPEN）
 
 - **问题与证据**：`docs/tools/CONTRACT.md` §6.1 与 `tools.flock.PathExtractKindOf/PatchFirst` 当前只提取首个 +++；runtime.filelane 仅持该路径。跨会话写补丁后续目标可并发，执行前像不具跨会话完整隔离。R19 复核还确认 PatchFirstPath 跳过 /dev/null，纯删除补丁零路径锁；FileLaneAcquireBudget 将输入相对路径直接交给锁表，NormalizePath 仅做词法规范化，未接收 LogicalRoot，同文件相对/绝对拼写可能分裂、不同workspace同名可能误互斥。
 - **根因**：文件 lane 用单路径状态承载多目标工具，串行 turn 仅约束本会话。
@@ -509,7 +509,8 @@ code888 0.2.0 的强项是**可验证内核**：
 - **范围**：tools 的目标提取纯面先闭环，再 runtime.filelane 接线；禁止在 ToolApplyPatch 内叠取 runtime 已持的非重入锁。
 - **测试**：两会话首目标不同/共享后目标时互斥，反序目标无死锁，删除路径/重复目标/同文件相对绝对别名/不同workspace同名/取消/失败清槽；旧只锁首目标负控必须失败。
 - **完成标准**：多目标已授权执行拥有全目标锁，现有调度帽与路径安全保持，针对跨会话的屏障门通过。
-- **第一步**：读 tools.flock 与 runtime.filelane CONTRACT，先在 tools 模块基于 ParseUnifiedPatch 增全目标提取的纯接口与失败门（create/update/delete/重复/错误）；再runtime模块接入 LogicalRoot 路径身份与排序取锁。d3已提交de06cb37；V01模块闭环后按tools→runtime串行开始本卡，ACP diff 验收依赖本卡。
+- **tools处置（R22）**：DONE。`tools.patch.PatchTargetPaths`复用ParseUnifiedPatch提取全部实际目标，精确去重保序；实际执行/ChangeSetBuild共用目标选择与空目标错误，后者缺目标不再产可审批空路径。六门6/0/0含真实磁盘/FileChanges对照；首目标负控3/3/0、遗漏删除负控4/2/0，逐字节恢复后tools422+k8 7+phase1 252=681/0/0，CLI构建rc0，文档/模块门通过，无core更改。证据 `docs/plans/verify/patch-targets.log`。当前runtime锁覆盖仍为原首目标，整卡保持OPEN。
+- **下一步（runtime）**：先在`tests/runtime/test_sched.lpr`对真实FileLaneAcquireBudget加入“后目标/纯删除目标已被他会话持有时必须等待或拒绝”的红门，再补两实例RunTurnText/生产ApplyPatch屏障；从`TTurnRunner.AcquireFileLane`及`ExecuteWaveSlot`传入与实际Invoke相同的执行上下文LogicalRoot。ALane持有路径集合，规范化后去重排序、门位与每把路径锁共用一段剩余预算；取消/超时/异常逆序释放已取锁并清槽，保持权限→lane→Invoke次序。规划/wave与准入使用同一身份函数；注册新依赖边，不在flock中反引patch IO实现。具体双会话/别名/反序/失败矩阵按本卡测试，ACP diff仍依赖本卡。
 
 ### I01a-e ACP EOF 排空与所有者生命周期（R15 复核派生，DONE）
 

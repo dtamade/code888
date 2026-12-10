@@ -1474,3 +1474,15 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 | t3code | `packages/provider-opencode/src/server/toolItems.ts` | 采用 provider-neutral 文件变更投影；工具保持独立于编辑器。 |
 
 验证：真实新建→两次覆盖、patch create/update/delete/dry-run/后项失败/CRLF、二进制/坏UTF-8/侧与总量预算、失败与副本隔离；去掉旧像负控须点名连续调用归因失败。迁移：消费方可选读取 FileChanges；模型 wire 与配置/CLI 无变化。
+
+
+## 16. 补丁实际目标集（I01a-d4 tools 切片）
+
+`PatchTargetPaths(APatchText, out APaths, out AErr): Boolean` 为补丁领域的纯提取入口。复用 `ParseUnifiedPatch` 的语法、32文件/1MiB预算；每个delete取OldPath，create/update取NewPath，与实际ToolApplyPatch及ChangeSetBuild使用同一目标选择/空目标拒绝规则。成功按补丁首次出现顺序返回去重路径，保留解析器输出拼写；失败APaths为空、AErr具名且无部分集合。
+
+- 归属tools.patch；调用者为补丁变更集与后继runtime多目标lane。通用解析/路径/IO仍用现有core facade；本接口零文件读取、不授权、不取锁。大小写/点段/相对绝对/根路径身份在runtime接线时统一，当前仅精确字符串去重。
+- ChangeSetBuild对解析成功但缺失有效实际目标的输入返回False/空集合，避免生成可审批的空路径条目；ToolApplyPatch保留现有错误文面与部分应用语义。合法补丁无迁移，配置/CLI/会话格式不变。
+- 路径安全继续在已授权执行入口IsPathSafe检查；纯提取允许路径安全由调用者后续裁决。现行首目标锁范围维持§6.1，多目标执行隔离待runtime切片，禁止工具内叠取runtime非重入锁。
+- 门：混合create/update/delete与重复；解析器预算/错误后零集合；缺空目标；与真实ToolApplyPatch实际写盘、删除及FileChanges同值。负控退化为只取首目标/遗漏delete必须红。
+
+五仓取舍（2026-12-11，只读打开）：codex b12ac84be9b5 `apply-patch/src/lib.rs::ApplyPatchAction`完整PathUri变更映射、逐hunk cwd解析，采用完整解析数据；opencode 83fffc8b53de `core/src/tool/plugin/patch.ts`79–87/296与`file-mutation.ts`110–127以全目标、共享host身份、去重排序包围实际变更，采用单源全目标/后继有序锁；grok-build 2bdd1d6a6369 `editor_infra/file_operation_lock.rs`取消授锁回滚采用，整域独占粒度不用于本仓无关路径；deepseek-harness fcc0ad462172 `fs/tool-fs/src/patch/plan.ts::planPatch`按session cwd/canonical targetKey保留全部操作，采用目标身份与操作顺序分层；t3code 65accaf23cc5 `provider-opencode/src/server/toolItems.ts`仅投影上游file_change，执行锁N/A，保留工具执行/显示边界。完整锁原子性不从解析或显示结构推断，后继用本仓真实双会话屏障验收。

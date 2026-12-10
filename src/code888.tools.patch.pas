@@ -92,6 +92,10 @@ function IsDevNull(const APath: string): Boolean;
 { 纯核：解析 unified diff（---/+++/@@；a//b/ 前缀剥离；\ No newline 容忍跳过） }
 function ParseUnifiedPatch(const APatch: string; out AFiles: TPatchFileArray;
   out AErr: string): Boolean;
+{ 实际执行目标：复用解析器，delete取旧路径，其余取新路径；精确去重保序。
+  零IO/授权/锁；失败无部分集。根路径身份由调用方统一。 }
+function PatchTargetPaths(const APatchText: string; out APaths: TStringArray;
+  out AErr: string): Boolean;
 { 纯核：把单文件补丁应用到行数组（AEndsNL=原文尾换行）；无 fuzz 精确匹配 }
 function ApplyPatchToLines(const AOrig: TStringArray; AOrigEndsNL: Boolean;
   const AFile: TPatchFile; out ANew: TStringArray; out ANewEndsNL: Boolean;
@@ -649,6 +653,52 @@ begin
   Result := True;
 end;
 
+function TryPatchTargetPath(const AFile: TPatchFile; AIndex: Integer;
+  out APath, AErr: string): Boolean;
+begin
+  if AFile.IsDelete then
+    APath := AFile.OldPath
+  else
+    APath := AFile.NewPath;
+  AErr := '';
+  Result := (APath <> '') and not IsDevNull(APath);
+  if not Result then
+    AErr := PatchNoTargetPathText(AIndex);
+end;
+
+function PatchTargetPaths(const APatchText: string; out APaths: TStringArray;
+  out AErr: string): Boolean;
+var
+  Files: TPatchFileArray;
+  Target: string;
+  I, J, N: Integer;
+begin
+  Result := False;
+  APaths := nil;
+  if not ParseUnifiedPatch(APatchText, Files, AErr) then
+    Exit;
+  SetLength(APaths, Length(Files));
+  N := 0;
+  for I := 0 to High(Files) do
+  begin
+    if not TryPatchTargetPath(Files[I], I, Target, AErr) then
+    begin
+      APaths := nil;
+      Exit;
+    end;
+    J := 0;
+    while (J < N) and (APaths[J] <> Target) do
+      Inc(J);
+    if J = N then
+    begin
+      APaths[N] := Target;
+      Inc(N);
+    end;
+  end;
+  SetLength(APaths, N);
+  Result := True;
+end;
+
 function ApplyPatchToLines(const AOrig: TStringArray; AOrigEndsNL: Boolean;
   const AFile: TPatchFile; out ANew: TStringArray; out ANewEndsNL: Boolean;
   out AErr: string): Boolean;
@@ -802,10 +852,11 @@ begin
   SetLength(ASet, Length(Files));
   for I := 0 to High(Files) do
   begin
-    if Files[I].IsDelete then
-      ASet[I].Path := Files[I].OldPath
-    else
-      ASet[I].Path := Files[I].NewPath;
+    if not TryPatchTargetPath(Files[I], I, ASet[I].Path, AErr) then
+    begin
+      ASet := nil;
+      Exit;
+    end;
     ASet[I].IsCreate := Files[I].IsCreate;
     ASet[I].IsDelete := Files[I].IsDelete;
     ASet[I].Approved := False;
@@ -938,12 +989,8 @@ begin
   try
     for FI := 0 to High(Files) do
     begin
-      if Files[FI].IsDelete then
-        Target := Files[FI].OldPath
-      else
-        Target := Files[FI].NewPath;
-      if (Target = '') or IsDevNull(Target) then
-        Exit(Fail(PatchNoTargetPathText(FI)));
+      if not TryPatchTargetPath(Files[FI], FI, Target, Err) then
+        Exit(Fail(Err));
       if not IsPathSafe(ACtx.LogicalRoot, Target) then
         Exit(Fail(PatchOutsideRootText(Target)));
       Full := PathNormalize(PathJoinN([ACtx.LogicalRoot, Target]));
