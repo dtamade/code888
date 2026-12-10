@@ -109,11 +109,14 @@ def run_prompt(c, sid, rid, text, decision, timeout=90):
     c.send({"jsonrpc": "2.0", "id": rid, "method": "session/prompt",
             "params": {"sessionId": sid,
                        "prompt": [{"type": "text", "text": text}]}})
-    updates, perm = [], None
+    updates, docs, perm = [], [], None
     while True:
         doc = c.read("prompt")
+        docs.append(doc)
         if doc.get("method") == "session/update":
-            updates.append(doc["params"]["update"]["content"]["text"])
+            upd = doc["params"]["update"]
+            if upd.get("sessionUpdate") == "agent_message_chunk":
+                updates.append(upd["content"]["text"])
         elif doc.get("method") == "session/request_permission":
             perm = doc["params"]
             if decision is None:
@@ -122,7 +125,7 @@ def run_prompt(c, sid, rid, text, decision, timeout=90):
                     "result": {"outcome": {"outcome": "selected",
                                            "optionId": decision}}})
         if doc.get("id") == rid and ("result" in doc or "error" in doc):
-            return doc, updates, perm
+            return doc, updates, perm, docs
 
 
 def scenario_approve():
@@ -139,9 +142,13 @@ def scenario_approve():
         r = c.request("initialize", {"protocolVersion": 1})
         if r["result"]["protocolVersion"] != 1:
             fail("initialize protocolVersion")
+        caps = r["result"]["agentCapabilities"]
+        if "resume" not in caps.get("sessionCapabilities", {}):
+            fail("initialize missing sessionCapabilities.resume")
         r = c.request("session/new", {"cwd": project, "mcpServers": []})
         sid = r["result"]["sessionId"]
-        doc, updates, perm = run_prompt(c, sid, 2, "write it", "allow_once")
+        doc, updates, perm, docs = run_prompt(c, sid, 2, "write it",
+                                              "allow_once")
         if perm is None:
             fail("approve: no permission request")
         else:
@@ -162,10 +169,37 @@ def scenario_approve():
         for part in ("writing ", "file", "done"):
             if part not in updates:
                 fail(f"approve: missing streamed delta {part!r} in {updates}")
+        call_idx = upd_idx = perm_idx = result_idx = None
+        for i, d in enumerate(docs):
+            if d.get("method") == "session/update":
+                u = d["params"]["update"]
+                if (u.get("sessionUpdate") == "tool_call"
+                        and u.get("toolCallId") == "call_w1"):
+                    call_idx = i
+                    if u.get("status") != "pending":
+                        fail(f"approve: tool_call status {u}")
+                    if u.get("kind") != "edit" or u.get("title") != "WriteFile":
+                        fail(f"approve: tool_call shape {u}")
+                    if u.get("rawInput", {}).get("path") != "acp-approved.txt":
+                        fail(f"approve: tool_call rawInput {u}")
+                if (u.get("sessionUpdate") == "tool_call_update"
+                        and u.get("toolCallId") == "call_w1"):
+                    upd_idx = i
+                    if u.get("status") != "completed":
+                        fail(f"approve: tool update status {u}")
+            if d.get("method") == "session/request_permission":
+                perm_idx = i
+            if d.get("id") == 2:
+                result_idx = i
+        if None in (call_idx, perm_idx, upd_idx, result_idx):
+            fail(f"approve: missing tool lifecycle events: {docs}")
+        if not (call_idx < perm_idx < upd_idx < result_idx):
+            fail("approve: tool/permission ordering "
+                 f"{call_idx},{perm_idx},{upd_idx},{result_idx}")
         r = c.request("session/load", {"sessionId": sid, "cwd": project})
         if "result" not in r:
             fail(f"session/load: {r}")
-        doc, _, _ = run_prompt(c, sid, 4, "again", None)
+        doc, _, _, _ = run_prompt(c, sid, 4, "again", None)
         if doc.get("result", {}).get("stopReason") != "end_turn":
             fail(f"repeat prompt: {doc}")
         c.close()
@@ -188,7 +222,7 @@ def scenario_reject():
         r = c.request("initialize", {"protocolVersion": 1})
         r = c.request("session/new", {"cwd": project, "mcpServers": []})
         sid = r["result"]["sessionId"]
-        doc, _, perm = run_prompt(c, sid, 2, "write it", "reject_once")
+        doc, _, perm, _ = run_prompt(c, sid, 2, "write it", "reject_once")
         if perm is None:
             fail("reject: no permission request")
         if doc.get("result", {}).get("stopReason") != "end_turn":
@@ -228,6 +262,90 @@ def scenario_cancel():
             c.proc.kill()
 
 
+def scenario_new_during_prompt():
+    """The read loop can add a session while a prompt worker runs."""
+    home, chome, project = home_dirs()
+    write_config(chome)
+    env = dict(os.environ, HOME=home, CODE888_HOME=chome,
+               CODE888_FAKE_DELAY_MS="800")
+    c = Client(env)
+    try:
+        c.request("initialize", {"protocolVersion": 1})
+        r = c.request("session/new", {"cwd": project, "mcpServers": []})
+        sid = r["result"]["sessionId"]
+        c.send({"jsonrpc": "2.0", "id": 2, "method": "session/prompt",
+                "params": {"sessionId": sid,
+                           "prompt": [{"type": "text", "text": "slow"}]}})
+        c.send({"jsonrpc": "2.0", "id": 3, "method": "session/new",
+                "params": {"cwd": project, "mcpServers": []}})
+        result2 = None
+        sid2 = None
+        while result2 is None or sid2 is None:
+            doc = c.read("new during prompt")
+            if doc.get("id") == 2 and ("result" in doc or "error" in doc):
+                result2 = doc
+            if doc.get("id") == 3:
+                if "error" in doc:
+                    fail(f"new during prompt: {doc}")
+                sid2 = doc["result"]["sessionId"]
+        if result2.get("result", {}).get("stopReason") != "end_turn":
+            fail(f"new during prompt result: {result2}")
+        if sid2 == sid or not sid2:
+            fail("new during prompt returned the active session id")
+        c.close()
+    finally:
+        if c.proc.poll() is None:
+            c.proc.kill()
+
+
+def scenario_load_restore():
+    """Fresh process: session/load must take the on-disk restore path."""
+    home, chome, project = home_dirs()
+    write_config(chome)
+    env = dict(os.environ, HOME=home, CODE888_HOME=chome)
+    c = Client(env)
+    try:
+        c.request("initialize", {"protocolVersion": 1})
+        r = c.request("session/new", {"cwd": project, "mcpServers": []})
+        sid = r["result"]["sessionId"]
+        doc, _, _, _ = run_prompt(c, sid, 2, "hello", None)
+        if doc.get("result", {}).get("stopReason") != "end_turn":
+            fail(f"restore seed prompt: {doc}")
+        c.close()
+    finally:
+        if c.proc.poll() is None:
+            c.proc.kill()
+    c2 = Client(env)
+    try:
+        c2.request("initialize", {"protocolVersion": 1})
+        r = c2.request("session/load", {"sessionId": sid, "cwd": project})
+        if "result" not in r:
+            fail(f"fresh-process load: {r}")
+        doc, _, _, _ = run_prompt(c2, sid, 2, "after load", None)
+        if doc.get("result", {}).get("stopReason") != "end_turn":
+            fail(f"fresh-process post-load prompt: {doc}")
+        c2.close()
+    finally:
+        if c2.proc.poll() is None:
+            c2.proc.kill()
+    c3 = Client(env)
+    try:
+        r = c3.request("initialize", {"protocolVersion": 1})
+        if "resume" not in r["result"]["agentCapabilities"].get(
+                "sessionCapabilities", {}):
+            fail("resume: initialize capability missing")
+        r = c3.request("session/resume", {"sessionId": sid, "cwd": project})
+        if "result" not in r:
+            fail(f"fresh-process resume: {r}")
+        doc, _, _, _ = run_prompt(c3, sid, 2, "after resume", None)
+        if doc.get("result", {}).get("stopReason") != "end_turn":
+            fail(f"fresh-process post-resume prompt: {doc}")
+        c3.close()
+    finally:
+        if c3.proc.poll() is None:
+            c3.proc.kill()
+
+
 def scenario_negative():
     home, chome, project = home_dirs()
     write_config(chome)
@@ -265,6 +383,8 @@ def main():
         for name, fn in (("approve", scenario_approve),
                          ("reject", scenario_reject),
                          ("cancel", scenario_cancel),
+                         ("new-during-prompt", scenario_new_during_prompt),
+                         ("load-restore", scenario_load_restore),
                          ("negative", scenario_negative)):
             signal.alarm(120)
             try:
@@ -282,7 +402,8 @@ def main():
     if fails:
         print(f"{len(fails)} gate(s) failed")
         sys.exit(1)
-    print("PASS: check-acp (initialize/new/stream/permission/load/cancel/errors)")
+    print("PASS: check-acp (initialize/new/stream/permission/load/cancel/"
+          "fresh-load/session-race/errors)")
 
 
 if __name__ == "__main__":

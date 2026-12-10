@@ -29,6 +29,10 @@ uses
   nextpas.core.sync,
   nextpas.core.os.env,
   nextpas.core.text.conv,
+  nextpas.core.json,
+  nextpas.core.json.value,
+  nextpas.core.json.types,
+  nextpas.core.json.builder,
   code888.protocol.types,
   code888.session,
   code888.runtime,
@@ -39,12 +43,16 @@ uses
   code888.workspace.permission;
 
 type
-  TAcpSession = record
+  { Sessions are heap objects: the read loop can append while a prompt worker
+    holds a session pointer, and SetLength on a record array would move it. }
+  TAcpSession = class
+  public
     Id: string;
     Root: string;
     Sess: TSession;
     Rt: TRuntime;
     CancelEvent: IEvent;
+    destructor Destroy; override;
   end;
 
   TAcpRuntimeHost = class(TInterfacedObject, IAcpHost)
@@ -52,18 +60,24 @@ type
     FHome: string;
     FCfg: TConfig;
     FSessions: array of TAcpSession;
+    FSessionsMu: INativeMutex;
     FBroker: IAcpPermissionBroker;
+    FUpdateSink: TAcpUpdateProc;
     FActiveSessionId: string;
     FActiveEmit: TAcpUpdateSink;
     FSawDelta: Boolean;
-    function Find(const AId: string): Integer;
-    function AddSession(ASess: TSession; ARt: TRuntime): string;
+    function Find(const AId: string): TAcpSession;
+    function AddSession(ASess: TSession; ARt: TRuntime;
+      out AId: string): Boolean;
     procedure SetupRuntime(ARt: TRuntime; ASess: TSession;
       const ARoot: string);
     function AskPermission(const AToolName, AReason: string;
       out AApproved: Boolean; out AFeedback: string;
       out AAlways: Boolean): Boolean;
     procedure ObserveDelta(const ADelta: TStreamDelta);
+    procedure ObserveSession(const ASessionId, AKind, APayload: string);
+    procedure EmitToolCall(const ASessionId: string; const APart: TJsonValue);
+    procedure EmitToolResult(const ASessionId: string; const APart: TJsonValue);
   public
     constructor Create(const ACfg: TConfig);
     destructor Destroy; override;
@@ -73,6 +87,7 @@ type
       out AStopReason, AErr: string): Boolean;
     procedure Cancel(const AId: string);
     procedure SetPermissionBroker(const ABroker: IAcpPermissionBroker);
+    procedure SetUpdateSink(const ASink: TAcpUpdateProc);
   end;
 
 var
@@ -128,6 +143,14 @@ begin
   FHome := Code888Home;
   FCfg := ACfg;
   FSessions := nil;
+  FSessionsMu := Mutex;
+end;
+
+destructor TAcpSession.Destroy;
+begin
+  Rt.Free;
+  Sess.Free;
+  inherited Destroy;
 end;
 
 destructor TAcpRuntimeHost.Destroy;
@@ -135,12 +158,18 @@ var
   I: Integer;
 begin
   GAcpHost := nil;
-  for I := 0 to High(FSessions) do
-  begin
-    FSessions[I].Rt.Free;
-    FSessions[I].Sess.Free;
+  FSessionsMu.Acquire;
+  try
+    for I := 0 to High(FSessions) do
+    begin
+      FSessions[I].Sess.EventObserver := nil;
+      FSessions[I].Free;
+    end;
+    SetLength(FSessions, 0);
+  finally
+    FSessionsMu.Release;
   end;
-  SetLength(FSessions, 0);
+  FSessionsMu := nil;
   inherited Destroy;
 end;
 
@@ -148,6 +177,11 @@ procedure TAcpRuntimeHost.SetPermissionBroker(
   const ABroker: IAcpPermissionBroker);
 begin
   FBroker := ABroker;
+end;
+
+procedure TAcpRuntimeHost.SetUpdateSink(const ASink: TAcpUpdateProc);
+begin
+  FUpdateSink := ASink;
 end;
 
 function TAcpRuntimeHost.AskPermission(const AToolName, AReason: string;
@@ -174,29 +208,158 @@ begin
   end;
 end;
 
-function TAcpRuntimeHost.Find(const AId: string): Integer;
+function JsonFieldStr(const AObj: TJsonValue; const AKey: string): string;
+var
+  V: TJsonValue;
+begin
+  Result := '';
+  V := AObj.ObjectGet(AKey);
+  if V.IsValid and (V.Kind = jnkString) then
+    Result := V.AsStr.ToString;
+end;
+
+procedure TAcpRuntimeHost.EmitToolCall(const ASessionId: string;
+  const APart: TJsonValue);
+var
+  B: IJsonBuilder;
+  Id, Name: string;
+  Input: TJsonValue;
+begin
+  if not Assigned(FUpdateSink) then
+    Exit;
+  Id := JsonFieldStr(APart, 'id');
+  if Id = '' then
+    Exit;
+  Name := JsonFieldStr(APart, 'name');
+  if Name = '' then
+    Name := 'tool';
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('sessionUpdate'); B.Str('tool_call');
+  B.Key('toolCallId'); B.Str(Id);
+  B.Key('title'); B.Str(Name);
+  B.Key('kind'); B.Str(AcpToolKind(Name));
+  B.Key('status'); B.Str('pending');
+  Input := APart.ObjectGet('input');
+  if Input.IsValid then
+  begin
+    B.Key('rawInput'); B.RawJson(Input.RawSlice.ToString);
+  end;
+  B.EndObject;
+  FUpdateSink(ASessionId, B.ToString);
+end;
+
+procedure TAcpRuntimeHost.EmitToolResult(const ASessionId: string;
+  const APart: TJsonValue);
+var
+  B: IJsonBuilder;
+  Id, Text, Status: string;
+  OkV: TJsonValue;
+begin
+  if not Assigned(FUpdateSink) then
+    Exit;
+  Id := JsonFieldStr(APart, 'id');
+  if Id = '' then
+    Exit;
+  OkV := APart.ObjectGet('ok');
+  if OkV.IsValid and OkV.IsBool and OkV.AsBool then
+    Status := 'completed'
+  else
+    Status := 'failed';
+  Text := JsonFieldStr(APart, 'text');
+  if Text = '' then
+    Text := JsonFieldStr(APart, 'error');
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('sessionUpdate'); B.Str('tool_call_update');
+  B.Key('toolCallId'); B.Str(Id);
+  B.Key('status'); B.Str(Status);
+  if Text <> '' then
+  begin
+    B.Key('rawOutput'); B.Str(Text);
+  end;
+  B.EndObject;
+  FUpdateSink(ASessionId, B.ToString);
+end;
+
+procedure TAcpRuntimeHost.ObserveSession(const ASessionId, AKind,
+  APayload: string);
+var
+  Doc: IJsonDocument;
+  Root, Parts, Part: TJsonValue;
+  I: Integer;
+  Role, Kind: string;
+begin
+  if (AKind <> EK_MESSAGE_APPENDED) or (not Assigned(FUpdateSink)) then
+    Exit;
+  Doc := JsonParse(APayload);
+  if Doc.HasError or (not Doc.Root.IsObject) then
+    Exit;
+  Root := Doc.Root;
+  Role := JsonFieldStr(Root, 'role');
+  if (Role <> 'assistant') and (Role <> 'tool') then
+    Exit;
+  Parts := Root.ObjectGet('parts');
+  if not (Parts.IsValid and Parts.IsArray) then
+    Exit;
+  for I := 0 to Integer(Parts.ArrayLen) - 1 do
+  begin
+    Part := Parts.ArrayGet(UInt32(I));
+    if not (Part.IsValid and Part.IsObject) then
+      Continue;
+    Kind := JsonFieldStr(Part, 'kind');
+    if Kind = 'tool_use' then
+      EmitToolCall(ASessionId, Part)
+    else if Kind = 'tool_result' then
+      EmitToolResult(ASessionId, Part);
+  end;
+end;
+
+function TAcpRuntimeHost.Find(const AId: string): TAcpSession;
 var
   I: Integer;
 begin
-  for I := 0 to High(FSessions) do
-    if FSessions[I].Id = AId then
-      Exit(I);
-  Result := -1;
+  Result := nil;
+  FSessionsMu.Acquire;
+  try
+    for I := 0 to High(FSessions) do
+      if FSessions[I].Id = AId then
+      begin
+        Result := FSessions[I];
+        Exit;
+      end;
+  finally
+    FSessionsMu.Release;
+  end;
 end;
 
-function TAcpRuntimeHost.AddSession(ASess: TSession;
-  ARt: TRuntime): string;
+function TAcpRuntimeHost.AddSession(ASess: TSession; ARt: TRuntime;
+  out AId: string): Boolean;
 var
-  N: Integer;
+  I, N: Integer;
+  S: TAcpSession;
 begin
-  N := Length(FSessions);
-  SetLength(FSessions, N + 1);
-  FSessions[N].Id := ASess.Id;
-  FSessions[N].Root := ASess.Root;
-  FSessions[N].Sess := ASess;
-  FSessions[N].Rt := ARt;
-  FSessions[N].CancelEvent := Event(True);
-  Result := ASess.Id;
+  Result := False;
+  AId := '';
+  FSessionsMu.Acquire;
+  try
+    for I := 0 to High(FSessions) do
+      if FSessions[I].Id = ASess.Id then
+        Exit;
+    S := TAcpSession.Create;
+    S.Id := ASess.Id;
+    S.Root := ASess.Root;
+    S.Sess := ASess;
+    S.Rt := ARt;
+    S.CancelEvent := Event(True);
+    N := Length(FSessions);
+    SetLength(FSessions, N + 1);
+    FSessions[N] := S;
+    AId := S.Id;
+    Result := True;
+  finally
+    FSessionsMu.Release;
+  end;
 end;
 
 procedure TAcpRuntimeHost.SetupRuntime(ARt: TRuntime; ASess: TSession;
@@ -232,6 +395,8 @@ begin
   ARt.Assembly.EnablePhase3Tools(PermCtx);
   ARt.Assembly.SetConfirmCallback(@AcpConfirm);
   ARt.Assembly.SetAssistantStreamCallback(@AcpDelta);
+  { Tool lifecycle: message_appended tool_use/tool_result -> ACP tool events. }
+  ASess.EventObserver := @ObserveSession;
 end;
 
 function TAcpRuntimeHost.NewSession(const ACwd: string; out AId,
@@ -275,7 +440,13 @@ begin
     Sess.Free;
     raise;
   end;
-  AId := AddSession(Sess, Rt);
+  if not AddSession(Sess, Rt, AId) then
+  begin
+    Rt.Free;
+    Sess.Free;
+    AErr := 'session id already registered: ' + Id;
+    Exit;
+  end;
   Result := True;
 end;
 
@@ -284,11 +455,13 @@ function TAcpRuntimeHost.LoadSession(const AId, ACwd: string;
 var
   Sess: TSession;
   Rt: TRuntime;
-  Root: string;
+  Root, LId: string;
+  Existing: TAcpSession;
 begin
   Result := False;
   AErr := '';
-  if Find(AId) >= 0 then
+  Existing := Find(AId);
+  if Existing <> nil then
     Exit(True);
   Root := ACwd;
   if Root = '' then
@@ -320,48 +493,53 @@ begin
     Sess.Free;
     raise;
   end;
-  AddSession(Sess, Rt);
+  if not AddSession(Sess, Rt, LId) then
+  begin
+    { Another load won the race; keep the existing session. }
+    Rt.Free;
+    Sess.Free;
+  end;
   Result := True;
 end;
 
 function TAcpRuntimeHost.Prompt(const AId, AText: string;
   const AEmit: TAcpUpdateSink; out AStopReason, AErr: string): Boolean;
 var
-  I: Integer;
+  Sess: TAcpSession;
   Text: string;
 begin
   Result := False;
   AStopReason := '';
   AErr := '';
-  I := Find(AId);
-  if I < 0 then
+  Sess := Find(AId);
+  if Sess = nil then
   begin
     AErr := 'unknown session: ' + AId;
     Exit;
   end;
   { A cancel can arrive while the prompt job is still queued; honor it before
     the turn starts instead of resetting the signal away. }
-  if FSessions[I].CancelEvent.IsSet then
+  if Sess.CancelEvent.IsSet then
   begin
-    FSessions[I].CancelEvent.Reset;
+    Sess.CancelEvent.Reset;
     AStopReason := 'cancelled';
     Result := True;
     Exit;
   end;
-  FSessions[I].CancelEvent.Reset;
+  Sess.CancelEvent.Reset;
   FActiveEmit := AEmit;
   FActiveSessionId := AId;
   FSawDelta := False;
   GAcpHost := Self;
   try
-    FSessions[I].Rt.RunTurnText(AText);
-    if FSessions[I].CancelEvent.IsSet then
+    Sess.Rt.RunTurnText(AText);
+    if Sess.CancelEvent.IsSet then
       AStopReason := 'cancelled'
     else
       AStopReason := 'end_turn';
     if (not FSawDelta) and Assigned(AEmit) then
     begin
-      Text := LastAssistantText(FSessions[I].Sess);
+      Text := LastAssistantText(Sess.Sess);
       if Text <> '' then
         AEmit(Text);
     end;
@@ -380,13 +558,13 @@ end;
 
 procedure TAcpRuntimeHost.Cancel(const AId: string);
 var
-  I: Integer;
+  Sess: TAcpSession;
 begin
-  I := Find(AId);
-  if I >= 0 then
+  Sess := Find(AId);
+  if Sess <> nil then
   begin
-    FSessions[I].CancelEvent.SetEvent;
-    FSessions[I].Rt.RequestCancel;
+    Sess.CancelEvent.SetEvent;
+    Sess.Rt.RequestCancel;
   end;
 end;
 

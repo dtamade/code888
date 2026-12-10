@@ -1,0 +1,45 @@
+# I01a-c slice + verifier-gap fixes (2026-12-11)
+
+core pinned: 6ddde041c509efbacfa5543f21802eede0825d00
+host: Linux x86_64, FPC 3.3.1
+TMPDIR: /home/dtamade/.cache/gotmp/code888-testtmp
+
+## Focused gates
+
+$ make test-acp
+  10 passed, 0 failed, 0 skipped
+  (adds "cancel other session keeps permission": `session/cancel` for sess-2
+   leaves sess-1's pending permission intact and allow_once still approves.)
+
+$ python3 scripts/check_acp.py build/bin/code888
+ok: acp approve
+ok: acp reject
+ok: acp cancel
+ok: acp new-during-prompt
+ok: acp load-restore
+ok: acp negative
+PASS: check-acp (initialize/new/stream/permission/load/cancel/fresh-load/session-race/errors)
+
+check-acp scenario details:
+- initialize asserts agentCapabilities.sessionCapabilities.resume.
+- approve asserts tool_call("call_w1", pending, kind=edit, rawInput.path=acp-approved.txt)
+  -> session/request_permission -> tool_call_update(status=completed) -> result.
+- new-during-prompt: session/new while a prompt worker runs (stable session map).
+- load-restore: process 2 loads the persisted session from disk and prompts.
+- resume: process 3 calls session/resume on disk and prompts.
+- cancel: delayed turn + notification -> stopReason=cancelled.
+- negative: -32700/-32601/-32602.
+
+## Full gates
+
+$ FULL=1 make test
+EXIT=0
+- 110 suite summaries with "0 failed"
+- test-acp 10/0/0, test-provider 252/0/0, test-phase1 244/0/0
+- gen-test-count: PASS (light_targets=29 light_binaries=130 ttest_entries=4288)
+
+$ FULL=1 make check
+EXIT=0
+- check-modules PASS (edges=3718 rows=3713)
+- check-duplication/docs-check/check-docs-truth/check-cli-docs/check-cli-contract PASS
+- check-usage/check-bg/check-acp PASS

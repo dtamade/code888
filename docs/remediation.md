@@ -437,6 +437,15 @@ code888 0.2.0 的强项是**可验证内核**：
 - **完成标准**：Zed 中可看到工具卡与 diff、取消后 `stopReason:"cancelled"`、
   重启 Zed 后线程恢复；golden + 真进程 + 负控；文档。
 - **优先级**：P1（I02 VS Code 扩展的前置事件面）。
+- **处置（2026-12-11，切片）**：**resume capability + tool_call/tool_call_update
+  + 顺序门 DONE**——`initialize` 增 `sessionCapabilities.resume`，
+  `session/resume` 与 `session/load` 共用磁盘恢复；host 经
+  `TSession.EventObserver` 把 `tool_use`/`tool_result` 映射为
+  `tool_call`(pending)/`tool_call_update`(completed|failed)，`rawInput`/`rawOutput`
+  透传；`check_acp.py` 断言 tool_call → permission → update → result 顺序，
+  并新增 prompt 期间 `session/new` 与跨进程 load/resume 场景。门测
+  `test-acp` **10/0/0**、`check-acp` PASS。**剩余 OPEN**：`toolCall.content`
+  编辑 diff、close/delete、Zed UI 取消/恢复截图。
 
 ### I02 官方 VS Code 扩展
 

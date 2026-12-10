@@ -25,6 +25,8 @@ type
     FCancelled: string;
     FBroker: IAcpPermissionBroker;
     FCancelEvent: IEvent;
+    FActivePromptId: string;
+    FNextSession: Integer;
   public
     constructor Create;
     function NewSession(const ACwd: string; out AId, AErr: string): Boolean;
@@ -33,6 +35,7 @@ type
       out AStopReason, AErr: string): Boolean;
     procedure Cancel(const AId: string);
     procedure SetPermissionBroker(const ABroker: IAcpPermissionBroker);
+    procedure SetUpdateSink(const ASink: TAcpUpdateProc);
     property Cancelled: string read FCancelled;
     property CancelEvent: IEvent read FCancelEvent;
   end;
@@ -97,6 +100,7 @@ constructor TFakeHost.Create;
 begin
   inherited Create;
   FCancelEvent := Event(True);
+  FNextSession := 1;
 end;
 
 procedure TFakeHost.SetPermissionBroker(const ABroker: IAcpPermissionBroker);
@@ -104,17 +108,22 @@ begin
   FBroker := ABroker;
 end;
 
+procedure TFakeHost.SetUpdateSink(const ASink: TAcpUpdateProc);
+begin
+end;
+
 function TFakeHost.NewSession(const ACwd: string; out AId, AErr: string): Boolean;
 begin
   AErr := '';
-  AId := 'sess-1';
+  AId := 'sess-' + IntToStr(FNextSession);
+  Inc(FNextSession);
   Result := True;
 end;
 
 function TFakeHost.LoadSession(const AId, ACwd: string; out AErr: string): Boolean;
 begin
   AErr := '';
-  Result := AId = 'sess-1';
+  Result := (AId = 'sess-1') or (AId = 'sess-2');
   if not Result then
     AErr := 'unknown session: ' + AId;
 end;
@@ -127,12 +136,13 @@ var
 begin
   AErr := '';
   AStopReason := 'end_turn';
-  Result := AId = 'sess-1';
+  Result := (AId = 'sess-1') or (AId = 'sess-2');
   if not Result then
   begin
     AErr := 'unknown session: ' + AId;
     Exit;
   end;
+  FActivePromptId := AId;
   if (AText = 'ask allow') or (AText = 'ask reject') or (AText = 'ask timeout')
     or (AText = 'ask cancel') then
   begin
@@ -167,7 +177,8 @@ end;
 procedure TFakeHost.Cancel(const AId: string);
 begin
   FCancelled := AId;
-  FCancelEvent.SetEvent;
+  if AId = FActivePromptId then
+    FCancelEvent.SetEvent;
 end;
 
 constructor TPoolExecutor.Create(const APool: IThreadPool);
@@ -545,6 +556,60 @@ begin
   end;
 end;
 
+{ Regression: cancelling an idle/other session must not resolve the active
+  session's pending permission. }
+procedure TestCancelOtherSessionPermission;
+var
+  H: TFakeHost;
+  S: TAcpServer;
+  Exec: IThreadPool;
+  SrvExec: IAcpExecutor;
+  ReqIdx, I: Integer;
+  Doc: IJsonDocument;
+  IdJson, ResultLine, Texts: string;
+begin
+  ResetCapture;
+  Exec := ThreadPool(1);
+  H := TFakeHost.Create;
+  H.NewSession('.', IdJson, Texts); { consume sess-1 as the active thread }
+  SrvExec := TPoolExecutor.Create(Exec);
+  S := TAcpServer.Create(H, @CaptureLine, SrvExec);
+  try
+    S.PermissionTimeoutMs := 30000;
+    S.HandleLine('{"jsonrpc":"2.0","id":20,"method":"session/prompt","params":' +
+      '{"sessionId":"sess-1","prompt":[{"type":"text","text":"ask allow"}]}}');
+    CheckTrue(WaitForMethod('session/request_permission', 0, 5000, ReqIdx),
+      'permission request emitted');
+    Doc := JsonParse(CapturedAt(ReqIdx));
+    IdJson := Doc.Root.ObjectGet('id').RawSlice.ToString;
+    { Cancel a different, idle session while sess-1 waits for permission. }
+    S.HandleLine('{"jsonrpc":"2.0","method":"session/cancel",' +
+      '"params":{"sessionId":"sess-2"}}');
+    CheckEqual('sess-2', H.Cancelled, 'other session cancel reached host');
+    S.HandleLine('{"jsonrpc":"2.0","id":' + IdJson +
+      ',"result":{"outcome":{"outcome":"selected","optionId":"allow_once"}}}');
+    CheckTrue(WaitForResult(20, ReqIdx + 1, 5000, ResultLine),
+      'prompt still completes after other-session cancel');
+    Doc := JsonParse(ResultLine);
+    CheckEqual('end_turn',
+      Doc.Root.ObjectGet('result').ObjectGet('stopReason').AsStr.ToString,
+      'stop reason end_turn');
+    Texts := '';
+    for I := ReqIdx + 1 to CapturedCount - 1 do
+    begin
+      Doc := JsonParse(CapturedAt(I));
+      if (not Doc.HasError) and Doc.Root.ObjectGet('method').IsValid then
+        Texts := Texts + Doc.Root.ObjectGet('params').ObjectGet('update').
+          ObjectGet('content').ObjectGet('text').AsStr.ToString;
+    end;
+    CheckTrue(Pos('approved', Texts) > 0,
+      'allow_once still approved after other-session cancel');
+  finally
+    S.Free;
+    Exec.Shutdown;
+  end;
+end;
+
 begin
   GCaptureMu := Mutex;
   T := TTestSuite.Create('code888.acp.protocol');
@@ -557,6 +622,7 @@ begin
   T.Test('permission reject', @TestPermissionRejectGolden);
   T.Test('permission timeout', @TestPermissionTimeout);
   T.Test('cancel during permission', @TestCancelDuringPermission);
+  T.Test('cancel other session keeps permission', @TestCancelOtherSessionPermission);
   if not T.Run then
     Halt(1);
 end.

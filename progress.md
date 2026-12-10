@@ -19298,3 +19298,15 @@
 - 收口 CI（2026-12-10 22:30）：最终交付 SHA `13d5c558`（相对 `0fdd8ef9` 仅 docs/证据差异）重编 `dirty=false`，`version`/`acp initialize` 双跑逐字节一致；GitHub Actions run **48564875447** conclusion=**success**（17m27s）。工作树干净，无未提交文件。
 
 - CI 抖动修复（2026-12-10 23:20）：run **48573929784** 仅 `test-tools` 的 `P2-3b-wire session echo roundtrip` 红——读回声后等 `/bin/echo` 退出原 100×20ms，CI 负载下 2.03s 仍未终态（404 passed / 1 failed）。把等待上限放宽到 250×20ms（5s，保留断言），本地 `make test-tools` **405/0/0**；replacement CI run **48576405318**（HEAD `c46c200f`）conclusion=**success**。
+
+- 最终交付记录（2026-12-11 00:20）：HEAD `9de83571` 工作树干净，`FULL=1 make test`/`FULL=1 make check` 均 rc=0（110 套件 0 failed、test-acp 9/0/0、ttest_entries=4287），`version`/`acp initialize` 双跑逐字节一致；GitHub Actions run **48581978779**（HEAD `9de83571`）conclusion=**success**。早期 run 48573929784 的 `test-tools` PTY echo 超时已由 `c46c200f` 修复，replacement 48576405318 success。
+
+## Phase 0.3.0-I01a-c-slice — ACP resume/工具事件 + 复核修复（2026-12-11）
+
+- 时间：开始 2026-12-11 00:10，结束 2026-12-11 01:20（+0800）
+- 目标：修复复核面板五项缺口，并启动 I01a-c（resume capability + tool_call/tool_call_update + 顺序门）。
+- 改动：`acp.protocol`（`FPendingSessionId` 按会话解除权限等待；initialize `sessionCapabilities.resume`；`session/resume` 与 load 同路；`EmitRawUpdate` 结构化 update sink；导出 `AcpToolKind`）；`acp.host`（`TAcpSession` 堆对象 + `FSessionsMu`；`EventObserver` 映射 tool_use/tool_result → `tool_call`/`tool_call_update`；SetUpdateSink）；`tests/server/test_acp.lpr`（他会话 cancel 不影响在等权限，10 用例）；`scripts/check_acp.py`（工具/权限顺序断言、prompt 中 session/new、跨进程 load、跨进程 resume）；CLI CONTRACT/README、ACP 文档、remediation/ROADMAP/CHANGELOG/testing 计数。
+- 验证：`make test-acp` **10/0/0**（pinned core 6ddde041）；`python3 scripts/check_acp.py build/bin/code888` **PASS**（approve 顺序 tool_call→permission→tool_call_update→result、reject、延迟 cancel、new-during-prompt、fresh load、fresh resume、`-32700/-32601/-32602`）；静态门待跑。
+- 结论：复核五项缺口已修；I01a-c 切片 DONE，剩余编辑 diff/close-delete/Zed 取消恢复截图。
+- 下一步：静态/全量门 + CI；随后 I01a-c 剩余或下一卡。
+- 全量门（pinned core 6ddde041）：`FULL=1 make test` **rc=0**（110 套件 0 failed、ttest_entries=4288、test-acp 10/0/0）、`FULL=1 make check` **rc=0**（check-acp 六场景 PASS、check-modules edges=3718、docs/CLI/config/protocol 全绿）；证据 `docs/plans/verify/iacp-c-slice.log`。

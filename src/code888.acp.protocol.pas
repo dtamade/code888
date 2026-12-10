@@ -26,6 +26,9 @@ uses
 type
   TAcpWriteProc = procedure(const ALine: string);
   TAcpUpdateSink = procedure(const AText: string) of object;
+  { Structured session/update sink: the raw update object (tool_call,
+    tool_call_update, ...) is embedded under params.update unchanged. }
+  TAcpUpdateProc = procedure(const ASessionId, AUpdateJson: string) of object;
 
   { Prompt jobs are executed by an injected executor (CLI: one pool worker)
     so the read loop stays free to route permission responses. }
@@ -50,6 +53,7 @@ type
       out AStopReason, AErr: string): Boolean;
     procedure Cancel(const AId: string);
     procedure SetPermissionBroker(const ABroker: IAcpPermissionBroker);
+    procedure SetUpdateSink(const ASink: TAcpUpdateProc);
   end;
 
   TAcpBrokerProxy = class;
@@ -65,6 +69,7 @@ type
     FJobsMu: INativeMutex;
     FPendingEvent: IEvent;
     FPendingId: Int64;
+    FPendingSessionId: string;
     FPendingDone: Boolean;
     FPendingOutcome: string;
     FPendingErr: string;
@@ -89,7 +94,8 @@ type
     procedure WriteError(const AIdJson: string; ACode: Integer;
       const AMessage: string);
     procedure WriteUpdate(const ASessionId, AText: string);
-    procedure ResolvePendingCancel;
+    procedure EmitRawUpdate(const ASessionId, AUpdateJson: string);
+    procedure ResolvePendingCancel(const ASessionId: string);
   public
     constructor Create(const AHost: IAcpHost; const AWrite: TAcpWriteProc;
       const AExecutor: IAcpExecutor = nil);
@@ -120,6 +126,9 @@ type
       out AFeedback, AErr: string): Boolean;
   end;
 
+{ Advisory display vocabulary shared by permission requests and tool calls. }
+function AcpToolKind(const AToolName: string): string;
+
 implementation
 
 const
@@ -142,15 +151,19 @@ begin
   begin
     FBroker := TAcpBrokerProxy.Create(Self);
     FHost.SetPermissionBroker(FBroker);
+    FHost.SetUpdateSink(@EmitRawUpdate);
   end;
 end;
 
 destructor TAcpServer.Destroy;
 begin
-  { Drop the host's broker reference before the object memory goes away: the
-    host may otherwise release a dangling interface after Free. }
+  { Drop the host's broker/update references before the object memory goes
+    away: the host may otherwise call into freed memory after Free. }
   if FHost <> nil then
+  begin
+    FHost.SetUpdateSink(nil);
     FHost.SetPermissionBroker(nil);
+  end;
   FBroker := nil;
   inherited Destroy;
 end;
@@ -237,6 +250,22 @@ begin
   WriteUpdate(FUpdateSessionId, AText);
 end;
 
+procedure TAcpServer.EmitRawUpdate(const ASessionId, AUpdateJson: string);
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(512);
+  B.BeginObject;
+  B.Key('jsonrpc'); B.Str('2.0');
+  B.Key('method'); B.Str('session/update');
+  B.Key('params'); B.BeginObject;
+  B.Key('sessionId'); B.Str(ASessionId);
+  B.Key('update'); B.RawJson(AUpdateJson);
+  B.EndObject;
+  B.EndObject;
+  WriteLine(B.ToString);
+end;
+
 procedure TAcpServer.BeginJob;
 begin
   FJobsMu.Acquire;
@@ -281,15 +310,18 @@ begin
   if Id <> '' then
   begin
     FHost.Cancel(Id);
-    ResolvePendingCancel;
+    ResolvePendingCancel(Id);
   end;
 end;
 
-procedure TAcpServer.ResolvePendingCancel;
+procedure TAcpServer.ResolvePendingCancel(const ASessionId: string);
 begin
+  { Cancelling one session must leave another session's pending permission
+    alone; the wait is resolved only when the cancel targets its session. }
   FPendingMu.Acquire;
   try
-    if (FPendingId <> 0) and (not FPendingDone) then
+    if (FPendingId <> 0) and (not FPendingDone) and
+      (ASessionId <> '') and (FPendingSessionId = ASessionId) then
     begin
       FPendingDone := True;
       FPendingOutcome := 'cancelled';
@@ -384,6 +416,7 @@ begin
     Inc(FNextReqId);
     LReqId := FNextReqId;
     FPendingId := LReqId;
+    FPendingSessionId := ASessionId;
     FPendingDone := False;
     FPendingOutcome := '';
     FPendingErr := '';
@@ -398,10 +431,12 @@ begin
     if (not LWoke) or (not FPendingDone) then
     begin
       FPendingId := 0;
+      FPendingSessionId := '';
       AErr := 'permission request timed out';
       Exit;
     end;
     FPendingId := 0;
+    FPendingSessionId := '';
     LOutcome := FPendingOutcome;
     if LOutcome = 'error' then
     begin
@@ -486,6 +521,7 @@ begin
     if (FPendingId <> LId) or FPendingDone then
       Exit;
     FPendingDone := True;
+    FPendingSessionId := '';
     FPendingOutcome := LOutcome;
     FPendingErr := LErr;
     if FPendingEvent <> nil then
@@ -614,6 +650,11 @@ begin
     B.Key('protocolVersion'); B.Int(1);
     B.Key('agentCapabilities'); B.BeginObject;
     B.Key('loadSession'); B.Bool(True);
+    { Additive v2 capability; v1 clients ignore it when absent from their schema.
+      session/resume is served by the same disk-load path as session/load. }
+    B.Key('sessionCapabilities'); B.BeginObject;
+    B.Key('resume'); B.BeginObject; B.EndObject;
+    B.EndObject;
     B.Key('promptCapabilities'); B.BeginObject;
     B.Key('image'); B.Bool(False);
     B.Key('audio'); B.Bool(False);
@@ -648,7 +689,7 @@ begin
     Exit;
   end;
 
-  if AMethod = 'session/load' then
+  if (AMethod = 'session/load') or (AMethod = 'session/resume') then
   begin
     Id := ParamsString(ADoc, 'sessionId');
     Cwd := ParamsString(ADoc, 'cwd');
@@ -692,7 +733,7 @@ begin
     if Id <> '' then
     begin
       FHost.Cancel(Id);
-      ResolvePendingCancel;
+      ResolvePendingCancel(Id);
     end;
     { ACP cancel is a notification: no response. }
     Exit;
@@ -738,8 +779,12 @@ begin
     { Notification. Only cancel is meaningful in this slice. }
     if Method = 'session/cancel' then
     begin
-      FHost.Cancel(ParamsString(Doc, 'sessionId'));
-      ResolvePendingCancel;
+      IdJson := ParamsString(Doc, 'sessionId');
+      if IdJson <> '' then
+      begin
+        FHost.Cancel(IdJson);
+        ResolvePendingCancel(IdJson);
+      end;
     end;
     Exit;
   end;

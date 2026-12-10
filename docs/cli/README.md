@@ -104,7 +104,7 @@ function RunCli(args: array of string): int;
 7. 匹配 `doctor` / `completion` → 运维子命令（环境自检 / shell 补全脚本）
 7a. 匹配 `usage` → 返回 `ccUsage`（A05/A05g：`--session` 可选，本地只读汇总 usage_update；预算输出 `budget_known/remaining/used/limit` 四组字段，会话 meta 主源、旧会话回落末条 `budget_updated`；plain|json，jsonl/未知旗 → 1；无会话 unknown=true；不写 meta）
 7b. 匹配 `bg` → 返回 `ccBg`（R01：daemon 持有后台会话；start/list/logs/attach/stop/rm/respawn/send；logs/attach 回放原始 JSON-RPC 帧；运行中 rm/未知 job → 1；无 daemon → 2；详见 [`BG.md`](./BG.md)）
-7c. 匹配 `acp` → 返回 `ccAcp`（I01a golden：stdio newline JSON-RPC v1 initialize/session-new/load/prompt/cancel/update；`code888 acp` 无参数；真实 Zed/权限/流式 OPEN；详见 [`../ide/ACP.md`](../ide/ACP.md)）
+7c. 匹配 `acp` → 返回 `ccAcp`（I01a：stdio newline JSON-RPC v1 initialize（含 resume capability）/session-new/load/resume/prompt/cancel/update + `session/request_permission` + 流式 text + `tool_call`/`tool_call_update`；`code888 acp` 无参数；真实 Zed 握手/审批/写盘已交付，编辑 diff/Zed 取消恢复截图留 I01a-c 剩余；详见 [`../ide/ACP.md`](../ide/ACP.md)）
 8. 匹配 `session list` → 返回 `ccSessionList`（L2：RPC 优先本地兜底；daemon 可达走 `state/get` 列表形，JSON 信封带 `source=daemon`，plain 行 `id status display_title`；不可达回退 D19 当前 workspace-key 本地直读）
 8b. 匹配 `export` → 返回 `ccExport`（刀 18：`--session` 必需；脱敏默认开/`--raw` 显式关/`--out` 落盘/`--share-link` 走分享三态门恒拒；退出 0/1/2/3；L2-2：daemon 可达走 `session/export` RPC，Doc 原样落盘/打印，缺席回退本地，连上硬错退出码同口径）
 9. 匹配 `worktree list|create|remove|apply` → 返回 `ccWorktreeList`/`ccWorktreeCreate`/`ccWorktreeRemove`/`ccWorktreeApply`（B154/B172：cwd 仓库托管树；参数语义各分支严格校验）

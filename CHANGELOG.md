@@ -8,6 +8,14 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-11 — I01a 复核修复 + I01a-c 切片（resume/tool 事件/并发安全）
+
+- 权限取消按 session 隔离：`session/cancel` 只解除目标会话在等的权限；ID 从 `FPendingSessionId` 单源匹配（他会话/空闲 cancel 不再误伤）。
+- ACP host 会话表线程安全：`TAcpSession` 堆对象 + `FSessionsMu` 锁，读循环 `session/new|load` 与 prompt worker 并发不再重分配悬垂；新增 prompt 期间 `session/new` 真进程门。
+- `session/load` 跨进程恢复门 + `session/resume`：`initialize` 声明 `sessionCapabilities.resume`，两者共用磁盘 load。
+- 工具事件：`TSession.EventObserver` 把 `tool_use`/`tool_result` 映射为 `tool_call`(pending) / `tool_call_update`(completed|failed)，`rawInput`/`rawOutput` 透传；`check_acp.py` 断言 tool_call → permission → update → result 顺序。
+- 验证：`test-acp` **10/0/0**、`check-acp` PASS（approve/reject/cancel/new-during-prompt/fresh-load/resume/negative）；CLI CONTRACT/README ACP 行同步；剩余：编辑 diff/close/Zed 取消恢复截图。
+
 ## 2026-12-10 — 0.3.0 W1 I01a-b ACP 权限泵/流式/真进程门
 
 - `acp.protocol`：新增 `session/request_permission` 反向请求（allow_once/allow_always/reject_once/cancelled、超时 fail-closed）+ 响应 id 路由；prompt 改 worker 泵（`IAcpExecutor`），读循环可回收权限响应；取消同时打断在等权限。
