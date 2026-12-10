@@ -1769,18 +1769,19 @@ end;
 
 { ── Wave 4 刀 17：SDK 使能（类型化 schema 快照 + 取消语义） ────────────── }
 
-{ schema 方法全集快照：35 个方法名 + 顺序钉死，增删改即红
+{ schema 方法全集快照：41 个方法名 + 顺序钉死，增删改即红
   （手写 SDK 代码生成的唯一依据，B185 教训制度化；S2 审批仲裁 +1；
   L2-4 permission/rules +1，位置 approval 后/documents 前；
   P01 loopback freeze: code888/hello +1，位置 auth 后/session 前；
   P3-bpui1 断点管理三方法 +3，位置 approval 后/permission 前；
   P3-bpui2 逐次命中裁决 +1，位置 list 后/permission 前；
   P2-8 jobs 只读面 +1，位置 decide 后/permission 前；
+  R01 后台会话六方法 +6，位置 jobs/list 后/permission 前；
   P2-161 W4 事件流读面 +1，位置 unsubscribe 后/control 前；
   MC3 活动视图读面 +2，位置 event/stream 后/control 前） }
 procedure TestSchemaSnapshotMethodSet;
 const
-  Expected: array[0..34] of string = (
+  Expected: array[0..40] of string = (
     'initialize', 'shutdown', 'exit',
     'code888/auth', 'code888/hello',
     'code888/session/create', 'code888/session/bind',
@@ -1791,6 +1792,8 @@ const
     'code888/breakpoint/set', 'code888/breakpoint/clear',
     'code888/breakpoint/list', 'code888/breakpoint/decide',
     'code888/jobs/list',
+    'code888/bg/start', 'code888/bg/list', 'code888/bg/logs',
+    'code888/bg/stop', 'code888/bg/rm', 'code888/bg/respawn',
     'code888/permission/rules',
     'code888/documents',
     'textDocument/didOpen', 'textDocument/didChange',
@@ -1811,11 +1814,11 @@ begin
   CheckTrue(Assigned(Doc), 'schema parses');
   Methods := Doc.Root.ObjectGet('methods');
   CheckTrue(Methods.IsValid and (Methods.Kind = jnkArray), 'methods array');
-  CheckEqual(Int64(35), Int64(Methods.ArrayLen), '35 methods frozen');
+  CheckEqual(Int64(41), Int64(Methods.ArrayLen), '41 methods frozen');
   { hello 回显常量与表长同源锁死（main 上曾漂 31 vs 32）。 }
   CheckEqual(Int64(kServerMethodCount), Int64(Methods.ArrayLen),
     'kServerMethodCount equals table length');
-  for I := 0 to 34 do
+  for I := 0 to 40 do
   begin
     Item := Methods.ArrayGet(I);
     NameV := Item.ObjectGet('name');
