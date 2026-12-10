@@ -3,7 +3,8 @@
 > 状态：**stdio v1 引擎 + 真实 runtime + 权限泵 + 流式增量 + load/cancel DONE；
 > 真实 Zed 握手/审批/写盘 DONE；I01a-c 切片（resume capability +
 > `tool_call`/`tool_call_update` 事件 + 顺序门）DONE**（2026-12-11）。
-> 仍 OPEN：编辑 diff content、Zed UI 取消/恢复截图。
+> `session/close` 空闲卸载与磁盘恢复 DONE；仍 OPEN：编辑 diff content、
+> `session/delete`、Zed UI 取消/恢复截图。
 > 主线卡 [`docs/remediation.md`](../remediation.md) I01a。传输：stdio，
 > newline-delimited JSON-RPC（每行一个对象；不是 LSP Content-Length 帧）。
 
@@ -15,14 +16,15 @@ code888 acp
 
 | 方法 | 行为 |
 |---|---|
-| `initialize` | 返回 `protocolVersion=1`、`agentCapabilities{loadSession:true, sessionCapabilities{resume:{}}, promptCapabilities{image:false,audio:false,embeddedContext:false}}`、空 `authMethods`、`agentInfo{name:code888,version:0.3.0}` |
+| `initialize` | 返回 `protocolVersion=1`、`agentCapabilities{loadSession:true, sessionCapabilities{resume:{},close:{}}, promptCapabilities{image:false,audio:false,embeddedContext:false}}`、空 `authMethods`、`agentInfo{name:code888,version:0.3.0}` |
 | `tool_call` / `tool_call_update` | runtime `message_appended` 的 `tool_use`/`tool_result` parts 经 `TSession.EventObserver` 单源映射为会话更新：pending → permission → completed/failed；`toolCallId` 与 runtime call id 一致，`rawInput`/`rawOutput` 透传 |
 | `session/new` | params `cwd`/`mcpServers` → `{sessionId}`；host 创建真实 `TSession` + `TRuntime`，装配 phase3 工具表（与 TUI 同一 `EnablePhase3Tools` 入口） |
 | `session/prompt` | worker 泵执行 turn；assistant `text_delta` 逐帧发 `session/update{agent_message_chunk}`，终态回 `{stopReason}`（`end_turn`/`cancelled`/`refusal`） |
 | `session/request_permission` | 工具需确认时向客户端发**反向请求**（toolCall + 三选项），等待 `result.outcome`；`allow_once`/`allow_always`/`reject_once`/`cancelled` 映射到 runtime 确认通道；超时 fail-closed |
 | `session/cancel` | notification；置取消位并打断在飞 turn/在等的权限请求，prompt 收尾为 `stopReason:"cancelled"`，无响应帧 |
 | `session/load` | params `sessionId`/`cwd` → `{}`；复用已加载或磁盘会话（跨进程恢复门已覆盖） |
-| `session/resume` | v2 capability 声明的同名方法；与 `session/load` 共用磁盘恢复路径，跨进程 resume 门已覆盖 |
+| `session/close` | `{sessionId}` → `{}`；空闲释放内存并保留磁盘历史，目标 session 活动/排队时 `-32000`；未知/重复幂等，空 id `-32602` |
+| `session/resume` | `sessionCapabilities.resume` 声明的同名方法；与 `session/load` 共用磁盘恢复路径，跨进程 resume 门已覆盖 |
 | 错误 | 坏 JSON `-32700`、未知方法 `-32601`、缺参 `-32602`、host 失败 `-32603`；未知响应 id 忽略 |
 
 ### 权限线形
@@ -78,7 +80,7 @@ session events + 隔离 settings）。关键坑：Zed `--user-data-dir` 的配�
 
 ## 明确未做（诚实）
 
-- **`session/close`/`delete`** 未实现；`session/resume` 已与 load 共用恢复路径。
+- **`session/delete`** 未实现；磁盘删除使用现有 CLI `session delete` 的确认/互斥路径。
 - **`toolCall.content` 编辑 diff** 未映射；工具卡有 status/rawInput/rawOutput，
   但没有逐行 diff/诊断/plan 视图。
 - **Zed UI 取消/恢复截图**未取；取消、fresh-process load 与 resume 已由
@@ -89,17 +91,37 @@ session events + 隔离 settings）。关键坑：Zed `--user-data-dir` 的配�
 
 - `tests/server/test_acp.lpr`：initialize/session-new/prompt/cancel/错误 golden +
   权限 allow/reject/timeout/cancel-during-permission + **他会话 cancel 不影响
-  在等权限**（**10/0/0**；真实线程池泵）。
+  在等权限**（**12/0/0**；新增 close golden、活动/排队关闭 busy 保护）。
 - `scripts/check_acp.py` + `make check-acp`：真进程 approve（流式 + 权限 +
   **tool_call pending → permission → tool_call_update completed** 顺序断言 +
   写文件 + load + 二轮 prompt）、reject（不写文件）、延迟 turn 中途 cancel
   （`stopReason:"cancelled"`）、**prompt 期间 session/new**、**跨进程 load**、
-  **跨进程 session/resume**、协议负控（`-32700/-32601/-32602`）。
-- 负控：把 `initialize.protocolVersion` 临时改为 2 → `test-acp` 红并点名
-  `protocol version: expected: 1`，还原后 10/0/0。
+  **跨进程 session/resume**、**close-lifecycle**（活动/排队 busy、其他空闲 session 可关闭、磁盘轨不变、关闭后 prompt 拒绝再 load/resume）、协议负控（`-32700/-32601/-32602`）。
+- 本轮 red→green：新增 close 用例在旧实现为 **10/2/0**（未知方法
+  `-32601`），实现后 **12/0/0**；旧 CLI 的 close-lifecycle 因缺少 capability
+  失败，重编后七场景通过。证据：[`iacp-close.log`](../plans/verify/iacp-close.log)。
 
 ## 下一步（I01a-c 剩余）
 
 1. `toolCall.content` 编辑 diff（write/edit 前后文本）与诊断/plan 视图。
-2. `session/close`/`delete`。
+2. `session/delete` 复用既有删除/互斥流程。
 3. Zed UI 取消/恢复真实截图（隔离环境）。
+
+## 会话关闭契约（I01a-c，2026-12-11）
+
+`session/close{sessionId}` 返回 `{}`；空 id 为 `-32602`，重复关闭与未知 id
+幂等成功。活动或排队的该会话返回 `-32000 session is busy`，提示先取消再等
+prompt 响应；其他空闲会话可独立关闭。关闭释放 runtime/会话内存和 observer，
+磁盘事件轨保持原样，随后 `session/load`/`session/resume` 重新装载。
+所有 prompt 在提交时登记 session 身份，完成后撤销；关闭准入覆盖排队窗口。
+
+设计对照：codex `app-server/src/request_processors/thread_lifecycle.rs`
+的 idle unload 保留历史；opencode `cli/src/acp/service.ts` 先 close turn 再
+`detach`；grok-build `session_setup.rs` 的 `close_session_inner` 复用卸载；
+deepseek-harness `packages/acp/acp/src/index.ts` 先 abort/wait 再释放；
+t3code `effect-acp/src/rpc.ts` 对 close/delete 分方法建模。
+本仓采用空闲卸载 + busy 拒绝，保留异步取消为独立操作，读循环无需阻塞等待
+整个 turn；磁盘删除继续走既有 `session delete` 的确认和互斥契约。
+
+开发验证节奏（用户 2026-12-11 确认）：当前以模块实现和定向回归推进，
+本地 scoped commit 保存进展；CI、全量集成与推送集中到阶段落地/发布验收。

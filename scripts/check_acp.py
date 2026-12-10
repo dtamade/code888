@@ -5,6 +5,7 @@ Covers initialize, session/new, streaming updates, session/request_permission
 approve + reject, tool execution, session/load, repeat prompt, cancel during a
 delayed turn, and protocol negative controls. No network: replay/fake providers.
 """
+import glob
 import json
 import os
 import shutil
@@ -346,6 +347,82 @@ def scenario_load_restore():
             c3.proc.kill()
 
 
+def scenario_close_lifecycle():
+    """Close uses the real host, including an active permission barrier."""
+    home, chome, project = home_dirs()
+    write_config(chome, 'permission.rules = '
+                        '["confirm WriteFile \\"acp-approved.txt\\""]\n')
+    fixture = os.path.join(BASE, "seq-close.json")
+    with open(fixture, "w") as f:
+        json.dump(scenario_seq(), f)
+    env = dict(os.environ, HOME=home, CODE888_HOME=chome,
+               CODE888_ACP_PROVIDER="replay", CODE888_REPLAY_FIXTURE=fixture)
+    c = Client(env)
+    try:
+        r = c.request("initialize", {"protocolVersion": 1})
+        if "close" not in r["result"]["agentCapabilities"].get("sessionCapabilities", {}):
+            raise AssertionError("close capability missing")
+        sid = c.request("session/new", {"cwd": project, "mcpServers": []})["result"]["sessionId"]
+        c.send({"jsonrpc": "2.0", "id": 700, "method": "session/prompt",
+                "params": {"sessionId": sid,
+                           "prompt": [{"type": "text", "text": "hold permission"}]}})
+        while True:
+            pending = c.read("permission barrier")
+            if pending.get("method") == "session/request_permission":
+                break
+        idle = c.request("session/new", {"cwd": project, "mcpServers": []})["result"]["sessionId"]
+        if c.request("session/close", {"sessionId": idle}).get("result") != {}:
+            raise AssertionError("idle session did not close during another turn")
+        queued = c.request("session/new", {"cwd": project, "mcpServers": []})["result"]["sessionId"]
+        c.send({"jsonrpc": "2.0", "id": 701, "method": "session/prompt",
+                "params": {"sessionId": queued,
+                           "prompt": [{"type": "text", "text": "queued"}]}})
+        for target in (sid, queued):
+            r = c.request("session/close", {"sessionId": target})
+            if r.get("error", {}).get("code") != -32000:
+                raise AssertionError(f"active/queued session close was allowed: {r}")
+        c.send({"jsonrpc": "2.0", "id": pending["id"],
+                "result": {"outcome": {"outcome": "selected", "optionId": "allow_once"}}})
+        finished = set()
+        while finished != {700, 701}:
+            doc = c.read("settled prompts")
+            if doc.get("id") in (700, 701) and ("result" in doc or "error" in doc):
+                if doc.get("result", {}).get("stopReason") != "end_turn":
+                    raise AssertionError(f"close attempt disturbed a pending prompt: {doc}")
+                finished.add(doc["id"])
+        with open(os.path.join(project, "acp-approved.txt")) as f:
+            if f.read() != "acp-write-ok":
+                raise AssertionError("permission completion lost after close attempts")
+        events = glob.glob(os.path.join(chome, "sessions", "*", sid, "events.jsonl"))
+        if len(events) != 1:
+            raise AssertionError("persisted session missing")
+        with open(events[0], "rb") as f:
+            before = f.read()
+        for _ in range(2):
+            if c.request("session/close", {"sessionId": sid}).get("result") != {}:
+                raise AssertionError("close is not idempotent")
+        with open(events[0], "rb") as f:
+            if f.read() != before:
+                raise AssertionError("close changed persisted event history")
+        doc, _, _, _ = run_prompt(c, sid, 702, "closed session", None)
+        if doc.get("error", {}).get("code") != -32603:
+            raise AssertionError("closed runtime still accepts prompts")
+        for method in ("session/load", "session/resume"):
+            r = c.request(method, {"sessionId": sid, "cwd": project})
+            if "result" not in r:
+                raise AssertionError(f"{method} after close: {r}")
+            doc, _, _, _ = run_prompt(c, sid, 703, "restored session", None)
+            if doc.get("result", {}).get("stopReason") != "end_turn":
+                raise AssertionError(f"prompt after {method}: {doc}")
+            if c.request("session/close", {"sessionId": sid}).get("result") != {}:
+                raise AssertionError("restored session did not close")
+        c.close()
+    finally:
+        if c.proc.poll() is None:
+            c.proc.kill()
+            c.proc.wait(timeout=10)
+
+
 def scenario_negative():
     home, chome, project = home_dirs()
     write_config(chome)
@@ -385,6 +462,7 @@ def main():
                          ("cancel", scenario_cancel),
                          ("new-during-prompt", scenario_new_during_prompt),
                          ("load-restore", scenario_load_restore),
+                         ("close-lifecycle", scenario_close_lifecycle),
                          ("negative", scenario_negative)):
             signal.alarm(120)
             try:
@@ -403,7 +481,7 @@ def main():
         print(f"{len(fails)} gate(s) failed")
         sys.exit(1)
     print("PASS: check-acp (initialize/new/stream/permission/load/cancel/"
-          "fresh-load/session-race/errors)")
+          "fresh-load/session-race/close-lifecycle/errors)")
 
 
 if __name__ == "__main__":

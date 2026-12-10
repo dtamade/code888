@@ -19310,3 +19310,13 @@
 - 结论：复核五项缺口已修；I01a-c 切片 DONE，剩余编辑 diff/close-delete/Zed 取消恢复截图。
 - 下一步：静态/全量门 + CI；随后 I01a-c 剩余或下一卡。
 - 全量门（pinned core 6ddde041）：`FULL=1 make test` **rc=0**（110 套件 0 failed、ttest_entries=4288、test-acp 10/0/0）、`FULL=1 make check` **rc=0**（check-acp 六场景 PASS、check-modules edges=3718、docs/CLI/config/protocol 全绿）；证据 `docs/plans/verify/iacp-c-slice.log`。
+
+
+## R15 — ACP 空闲会话关闭（2026-12-11）
+
+- 时间：开始 2026-12-11 02:20，结束 2026-12-11 02:39（+0800）。
+- 目标：`session/close` 空闲卸载/忙态拒绝，保留磁盘历史，可 load/resume。
+- 改动：`acp.protocol` prompt/session 占用与 close 准入；`acp.host` 锁内移除、锁外卸载；单元/真实进程测试；ACP/CLI/registry/ROADMAP/remediation/CHANGELOG/findings 同步。五仓取舍在 `docs/ide/ACP.md`。
+- 验证：旧实现单元 **10/2/0** → 当前 **12/0/0**；重编 CLI rc=0；`timeout 60 python3 -u scripts/check_acp.py build/bin/code888` **7/0/0**（close 历史字节不变/load/resume）；`check-core` 228/missing0、`check-cli-contract` 193、docs-check/docs-truth/check-modules/followup PASS。重复实现检查约四分钟未出结果后停止，未记通过；本轮未新增通用算法。证据 `docs/plans/verify/iacp-close.log`；只读 core a038c292ab、FPC3.3.1。
+- 结论：close 切片 DONE；本轮本地提交且不推送，CI/全量留阶段落地。未重跑 Zed UI，不声称新增真实编辑器证据。
+- 下一步：R15 复核派生 **I01a-e EOF 所有者生命周期**——`cli.acpops` 排空超时仍释放 server，先补慢任务/排队/权限失败门；之后回 **I01a-d** 工具执行结果呈现。完整卡已写入 remediation，ROADMAP 同指向 I01a-e。

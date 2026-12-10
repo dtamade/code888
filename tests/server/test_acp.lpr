@@ -23,6 +23,7 @@ type
   TFakeHost = class(TInterfacedObject, IAcpHost)
   private
     FCancelled: string;
+    FClosed: string;
     FBroker: IAcpPermissionBroker;
     FCancelEvent: IEvent;
     FActivePromptId: string;
@@ -34,9 +35,11 @@ type
     function Prompt(const AId, AText: string; const AEmit: TAcpUpdateSink;
       out AStopReason, AErr: string): Boolean;
     procedure Cancel(const AId: string);
+    function CloseSession(const AId: string; out AErr: string): Boolean;
     procedure SetPermissionBroker(const ABroker: IAcpPermissionBroker);
     procedure SetUpdateSink(const ASink: TAcpUpdateProc);
     property Cancelled: string read FCancelled;
+    property Closed: string read FClosed;
     property CancelEvent: IEvent read FCancelEvent;
   end;
 
@@ -179,6 +182,13 @@ begin
   FCancelled := AId;
   if AId = FActivePromptId then
     FCancelEvent.SetEvent;
+end;
+
+function TFakeHost.CloseSession(const AId: string; out AErr: string): Boolean;
+begin
+  FClosed := AId;
+  AErr := '';
+  Result := True;
 end;
 
 constructor TPoolExecutor.Create(const APool: IThreadPool);
@@ -610,10 +620,89 @@ begin
   end;
 end;
 
+procedure TestCloseSessionGolden;
+var
+  H: TFakeHost;
+  S: TAcpServer;
+  Doc: IJsonDocument;
+begin
+  ResetCapture;
+  H := TFakeHost.Create;
+  S := TAcpServer.Create(H, @CaptureLine);
+  try
+    S.HandleLine('{"jsonrpc":"2.0","id":30,"method":"session/close","params":{"sessionId":"sess-1"}}');
+    Doc := LastJson;
+    CheckTrue(Doc.Root.ObjectGet('result').IsObject, 'close returns object');
+    CheckEqual('sess-1', H.Closed, 'close dispatched to host');
+    S.HandleLine('{"jsonrpc":"2.0","id":31,"method":"session/close","params":{}}');
+    Doc := LastJson;
+    CheckEqual(Int64(-32602), Doc.Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'close requires session id');
+    S.HandleLine('{"jsonrpc":"2.0","id":32,"method":"initialize","params":{"protocolVersion":1}}');
+    Doc := LastJson;
+    CheckTrue(Doc.Root.ObjectGet('result').ObjectGet('agentCapabilities').
+      ObjectGet('sessionCapabilities').ObjectGet('close').IsObject,
+      'close capability');
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestClosePendingSession;
+var
+  H: TFakeHost;
+  S: TAcpServer;
+  Pool: IThreadPool;
+  Executor: IAcpExecutor;
+  ReqIdx: Integer;
+  Doc: IJsonDocument;
+  IdJson, Line: string;
+begin
+  ResetCapture;
+  Pool := ThreadPool(1);
+  Executor := TPoolExecutor.Create(Pool);
+  H := TFakeHost.Create;
+  S := TAcpServer.Create(H, @CaptureLine, Executor);
+  try
+    S.HandleLine('{"jsonrpc":"2.0","id":40,"method":"session/prompt","params":' +
+      '{"sessionId":"sess-1","prompt":[{"type":"text","text":"ask allow"}]}}');
+    CheckTrue(WaitForMethod('session/request_permission', 0, 5000, ReqIdx),
+      'active permission barrier');
+    Doc := JsonParse(CapturedAt(ReqIdx));
+    IdJson := Doc.Root.ObjectGet('id').RawSlice.ToString;
+    S.HandleLine('{"jsonrpc":"2.0","id":41,"method":"session/prompt","params":' +
+      '{"sessionId":"sess-2","prompt":[{"type":"text","text":"queued"}]}}');
+    S.HandleLine('{"jsonrpc":"2.0","id":42,"method":"session/close","params":{"sessionId":"sess-1"}}');
+    Doc := LastJson;
+    CheckEqual(Int64(-32000), Doc.Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'active session close is busy');
+    S.HandleLine('{"jsonrpc":"2.0","id":43,"method":"session/close","params":{"sessionId":"sess-2"}}');
+    Doc := LastJson;
+    CheckEqual(Int64(-32000), Doc.Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'queued session close is busy');
+    CheckEqual('', H.Closed, 'busy sessions never detached');
+    S.HandleLine('{"jsonrpc":"2.0","id":' + IdJson +
+      ',"result":{"outcome":{"outcome":"selected","optionId":"allow_once"}}}');
+    CheckTrue(WaitForResult(40, ReqIdx + 1, 5000, Line), 'active completes');
+    CheckTrue(WaitForResult(41, ReqIdx + 1, 5000, Line), 'queued completes');
+    CheckTrue(S.WaitIdle(5000), 'all jobs settled');
+    S.HandleLine('{"jsonrpc":"2.0","id":44,"method":"session/close","params":{"sessionId":"sess-2"}}');
+    Doc := LastJson;
+    CheckTrue(Doc.Root.ObjectGet('result').IsObject, 'settled session closes');
+    CheckEqual('sess-2', H.Closed, 'only settled session detached');
+  finally
+    S.HandleLine('{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"sess-1"}}');
+    Pool.Shutdown;
+    S.Free;
+  end;
+end;
+
 begin
   GCaptureMu := Mutex;
   T := TTestSuite.Create('code888.acp.protocol');
   T.Test('initialize golden', @TestInitializeGolden);
+  T.Test('session close golden', @TestCloseSessionGolden);
+  T.Test('session close active and queued guard', @TestClosePendingSession);
   T.Test('session/new golden', @TestSessionNewGolden);
   T.Test('prompt golden', @TestPromptGolden);
   T.Test('cancel notification', @TestCancelNotification);

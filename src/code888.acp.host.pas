@@ -83,6 +83,7 @@ type
     destructor Destroy; override;
     function NewSession(const ACwd: string; out AId, AErr: string): Boolean;
     function LoadSession(const AId, ACwd: string; out AErr: string): Boolean;
+    function CloseSession(const AId: string; out AErr: string): Boolean;
     function Prompt(const AId, AText: string; const AEmit: TAcpUpdateSink;
       out AStopReason, AErr: string): Boolean;
     procedure Cancel(const AId: string);
@@ -497,6 +498,37 @@ begin
   begin
     { Another load won the race; keep the existing session. }
     Rt.Free;
+    Sess.Free;
+  end;
+  Result := True;
+end;
+
+function TAcpRuntimeHost.CloseSession(const AId: string;
+  out AErr: string): Boolean;
+var
+  I, J: Integer;
+  Sess: TAcpSession;
+begin
+  AErr := '';
+  Sess := nil;
+  { Protocol admission excludes queued/active prompts before this detachment. }
+  FSessionsMu.Acquire;
+  try
+    for I := 0 to High(FSessions) do
+      if FSessions[I].Id = AId then
+      begin
+        Sess := FSessions[I];
+        for J := I to High(FSessions) - 1 do
+          FSessions[J] := FSessions[J + 1];
+        SetLength(FSessions, Length(FSessions) - 1);
+        Break;
+      end;
+  finally
+    FSessionsMu.Release;
+  end;
+  if Sess <> nil then
+  begin
+    Sess.Sess.EventObserver := nil;
     Sess.Free;
   end;
   Result := True;

@@ -238,3 +238,12 @@
 - **本机基线（load≈5.7，44 核，BENCH_MIN_MS=100/10 样本；不冻结门限）**：
   `apply-text` median 2.58ms/2000（≈1.29µs/delta）、`apply-100k` 184.2ms、`Inbox.10k` 3.25ms、`Snapshot.copy` 226.8µs/128 块。
 - **边界**：连接面 1/2/8/32（idle CPU/唤醒、控制 p95、增量可见延迟、队列字节峰值、线程数、10 万 delta 堆、下一帧）未做；门限未冻结，不声称预算达标。
+
+
+## 2026-12-11 R15 ACP 空闲关闭
+
+- `acp.protocol` 提交 prompt 即登记 session 身份；host 返回后解除该占用，响应写入结束后才解除整个 job。两个生命周期分别保护 close 准入与 EOF server 存活。
+- `acp.host.CloseSession` 在 session-map 锁内移除堆对象，锁外解除 observer 并销毁；单读循环及单 worker 是当前准入前提。关闭不写磁盘，load/resume 可重新装载。
+- 证据 `docs/plans/verify/iacp-close.log`：旧实现新增单元门 10/2/0 → 12/0/0；真实 CLI 七场景通过，覆盖活动/排队 busy、其他空闲 session、重复 close、历史字节不变与两种恢复。构建依赖只读 core `a038c292ab`，不声称最新 core 或远程 CI 已验。
+- 下一债务 I01a-e：`cli.acpops` 在 EOF 排空返回 false 后仍 `Srv.Free`，worker 可能继续使用 server；先完成安全 join 再回 I01a-d。
+- I01a-d 的设计结论：工具执行结果保存有界 old/new 事实，ACP 消费同一来源；授权通过前不捕获文件内容，同文件多次写入分别归属各 call。引用与完整边界在 remediation 卡。

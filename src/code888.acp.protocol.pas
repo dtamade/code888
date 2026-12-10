@@ -49,6 +49,8 @@ type
     ['{C0DE8880-AC01-4F01-9E11-000000000001}']
     function NewSession(const ACwd: string; out AId, AErr: string): Boolean;
     function LoadSession(const AId, ACwd: string; out AErr: string): Boolean;
+    { Caller guarantees no queued or active prompt for AId. }
+    function CloseSession(const AId: string; out AErr: string): Boolean;
     function Prompt(const AId, AText: string; const AEmit: TAcpUpdateSink;
       out AStopReason, AErr: string): Boolean;
     procedure Cancel(const AId: string);
@@ -78,10 +80,13 @@ type
     FActivePromptId: string;
     FPermissionTimeoutMs: Int64;
     FJobsActive: Integer;
+    FPromptSessions: TStringArray;
     FIdleEvent: IEvent;
     procedure WriteLine(const ALine: string);
-    procedure BeginJob;
+    procedure BeginJob(const ASessionId: string);
+    procedure ReleaseSession(const ASessionId: string);
     procedure EndJob;
+    function SessionBusy(const ASessionId: string): Boolean;
     procedure RunPromptJob(const ASessionId, AText, AReqIdJson: string);
     procedure SubmitPromptJob(const ASessionId, AText, AReqIdJson: string);
     procedure HandleClientResponse(const ADoc: IJsonDocument);
@@ -266,12 +271,33 @@ begin
   WriteLine(B.ToString);
 end;
 
-procedure TAcpServer.BeginJob;
+procedure TAcpServer.BeginJob(const ASessionId: string);
 begin
   FJobsMu.Acquire;
   try
+    SetLength(FPromptSessions, Length(FPromptSessions) + 1);
+    FPromptSessions[High(FPromptSessions)] := ASessionId;
     Inc(FJobsActive);
     FIdleEvent.Reset;
+  finally
+    FJobsMu.Release;
+  end;
+end;
+
+procedure TAcpServer.ReleaseSession(const ASessionId: string);
+var
+  I, J: Integer;
+begin
+  FJobsMu.Acquire;
+  try
+    for I := 0 to High(FPromptSessions) do
+      if FPromptSessions[I] = ASessionId then
+      begin
+        for J := I to High(FPromptSessions) - 1 do
+          FPromptSessions[J] := FPromptSessions[J + 1];
+        SetLength(FPromptSessions, Length(FPromptSessions) - 1);
+        Break;
+      end;
   finally
     FJobsMu.Release;
   end;
@@ -282,11 +308,23 @@ begin
   FJobsMu.Acquire;
   try
     Dec(FJobsActive);
-    if FJobsActive <= 0 then
-    begin
-      FJobsActive := 0;
+    if FJobsActive = 0 then
       FIdleEvent.SetEvent;
-    end;
+  finally
+    FJobsMu.Release;
+  end;
+end;
+
+function TAcpServer.SessionBusy(const ASessionId: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  FJobsMu.Acquire;
+  try
+    for I := 0 to High(FPromptSessions) do
+      if FPromptSessions[I] = ASessionId then
+        Exit(True);
   finally
     FJobsMu.Release;
   end;
@@ -535,25 +573,44 @@ procedure TAcpServer.RunPromptJob(const ASessionId, AText,
   AReqIdJson: string);
 var
   Stop, Err: string;
+  Ok: Boolean;
+  B: IJsonBuilder;
 begin
-  FUpdateSessionId := ASessionId;
   try
-    if FHost.Prompt(ASessionId, AText, @EmitUpdate, Stop, Err) then
+    FJobsMu.Acquire;
+    try
+      FActivePromptId := ASessionId;
+    finally
+      FJobsMu.Release;
+    end;
+    FUpdateSessionId := ASessionId;
+    try
+      Ok := FHost.Prompt(ASessionId, AText, @EmitUpdate, Stop, Err);
+    finally
+      FUpdateSessionId := '';
+      FJobsMu.Acquire;
+      try
+        FActivePromptId := '';
+      finally
+        FJobsMu.Release;
+      end;
+      ReleaseSession(ASessionId);
+    end;
+    { No host access follows; close is safe once the response is received. }
+    if Ok then
     begin
       if Stop = '' then
         Stop := 'end_turn';
-      WriteResult(AReqIdJson, '{"stopReason":"' + Stop + '"}');
+      B := JsonBuilder(128);
+      B.BeginObject;
+      B.Key('stopReason'); B.Str(Stop);
+      B.EndObject;
+      WriteResult(AReqIdJson, B.ToString);
     end
     else
       WriteError(AReqIdJson, -32603, Err);
   finally
-    FUpdateSessionId := '';
-    FJobsMu.Acquire;
-    try
-      FActivePromptId := '';
-    finally
-      FJobsMu.Release;
-    end;
+    { EOF drain includes writing the response, so the server stays alive. }
     EndJob;
   end;
 end;
@@ -563,13 +620,7 @@ procedure TAcpServer.SubmitPromptJob(const ASessionId, AText,
 var
   Job: TAcpJobProc;
 begin
-  FJobsMu.Acquire;
-  try
-    FActivePromptId := ASessionId;
-  finally
-    FJobsMu.Release;
-  end;
-  BeginJob;
+  BeginJob(ASessionId);
   if FExecutor = nil then
   begin
     RunPromptJob(ASessionId, AText, AReqIdJson);
@@ -579,7 +630,13 @@ begin
     begin
       RunPromptJob(ASessionId, AText, AReqIdJson);
     end;
-  FExecutor.Submit(Job);
+  try
+    FExecutor.Submit(Job);
+  except
+    ReleaseSession(ASessionId);
+    EndJob;
+    raise;
+  end;
 end;
 
 function RequestIdJson(const ADoc: IJsonDocument): string;
@@ -654,6 +711,7 @@ begin
       session/resume is served by the same disk-load path as session/load. }
     B.Key('sessionCapabilities'); B.BeginObject;
     B.Key('resume'); B.BeginObject; B.EndObject;
+    B.Key('close'); B.BeginObject; B.EndObject;
     B.EndObject;
     B.Key('promptCapabilities'); B.BeginObject;
     B.Key('image'); B.Bool(False);
@@ -706,6 +764,20 @@ begin
       Exit;
     end;
     WriteResult(AIdJson, '{}');
+    Exit;
+  end;
+
+  if AMethod = 'session/close' then
+  begin
+    Id := ParamsString(ADoc, 'sessionId');
+    if Id = '' then
+      WriteError(AIdJson, -32602, 'sessionId is required')
+    else if SessionBusy(Id) then
+      WriteError(AIdJson, -32000, 'session is busy; cancel and wait for prompt completion')
+    else if not FHost.CloseSession(Id, Err) then
+      WriteError(AIdJson, -32603, Err)
+    else
+      WriteResult(AIdJson, '{}');
     Exit;
   end;
 

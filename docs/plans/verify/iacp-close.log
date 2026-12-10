@@ -1,0 +1,97 @@
+R15 ACP session/close focused evidence — 2026-12-11
+Baseline code888: 29110fa741f1e04a34c0dc6f706358a814e72497 + scoped close diff
+Dependency: read-only nextpas.core a038c292abfe6f34e9b0121bf45db3212e2455e9
+FPC: 3.3.1; Linux; core worktree unchanged by this task.
+No new full-gate/remote CI run for this local development slice.
+
+Unit build: make NEXTPAS_CORE=<above-core>/core "$PWD/build/bin/test_acp"
+Unit run: timeout 30 build/bin/test_acp
+RED (implementation absent; 10 passed, 2 failed, 0 skipped):
+
+
+> code888.acp.protocol (12 tests)
+  + initialize golden
+  x session close golden
+    close returns object
+  x session close active and queued guard (5ms)
+    active session close is busy: expected: -32000
+  actual: -32601
+  + session/new golden
+  + prompt golden
+  + cancel notification
+  + errors golden
+  + permission allow golden (10ms)
+  + permission reject (10ms)
+  + permission timeout (153ms)
+  + cancel during permission (10ms)
+  + cancel other session keeps permission (10ms)
+
+  Slowest tests:
+    153ms  permission timeout
+    10ms  permission allow golden
+    10ms  permission reject
+    10ms  cancel during permission
+    10ms  cancel other session keeps permission
+  10 passed, 2 failed, 0 skipped
+
+GREEN (12 passed, 0 failed, 0 skipped):
+
+
+> code888.acp.protocol (12 tests)
+  + initialize golden
+  + session close golden
+  + session close active and queued guard (10ms)
+  + session/new golden
+  + prompt golden
+  + cancel notification
+  + errors golden
+  + permission allow golden (10ms)
+  + permission reject (10ms)
+  + permission timeout (152ms)
+  + cancel during permission (10ms)
+  + cancel other session keeps permission (10ms)
+
+  Slowest tests:
+    152ms  permission timeout
+    10ms  session close active and queued guard
+    10ms  permission allow golden
+    10ms  permission reject
+    10ms  cancel during permission
+  12 passed, 0 failed, 0 skipped
+
+Real process RED (old CLI; 6 scenarios passed, 1 failed):
+ok: acp approve
+ok: acp reject
+ok: acp cancel
+ok: acp new-during-prompt
+ok: acp load-restore
+FAIL: acp close-lifecycle: close capability missing
+ok: acp negative
+1 gate(s) failed
+
+CLI rebuild: make NEXTPAS_CORE=<above-core>/core code888; rc=0
+code888.tui.launch.pas(530,45) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+Linking /home/dtamade/projects/code888/build/bin/code888
+1040414 lines compiled, 72.8 sec, 14897776 bytes code, 8684872 bytes data
+3545 warning(s) issued
+616 note(s) issued
+
+Real process GREEN command: timeout 60 python3 -u scripts/check_acp.py build/bin/code888
+7 scenarios passed, 0 failed, 0 skipped:
+ok: acp approve
+ok: acp reject
+ok: acp cancel
+ok: acp new-during-prompt
+ok: acp load-restore
+ok: acp close-lifecycle
+ok: acp negative
+PASS: check-acp (initialize/new/stream/permission/load/cancel/fresh-load/session-race/close-lifecycle/errors)
+
+Test count: sh scripts/gen-test-count.sh --check; PASS (4290 entries)
+Whitespace: git diff --check; rc=0
+
+Focused static gates (same code state):
+- make NEXTPAS_CORE=<above-core>/core check-core check-cli-contract docs-check check-docs-truth check-modules: each completed PASS; core 228 capabilities/missing 0, CLI 193 assertions, modules 379 units/3718 edges.
+- check-followup completed PASS as docs-check prerequisite.
+- check-duplication was stopped after about four minutes without a result; NOT a pass. No generic utilities were added; prior 29110fa7 slice recorded its full-gate PASS separately in iacp-c-slice.log.
+- Final make docs-check after documentation updates: rc=0, all relative links OK.

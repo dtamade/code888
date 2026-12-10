@@ -8,6 +8,12 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-11 — ACP 空闲会话关闭
+
+- `session/close{sessionId}` 空闲卸载 runtime/observer/会话内存并保留磁盘历史；未知/重复幂等，空 id `-32602`，活动/排队 session 返回 `-32000` busy，随后可 load/resume。
+- prompt 提交即登记 session 占用，host 返回后释放占用；EOF 排空计数覆盖响应写入，避免 close/销毁碰到尚在用的 worker。
+- 定向覆盖：close golden、活动/排队 busy、其他空闲会话关闭、历史字节不变、关闭后 prompt 拒绝以及 load/resume 后成功；CI/全量留阶段落地，当前本地提交。
+
 ## 2026-12-11 — I01a 复核修复 + I01a-c 切片（resume/tool 事件/并发安全）
 
 - 权限取消按 session 隔离：`session/cancel` 只解除目标会话在等的权限；ID 从 `FPendingSessionId` 单源匹配（他会话/空闲 cancel 不再误伤）。
