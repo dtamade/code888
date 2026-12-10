@@ -1,0 +1,477 @@
+R19 / I01a-d3 runtime result normalization preserves applied facts
+Baseline: 6383f437; clean one main worktree at start.
+Environment: Linux; FPC3.3.1; read-only core a038c292abfe6f34e9b0121bf45db3212e2455e9.
+Scope: runtime.turn + real tests/phase1 tools, docs. No core/config/CLI/public API change.
+No push/new CI/project-wide full gate/new Zed UI claim.
+Production compilation retains existing deprecation warnings; build rc0.
+
+Initial fixture compile red: tests referenced nonexistent TToolResult.Stage. Fixed assertion to formal [Executing]/[Authorizing] error prefixes before behavior RED.
+
+
+=== Behavior RED on previous normalization: build rc0; build/bin/test_phase1 --filter="runtime file facts" rc1; 4/3/0 ===
+
+
+> code888.phase1 (251 tests)
+  x runtime file facts partial failure (2.54s)
+    runtime retains applied snapshot
+  x runtime file facts fulfilled error (639ms)
+    runtime retains applied snapshot
+  x runtime file facts empty error (755ms)
+    runtime retains applied snapshot
+  + runtime file facts dry run (872ms)
+  + runtime file facts denied (809ms)
+  + runtime file facts success (740ms)
+  + runtime file facts consecutive writes (928ms)
+
+  Slowest tests:
+    2.54s  runtime file facts partial failure
+    928ms  runtime file facts consecutive writes
+    872ms  runtime file facts dry run
+    809ms  runtime file facts denied
+    755ms  runtime file facts empty error
+  4 passed, 3 failed, 0 skipped
+
+
+=== Shared normalizer GREEN: build rc0, same filter rc0; 7/0/0 ===
+
+
+> code888.phase1 (251 tests)
+  + runtime file facts partial failure (203ms)
+  + runtime file facts fulfilled error (238ms)
+  + runtime file facts empty error (266ms)
+  + runtime file facts dry run (187ms)
+  + runtime file facts denied (207ms)
+  + runtime file facts success (288ms)
+  + runtime file facts consecutive writes (939ms)
+
+  Slowest tests:
+    939ms  runtime file facts consecutive writes
+    288ms  runtime file facts success
+    266ms  runtime file facts empty error
+    238ms  runtime file facts fulfilled error
+    207ms  runtime file facts denied
+  7 passed, 0 failed, 0 skipped
+
+
+=== Add real model-body truncation gate: build rc0, same filter rc0; 8/0/0 ===
+
+
+> code888.phase1 (252 tests)
+  + runtime file facts partial failure (877ms)
+  + runtime file facts fulfilled error (837ms)
+  + runtime file facts empty error (1.05s)
+  + runtime file facts dry run (753ms)
+  + runtime file facts denied (793ms)
+  + runtime file facts success (696ms)
+  + runtime file facts consecutive writes (743ms)
+  + runtime file facts truncated body (805ms)
+
+  Slowest tests:
+    1.05s  runtime file facts empty error
+    877ms  runtime file facts partial failure
+    837ms  runtime file facts fulfilled error
+    805ms  runtime file facts truncated body
+    793ms  runtime file facts denied
+  8 passed, 0 failed, 0 skipped
+
+
+=== Negative control: normalizer clears FileChanges after error construction; build rc0; same filter rc1; 5/3/0 ===
+
+
+> code888.phase1 (252 tests)
+  x runtime file facts partial failure (700ms)
+    runtime retains applied snapshot
+  x runtime file facts fulfilled error (879ms)
+    runtime retains applied snapshot
+  x runtime file facts empty error (738ms)
+    runtime retains applied snapshot
+  + runtime file facts dry run (1.00s)
+  + runtime file facts denied (712ms)
+  + runtime file facts success (626ms)
+  + runtime file facts consecutive writes (702ms)
+  + runtime file facts truncated body (1.11s)
+
+  Slowest tests:
+    1.11s  runtime file facts truncated body
+    1.00s  runtime file facts dry run
+    879ms  runtime file facts fulfilled error
+    738ms  runtime file facts empty error
+    712ms  runtime file facts denied
+  5 passed, 3 failed, 0 skipped
+
+Restored exact runtime.turn source sha256=80db4355151bf72b8ab29ef886539f69b9f9aaabe7802e770d6daa0ecbe1ea21.
+
+Final restored build rc0:
+make NEXTPAS_CORE=/home/dtamade/.grok-gate-tmp/core-main-wt/core "$PWD/build/bin/test_phase1" "$PWD/build/bin/test_runtime" "$PWD/build/bin/test_parallel" "$PWD/build/bin/test_acp"
+Each suite run by timeout600 build/bin/<suite>; all rc0. Build reports test_acp up-to-date via dependency closure (no affected dependency rebuild needed).
+
+
+Phase1: all named test/status lines retained; unrelated CLI fixture stdout/stderr omitted.
+
+
+=== test_phase1 rc0 ===
+> code888.phase1 (252 tests)
+  + core facade linked
+  + protocol types
+  + fake provider deltas + fold
+  + runtime fold main path D21
+  + runtime requires bind
+  + R830 turn guard text single-source
+  + runtime persist turn writes jsonl (135ms)
+  + runtime cancel writes session_state (46ms)
+  + session events.jsonl persist D19 (32ms)
+  + session LoadSessionById scan (45ms)
+  + cli parse
+  + cli resume missing exit 1
+  + cli resume corrupt exit 2 (22ms)
+  + cli continue empty exit 1
+  + cli continue ok exit 0 (65ms)
+  + cli -s corrupt exit 2 (39ms)
+  + cli fetch config keys (K3)
+  + T23 CLI model selection (1.35s)
+  + cli build analyze perm ctx single point (M11/D-Deep7)
+  + cli session list format + parse (D19)
+  + cli worktree parse (B154)
+  + cli worktree pure format (B154)
+  + cli export parse (k18)
+  + cli permission rules parse (P2 knife-1)
+  + cli breakpoint parse (P3-bpcli)
+  + cli breakpoint options (P3-bpcli)
+  + P2-134 cli duplicate prefix single-source
+  + R711 cli duplicate globals single-source
+  + P2-143 cli duplicate-direct single-source
+  + P2-135 cli requires suffix single-source
+  + P2-144 cli requires-direct single-source
+  + P2-145 cli session-required single-source
+  + P2-146 cli breakpoint-required single-source
+  + P2-147 cli mutex-pair single-source
+  + R703 cli export-switch duplicate single-source
+  + P2-148 cli domain-validity single-source
+  + P2-149 cli daemon-port-invalid single-source
+  + P2-136 cli unknown prefix single-source
+  + R827 server-daemon err line single-source
+  + R828 cli session err line single-source (22ms)
+  + P2-137 cli uds-tcp mutex single-source
+  + P2-138 cli tcp pair single-source
+  + P2-139 cli port-invalid single-source
+  + P2-140 cli unknown-endpoint single-source
+  + P2-141 cli unknown-export-state single-source
+  + P2-142 cli uds-path single-source
+  + cli breakpoint prescan (P3-bpcli)
+  + cli breakpoint params json (P3-bpcli)
+  + cli breakpoint list text (P3-bpcli)
+  + cli jobs parse (P2-9)
+  + cli jobs list text (P2-9)
+  + cli turn cancel parse (P2-40)
+  + cli turn cancel params (P2-40)
+  + cli worktree apply mode pure (B172)
+  + runtime default perm ctx factory (M13 assemble)
+  + runtime permission profile from config (M13/D-Deep7)
+  + permission profile without env view (D4)
+  + server trusted profile warning (B79)
+  + cli restore session workspace (M7xD19 knife-1) (174ms)
+  + cli doctor binary present (B25)
+  + cli doctor diag rows (B64) (21ms)
+  + daemon limits snapshot line (F-H) (26ms)
+  + cli doctor row wording (B77)
+  + cli safe port parse (B94)
+  + cli loopback address (B100)
+  + cli daemon options strict (B164)
+  + cli lan bind class (M14-L5-2)
+  + cli lan dial host (M14-L5-2)
+  + cli lan non-loopback parity (M14-L5-2)
+  + cli tcp endpoint options (M14-L5-2 T-X2)
+  + cli tui uds override options (P2-15)
+  + cli state options tcp (M14-L5-2 T-X2)
+  + cli rewind options (T-32)
+  + cli replay options (R906)
+  + R913 verify repair options
+  + cli completion (M11)
+  + H15 user config not project layer
+  + env allowlist schema consistency (D3)
+  + hub exec schema keys (L6)
+  + cli status_line schema (K40) (1ms)
+  + cli analyze runs (M11) (208ms)
+  + cli analyze routing pure (L2-A D5)
+  + cli analyze turn err to exit (L2-A D7)
+  + P2-159 daemon turn texts single-source
+  + cli output-last-message stripped (B177) (240ms)
+  + cli analyze honors session flags (B178) (1.39s)
+  + cli exec context report text (B189)
+  + cli completion words (B191)
+  + cli completion zsh (B192)
+  + workflow cli parse (T-31)
+  + workflow cli e2e (T-31) (2.28s)
+  + session rewind cli e2e (T-32) (2.01s)
+  + session recover cli e2e (T-32) (4.44s)
+  + tui trusted profile confirm (M7xD19 knife-8)
+  + tui launch project roots resolve (R7)
+  + tui launch presentation config resolve (t13r) (4ms)
+  + runtime apply config (M8/M9) (6ms)
+  + runtime apply config defaults (M8/M9) (10ms)
+  + runtime exec timeout config (S12) (108ms)
+  + runtime exec cancel mid-run kills (B65) (207ms)
+  + runtime turn completion states (B66) (2ms)
+  + runtime sandbox mode parse single point (D29)
+  + runtime exec context compare (M7xD19 knife-4)
+  + runtime logical root assembly (M7xD19 knife-5) (598ms)
+  + runtime canonical root symlink guard (M7xD19 knife-6) (602ms)
+  + runtime invalid tool input (S11)
+  + R924 runtime malformed tool input
+  + R924 malformed input skips approval
+  + R925 runtime incomplete tool input
+  + R927 content filter fails turn
+  + R929 length truncated text fails turn
+  + runtime tools inject (Phase 3) (370ms)
+  + runtime tool exec loop (S3) (1.65s)
+  + runtime subagent nested turn (S32) (707ms)
+  + runtime subagent deny feedback (B85) (891ms)
+  + runtime subagent plan audit (B86) (697ms)
+  + runtime subagent confirm ladder (B87) (2.87s)
+  + runtime subagent cancel mid drain (B62) (601ms)
+  + runtime plan confirm (B3b) (5ms)
+  + runtime main confirm ladder (B88) (2ms)
+  + K73 drain measures multi think windows
+  + K75 retry hint clamped
+  + K72 subagent break retries succeeds (1ms)
+  + K72 subagent break budget exhausted (1ms)
+  + K72 subagent non-transport not retried (1ms)
+  + K78 resilient first try ok
+  + R927 k78 content filter
+  + R929 k78 truncated text
+  + K78 resilient fold error no retry
+  + K78 resilient transport retry then ok
+  + K78 run text no tools placeholder
+  + K78 run text budget gate
+  + subagent plan audit payload shapes (B128)
+  + subagent async turn cancel legs (B128)
+  + K78 run text unknown tool loop
+  + K79 hook payload tool builders
+  + K79 hook payload session budget
+  + K80 queue bookkeeping
+  + K80 rebuild from events
+  + R708 rebuild dup empty
+  + K83 retry note text
+  + K83 retry note error path
+  + K83 retry note transport path
+  + K88 retry remain now
+  + K88 snapshot remain projection
+  + K85 set session title
+  + runtime file facts partial failure (634ms)
+  + runtime file facts fulfilled error (360ms)
+  + runtime file facts empty error (271ms)
+  + runtime file facts dry run (308ms)
+  + runtime file facts denied (305ms)
+  + runtime file facts success (1.12s)
+  + runtime file facts consecutive writes (1.76s)
+  + runtime file facts truncated body (1.00s)
+  + runtime tool permission denied (S3) (597ms)
+  + runtime tool parallel exec (S5) (760ms)
+  + runtime tool write not parallel (S5) (1.02s)
+  + runtime tool confirm approved (S10) (683ms)
+  + runtime tool confirm denied (S10) (557ms)
+  + runtime tool confirm cached (S10) (804ms)
+  + runtime tool confirm always settles (S10/F-F) (811ms)
+  + runtime always does not cover high risk (R-B34) (795ms)
+  + approval concurrency (R-B43) (1ms)
+  + runtime once confirm not cached (R-B35) (805ms)
+  + runtime non-exec always settles (R-B36) (1.02s)
+  + runtime non-exec always scoped by path (R-B36) (846ms)
+  + runtime tool confirm callback fail (S10) (1.3s)
+  + runtime budget tokens (M8 S11) (2ms)
+  + runtime input queue admit/run order (M8 ①)
+  + runtime input queue events (M8 ①)
+  + runtime input queue cancel preserves (M8 ①)
+  + runtime input queue restore (M8 ①)
+  + runtime input queue runturn compat (M8 ①)
+  + runtime budget weighted (M8 ②)
+  + runtime budget warn event (M8 ②)
+  + runtime budget warn once per turn (M8 ②) (5ms)
+  + runtime budget tools (M8 S11) (1ms)
+  + runtime provider error to failed (M8 S12)
+  + runtime step limit (M8 S13) (1ms)
+  + turn host-lacks text single-source (P2-104)
+  + turn subhost-nil text single-source (P2-108)
+  + runtime doom-loop ask stop (M8 ③) (1ms)
+  + runtime doom-loop ask continue (M8 ③) (2ms)
+  + runtime doom-loop no callback stops (M8 ③) (1ms)
+  + runtime subagent registry (M8 ④) (1ms)
+  + runtime subagent registry fail (M8 ④) (1ms)
+  + K77 subagent registry lifecycle
+  + K77 subagent registry end states
+  + K77 subagent registry bounds+reset
+  + runtime pre-tool blocked (M10 S4)
+  + runtime pre-tool blocked w/ external executor (M10 §3.2) (1ms)
+  + runtime pre-tool stop (M10 S4)
+  + runtime hook config (M10 S5) (6ms)
+  + runtime retry rate limited (M8 S14)
+  + runtime retry transport (M8 S14)
+  + K71 stream break retries succeeds
+  + K71 stream break budget exhausted
+  + K71 non-transport break not retried
+  + runtime retry context overflow no (M8 S14)
+  + runtime retry event retry-after (M8 S14)
+  + runtime retry backoff cap event (M8 S14) (5ms)
+  + runtime retry cancel during backoff (M8 S14)
+  + runtime retry re-infer (M8 S14) (1ms)
+  + runtime retry exhausted (M8 S14)
+  + runtime compaction disabled (M8 S15)
+  + runtime compaction succeeds (M8 S15)
+  + runtime compaction exhausted (M8 S15)
+  + runtime compaction summary fails (M8 S15)
+  + runtime compaction cancel mid summary (B63) (5ms)
+  + runtime stream observer main (M8 S16)
+  + runtime stream observer re-infer (M8 S16) (1ms)
+  + runtime stream observer compaction (M8 S16)
+  + runtime hooks session start/end (M10 S2)
+  + runtime hooks budget exhausted (M10 S2) (1ms)
+  + runtime hooks pre/post order (M10 S2)
+  + R832 hook kind text single-source
+  + runtime hooks denied no fire (M10 S2) (1ms)
+  + RB3 apply provider config (1ms)
+  + R-B60 provider injection clearable
+  + R-B60 RunCli does not leak injection (1ms)
+  252 passed, 0 failed, 0 skipped
+
+
+=== test_runtime rc0 ===
+
+
+> steer (25 tests)
+  + box fifo order
+  + box cap drops oldest
+  + clear resets dropped
+  + target strings
+  + drain records message
+  + blank steer rejected
+  + stNext queues
+  + mid-turn redirect re-infers
+  + cancel preserves steer
+  + R-B82 cancel keeps partial output (5ms)
+  + MC3 activity live snapshot (5ms)
+  + K2 host small interfaces
+  + K2.3 bounded parity
+  + narrow surface ports (8+5)
+  + turn allowed gate surface (H-E) (10ms)
+  + segment scope sync (MC1.0)
+  + segment scope sync failure (MC1.0)
+  + segment scope async reuse (MC1.0)
+  + segment scope immediate done (MC1.0)
+  + L6 BuildExecCtx overlays limits
+  + E sandbox default opportunistic
+  + E engine oom protection once
+  + E quota overlay via BuildExecCtx
+  + budget deduct nil fails closed (R-G10)
+  + R-B20 needs-confirm gate
+
+  Slowest tests:
+    10ms  turn allowed gate surface (H-E)
+    5ms  R-B82 cancel keeps partial output
+    5ms  MC3 activity live snapshot
+  25 passed, 0 failed, 0 skipped
+
+
+=== test_parallel rc0 ===
+
+
+> parallel (8 tests)
+  + wave plan parallel groups
+  + wave plan barriers and paths
+  + wave plan channel/global caps
+  + wave plan overhead <=2ms/batch (1ms)
+  + turn parallel wall ~ max (403ms)
+  + turn mixed read/write exclusive (181ms)
+  + turn same-path writes serial (81ms)
+  + turn event order deterministic (42ms)
+
+  Slowest tests:
+    403ms  turn parallel wall ~ max
+    181ms  turn mixed read/write exclusive
+    81ms  turn same-path writes serial
+    42ms  turn event order deterministic
+    1ms  wave plan overhead <=2ms/batch
+  8 passed, 0 failed, 0 skipped
+
+
+=== test_acp rc0 ===
+
+
+> code888.acp.protocol (14 tests)
+  + initialize golden (1ms)
+  + EOF drain retains active and skips queued (51ms)
+  + EOF drain waits for response write (50ms)
+  + session close golden
+  + session close active and queued guard (10ms)
+  + session/new golden
+  + prompt golden
+  + cancel notification
+  + errors golden
+  + permission allow golden (10ms)
+  + permission reject (10ms)
+  + permission timeout (153ms)
+  + cancel during permission (10ms)
+  + cancel other session keeps permission (10ms)
+
+  Slowest tests:
+    153ms  permission timeout
+    51ms  EOF drain retains active and skips queued
+    50ms  EOF drain waits for response write
+    10ms  session close active and queued guard
+    10ms  permission allow golden
+  14 passed, 0 failed, 0 skipped
+
+
+=== make NEXTPAS_CORE=<same core>/core docs-check check-docs-truth check-modules rc0 ===
+light_targets=29
+light_binaries=130
+ttest_entries=4318
+light_list=test-protocol test-outcome test-acp test-inbox test-usage test-session test-session-gc test-provider test-catalog test-permission test-git test-secrets test-auth test-init test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
+gen-test-count: PASS
+PASS: tui-suites-check (75 suites: tui-suites.txt == Makefile test-tui ∪ test-tui-nested; run-tui-shards.sh reads the list)
+check-editor-plan: ledger ids=129 unique=129
+check-editor-plan: cards=63 unique=63
+check-editor-plan: card fields missing=0
+check-editor-plan: §9 ids=129 missing=0 extra=0
+check-editor-plan: tasks in §9 not cards=0
+check-editor-plan: cards not in §7=0
+check-editor-plan: cards not in §10.10=0
+PASS: check-editor-plan
+docs: all relative links OK
+PASS: check-docs-truth
+check-followup: PASS (src/ 零后刀/FOLLOW-UP 标记)
+check-modules: 381 单元依赖方向朝内、RTL 干净、core 门面 TC-DEP 收敛
+check-modules: programs/tests/benchmarks RTL 干净（豁免：tests/provider/test_provider.lpr）
+check-modules: retired surface gone (Bridge*8/SetSandboxMode/PlaceImageEncoded zero hits)
+check-modules: K16c retired shims gone (TRuntime*31/ws-wo*19 zero hits)
+check-modules: K16c fat bridge confined (RegisterFatBridge only in tools.assemble)
+check-modules: T2 dirty/invert/theme single-source (anim Full, no StyleInverted, explicit theme)
+check-modules: T4 approval single-source (view.approval present, no new refs to old permission/plan/question)
+check-modules: G12 call-site convergence (IRuntimePort confined, loop as-free, block explicit)
+check-modules: D2 tui-server single exception (udssnap only)
+check-modules: G13 image cap single-source (64MB zero consumers)
+check-modules: git new API single-source (StatusDetailed/DiffWorkingTreeEx/DiffWithOptions, no legacy calls)
+check-modules: W2 session single-source (index no facade cycle, no direct track writes, TUI via facade)
+check-modules: D37 frozen (16/144, all lanes + 30s + prefix + dispatch single-source + name exceptions + global-first order)
+check-modules: pool wiring single-source (registry + TUI exempt + subagent default-via-registry)
+check-modules: T7 bare System.* converged (text fold family zero, non-intrinsic frozen <= 33)
+check-modules: T7 editor family pure (no workspace.git/provider/runtime deep deps)
+check-modules: registry coverage (all code888 units registered, no stale rows)
+check-modules: allowlist body freshness PASS — module-allowlist: body 最新 — edges=3738 rows=3733 semantic=12
+check-modules: PASS (all rules + allowlist v2 + body fresh)
+
+
+=== Source fingerprints ===
+80db4355151bf72b8ab29ef886539f69b9f9aaabe7802e770d6daa0ecbe1ea21  src/code888.runtime.turn.pas
+1e417dcd7b174c3bf245eea989b9a6ffdd6a9148ea6f98c250b0eb3996137e8b  tests/phase1/test_phase1.lpr
+
+Conclusion: phase1 252 + runtime25 + parallel8 + ACP14 =299 passed/0 failed/0 skipped.
+Eight new real-runtime file-facts cases: partial error, fulfilled/error, empty-error fallback,
+dry-run, denied, success, consecutive writes, long-body truncation. All compare result->
+message_appended->free runtime/session->modify disk->LoadSession exact snapshot/id/error.
+Remaining I01a-d4: full-target locks including delete, LogicalRoot identity and ordered
+acquisition/cancellation cleanup; first tools pure ParseUnifiedPatch target extraction,
+then runtime lane integration and real two-session barrier tests. ACP diff remains OPEN.
+
+After final ROADMAP/remediation/progress/evidence sync:
+make NEXTPAS_CORE=<same read-only core>/core docs-check check-docs-truth
+rc0; GEN4318; all relative links OK; docs-truth PASS; git diff --check rc0.

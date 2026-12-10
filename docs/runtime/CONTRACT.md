@@ -969,6 +969,15 @@ function GetState: SessionSnapshot;
 
 ## 6. 错误契约
 
+### 已执行工具结果归一化（I01a-d3）
+
+串行 RunOneToolCall 与并行 ExecuteWaveSlot 共享同一执行后归一化：成功设置 call id；Invoke=False / Ok=False 仍按旧阶段/错误/缺失错误 fallback 构造模型错误正文，并保留工具实际返回的 owned FileChanges。前置权限/pre-hook/schema/lane 拒绝保持无快照；截断只改正文；Part/message_appended 与 session 恢复保存同一 owned 值。runtime 无文件重读、无事实重建，不改现有 wire/config/API。
+
+五仓选择（2026-12-11，源码已打开）：codex `core/src/tools/handlers/apply_patch.rs` 的错误分支仍传 committed_delta，采用；grok-build `implementations/codex/apply_patch/tool.rs` 的 ApplicationError 与 output.rs 文件结果分离，保留错误分类而让本仓已应用事实独立拥有；opencode `acp/permission.ts::withCompletedDiffs` 以metadata投影且拒脚本事后归因，采用结果透传边界；deepseek-harness `tools/src/presentation.ts::DiffResultView` 的完成态显示与正文分离，采用；t3code `provider-opencode/src/server/toolItems.ts` 的 failed状态与完成metadata可并存，采用。每项均通过本仓 protocol/types 消费，零对照仓编译依赖。
+
+验证从真实 RunTurnText→生产 ApplyPatch/WriteFile→结果消息/事件→释放runtime/session→LoadSession：部分失败、履约True+结果失败、False空错fallback、成功、连续覆盖、dry-run、拒绝与输出截断。两个失败适配器仅改变生产工具的Boolean/错误文本，长正文适配器仅扩模型正文；事实和写盘都来自真实工具。下一债务 d4 多目标路径锁独立推进，ACP diff保持后继。
+
+
 - `ToolResult.error` 必须包含阶段（Inferring / Authorizing / Executing）
 - `WorkspaceOpFailed` 必须包含恢复建议
 - 未 `BindSession` 就 `RunTurn*` → 明确失败（不可静默 nil）

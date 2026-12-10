@@ -82,6 +82,8 @@ RefreshStatus | CancelOp
 | `GetState` | `function GetState(): SessionSnapshot` | 只读快照，供 TUI/UI | [CONTRACT.md](CONTRACT.md) §3 |
 | `AgentState` | 枚举（Idle…PausedWorkspace） | 显式 FSM 状态全集 | [CONTRACT.md](CONTRACT.md) §2 |
 
+执行后的工具错误归一化保留工具返回的 `FileChanges`：串行与并行 worker 共用私有归一化函数，正文截断、事件与会话恢复沿同一 owned 快照。部分成功的补丁保持错误状态及已应用事实；权限拒绝、dry-run 没有 applied facts。runtime 无磁盘重读，模型正文/API/config 保持原约定；见 CONTRACT §6。
+
 完整不变量与错误契约见 **[CONTRACT.md](CONTRACT.md)**。状态图见 **[ARCHITECTURE.md](ARCHITECTURE.md)** §6。门测与覆盖对照见 **[tests/focused-gate.md](tests/focused-gate.md)**。
 
 ## 4. 典型用法

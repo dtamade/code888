@@ -876,6 +876,26 @@ begin
   Result := True;
 end;
 
+procedure NormalizeInvokedToolResult(const ACallId: string; AInvokeOk: Boolean;
+  var AResult: TToolResult);
+var
+  FileChanges: TOwnedJson;
+  ErrorText: string;
+begin
+  if AInvokeOk and AResult.Ok then
+  begin
+    AResult.Id := ACallId;
+    Exit;
+  end;
+  FileChanges := AResult.FileChanges;
+  if AInvokeOk or (AResult.Error <> '') then
+    ErrorText := AResult.Error
+  else
+    ErrorText := code888.runtime.subagent.SubagentToolReturnedFalseText;
+  AResult := MakeToolResultError(ACallId, esExecuting, ErrorText);
+  AResult.FileChanges := FileChanges;
+end;
+
 function TTurnRunner.RunOneToolCall(const ACall: TToolCall;
   out APart: TPart; var AHookStop: Boolean): Boolean;
 var
@@ -1063,19 +1083,7 @@ begin
     end
     else
       InvokeOk := Invoke(FToolCtx.AcquireToolCtx(), InputVal, ToolRes);
-    if InvokeOk then
-    begin
-      ToolRes.Id := ACall.Id;
-      if not ToolRes.Ok then
-        ToolRes := MakeToolResultError(ACall.Id, esExecuting, ToolRes.Error);
-    end
-    else
-    begin
-      if ToolRes.Error <> '' then
-        ToolRes := MakeToolResultError(ACall.Id, esExecuting, ToolRes.Error)
-      else
-        ToolRes := MakeToolResultError(ACall.Id, esExecuting, code888.runtime.subagent.SubagentToolReturnedFalseText);
-    end;
+    NormalizeInvokedToolResult(ACall.Id, InvokeOk, ToolRes);
   finally
     ReleaseFileLane;
   end;
@@ -1498,18 +1506,7 @@ begin
       end
       else
         InvokeOk := S^.Invoke(FToolCtx.AcquireToolCtx(), InputVal, ToolRes);
-      if InvokeOk then
-      begin
-        ToolRes.Id := S^.Call.Id;
-        if not ToolRes.Ok then
-          ToolRes := MakeToolResultError(S^.Call.Id, esExecuting,
-            ToolRes.Error);
-      end
-      else if ToolRes.Error <> '' then
-        ToolRes := MakeToolResultError(S^.Call.Id, esExecuting, ToolRes.Error)
-      else
-        ToolRes := MakeToolResultError(S^.Call.Id, esExecuting,
-          code888.runtime.subagent.SubagentToolReturnedFalseText);
+      NormalizeInvokedToolResult(S^.Call.Id, InvokeOk, ToolRes);
       S^.ToolRes := ToolRes;
     finally
       FileLaneRelease(S^.Lane, FTeam.SchedGate, FTeam.PathLocks);

@@ -19350,3 +19350,13 @@
 - 验证：真实写门 **1/2/0** 红→3/0/0；真实 patch **5/4/0** 红→9/0/0；BOM前像 **0/1/0** 红→新增事实门 **11/0/0**。最终移除生产旧像负控 **6/5/0**→逐字节还原后 `make NEXTPAS_CORE=<只读core>/core test-tools docs-check check-docs-truth check-modules` rc0：tools **416/0/0**、k8 **7/0/0**，permission 真runtime定向 **1/0/0**，合计 **424/0/0**；core233/missing0，381 units/3738 edges，GEN4310。证据 `docs/plans/verify/ifilefacts-tools.log`；既有deprecated警告保留，无编译错误。
 - 结论：I01a-d2 tools 切片 DONE；真实不可读/二进制/坏UTF8/大小/总量/数量/失败/dry-run 均有门。无 core 源改动、无新配置或 CLI，无迁移；本地提交、不推送/不跑CI，无新增 Zed UI 证据。
 - 下一步：**I01a-d3 runtime 错误封装保留已应用事实**：`RunOneToolCall` 的 MakeToolResultError 会抹掉 partial FileChanges，先写真实补丁部分失败→会话结果失败门；随后 **I01a-d4 多目标路径锁**（现仅首目标）→ACP/Zed diff。两卡问题/根因/范围/门/完成标准已入 remediation，ROADMAP同向。
+
+
+## R19 — runtime 错误归一化保留文件事实（2026-12-11）
+
+- 时间：开始 2026-12-11 03:32，结束 2026-12-11 03:42（+0800）。
+- 目标：I01a-d3 归一化错误时保留已执行工具的FileChanges，事件/释放后恢复同值。
+- 改动：`runtime.turn.NormalizeInvokedToolResult` 私有单源替代串行/并行worker两处重复；调用Boolean/Ok/error三态保持旧语义，owned快照透传；八项真实runtime/工具/落盘恢复门。CONTRACT §6五仓、README/门测、CHANGELOG/ROADMAP/remediation同步；基线6383f437干净单main，无core改动。
+- 验证：初测因测试误用不存在Stage字段编译失败，改为正式阶段前缀断言；行为先红 **4/3/0**（三条错误分支丢快照）→ **7/0/0**，补输出截断 **8/0/0**。移除共享函数快照回填负控 **5/3/0**→逐字节恢复，重编后phase1 **252/0/0**、runtime **25/0/0**、parallel **8/0/0**、ACP **14/0/0**，合计 **299/0/0**。`make NEXTPAS_CORE=<只读a038c292ab>/core docs-check check-docs-truth check-modules` rc0（GEN4318，381 units/3738 edges）；core233/缺0沿用R18证据。`git diff --check` rc0；证据 `docs/plans/verify/ifilefacts-runtime.log`。
+- 结论：I01a-d3 DONE，本地提交、不推送/不跑CI/不重跑全项目；真实snapshot来自工具，runtime无文件读取/重建，模型正文与公开API/config保持，无迁移。无新增编辑器UI证据。
+- 下一步：**I01a-d4 多目标补丁路径锁**，证据 `tools.flock.PatchFirstPath` 只取首个非devnull目标，纯删除零锁；`runtime.turn.filelane.FileLaneAcquireBudget` 相对路径直接入表，未接LogicalRoot。先tools复用ParseUnifiedPatch做全目标纯提取门，再runtime统一身份/排序取锁/取消释放/双会话屏障；之后ACP/Zed diff。主卡/ROADMAP同向，D01b/E02外部阻塞维持。

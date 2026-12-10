@@ -277,3 +277,12 @@
 - 失败优先额外发现并修复：patch 的 OrigEOL 在新建分支继承上一文件；core.ReadFileText 会剥UTF8 BOM/解码UTF16，呈现前像必须单独走原字节受限读取。BOM原像保持，UTF16侧显式unknown。
 - 证据 `docs/plans/verify/ifilefacts-tools.log`：tools416+k8 7+真实runtime拒绝1=424/0/0；旧像中和负控6/5/0，恢复全绿；core233/缺0、381 units/3738 edges、GEN4310、docs检查通过。仅本地增量验收，无新CI/编辑器UI证据。
 - 派生：I01a-d3 `runtime.turn.RunOneToolCall` 错误重建抹掉 partial FileChanges；I01a-d4 `tools.flock.PatchFirst`/runtime.filelane 仅首目标锁，需全目标排序取锁/取消清理与跨会话屏障门。先d3再d4，随后ACP投影；完整卡在remediation。
+
+
+## 2026-12-11 R19 runtime 执行结果归一化
+
+- `runtime.turn` 两份执行后重建错误收敛为私有 NormalizeInvokedToolResult；Boolean/Ok/error fallback、call id、阶段正文语义保持，先保存owned FileChanges再构造错误并回填。成功路径只设id，截断与Part/Event/恢复自然透传。
+- 八个RunTurnText真路用生产ApplyPatch/WriteFile；仅测试适配器改变Boolean/错误文本/长正文，快照来自实际变更。部分成功后失败、履约True失败、False空错三路先红4/3；成功/连续写/dry-run/拒绝/截断均验证，释放后改磁盘再LoadSession仍保留原快照。
+- 证据 `docs/plans/verify/ifilefacts-runtime.log`：丢快照负控5/3/0；逐字节恢复后phase1 252/runtime25/parallel8/ACP14=299/0/0；文档/模块守卫通过，GEN4318，381 units/3738 edges。无core更改/新CI/全项目门/新Zed证据。
+- 复用审视：runtime只保存已有owned值，零新JSON/IO/编码或公开API；五仓决策单源runtime CONTRACT §6，采用codex错误仍传committed_delta与四仓结果显示分层。
+- 下一刀I01a-d4补强根因：现PatchFirstPath跳过devnull，纯删除无锁；后续目标无锁；锁表只做词法normalize、lane未消费LogicalRoot，相对/绝对及跨根身份未统一。完整卡已补tools→runtime串行分层、全目标排序/去重/取消清槽与双会话屏障完成标准；ACP投影依赖该卡。

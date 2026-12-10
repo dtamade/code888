@@ -31,6 +31,7 @@ uses
   code888.server.agent,
   code888.server.relay,
   code888.protocol,
+  code888.protocol.filechanges,
   code888.session,
   code888.provider,
   code888.provider.fake,
@@ -44,6 +45,8 @@ uses
   code888.tools,
   code888.tools.base,
   code888.tools.exec,
+  code888.tools.patch,
+  code888.tools.fs,
   code888.config,
   code888.provider.assemble,
   code888.workspace.permission,
@@ -6875,6 +6878,262 @@ begin
   RunCase('no-callback', False, False, True, True,
     '[Authorizing] ' + NeedsConfirmText('plan'), 0);
 end;
+
+function RuntimeFactsToolRound(const ACalls: TToolCallArray): TStreamDeltaArray;
+var
+  I: Integer;
+begin
+  SetLength(Result, Length(ACalls) * 2 + 1);
+  for I := 0 to High(ACalls) do
+  begin
+    Result[I * 2] := EmptyStreamDelta;
+    Result[I * 2].Kind := sdkToolUseStart;
+    Result[I * 2].ToolId := ACalls[I].Id;
+    Result[I * 2].ToolName := ACalls[I].Name;
+    Result[I * 2].ToolIndex := I;
+    Result[I * 2 + 1] := EmptyStreamDelta;
+    Result[I * 2 + 1].Kind := sdkToolUseEnd;
+    Result[I * 2 + 1].ToolId := ACalls[I].Id;
+    Result[I * 2 + 1].ToolInput := ACalls[I].Input;
+  end;
+  Result[High(Result)] := EmptyStreamDelta;
+  Result[High(Result)].Kind := sdkMessageEnd;
+  Result[High(Result)].FinishReason := frToolCalls;
+  Result[High(Result)].Done := True;
+end;
+
+function RuntimeFactsPatchFulfilled(const ACtx: TExecCtx; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean;
+begin
+  ToolApplyPatch(ACtx, AInput, AResult);
+  Result := True;
+end;
+
+function RuntimeFactsPatchEmptyError(const ACtx: TExecCtx; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean;
+begin
+  Result := ToolApplyPatch(ACtx, AInput, AResult);
+  if not Result then AResult.Error := '';
+end;
+
+function RuntimeFactsWriteLongBody(const ACtx: TExecCtx; const AInput: TJsonValue;
+  out AResult: TToolResult): Boolean;
+begin
+  Result := ToolWriteFile(ACtx, AInput, AResult);
+  if Result then
+    AResult.Text := StringOfChar('x', MAX_TOOL_OUTPUT_BYTES + 100);
+end;
+
+procedure RunRuntimeFactsCase(AMode: Integer);
+const
+  FirstPatch = '--- a/note.txt'#10'+++ b/note.txt'#10'@@ -1,1 +1,1 @@'#10'-one'#10'+two'#10;
+  MissingPatch = '--- a/missing.txt'#10'+++ b/missing.txt'#10'@@ -1,1 +1,1 @@'#10'-old'#10'+new'#10;
+var
+  Home, Root, WKey, Patch, Err: string;
+  Reg: TToolRegistry;
+  Spec: TToolSpec;
+  Rt: TRuntime;
+  Sess, Loaded: TSession;
+  Ctx: TToolContext;
+  Perm: TPermissionContext;
+  Prov: TMultiTurnProvider;
+  Calls: TToolCallArray;
+  D1, D2: TStreamDeltaArray;
+  B: IJsonBuilder;
+  Res, EventRes, RestoredRes: TToolResultArray;
+  Facts: TFileChanges;
+  M: TMessage;
+  E: TEvent;
+  I, J, FoundEvents: Integer;
+  Applied, WantOk: Boolean;
+begin
+  Root := TempDir('', 'code888-runtime-facts-');
+  Home := TempDir('', 'code888-runtime-facts-home-');
+  WKey := EncodeWorkspaceKey(Root);
+  Reg := RequireDefaultRegistry(Err);
+  CheckTrue(Reg <> nil, 'default registry available: ' + Err);
+  Reg.Clear;
+  CheckTrue(RegisterPhase3ToolsTo(Reg), 'production tools registered');
+  Rt := nil;
+  Sess := nil;
+  Loaded := nil;
+  try
+    if (AMode = 1) or (AMode = 2) then
+    begin
+      CheckTrue(RequireToolSpec(Reg, TOOL_APPLYPATCH, Spec, Err), 'real patch spec');
+      if AMode = 1 then
+        CheckTrue(Reg.RegisterExecInvoke(Spec.Name, Spec.Description, Spec.Input,
+          Spec.Class_, Spec.SideEffect, @RuntimeFactsPatchFulfilled, Spec.Capabilities), 'fulfilled adapter')
+      else
+        CheckTrue(Reg.RegisterExecInvoke(Spec.Name, Spec.Description, Spec.Input,
+          Spec.Class_, Spec.SideEffect, @RuntimeFactsPatchEmptyError, Spec.Capabilities), 'empty error adapter');
+    end;
+    if AMode = 7 then
+    begin
+      CheckTrue(RequireToolSpec(Reg, TOOL_WRITEFILE, Spec, Err), 'real write spec');
+      CheckTrue(Reg.RegisterExecInvoke(Spec.Name, Spec.Description, Spec.Input,
+        Spec.Class_, Spec.SideEffect, @RuntimeFactsWriteLongBody, Spec.Capabilities), 'long model body adapter');
+    end;
+    WriteFileText(PathJoin2(Root, 'note.txt'), 'one'#10);
+    if (AMode = 6) or (AMode = 7) then
+    begin
+      SetLength(Calls, 1);
+      Calls[0] := MakeToolCall('facts-call', TOOL_WRITEFILE,
+        '{"path":"note.txt","content":"two\n"}', tsPending);
+      if AMode = 6 then
+      begin
+        SetLength(Calls, 2);
+        Calls[1] := MakeToolCall('facts-next', TOOL_WRITEFILE,
+          '{"path":"note.txt","content":"three\n"}', tsPending);
+      end;
+    end
+    else
+    begin
+      Patch := FirstPatch;
+      if AMode <= 2 then Patch := Patch + MissingPatch;
+      B := JsonBuilder(256);
+      B.BeginObject;
+      B.Key('patch'); B.Str(Patch);
+      B.Key('dry_run'); B.Bool(AMode = 3);
+      B.EndObject;
+      SetLength(Calls, 1);
+      Calls[0] := MakeToolCall('facts-call', TOOL_APPLYPATCH,
+        TOwnedJson(B.ToString), tsPending);
+    end;
+    D1 := RuntimeFactsToolRound(Calls);
+    SetLength(D2, 2);
+    D2[0] := EmptyStreamDelta;
+    D2[0].Kind := sdkTextDelta;
+    D2[0].Text := 'finished';
+    D2[1] := EmptyStreamDelta;
+    D2[1].Kind := sdkMessageEnd;
+    D2[1].FinishReason := frStop;
+    D2[1].Done := True;
+    Sess := TSession.Create('runtime-facts', Root);
+    Rt := TRuntime.Create;
+    Prov := TMultiTurnProvider.Create(D1, D2);
+    Rt.SetTools(Reg.ListSpecs);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+    Perm := DefaultPermissionContext;
+    Perm.LogicalRoot := Root;
+    Perm.Trusted := AMode <> 4;
+    Rt.Assembly.SetPermissionContext(Perm);
+    Ctx := Default(TToolContext);
+    Ctx.LogicalRoot := Root;
+    Rt.Assembly.SetToolContext(Ctx);
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
+    Rt.RunTurnText('apply actual file change');
+    CheckEqual(2, Prov.CallCount, 'provider completed real tool round');
+    Res := CollectToolResults(Sess.GetMessage(2));
+    CheckEqual(Length(Calls), Length(Res), 'one result per actual call');
+    Applied := (AMode <> 3) and (AMode <> 4);
+    WantOk := (AMode >= 3) and (AMode <> 4);
+    for I := 0 to High(Res) do
+    begin
+      CheckEqual(Calls[I].Id, Res[I].Id, 'normalized call id');
+      CheckEqual(WantOk, Res[I].Ok, 'execution status preserved');
+      if Applied then
+      begin
+        CheckTrue(Res[I].FileChanges <> '', 'runtime retains applied snapshot');
+        CheckTrue(TryFileChangesFromJSON(string(Res[I].FileChanges), Facts, Err), 'valid snapshot: ' + Err);
+        CheckEqual(1, Length(Facts.Files), 'only successfully applied operation');
+        CheckEqual('note.txt', Facts.Files[0].Path, 'actual path');
+        CheckEqual(Ord(fcaUpdate), Ord(Facts.Files[0].Action), 'actual action');
+        CheckTrue(Facts.Files[0].OldKnown and Facts.Files[0].NewKnown, 'complete owned images');
+        if I = 0 then
+        begin
+          CheckEqual('one'#10, Facts.Files[0].OldText, 'first call before');
+          CheckEqual('two'#10, Facts.Files[0].NewText, 'first call after');
+        end
+        else
+        begin
+          CheckEqual('two'#10, Facts.Files[0].OldText, 'second call before');
+          CheckEqual('three'#10, Facts.Files[0].NewText, 'second call after');
+        end;
+      end
+      else
+        CheckEqual('', string(Res[I].FileChanges), 'dry or denied has no snapshot');
+      if not WantOk then
+      begin
+        CheckEqual(Ord(trbError), Ord(Res[I].BodyKind), 'error body normalized');
+        CheckEqual('', string(Res[I].Output), 'error output empty');
+        if AMode = 4 then
+          CheckEqual(1, Pos('[Authorizing] ', Res[I].Error), 'denied stage')
+        else
+        begin
+          CheckEqual(1, Pos('[Executing] ', Res[I].Error), 'executing stage');
+          if AMode = 2 then
+            CheckTrue(Pos(SubagentToolReturnedFalseText, Res[I].Error) > 0, 'empty error fallback unchanged')
+          else
+            CheckTrue(Pos('missing.txt', Res[I].Error) > 0, 'actual later error preserved');
+        end;
+      end;
+    end;
+    if not Applied then
+      CheckEqual('one'#10, ReadFileText(PathJoin2(Root, 'note.txt')), 'not executed or dry disk unchanged')
+    else if AMode = 6 then
+      CheckEqual('three'#10, ReadFileText(PathJoin2(Root, 'note.txt')), 'second actual write on disk')
+    else
+      CheckEqual('two'#10, ReadFileText(PathJoin2(Root, 'note.txt')), 'first actual patch applied');
+    if AMode = 7 then
+    begin
+      CheckTrue(Pos('...[truncated: 100 more bytes]', Res[0].Text) > 0, 'real runtime output truncated');
+      CheckTrue(Length(Res[0].Text) < MAX_TOOL_OUTPUT_BYTES + 100, 'model body bounded');
+    end;
+    CheckFalse(Exists(PathJoin2(Root, 'missing.txt')), 'failed target never created');
+    FoundEvents := 0;
+    for I := 0 to Sess.EventCount - 1 do
+    begin
+      E := Sess.GetEvent(I);
+      if E.Kind <> EK_MESSAGE_APPENDED then Continue;
+      CheckTrue(TryMessageFromJSON(string(E.Payload), M, Err), 'message event decodes');
+      EventRes := CollectToolResults(M);
+      if Length(EventRes) = 0 then Continue;
+      Inc(FoundEvents);
+      CheckEqual(Length(Res), Length(EventRes), 'event result count');
+      for J := 0 to High(Res) do
+        CheckEqual(string(Res[J].FileChanges), string(EventRes[J].FileChanges), 'event snapshot exact');
+    end;
+    CheckEqual(1, FoundEvents, 'result recorded once');
+    Rt.Free; Rt := nil;
+    Sess.Free; Sess := nil;
+    WriteFileText(PathJoin2(Root, 'note.txt'), 'external-change-after-turn');
+    Loaded := LoadSession(Home, WKey, 'runtime-facts');
+    RestoredRes := CollectToolResults(Loaded.GetMessage(2));
+    CheckEqual(Length(Res), Length(RestoredRes), 'restored result count');
+    for I := 0 to High(Res) do
+    begin
+      CheckEqual(Res[I].Id, RestoredRes[I].Id, 'restored call id');
+      CheckEqual(Res[I].Error, RestoredRes[I].Error, 'restored error');
+      CheckEqual(string(Res[I].FileChanges), string(RestoredRes[I].FileChanges), 'restored execution snapshot exact');
+    end;
+  finally
+    Rt.Free;
+    Sess.Free;
+    Loaded.Free;
+    Reg.Clear;
+    RemoveAll(Home);
+    RemoveAll(Root);
+  end;
+end;
+
+procedure TestRuntimeFactsPartial;
+begin RunRuntimeFactsCase(0); end;
+procedure TestRuntimeFactsFulfilledError;
+begin RunRuntimeFactsCase(1); end;
+procedure TestRuntimeFactsEmptyError;
+begin RunRuntimeFactsCase(2); end;
+procedure TestRuntimeFactsDryRun;
+begin RunRuntimeFactsCase(3); end;
+procedure TestRuntimeFactsDenied;
+begin RunRuntimeFactsCase(4); end;
+procedure TestRuntimeFactsSuccess;
+begin RunRuntimeFactsCase(5); end;
+procedure TestRuntimeFactsConsecutive;
+begin RunRuntimeFactsCase(6); end;
+procedure TestRuntimeFactsTruncated;
+begin RunRuntimeFactsCase(7); end;
 
 procedure TestRuntimeToolPermissionDenied;
 var
@@ -15032,6 +15291,14 @@ begin
   T.Test('K88 retry remain now', @TestK88RetryRemainNow);
   T.Test('K88 snapshot remain projection', @TestK88SnapshotRemainProjection);
   T.Test('K85 set session title', @TestK85SetSessionTitle);
+  T.Test('runtime file facts partial failure', @TestRuntimeFactsPartial);
+  T.Test('runtime file facts fulfilled error', @TestRuntimeFactsFulfilledError);
+  T.Test('runtime file facts empty error', @TestRuntimeFactsEmptyError);
+  T.Test('runtime file facts dry run', @TestRuntimeFactsDryRun);
+  T.Test('runtime file facts denied', @TestRuntimeFactsDenied);
+  T.Test('runtime file facts success', @TestRuntimeFactsSuccess);
+  T.Test('runtime file facts consecutive writes', @TestRuntimeFactsConsecutive);
+  T.Test('runtime file facts truncated body', @TestRuntimeFactsTruncated);
   T.Test('runtime tool permission denied (S3)', @TestRuntimeToolPermissionDenied);
   T.Test('runtime tool parallel exec (S5)', @TestRuntimeToolParallelExec);
   T.Test('runtime tool write not parallel (S5)', @TestRuntimeToolWriteNotParallel);

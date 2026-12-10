@@ -439,3 +439,10 @@
 ---
 
 本文件作为 runtime 模块的 focused gate 测试规范。所有 P0 用例必须通过后方可进入下一阶段。
+
+
+## I01a-d3 执行后错误与文件事实
+
+`build/bin/test_phase1 --filter="runtime file facts"` 从真实 RunTurnText→生产 ApplyPatch/WriteFile→规范结果→message_appended→销毁 runtime/session→LoadSession：部分失败、fulfilled Boolean + 失败结果、False 空错误fallback、成功、连续覆盖、dry-run、权限拒绝、真实输出截断八项。元数据来自实际写盘；两个窄调用适配器仅改变 Boolean/错误文本，长正文适配器仅扩模型正文。恢复前再次修改工作文件，证明快照来自持久事件。负控清掉 NormalizeInvokedToolResult 的快照回填须点名三条错误路径失败。
+
+受影响回归：test_phase1 全套（工具loop/审批/错误/事件）、test_runtime、test_parallel（共享私有归一化被波次worker调用）、test_acp。没有新增 CLI/config/公开API，继续保持文件事实协议与 provider wire 分离。
