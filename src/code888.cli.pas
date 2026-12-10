@@ -41,6 +41,7 @@ const
   ccDoctor = code888.cli.base.ccDoctor;
   ccUsage = code888.cli.base.ccUsage;
   ccBg = code888.cli.base.ccBg;
+  ccAcp = code888.cli.base.ccAcp;
   ccCompletion = code888.cli.base.ccCompletion;
   ccSessionList = code888.cli.base.ccSessionList;
   ccSessionState = code888.cli.base.ccSessionState;
@@ -141,6 +142,7 @@ uses
   code888.cli.sessionops,
   code888.cli.usageops,
   code888.cli.bgops,
+  code888.cli.acpops,
   code888.cli.configops,
   code888.cli.errorsops,
   code888.cli.modelsops,
@@ -1031,6 +1033,8 @@ begin
       Exit(CliUsage(Rest, Fmt));
     ccBg:
       Exit(CliBg(Rest, Fmt));
+    ccAcp:
+      Exit(CliAcp(Cfg));
     ccDoctor:
       { P2-164：`--format json` 追加 terminal 对象（plain 仍纯 env 自检）。
         JSON 由纯编解码单源产出，装配顶只做 env→caps 注入。 }

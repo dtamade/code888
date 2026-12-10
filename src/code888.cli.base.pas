@@ -26,6 +26,7 @@ type
     ccDoctor,
     ccUsage,
     ccBg,          // code888 bg list/start/logs/attach/stop/rm/respawn (R01)
+    ccAcp,         // code888 acp (I01a: ACP stdio agent)
     ccCompletion,
     ccSessionList,
     ccSessionState,

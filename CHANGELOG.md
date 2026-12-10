@@ -8,6 +8,12 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-10 — 0.3.0 W1 I01a-a ACP golden stdio
+
+- 新增 `code888.acp.protocol`：ACP v1 newline JSON-RPC 引擎（initialize/session-new/load/prompt/cancel/session-update/errors），传输无关。
+- 新增 `code888.acp.host`：真实 session/runtime host（fake/配置 provider，tools off；prompt 同步发一次 agent_message_chunk），`code888 acp` stdio 命令。
+- 验证：`test-acp` 5/0/0（golden frames）；真进程 initialize→new→prompt→cancel→load PASS；CLI 49 commands、check-modules 379 units、docs-truth/CLI gates PASS。真实 Zed/权限/流式仍 OPEN，见 `docs/ide/ACP.md`；下一债务 I01a-b。
+
 ## 2026-12-10 — 0.3.0 W1 R01 后台会话 `code888 bg`
 
 - 新增 daemon 后台会话注册表 `server.bg`（每 job 独立 `TAgentServer` + `TThreadPool(1)`，共享 session registry/gates/approvals/config；journal `$CODE888_HOME/bg/*.json`；10 live job 上限）。

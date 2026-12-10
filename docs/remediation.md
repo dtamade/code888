@@ -408,7 +408,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：握手 ≤200ms；事件 p95 ≤50ms；无 per-session 进程。
 - **兼容·迁移**：新增；server/LSP 不变；session 格式复用。
 - **完成标准**：ACP 客户端完成编辑+审批+取消+恢复；golden/真实证据；文档。
-- **处置（2026-12-10 复核）**：**外部阻塞已解除（client/display 均在场）**——`docs/plans/verify/blockers-2026-12-10/i01a.log`：`zed 1.32.0` 已安装且进程运行（`DISPLAY=:1`），`nvim v0.11.6` 在场，Zed `agent_servers` 已配置（grok-build/codex-acp/claude-acp）。本仓仍无 `code888 acp`/`src/code888.server.acp.pas`（`code888 acp` rc=1）。因此 I01a **不再是 BLOCKED**，但 ACP 服务器/金帧/真实客户端联调尚未交付；状态改为 **OPEN（locally feasible, not started）**。下一步：新增 `server.acp` + `cli.acpops`（initialize/new/prompt/cancel/load + session/update + permission），用 fake provider 跑 golden conformance，再以 Zed 项目级 `agent_servers` 做真实客户端握手/prompt 证据。
+- **处置（2026-12-10 复核 + golden 切片）**：**外部阻塞已解除（client/display 均在场）**——`docs/plans/verify/blockers-2026-12-10/i01a.log`：`zed 1.32.0` 已安装且进程运行（`DISPLAY=:1`），`nvim v0.11.6` 在场，Zed `agent_servers` 已配置。**已交付 golden slice**：`code888.acp.protocol`（v1 JSON-RPC 引擎：initialize/new/load/prompt/cancel/update/errors）+ `code888.acp.host`（真实 session/runtime，tools off）+ `code888.cli.acpops`（stdio `code888 acp`）+ `tests/server/test_acp.lpr` 5/0/0 + 真进程 initialize→new→prompt→cancel→load 探针。状态 **OPEN（golden DONE；真实 Zed/权限/流式未交付）**；文档 [`docs/ide/ACP.md`](ide/ACP.md)。下一步：权限双向 request 泵 + Zed 真实握手（项目级/隔离配置，未改用户全局配置）。
 
 ### I02 官方 VS Code 扩展
 

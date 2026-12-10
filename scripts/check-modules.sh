@@ -64,7 +64,7 @@ layer() {
     code888.diag*|code888.session*|code888.provider*|code888.auth*|code888.config*|code888.context*|code888.hooks*|code888.version*|code888.shared*|code888.errors*|code888.secrets*|code888.permission*) echo 1 ;;
     code888.workspace*|code888.tools*)       echo 2 ;;
     code888.runtime*|code888.lsp*)           echo 3 ;;
-    code888.cli*|code888.tui*|code888.server*|code888.promptlib*) echo 4 ;;
+    code888.cli*|code888.tui*|code888.server*|code888.promptlib*|code888.acp*) echo 4 ;;
     *)                                       echo 9 ;;
   esac
 }

@@ -19265,3 +19265,12 @@
 - 验证：`make check-bg` **PASS**（真 daemon + CLI：start/list/运行中 rm 拒绝/attach 到终态/logs/respawn/stop/运行中 stop/rm、SIGKILL 重启 journal interrupted、10-cap、非法输入）；`make test-server` **192/0/0**（agent）+ 其余 server 子套件 0 failed；负控放开运行中 rm → 多项点名红（`{SCRATCH}/r01-neg.log`），还原 PASS（`r01-checkbg5.log`）；`check-cli-docs`/`check-cli-contract` 193、protocol 41、docs-truth、check-modules 376 单元、duplication、followup PASS；`TMPDIR=/tmp FULL=1 make test` **rc=0**（`full-test-r01b.log`）、`FULL=1 make check` **rc=0**（`full-check-r01.log`）；clean `54081fcb` 上 `version` 与 `bg list --format json` 双跑一致（`{"jobs":[]}`）。
 - 结论：R01 DONE；外部客户端/HTTP 限制与 `bg send` 输入语义如实记录在 remediation/BG.md；下一债务 I01a（ACP 服务器）。
 - 下一步：I01a `server.acp` + golden + Zed 握手。
+
+## Phase 0.3.0-I01a-a — ACP golden stdio（2026-12-10）
+
+- 时间：开始 2026-12-10 19:00，结束 2026-12-10 19:30（+0800）
+- 目标：I01a 先落 golden 协议层——initialize/session-new/load/prompt/cancel/update/errors，真实进程 stdio 可跑；真实 Zed/权限/流式留后继。
+- 改动：`src/code888.acp.protocol.pas`（v1 newline JSON-RPC 引擎 + golden 形状）；`src/code888.acp.host.pas`（真实 session/runtime，tools off）；`src/code888.cli.acpops.pas` + `ccAcp`/parse/help/completion；`tests/server/test_acp.lpr` + `make test-acp`（TEST_ALL）；`docs/ide/ACP.md`、CLI/user/module 文档。
+- 验证：`make test-acp` **5/0/0**（initialize/new/prompt/cancel/errors golden）、真进程 `code888 acp` initialize→new→prompt（update `fake-reply` 先于 `stopReason=end_turn`）→cancel→load→unknown method PASS；`check-cli-docs`/`check-cli-contract` 193、protocol 41、check-modules 379 单元、docs-truth/duplication/followup PASS。
+- 结论：**I01a-a golden DONE；I01a 仍 OPEN**（真实 Zed/权限/流式/恢复未交付，如实记录 `docs/ide/ACP.md`）。下一债务 I01a-b。
+- 下一步：I01a-b 权限双向 request 泵 + Zed 真实握手（项目级/隔离配置，未改用户全局配置）。

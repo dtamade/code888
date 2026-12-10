@@ -83,7 +83,7 @@ JOBS ?=
 ROUNDS ?=
 BUILD_LOCK := $(BUILD)/.build.lock
 TEST_ONLY ?=
-TEST_ALL := test-protocol test-outcome test-inbox test-usage test-session test-session-gc test-provider test-catalog test-permission test-git test-secrets test-auth test-init test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
+TEST_ALL := test-protocol test-outcome test-acp test-inbox test-usage test-session test-session-gc test-provider test-catalog test-permission test-git test-secrets test-auth test-init test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
 .PHONY: buildinfo dist release-verify package-assets install uninstall check-release-contract check-release-identity check-release-env check-docs-truth check-plan-id-graph
@@ -241,6 +241,11 @@ dist: dirs check-core
 	sed -n 's/^core_rev=/core_rev=/p; s/^core_date=/core_date=/p; s/^core_branch=/core_branch=/p' $(BUILD)/core-head.txt > $(DIST_DIR)/core-head.txt
 
 # Phase 1 门测子集 — nextpas.core.test (TTestSuite + Check*)
+test-acp: dirs check-core code888 $(BIN_DIR)/test_acp
+	timeout 600 $(BIN_DIR)/test_acp
+$(BIN_DIR)/test_acp: $(call CLOSURE,test_acp)
+	sh scripts/compile-pas.sh test_acp $(BIN_DIR)/test_acp $(SERVER_TEST_DIR)/test_acp.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_acp)
+
 test-phase1: dirs check-core code888 $(BIN_DIR)/test_phase1
 	timeout 600 $(BIN_DIR)/test_phase1
 $(BIN_DIR)/test_phase1: $(call CLOSURE,test_phase1)

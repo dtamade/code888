@@ -1352,6 +1352,18 @@ begin
     Result := 1;
     Exit;
   end;
+  if A = 'acp' then
+  begin
+    if PCount > 1 then
+    begin
+      Cmd := ccUnknown;
+      Result := 1;
+      Exit;
+    end;
+    Cmd := ccAcp;
+    Rest := nil;
+    Exit;
+  end;
   if A = 'bg' then
   begin
     { R01：后台会话控制面。子式/旗标由 CliBg 细解析（裸 bg → 1）。 }
