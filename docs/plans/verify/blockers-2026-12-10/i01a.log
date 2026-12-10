@@ -1,0 +1,51 @@
+# I01a — real ACP client/display probe
+date: 2026-12-10T13:55:28+08:00
+head: 43a91a8348a6c5036cf4285124d6c3409f6fe6ae
+
+$ command -v zed
+/home/dtamade/.local/bin/zed
+rc=0
+
+$ command -v nvim
+/home/dtamade/.local/nvim-linux-x86_64/bin/nvim
+rc=0
+
+$ nvim --version | head -3
+NVIM v0.11.6
+Build type: Release
+LuaJIT 2.1.1741730670
+rc=0
+
+$ printf "DISPLAY=%s WAYLAND_DISPLAY=%s
+" "$DISPLAY" "$WAYLAND_DISPLAY"
+DISPLAY=:1 WAYLAND_DISPLAY=
+
+$ ls ~/.local/share/nvim/site/pack/*/start ~/.config/nvim 2>&1
+ls: 无法访问 '/home/dtamade/.local/share/nvim/site/pack/*/start': 没有那个文件或目录
+/home/dtamade/.config/nvim
+rc=2
+
+$ test -f src/code888.server.acp.pas; echo rc=$?
+rc=1
+
+$ grep -RIn "code888 server acp|server.acp|ACP" src docs/ide 2>/dev/null | head -20
+rc=0
+
+$ zed --version
+Zed 1.32.0 53049128656d3c46bf910399794d78b2ae83c10e  – /home/dtamade/.local/zed.app/libexec/zed-editor
+
+$ ps -eo pid,args | grep zed-editor | head -3
+ 535499 /home/dtamade/.local/zed.app/libexec/zed-editor zed-cli:///tmp/.tmp6iRxhm/socket
+ 538228 /home/dtamade/.local/zed.app/libexec/zed-editor --crash-handler /home/dtamade/.cache/zed/zed-crash-handler-535499
+
+$ grep -n "agent_servers" ~/.config/zed/settings.json
+28:  "agent_servers": {
+
+$ build/bin/code888 acp; echo rc=$?
+error: unknown or invalid command / session flags
+code888 0.3.0 (dev, 43a91a8348a6)
+Usage: code888 [session-flags] <command> [options]
+rc=0
+
+$ build/bin/code888 acp >/dev/null 2>&1; echo rc=$?
+rc=1

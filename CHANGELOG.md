@@ -8,6 +8,12 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-10 — 0.3.0 W1 A05g usage 预算已用/上限可观测（A05f 派生）
+
+- `TUsageLedger` 增 `BudgetTokensUsed/BudgetToolsUsed/BudgetTokensLimit/BudgetToolsLimit`，JSON/plain additive 输出。
+- `usage` 改为会话 budget 主源（`remaining=limit-used`），meta 无持久限额的旧会话回落末条 `budget_updated`（used+remaining 推 limit）；清限/空会话四字段为 0。
+- 验证：`test-usage` 3/0/0、`check-usage` PASS（41/100/59、limit 999→958、两轮 82/100/18、stale-meta 82、清限 0）；负控关闭字段赋值 → 点名红。下一债务 A05h（成本估算缓存感知）。
+
 ## 2026-12-10 — 0.3.0 W1 A05f 预算用量崩溃一致性对账（A05e 派生）
 
 - `LoadSessionInternal` 恢复 meta 后倒序扫描事件窗，末条有效 `budget_updated` 的 `tokens_used/tools_used` 与 meta 取 max；events 先写、meta 后写的崩溃窗口不再让 resume 少算已用（坏/旧事件不回退、不阻断）。`InitBudget` 对已有用量账户 fail-closed，重置语义与事件真源不冲突。

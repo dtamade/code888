@@ -171,7 +171,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：冷启动 ≤60s（不含下载）；脚本 <500 行。
 - **兼容·迁移**：保留 `install.sh --from`；0.2.0 用户可原地升级；不删 `~/.code888`。
 - **完成标准**：Linux 干净机一条命令成功；macOS 有证据或明确 BLOCKED；负控全红；文档只留一条推荐路径。
-- **落地结果（2026-12-09）**：新增 `scripts/install.sh` 引导层（Linux x86_64；Darwin 明确 `BLOCKED (external macOS runner)`；`--version` 缺省走 GitHub latest API，`--prefix/--no-modify-path/--uninstall/--insecure-skip-verify`；SHA256 必验、minisign 默认 fail-closed，`--insecure-skip-verify` 只跳签名）；包内根 `install.sh --from` 保留。新增 `scripts/install-channels.sh` 本地广播源 harness（signed/unsigned 正控、篡改 SHA/签名、离线、只读 prefix、卸载保留 `~/.code888`）与 `scripts/check-install-channels.py`（静态契约 + `--run`，已接入 `make check`/`release-verify`）。验证：真实 GitHub v0.2.0 signed 安装（temp prefix，version 身份 `8b2af42f`）、unsigned `--insecure` 安装、`cat scripts/install.sh | sh -s -- --version 0.3.0` 本地 signed 源、负控全红；`make check-install-channels INSTALL_CHANNELS_RUN=1` PASS。README/`docs/user/install.md` 只留一条推荐 `curl | sh`，旧 tar.gz 手动路径为离线兼容。0.3.0 GitHub Release 尚未打 tag，真实 0.3.0 资产下载属发布外部条件。**D01b 处置（2026-12-10）**：**BLOCKED（external GitHub 0.3.0 assets）**；`gh release view v0.3.0` → `release not found`（v0.2.0 仅 6 资产），故真实 0.3.0 asset download/installed identity 未验证。本地 signed 0.3.0 通道 fixture 正负控复跑 PASS（`make check-install-channels INSTALL_CHANNELS_RUN=1`：signed/unsigned/篡改 SHA/离线/只读 prefix/卸载；证据 `{SCRATCH}/d01b-install.log`）。解除前置：D05b/P03c 发布 v0.3.0 资产后复跑 `install.sh --version 0.3.0` 并比对 `version --format json`。
+- **落地结果（2026-12-09）**：新增 `scripts/install.sh` 引导层（Linux x86_64；Darwin 明确 `BLOCKED (external macOS runner)`；`--version` 缺省走 GitHub latest API，`--prefix/--no-modify-path/--uninstall/--insecure-skip-verify`；SHA256 必验、minisign 默认 fail-closed，`--insecure-skip-verify` 只跳签名）；包内根 `install.sh --from` 保留。新增 `scripts/install-channels.sh` 本地广播源 harness（signed/unsigned 正控、篡改 SHA/签名、离线、只读 prefix、卸载保留 `~/.code888`）与 `scripts/check-install-channels.py`（静态契约 + `--run`，已接入 `make check`/`release-verify`）。验证：真实 GitHub v0.2.0 signed 安装（temp prefix，version 身份 `8b2af42f`）、unsigned `--insecure` 安装、`cat scripts/install.sh | sh -s -- --version 0.3.0` 本地 signed 源、负控全红；`make check-install-channels INSTALL_CHANNELS_RUN=1` PASS。README/`docs/user/install.md` 只留一条推荐 `curl | sh`，旧 tar.gz 手动路径为离线兼容。0.3.0 GitHub Release 尚未打 tag，真实 0.3.0 资产下载属发布外部条件。**D01b 处置（2026-12-10）**：**BLOCKED（external GitHub 0.3.0 assets）**；证据 [`docs/plans/verify/blockers-2026-12-10/d01b.log`](plans/verify/blockers-2026-12-10/d01b.log)：`gh release view v0.3.0` → `release not found` rc=1，`gh api .../releases/tags/v0.3.0` → HTTP 404（v0.2.0 为 latest），故真实 0.3.0 asset download/installed identity 未验证。本地 signed 0.3.0 通道 fixture 正负控复跑 PASS（[`d01b-install.log`](plans/verify/blockers-2026-12-10/d01b-install.log)：signed/unsigned/篡改 SHA/离线/只读 prefix/卸载）。解除前置：D05b/P03c 发布 v0.3.0 资产后复跑 `install.sh --version 0.3.0` 并比对 `version --format json`。
 
 ### D02 分发渠道（npm 0.3.0；brew/Docker 0.4）
 
@@ -374,13 +374,26 @@ code888 0.2.0 的强项是**可验证内核**：
 
 - **问题**：`usage` 只输出 `budget_remaining_*`，不输出已用与上限；同样的 `remaining=18` 可能来自「limit 100 / used 82」或「limit 18 / used 0」，用户与门测无法判断预算是否被重置/对账是否生效。A05f 排障只能手读 `events.jsonl` 的 `budget_updated` 与 `meta.json`。
 - **根因**：`TUsageLedger` 只承载 remaining；`UsageBudgetFromEvents` 丢弃 payload 里的 `tokens_used/tools_used`（只取 remaining）；`UsageBudgetFromSession` 也只取 remaining；meta 限额未进入 usage 输出。
-- **目标形态**：JSON/plain additive 增 `budget_tokens_used/budget_tools_used/budget_tokens_limit/budget_tools_limit`。事件优先：末条 `budget_updated` 填 used/remaining；limit 从 load 恢复的会话 budget（meta）。无事件时 used/limit 均取会话 budget（A05d/A05e 已恢复）；`budget_known=false` 时四字段显式 0，不伪造。
+- **目标形态**：JSON/plain additive 增 `budget_tokens_used/budget_tools_used/budget_tokens_limit/budget_tools_limit`。会话 budget（A05d/A05e/A05f 恢复并对账）为主源，`remaining=limit-used`；meta 无持久限额的旧会话回落末条 `budget_updated` 快照（used+remaining 推 limit）；`budget_known=false` 时四字段显式 0，不伪造。
 - **涉及范围**：`runtime.usage`（TUsageLedger 四字段 + JSON/plain）、`cli.usageops`（事件/meta/budget 合流）、`tests/runtime/test_usage.lpr`、`scripts/check_usage.py`、`docs/cli/{CONTRACT,README}.md`、`docs/user-guide.md`。
-- **API·架构**：四字段全 Int64；`budget_known` 仍为唯一 known 门；事件 used 与 meta limit 合流只读，不发请求、不写盘。
+- **API·架构**：四字段全 Int64；`budget_known` 仍为唯一 known 门；预算合流只读，不发请求、不写盘。
 - **前置依赖**：A05f。
-- **测试与验证**：`test-usage` ledger JSON/plain 四字段；`check-usage` 两轮后 used=82/limit=100/remaining=18，stale-meta 对账后仍 used=82，清限后四字段 0 且 `budget_known=false`；负控（事件 used 丢弃/limit 不填 → 字段断言红）。
-- **完成标准**：已用/上限可观测、事件优先、未知显式；文档。
+- **测试与验证**：`test-usage` ledger JSON/plain 四字段；`check-usage` 单轮 used=41/limit=100/remaining=59，两轮 used=82/limit=100/remaining=18，stale-meta 对账后仍 used=82，清限后四字段 0 且 `budget_known=false`；负控（used/limit 不填 → 字段断言红）。
+- **完成标准**：已用/上限可观测、会话 budget 主源、未知显式；文档。
 - **优先级**：P1（预算可解释性/回归可观测）。
+- **落地结果（2026-12-10）**：`TUsageLedger` 增 `BudgetTokensUsed/BudgetToolsUsed/BudgetTokensLimit/BudgetToolsLimit`，JSON/plain additive 输出；`cli.usageops` 改为会话 budget 主源（limit/used/remaining 同源），meta 无持久限额的旧会话回落末条 `budget_updated`（used+remaining 推 limit）；`UsageSum/Delta` 对四字段显式归零。门测：`test-usage` 3/0/0（四字段 JSON/plain）、`check-usage` PASS（单轮 41/100/59、limit 改 999 后 41/999/958、两轮 82/100/18、stale-meta 82、清限四字段 0、空会话 0）。负控（关闭 used/limit 赋值 → check-usage 字段点名红，`{SCRATCH}/a05g-neg.log`）。**下一债务 A05h**：成本估算忽略 cache-read/write 单价。
+
+### A05h usage 成本估算缓存感知（A05g 派生，0.3.0 下一刀）
+
+- **问题**：A05b/A05c 已记录 `cache_read_tokens`/`cache_write_tokens`，但 `EstimateCostNanos` 只按 input/output 单价估算，`TCatalogPrice` 只有 `InputPerMTok/OutputPerMTok`；缓存命中/写入 token 被按普通 input 计费，缓存密集会话成本高估。
+- **根因**：A05 首切片的价格面只覆盖 input/output；A05b catalog 估算沿用该最小面，cache 维度只用于展示。
+- **目标形态**：`TCatalogPrice` additive 增 `CacheReadPerMTok/CacheWritePerMTok`（0 = 无独立价，按 input 价保守回退并写明）；新增缓存感知估算（cache-read/write 按各自单价，普通 input 按 input 单价），`usage` 传入 ledger 的 cache 字段；未知价格仍 `cost_source=unknown`，不伪造。
+- **涉及范围**：`provider.catalog`（价格字段 + 构造函数默认 0）、`runtime.usage`（估算函数/重载）、`cli.usageops`、`tests/runtime/test_usage.lpr`、`scripts/check_usage.py`、`docs/remediation.md`。
+- **API·架构**：旧双参数估算保留为薄包装；新函数显式接 cache token/单价；0 单价 = 回退 input 价，不引入未来源价格。
+- **前置依赖**：A05g。
+- **测试与验证**：cache-read 1M @1USD + input 0 → 1USD；cache-write 1M @2USD → 2USD；0 缓存价回退 input；未知价格 0/unknown；负控（把 cache 当普通 input → 用例红）。
+- **完成标准**：缓存成本可解释/回退显式/负控；文档。
+- **优先级**：P2（成本精度；不阻塞 0.3.0 预算主链）。
 
 ### I01 ACP 服务器
 
@@ -394,7 +407,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：握手 ≤200ms；事件 p95 ≤50ms；无 per-session 进程。
 - **兼容·迁移**：新增；server/LSP 不变；session 格式复用。
 - **完成标准**：ACP 客户端完成编辑+审批+取消+恢复；golden/真实证据；文档。
-- **处置（2026-12-10）**：**BLOCKED（external ACP client/display）**——本环境无 Zed/Neovim 可执行、无图形显示；未交付 `server.acp.pas`/golden 帧，未验证真实客户端编辑+审批+取消+恢复。前置：安装 Zed（ACP）或 Neovim ACP 客户端并可启动显示后，按本卡实现/复跑。
+- **处置（2026-12-10 复核）**：**外部阻塞已解除（client/display 均在场）**——`docs/plans/verify/blockers-2026-12-10/i01a.log`：`zed 1.32.0` 已安装且进程运行（`DISPLAY=:1`），`nvim v0.11.6` 在场，Zed `agent_servers` 已配置（grok-build/codex-acp/claude-acp）。本仓仍无 `code888 acp`/`src/code888.server.acp.pas`（`code888 acp` rc=1）。因此 I01a **不再是 BLOCKED**，但 ACP 服务器/金帧/真实客户端联调尚未交付；状态改为 **OPEN（locally feasible, not started）**。下一步：新增 `server.acp` + `cli.acpops`（initialize/new/prompt/cancel/load + session/update + permission），用 fake provider 跑 golden conformance，再以 Zed 项目级 `agent_servers` 做真实客户端握手/prompt 证据。
 
 ### I02 官方 VS Code 扩展
 
@@ -460,7 +473,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：attach ≤500ms；环有界；10 会话预算。
 - **兼容·迁移**：新增；`jobs list` 保留；会话格式不变。
 - **完成标准**：CLI e2e 全生命周期；daemon 崩溃不丢已完成 turn；补全/文档。
-- **处置（2026-12-10）**：**BLOCKED（daemon detachable-turn RPC contract absent）**——证据 `{SCRATCH}/r01-blocker.log`：`grep` 在 `server.schema/agent` 无 `code888/bg|session/jobs` RPC 方法；现有 `turn/run` 异步路径把响应绑定到机器终态（`RunTurnAsync`），无立即 ACK/后台注册/attach 输入通道；`code888 bg list` rc=1 unknown command（`r01-bg-out.log`）。未交付 `cli.bgops` 与生命周期 e2e。前置：新增 daemon `bg/start|list|logs|attach|stop|rm` RPC 合同并保持 server schema/golden 同步；本卡不伪造本地 detach 替身。
+- **处置（2026-12-10）**：**BLOCKED（daemon detachable-turn RPC contract absent）**——证据 [`docs/plans/verify/blockers-2026-12-10/r01.log`](plans/verify/blockers-2026-12-10/r01.log)：`grep` 在 `server.schema/agent` 无 `code888/bg|session/jobs` RPC 方法（只有只读 `code888/jobs/list`）；现有 `turn/run` 异步路径把响应绑定到机器终态（`RunTurnAsync`），无立即 ACK/后台注册/attach 输入通道；`code888 bg list` rc=1 unknown command。未交付 `cli.bgops` 与生命周期 e2e。前置：新增 daemon `bg/start|list|logs|attach|stop|rm` RPC 合同并保持 server schema/golden 同步；本卡不伪造本地 detach 替身。
 
 ### R02 远程 TLS + 设备配对（扩展现有 pair/TLS）
 
@@ -640,7 +653,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：验签 ≤100ms；启动检查 ≤50ms。
 - **兼容·迁移**：本地开发 `--trust local`；市场默认签名。
 - **完成标准**：负控全红；文档明示“插件=用户权限”。
-- **处置（2026-12-10）**：**BLOCKED（upstream E01 manifest/registry absent）**——本仓无 plugin manifest/registry/loader（E01 未交付）；未实现 `plugins.trust`/能力门/吊销。前置：E01 先落 manifest + registry + component hash 协议；本卡不造与 E01 平行的第二套插件系统。
+- **处置（2026-12-10）**：**BLOCKED（upstream E01 manifest/registry absent）**——证据 [`docs/plans/verify/blockers-2026-12-10/e02.log`](plans/verify/blockers-2026-12-10/e02.log)：`src/` 无 `code888.plugins.*`/`code888.plugin.*` 单元，仓库无 `code888-plugin.json`，源码/文档仅在 remediation 卡里出现 manifest/registry 计划；`code888 plugin list` rc=1 unknown command。未实现 `plugins.trust`/能力门/吊销。前置：E01 先落 manifest + registry + component hash 协议；本卡不造与 E01 平行的第二套插件系统。
 
 ### E03 hooks 12+ 事件与处理器（0.3.0）
 

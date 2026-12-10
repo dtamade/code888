@@ -1,0 +1,73 @@
+# R01 — daemon detachable-turn / session-jobs RPC contract probe
+date: 2026-12-10T13:55:04+08:00
+head: 43a91a8348a6c5036cf4285124d6c3409f6fe6ae
+
+$ grep -RIn "code888/bg|code888/session/jobs|session/jobs|detach|attach" src/code888.server.* src/code888.cli.*
+src/code888.server.agent.pas:619:    { MC1.4 K2b：在飞附着（owner admitted 表命中→挂附件+operation-attached
+src/code888.server.agent.pas:4466:    EmitEvent(SessId, 'operation-attached', B.ToString);
+src/code888.server.diag.pas:291:    ' detachlost=' + IntToStr(ADetachLost) +
+src/code888.server.sessions.pas:513:  { Empty means no workspace assertion when attaching an existing identity.
+src/code888.cli.support.pas:1028:      WriteLn('workspace: attached ', Ws.Root, ' (', WorktreeStateToStr(Ws.State),
+src/code888.cli.support.pas:1031:      WriteLn('workspace: attached ', Ws.Root, ' (',
+rc=0
+
+$ grep -n "RunTurnAsync|runTurn|turn/run|jobs" src/code888.server.rpc.pas src/code888.server.schema.pas src/code888.server.agent.pas
+src/code888.server.schema.pas:147:  WriteMethod(B, 'code888/turn/run',
+src/code888.server.schema.pas:187:  { P2-8 jobs 只读面（会话域在表快照只读；结果形复用 BreakpointList
+src/code888.server.schema.pas:190:  WriteMethod(B, 'code888/jobs/list',
+src/code888.server.agent.pas:4: * 方法面：code888/session/create · code888/turn/run · code888/state/get。
+src/code888.server.agent.pas:40:  code888.runtime.jobs, { P2-8：TJobSnapshot/JobStateToStr 只读面（快照行文单源） }
+src/code888.server.agent.pas:417:    { P2-8 jobs 只读面（list：会话域在表快照只读；跟随端同权；
+src/code888.server.agent.pas:547:      daemon 读到 turn/run 时提交池任务调本方法（读循环不阻塞）。 }
+src/code888.server.agent.pas:550:    procedure RunTurnAsync(const AMsg: TJsonRpcMessage; out AAsyncTurn: Boolean);
+src/code888.server.agent.pas:597:      线程上（不经 RunTurnAsync），不装则续跑段里的 tool hook 路由到别的连接
+src/code888.server.agent.pas:682:      调用方：drain 任务整段持有；RunTurnAsync 自带（见其实现）。 }
+src/code888.server.agent.pas:715:    RunTurnAsync 入口清零、Handle 后读取：附着按同步口径记账（finally
+src/code888.server.agent.pas:3783:{ R-B41：always 授权列表（只读；忙态可查，与 jobs/list 同形）。
+src/code888.server.agent.pas:3981:{ P2-8 jobs 只读面实现（见类注）：entry Rt.Jobs.Snapshots 单锁值拷贝；
+src/code888.server.agent.pas:3983:  单源（状态串与 runtime 落轨载荷同值）；空表即 `jobs:[]`，不抛。 }
+src/code888.server.agent.pas:3995:  if AMsg.Method <> 'code888/jobs/list' then
+src/code888.server.agent.pas:4012:  JB.Key('jobs');
+src/code888.server.agent.pas:4467:    {本线程本次 Handle 以附着短路：RunTurnAsync 据此按同步口径归还
+src/code888.server.agent.pas:4819:  if AMsg.Method <> 'code888/turn/run' then
+src/code888.server.agent.pas:5874:  if (AMsg.Method <> 'code888/turn/run') and (AMsg.Method <> 'code888/turn/cancel') and
+src/code888.server.agent.pas:5884:     (AMsg.Method <> 'code888/jobs/list') and
+src/code888.server.agent.pas:5953:      turn 系仍走门内 load 语义，不在此偷渡——turn/run 的未知 id 语义
+src/code888.server.agent.pas:6115:    { LR-42：turn/run 的 command_id 收据（同步路径）。异步 turn 的终态由
+src/code888.server.agent.pas:6119:    if AMsg.Method = 'code888/turn/run' then
+src/code888.server.agent.pas:6130:        LRKey := FAuthToken + '|turn/run|' + LSessionId + '|' + LCmdId;
+src/code888.server.agent.pas:6171:  由 daemon 在读到 turn/run 时提交池任务调用；读循环因此不阻塞。
+src/code888.server.agent.pas:6180:procedure TAgentServer.RunTurnAsync(const AMsg: TJsonRpcMessage;
+rc=0
+
+$ grep -RIn "EK_JOB_STARTED|EK_JOB_FINISHED" src/code888.runtime*.pas src/code888.server*.pas
+src/code888.runtime.jobs.pas:356:  Result := (AKind = EK_JOB_STARTED) or (AKind = EK_JOB_FINISHED);
+src/code888.runtime.jobs.pas:610:  AppendJobEvent(ASession, ANowTs, EK_JOB_FINISHED, FIds[AIndex], Ok,
+src/code888.runtime.jobs.pas:759:    AppendJobEvent(ASession, ANowTs, EK_JOB_STARTED, AId, True, 'running',
+rc=0
+
+$ build/bin/code888 bg list
+error: unknown or invalid command / session flags
+code888 0.3.0 (dev, 43a91a8348a6)
+Usage: code888 [session-flags] <command> [options]
+
+Session flags (D23, mutually exclusive):
+  -r, --resume <id>   Load existing session; missing → exit 1; corrupt → 2
+  -c, --continue      Resume most recent under workspace-key; empty → 1; corrupt → 2
+  -s, --session-id <id>  Load existing or create id under workspace-key
+
+Commands:
+  version          Print version and exit
+  help, --help     Show this help
+  analyze <prompt…>  Run a single analysis turn (RPC-first when daemon up, --local forces local)
+  tui [--uds <path> | --addr <h> --port <p>]  Run the interactive TUI (follow link override: UDS path or TCP endpoint; default follows home daemon)
+  doctor           Environment self-check (--format json)
+  usage [--session <id>] [--format plain|json]
+                   Token/cost usage and budget remaining (local read-only)
+  session list     List sessions under the current workspace
+  session state --session <id>  Show one session snapshot (RPC-first when daemon up)
+  session rewind --session <id> --to <n>  Drop trailing user turns (keep first n; --format plain|json)
+rc=
+
+$ build/bin/code888 bg list >/dev/null 2>&1; echo rc=$?
+rc=1

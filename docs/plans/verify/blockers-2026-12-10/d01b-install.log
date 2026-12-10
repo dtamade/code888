@@ -1,0 +1,9 @@
+PASS: unsigned install with explicit skip
+PASS: unsigned install fails closed
+PASS: installed version identity
+PASS: uninstall removes program and keeps user data
+PASS: tampered SHA256 rejected
+PASS: offline asset base rejected
+PASS: read-only prefix rejected
+PASS: install-channels (unsigned fixture, 0.3.0)
+PASS: check-install-channels (static + run)

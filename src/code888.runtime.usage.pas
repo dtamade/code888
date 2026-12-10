@@ -37,6 +37,11 @@ type
     BudgetKnown: Boolean;
     BudgetRemainingTokens: Int64;
     BudgetRemainingTools: Int64;
+    { A05g：已用/上限与余量一起输出，避免相同 remaining 的不同账户不可区分。 }
+    BudgetTokensUsed: Int64;
+    BudgetToolsUsed: Int64;
+    BudgetTokensLimit: Int64;
+    BudgetToolsLimit: Int64;
   end;
 
 function EmptyUsageLedger: TUsageLedger;
@@ -130,6 +135,10 @@ begin
   Result.BudgetKnown := False;
   Result.BudgetRemainingTokens := 0;
   Result.BudgetRemainingTools := 0;
+  Result.BudgetTokensUsed := 0;
+  Result.BudgetToolsUsed := 0;
+  Result.BudgetTokensLimit := 0;
+  Result.BudgetToolsLimit := 0;
 end;
 
 function UsageDelta(const ATotal, AReported: TUsageLedger): TUsageLedger;
@@ -151,6 +160,10 @@ begin
   Result.BudgetKnown := False;
   Result.BudgetRemainingTokens := 0;
   Result.BudgetRemainingTools := 0;
+  Result.BudgetTokensUsed := 0;
+  Result.BudgetToolsUsed := 0;
+  Result.BudgetTokensLimit := 0;
+  Result.BudgetToolsLimit := 0;
 end;
 
 function UsageCostSourceToStr(ASource: TUsageCostSource): string;
@@ -182,6 +195,10 @@ begin
   B.Key('budget_known'); B.Bool(L.BudgetKnown);
   B.Key('budget_remaining_tokens'); B.Int(L.BudgetRemainingTokens);
   B.Key('budget_remaining_tools'); B.Int(L.BudgetRemainingTools);
+  B.Key('budget_tokens_used'); B.Int(L.BudgetTokensUsed);
+  B.Key('budget_tools_used'); B.Int(L.BudgetToolsUsed);
+  B.Key('budget_tokens_limit'); B.Int(L.BudgetTokensLimit);
+  B.Key('budget_tools_limit'); B.Int(L.BudgetToolsLimit);
   B.EndObject;
   Result := B.ToString;
 end;
@@ -200,7 +217,11 @@ begin
     ' unknown=' + BoolToStr(L.Unknown, 'true', 'false') +
     ' budget_known=' + BoolToStr(L.BudgetKnown, 'true', 'false') +
     ' budget_remaining_tokens=' + IntToStr(L.BudgetRemainingTokens) +
-    ' budget_remaining_tools=' + IntToStr(L.BudgetRemainingTools);
+    ' budget_remaining_tools=' + IntToStr(L.BudgetRemainingTools) +
+    ' budget_tokens_used=' + IntToStr(L.BudgetTokensUsed) +
+    ' budget_tools_used=' + IntToStr(L.BudgetToolsUsed) +
+    ' budget_tokens_limit=' + IntToStr(L.BudgetTokensLimit) +
+    ' budget_tools_limit=' + IntToStr(L.BudgetToolsLimit);
 end;
 
 end.

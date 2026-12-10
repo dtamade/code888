@@ -1,0 +1,29 @@
+# E02 — E01 plugin manifest/registry probe
+date: 2026-12-10T13:55:49+08:00
+head: 43a91a8348a6c5036cf4285124d6c3409f6fe6ae
+
+$ find src -maxdepth 1 -name "code888.plugins.*" -o -name "code888.plugin.*"
+rc=0
+
+$ grep -RIn "code888-plugin.json|plugins.manifest|plugins.registry|plugin list|plugin install" src docs 2>/dev/null | head -30
+docs/remediation.md:622:- **目标形态**：0.3.0 `plugin list/install/remove/enable/disable/validate`；manifest `code888-plugin.json`（name/version/engines/components: skills/commands/agents/hooks/mcp/lsp）；本地目录/git；安装到 `~/.code888/plugins/<name>/<version>`；启停配置；`validate` 零执行；用户命令/slash 打包。0.4 市场 index/publish/configure/details。
+docs/remediation.md:623:- **涉及范围**：`code888.plugins.manifest/registry/install`（新）、`cli.pluginops`（新）、`tools.skill/hooks/mcp`、`docs/plugins/CONTRACT.md`。
+docs/plans/verify/blockers-2026-12-10/e02.log:8:$ grep -RIn "code888-plugin.json|plugins.manifest|plugins.registry|plugin list|plugin install" src docs 2>/dev/null | head -30
+rc=0
+
+$ find . -name "code888-plugin.json" -not -path "./.git/*" 2>/dev/null
+rc=0
+
+$ build/bin/code888 plugin list
+error: unknown or invalid command / session flags
+code888 0.3.0 (dev, 43a91a8348a6)
+Usage: code888 [session-flags] <command> [options]
+
+Session flags (D23, mutually exclusive):
+  -r, --resume <id>   Load existing session; missing → exit 1; corrupt → 2
+  -c, --continue      Resume most recent under workspace-key; empty → 1; corrupt → 2
+  -s, --session-id <id>  Load existing or create id under workspace-key
+rc=0
+
+$ build/bin/code888 plugin list >/dev/null 2>&1; echo rc=$?
+rc=1

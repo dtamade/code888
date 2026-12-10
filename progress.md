@@ -19228,3 +19228,20 @@
   - 推送 `origin/main`（`fcddd6fe..99f04366`）；GitHub Actions run **48475541336**（HEAD `99f04366`）conclusion=success（`gh run watch --exit-status` rc0）。
 - 结论：A05d/A05e/A05f 全部 DONE， gates 本地全绿；下一债务 A05g 已写卡；D01b/R01/I01a/E02 保持书面 BLOCKED。
 - 下一步：推送 `origin/main` 并观察 CI；A05g（usage 已用/上限可观测）。
+
+## Phase 0.3.0-blocker-refresh — W1 阻塞证据复核（2026-12-10）
+
+- 时间：开始 2026-12-10 13:50，结束 2026-12-10 14:00（+0800）
+- 目标：为 D01b/R01/I01a/E02 各留一份可审计证据；复核是否仍阻塞。
+- 改动：新增 `docs/plans/verify/blockers-2026-12-10/{d01b,r01,i01a,e02}.log`（含命令、输出、rc、HEAD）与 `d01b-install.log`；remediation 四处处置改为链接证据。
+- 结论：D01b（GitHub v0.3.0 资产 404）、R01（无 bg/detachable-turn RPC，`code888 bg` rc=1）、E02（无 E01 manifest/registry，`plugin list` rc=1）维持 BLOCKED。**I01a 复核解除外部阻塞**：`zed 1.32.0` 运行、`nvim 0.11.6`、`DISPLAY=:1`、Zed `agent_servers` 已配置；本仓仍无 `code888 acp`（rc=1）/`server.acp.pas`，状态改为 OPEN（locally feasible, not started）。
+- 下一步：A05g；I01a ACP 服务器作为后续独立卡。
+
+## Phase 0.3.0-A05g — usage 预算已用/上限可观测（2026-12-10）
+
+- 时间：开始 2026-12-10 14:00，结束 2026-12-10 14:10（+0800）
+- 目标：A05g 卡片达标——used/limit 四字段、会话 budget 主源、旧事件回落、负控。
+- 改动：`runtime.usage`（`TUsageLedger` 四字段 + JSON/plain + Sum/Delta 归零）；`cli.usageops`（会话 budget 主源，旧会话回落末条 `budget_updated` 并推 limit）；`tests/runtime/test_usage.lpr`；`scripts/check_usage.py`（四字段/limit 变更/清限/空会话断言）；CLI/user/session 文档。
+- 验证：`make test-usage` 3/0/0；`make check-usage` PASS（单轮 41/100/59、limit 999→used 41/rem 958/tools 9、两轮 82/100/18、stale-meta 82、清限四字段 0、空会话 0）；负控关闭 used/limit 赋值 → 多项字段点名红（`{SCRATCH}/a05g-neg.log`），还原 PASS（`a05g-gate2.log`）。
+- 结论：A05g DONE（derive→work→derive 第六环）；下一债务 A05h（成本估算缓存感知）；I01a 保持 OPEN。
+- 下一步：A05h；文档/门禁收尾。

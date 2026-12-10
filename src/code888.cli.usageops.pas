@@ -61,45 +61,74 @@ begin
   Result := True;
 end;
 
-function UsageBudgetFromEvents(ASession: TSession; out ATokens,
-  ATools: Int64): Boolean;
+function UsageBudgetFromEvents(ASession: TSession; var L: TUsageLedger): Boolean;
 var
   I: Integer;
   Doc: IJsonDocument;
   V: TJsonValue;
+  UsedT, UsedTool, RemT, RemTool: Int64;
+  HasT, HasTool: Boolean;
 begin
+  { A05g：事件快照只作为兼容回落（meta 无持久限额的旧会话）。正常会话的
+    limit/used 由 A05d/A05e/A05f 恢复并已在 Load 时对账。 }
   Result := False;
-  ATokens := 0;
-  ATools := 0;
   for I := 0 to ASession.EventCount - 1 do
     if ASession.GetEvent(I).Kind = EK_BUDGET_UPDATED then
     begin
       if not TryJsonParse(string(ASession.GetEvent(I).Payload), Doc) or
         Doc.HasError then
         Continue;
+      HasT := Doc.Root.ObjectHas('tokens_used') or
+        Doc.Root.ObjectHas('tokens_remaining');
+      HasTool := Doc.Root.ObjectHas('tools_used') or
+        Doc.Root.ObjectHas('tools_remaining');
+      UsedT := 0;
+      UsedTool := 0;
+      RemT := 0;
+      RemTool := 0;
+      V := Doc.Root.ObjectGet('tokens_used');
+      if V.IsValid then UsedT := V.AsInt;
       V := Doc.Root.ObjectGet('tokens_remaining');
-      if V.IsValid then ATokens := V.AsInt;
+      if V.IsValid then RemT := V.AsInt;
+      V := Doc.Root.ObjectGet('tools_used');
+      if V.IsValid then UsedTool := V.AsInt;
       V := Doc.Root.ObjectGet('tools_remaining');
-      if V.IsValid then ATools := V.AsInt;
+      if V.IsValid then RemTool := V.AsInt;
+      if not (HasT or HasTool) then
+        Continue;
+      L.BudgetTokensUsed := UsedT;
+      L.BudgetRemainingTokens := RemT;
+      if RemT <= High(Int64) - UsedT then
+        L.BudgetTokensLimit := UsedT + RemT
+      else
+        L.BudgetTokensLimit := 0;
+      L.BudgetToolsUsed := UsedTool;
+      L.BudgetRemainingTools := RemTool;
+      if RemTool <= High(Int64) - UsedTool then
+        L.BudgetToolsLimit := UsedTool + RemTool
+      else
+        L.BudgetToolsLimit := 0;
       Result := True;
     end;
 end;
 
-{ A05d：无 budget_updated 事件时（新会话/事件被裁剪）从 meta 恢复的限额
-  计算剩余；事件始终优先（上面的最后快照）。0 限额 = 未配置，不冒充已知。 }
-function UsageBudgetFromSession(ASession: TSession; out ATokens,
-  ATools: Int64): Boolean;
+{ A05g：会话 budget 是限额/已用/余量的主源（A05d/A05e/A05f 已从 meta
+  恢复并对事件对账）。0 限额 = 未配置，不冒充已知。 }
+function UsageBudgetFromSession(ASession: TSession; var L: TUsageLedger): Boolean;
 var
   B: TSessionBudget;
 begin
   B := ASession.Budget;
   Result := (B.TokensLimit > 0) or (B.ToolsLimit > 0);
-  ATokens := 0;
-  ATools := 0;
   if not Result then
     Exit;
-  ATokens := ASession.BudgetRemainingTokens;
-  ATools := ASession.BudgetRemainingTools;
+  L.BudgetKnown := True;
+  L.BudgetTokensUsed := B.TokensUsed;
+  L.BudgetToolsUsed := B.ToolsUsed;
+  L.BudgetTokensLimit := B.TokensLimit;
+  L.BudgetToolsLimit := B.ToolsLimit;
+  L.BudgetRemainingTokens := ASession.BudgetRemainingTokens;
+  L.BudgetRemainingTools := ASession.BudgetRemainingTools;
 end;
 
 function CliUsage(const ARest: array of string; const Fmt: string): Integer;
@@ -171,15 +200,10 @@ begin
           Found := True;
     if not Found then
       L.Unknown := True;
-    { A05c：预算余量取最后一条 budget_updated 事件（持久化、跨进程可读；
-      不依赖当前进程内 session budget，不发请求）。A05d：没有事件时回落
-      meta 限额（InitBudget 已原子落盘），事件仍优先。 }
-    if UsageBudgetFromEvents(S, L.BudgetRemainingTokens,
-      L.BudgetRemainingTools) then
-      L.BudgetKnown := True
-    else if UsageBudgetFromSession(S, L.BudgetRemainingTokens,
-      L.BudgetRemainingTools) then
-      L.BudgetKnown := True;
+    { A05g：会话 budget（A05d/A05e/A05f 恢复并对账）主源；meta 无持久限额的
+      旧会话才回落末条 budget_updated 快照（used+remaining 推 limit）。 }
+    if not UsageBudgetFromSession(S, L) then
+      UsageBudgetFromEvents(S, L);
     { A05b：provider 未给 CostNanos 时，按会话 provider/model 的 catalog
       单价估算；未知价格保持 0/unknown，不伪造。 }
     if L.CostNanos <= 0 then

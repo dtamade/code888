@@ -25,7 +25,9 @@ def parse_usage(text):
     for key in ("input_tokens", "output_tokens", "total_tokens",
                 "cache_read_tokens", "cache_write_tokens", "reasoning_tokens",
                 "cost_nanos", "cost_source", "turns", "unknown",
-                "budget_known", "budget_remaining_tokens", "budget_remaining_tools"):
+                "budget_known", "budget_remaining_tokens", "budget_remaining_tools",
+                "budget_tokens_used", "budget_tools_used",
+                "budget_tokens_limit", "budget_tools_limit"):
         if key not in doc:
             fail.append(f"usage json missing {key}")
     return doc
@@ -72,10 +74,19 @@ def main():
                 fail.append(f"fake cost_source {d.get('cost_source')}")
             if d.get("budget_known") is not True:
                 fail.append(f"budget_known {d.get('budget_known')}")
-            if not (0 <= d.get("budget_remaining_tokens", -1) < 100):
+            if d.get("budget_remaining_tokens") != 59:
                 fail.append(f"budget remaining tokens {d.get('budget_remaining_tokens')}")
             if d.get("budget_remaining_tools") != 5:
                 fail.append(f"budget remaining tools {d.get('budget_remaining_tools')}")
+            # A05g: used/limit must distinguish 100-41 from 18-0.
+            if d.get("budget_tokens_used") != 41:
+                fail.append(f"budget used tokens {d.get('budget_tokens_used')}")
+            if d.get("budget_tools_used") != 0:
+                fail.append(f"budget used tools {d.get('budget_tools_used')}")
+            if d.get("budget_tokens_limit") != 100:
+                fail.append(f"budget limit tokens {d.get('budget_tokens_limit')}")
+            if d.get("budget_tools_limit") != 5:
+                fail.append(f"budget limit tools {d.get('budget_tools_limit')}")
         # A05b: catalog price estimation when provider cost is absent.
         meta = find_meta(home, "usage-a")
         if not meta:
@@ -94,8 +105,8 @@ def main():
                 fail.append(f"meta budget_tools_used {doc.get('budget_tools_used')}")
             doc["provider_name"] = "anthropic"
             doc["model"] = "claude-sonnet-4-20250514"
-            # A05d event precedence: a different meta limit must not override the
-            # last budget_updated snapshot while events exist.
+            # A05g: meta limit change is answered as limit - used; the event
+            # snapshot remains the fallback only when meta has no limits.
             doc["budget_tokens_limit"] = 999
             doc["budget_tools_limit"] = 9
             json.dump(doc, open(meta, "w"))
@@ -107,11 +118,13 @@ def main():
                 if d.get("cost_source") != "estimated" or d["cost_nanos"] <= 0:
                     fail.append(f"catalog estimate missing: {d}")
                 if d.get("budget_known") is not True:
-                    fail.append(f"event precedence budget_known {d.get('budget_known')}")
-                if not (0 <= d.get("budget_remaining_tokens", -1) < 100):
-                    fail.append(f"event precedence tokens {d.get('budget_remaining_tokens')}")
-                if d.get("budget_remaining_tools") != 5:
-                    fail.append(f"event precedence tools {d.get('budget_remaining_tools')}")
+                    fail.append(f"limit-change budget_known {d.get('budget_known')}")
+                if d.get("budget_remaining_tokens") != 958:
+                    fail.append(f"limit-change tokens {d.get('budget_remaining_tokens')}")
+                if d.get("budget_remaining_tools") != 9:
+                    fail.append(f"limit-change tools {d.get('budget_remaining_tools')}")
+                if d.get("budget_tokens_used") != 41 or d.get("budget_tokens_limit") != 999:
+                    fail.append(f"limit-change used/limit {d.get('budget_tokens_used')}/{d.get('budget_tokens_limit')}")
 
             p = run(home, ["usage", "--session", "usage-a"])
             if p.returncode != 0 or "unknown=false" not in p.stdout:
@@ -133,6 +146,8 @@ def main():
                     fail.append(f"meta fallback tokens {d.get('budget_remaining_tokens')}")
                 if d.get("budget_remaining_tools") != 9:
                     fail.append(f"meta fallback tools {d.get('budget_remaining_tools')}")
+                if d.get("budget_tokens_used") != 41 or d.get("budget_tools_limit") != 9:
+                    fail.append(f"meta fallback used/limit {d.get('budget_tokens_used')}/{d.get('budget_tools_limit')}")
                 if d.get("unknown") is not True:
                     fail.append("empty event track must stay unknown")
             after = open(meta, "rb").read()
@@ -152,6 +167,10 @@ def main():
                 d = parse_usage(g.stdout)
                 if d.get("budget_known") is not False:
                     fail.append(f"no-limit budget_known {d.get('budget_known')}")
+                for key in ("budget_tokens_used", "budget_tools_used",
+                            "budget_tokens_limit", "budget_tools_limit"):
+                    if d.get(key) != 0:
+                        fail.append(f"no-limit {key} {d.get(key)}")
 
             # A05e: a resumed session continues from persisted spend instead of
             # restarting the account. Two fake turns cost 41 weighted tokens each.
@@ -163,8 +182,11 @@ def main():
                 d1 = parse_usage(u1.stdout) if u1.returncode == 0 else {}
                 if u1.returncode != 0:
                     fail.append(f"resume usage#1 rc={u1.returncode}")
-                elif d1.get("budget_remaining_tokens") != 59 or d1.get("turns") != 1:
-                    fail.append(f"resume usage#1 {d1.get('budget_remaining_tokens')}/{d1.get('turns')}")
+                elif (d1.get("budget_remaining_tokens") != 59
+                      or d1.get("budget_tokens_used") != 41
+                      or d1.get("budget_tokens_limit") != 100
+                      or d1.get("turns") != 1):
+                    fail.append(f"resume usage#1 {d1.get('budget_remaining_tokens')}/{d1.get('budget_tokens_used')}/{d1.get('turns')}")
                 rm = find_meta(home, "usage-resume")
                 if not rm:
                     fail.append("usage-resume meta missing")
@@ -181,6 +203,8 @@ def main():
                         if u2.returncode != 0:
                             fail.append(f"resume usage#2 rc={u2.returncode}")
                         elif (d2.get("budget_remaining_tokens") != 18
+                              or d2.get("budget_tokens_used") != 82
+                              or d2.get("budget_tokens_limit") != 100
                               or d2.get("turns") != 2
                               or d2.get("input_tokens") != 2
                               or d2.get("output_tokens") != 20):
@@ -198,7 +222,9 @@ def main():
                         else:
                             d3 = parse_usage(u3.stdout)
                             if (d3.get("budget_known") is not True
-                                    or d3.get("budget_remaining_tokens") != 18):
+                                    or d3.get("budget_remaining_tokens") != 18
+                                    or d3.get("budget_tokens_used") != 82
+                                    or d3.get("budget_tokens_limit") != 100):
                                 fail.append(f"resume fallback {d3}")
                             if d3.get("unknown") is not True:
                                 fail.append("resume fallback must stay unknown")
@@ -231,6 +257,8 @@ def main():
                             fail.append(f"crash turns {d.get('turns')} (rc={c3.returncode})")
                         if d.get("budget_remaining_tokens") != 18:
                             fail.append(f"crash remaining {d.get('budget_remaining_tokens')}")
+                        if d.get("budget_tokens_used") != 82 or d.get("budget_tokens_limit") != 100:
+                            fail.append(f"crash used/limit {d.get('budget_tokens_used')}/{d.get('budget_tokens_limit')}")
                     # With reconciliation the third deduct cannot fit (82+41>100),
                     # so Deduct exits before the warn check: exactly one warning
                     # (emitted by the second turn at remaining=18). Without it the
@@ -250,6 +278,10 @@ def main():
         d = parse_usage(n.stdout)
         if d["unknown"] is not True or d["turns"] != 0:
             fail.append(f"empty usage not unknown/zero: {d}")
+        for key in ("budget_tokens_used", "budget_tools_used",
+                    "budget_tokens_limit", "budget_tools_limit"):
+            if d.get(key) != 0:
+                fail.append(f"empty usage {key} {d.get(key)}")
 
     # Error paths.
     if run(home, ["usage", "--session", "no-such-usage-x", "--format", "json"]).returncode != 1:

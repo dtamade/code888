@@ -67,6 +67,26 @@ begin
     'json budget known');
   CheckTrue(Pos('budget_remaining_tokens=0', UsageLedgerToPlain(L)) > 0,
     'plain budget remaining');
+  { A05g：已用/上限四字段 additive 输出。 }
+  L.BudgetKnown := True;
+  L.BudgetTokensUsed := 82;
+  L.BudgetToolsUsed := 3;
+  L.BudgetTokensLimit := 100;
+  L.BudgetToolsLimit := 5;
+  L.BudgetRemainingTokens := 18;
+  L.BudgetRemainingTools := 2;
+  CheckTrue(Pos('"budget_tokens_used":82', UsageLedgerToJson(L)) > 0,
+    'json budget used tokens');
+  CheckTrue(Pos('"budget_tools_used":3', UsageLedgerToJson(L)) > 0,
+    'json budget used tools');
+  CheckTrue(Pos('"budget_tokens_limit":100', UsageLedgerToJson(L)) > 0,
+    'json budget limit tokens');
+  CheckTrue(Pos('"budget_tools_limit":5', UsageLedgerToJson(L)) > 0,
+    'json budget limit tools');
+  CheckTrue(Pos('budget_tokens_used=82', UsageLedgerToPlain(L)) > 0,
+    'plain budget used tokens');
+  CheckTrue(Pos('budget_tools_limit=5', UsageLedgerToPlain(L)) > 0,
+    'plain budget limit tools');
 end;
 
 procedure TestProviderUsageMapping;
