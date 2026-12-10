@@ -1,0 +1,34 @@
+# I01a final gates (2026-12-10, head 0fdd8ef9 + clean rebuild)
+
+TMPDIR=/home/dtamade/.cache/gotmp/code888-testtmp (shared /tmp was full)
+
+$ TMPDIR=... FULL=1 make test
+EXIT=0
+- 110 suite summaries with "0 failed"
+- gen-test-count: PASS (light_targets=29 light_binaries=130 ttest_entries=4287)
+- include test-acp (9/0/0), test-provider (252/0/0), test-phase1 (244/0/0)
+
+$ TMPDIR=... FULL=1 make check
+EXIT=0
+- check-modules PASS (edges=3714 rows=3709)
+- check-duplication PASS, docs-check PASS, check-docs-truth PASS,
+  check-cli-docs PASS (zero drift + 2 negative controls), check-cli-contract 193
+- check-usage PASS, check-bg PASS, check-acp PASS
+  (approve/reject/cancel/negative)
+
+$ build/bin/code888 version --format json   (twice, cmp)
+version_identical=0
+{"name":"code888","version":"0.3.0","channel":"dev",
+ "commit":"0fdd8ef9e549bc492e5651c68703a012d2251a01",
+ "core_rev":"a038c292abfe6f34e9b0121bf45db3212e2455e9",
+ "fpc":"3.3.1","build_date":"2026-12-10","dirty":false}
+
+$ printf initialize | build/bin/code888 acp   (twice, cmp)
+acp_identical=0
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,
+ "agentCapabilities":{"loadSession":true,"promptCapabilities":{...}},
+ "authMethods":[],"agentInfo":{"name":"code888","version":"0.3.0"}}}
+
+Negative control: initialize protocolVersion 1 -> 2
+- make test-acp => "protocol version: expected: 1", 4 passed / 1 failed (rc=2)
+- restored => 9 passed / 0 failed

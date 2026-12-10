@@ -55,7 +55,8 @@ content `zed-write-ok`) + `message_end(tool_calls)`; response 2 = `done` + stop.
    `12 bytes`, content `zed-write-ok` (2026-12-10 21:13).
    Screenshot: `03-approved-and-written.png`.
 4. Session events excerpt: `session-events-excerpt.jsonl` (tool_use/tool_result,
-   usage, turn tail). Zed settings used: `zed-settings-isolated.json`.
+   usage, turn tail). Screenshots are cropped to the agent thread + project
+   panel; the settings pane (scratch paths) was excluded.
 
 ## Not exercised here (honest)
 
