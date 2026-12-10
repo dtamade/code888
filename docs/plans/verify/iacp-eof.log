@@ -1,0 +1,159 @@
+R16 I01a-e ACP EOF ownership — focused evidence (2026-12-11)
+Baseline code888: 76516820 + EOF scoped diff
+Dependency: nextpas.core a038c292abfe6f34e9b0121bf45db3212e2455e9 (read-only)
+Linux / FPC 3.3.1; no core edits; no push or new remote CI.
+
+Real CLI RED command: timeout 60 python3 -u scripts/check_acp.py build/bin/code888
+Old binary; 7 scenarios passed / 1 failed / 0 skipped:
+ok: acp approve
+ok: acp reject
+ok: acp cancel
+ok: acp new-during-prompt
+ok: acp load-restore
+ok: acp close-lifecycle
+FAIL: acp eof-pending: queued turn executed after EOF
+ok: acp negative
+1 gate(s) failed
+
+Test-first unit build: new production Drain method absent, compile failed at
+three call sites in tests/server/test_acp.lpr (no member Drain).
+ Error: Identifier idents no member "Drain"
+test_acp.lpr(779,7) Error: Identifier idents no member "Drain"
+test_acp.lpr(813,11) Error: Identifier idents no member "Drain"
+test_acp.lpr(851) Fatal: There were 3 errors compiling module, stopping
+Fatal: Compilation aborted
+Error: /opt/fpcupdeluxe/fpc/bin/x86_64-linux/ppcx64 returned an error exitcode
+make: *** [Makefile:247：/home/dtamade/projects/code888/build/bin/test_acp] 错误 1
+
+Negative control command: compile test_acp with final Drain join removed,
+then timeout 30 build/bin/test_acp. Mutation restored byte-for-byte in finally.
+Expected failure: 12 passed / 2 failed / 0 skipped:
+
+
+> code888.acp.protocol (14 tests)
+  + initialize golden
+  x EOF drain retains active and skips queued
+    owner retained beyond diagnostic deadline
+  x EOF drain waits for response write
+    drain includes response write lifetime
+  + session close golden
+  + session close active and queued guard (10ms)
+  + session/new golden
+  + prompt golden
+  + cancel notification
+  + errors golden
+  + permission allow golden (10ms)
+  + permission reject (10ms)
+  + permission timeout (152ms)
+  + cancel during permission (10ms)
+  + cancel other session keeps permission (10ms)
+
+  Slowest tests:
+    152ms  permission timeout
+    10ms  session close active and queued guard
+    10ms  permission allow golden
+    10ms  permission reject
+    10ms  cancel during permission
+  12 passed, 2 failed, 0 skipped
+
+Restored command: make NEXTPAS_CORE=<above-core>/core "$PWD/build/bin/test_acp"
+then timeout 30 build/bin/test_acp; 14 passed / 0 failed / 0 skipped:
+
+
+> code888.acp.protocol (14 tests)
+  + initialize golden
+  + EOF drain retains active and skips queued (51ms)
+  + EOF drain waits for response write (50ms)
+  + session close golden
+  + session close active and queued guard (10ms)
+  + session/new golden
+  + prompt golden
+  + cancel notification
+  + errors golden
+  + permission allow golden (10ms)
+  + permission reject (10ms)
+  + permission timeout (153ms)
+  + cancel during permission (10ms)
+  + cancel other session keeps permission (10ms)
+
+  Slowest tests:
+    153ms  permission timeout
+    51ms  EOF drain retains active and skips queued
+    50ms  EOF drain waits for response write
+    10ms  session close active and queued guard
+    10ms  permission allow golden
+  14 passed, 0 failed, 0 skipped
+
+Final CLI build command: make NEXTPAS_CORE=<above-core>/core code888; rc=0
+Compiling ./src/code888.cli.acpops.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+Linking /home/dtamade/projects/code888/build/bin/code888
+1935 lines compiled, 5.4 sec, 14898800 bytes code, 8685000 bytes data
+4 warning(s) issued
+
+Final CLI test command: timeout 60 python3 -u scripts/check_acp.py build/bin/code888
+8 scenarios passed / 0 failed / 0 skipped:
+ok: acp approve
+ok: acp reject
+ok: acp cancel
+ok: acp new-during-prompt
+ok: acp load-restore
+ok: acp close-lifecycle
+ok: acp eof-pending
+ok: acp negative
+PASS: check-acp (initialize/new/stream/permission/load/cancel/fresh-load/session-race/close-lifecycle/eof-pending/errors)
+
+Scope: actual CLI calls TAcpServer.Drain, followed by Pool.Shutdown before
+Srv.Free. Unit slow-host and output callback barriers exercise the same Drain;
+0ms injected grace/diagnostic deadlines hit the old overflow branch quickly.
+Late prompt admission and late permission waiting are both rejected.
+Real EOF scenario uses an in-flight permission as a deterministic barrier;
+queued session generates no updates or new permission requests, both accepted
+prompts return cancelled, file remains absent, process exits zero.
+Limits: no fixed hard shutdown deadline; blocked external IO requires process
+supervision. No new Zed UI evidence. File-change diffs remain I01a-d.
+
+sh scripts/gen-test-count.sh --check: PASS (4292)
+git diff --check: rc=0
+
+Final documentation/module verification:
+$ make docs-check check-docs-truth check-modules
+rc=0
+dep-closure: note: skip unknown code888 unit 'code888.phase1' (tests/phase1/test_phase1.lpr)
+light_targets=29
+light_binaries=130
+ttest_entries=4292
+light_list=test-protocol test-outcome test-acp test-inbox test-usage test-session test-session-gc test-provider test-catalog test-permission test-git test-secrets test-auth test-init test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples 
+gen-test-count: PASS
+PASS: tui-suites-check (75 suites: tui-suites.txt == Makefile test-tui ∪ test-tui-nested; run-tui-shards.sh reads the list)
+check-editor-plan: ledger ids=129 unique=129
+check-editor-plan: cards=63 unique=63
+check-editor-plan: card fields missing=0
+check-editor-plan: §9 ids=129 missing=0 extra=0
+check-editor-plan: tasks in §9 not cards=0
+check-editor-plan: cards not in §7=0
+check-editor-plan: cards not in §10.10=0
+PASS: check-editor-plan
+docs: all relative links OK
+PASS: check-docs-truth
+check-followup: PASS (src/ 零后刀/FOLLOW-UP 标记)
+check-modules: 379 单元依赖方向朝内、RTL 干净、core 门面 TC-DEP 收敛
+check-modules: programs/tests/benchmarks RTL 干净（豁免：tests/provider/test_provider.lpr）
+check-modules: retired surface gone (Bridge*8/SetSandboxMode/PlaceImageEncoded zero hits)
+check-modules: K16c retired shims gone (TRuntime*31/ws-wo*19 zero hits)
+check-modules: K16c fat bridge confined (RegisterFatBridge only in tools.assemble)
+check-modules: T2 dirty/invert/theme single-source (anim Full, no StyleInverted, explicit theme)
+check-modules: T4 approval single-source (view.approval present, no new refs to old permission/plan/question)
+check-modules: G12 call-site convergence (IRuntimePort confined, loop as-free, block explicit)
+check-modules: D2 tui-server single exception (udssnap only)
+check-modules: G13 image cap single-source (64MB zero consumers)
+check-modules: git new API single-source (StatusDetailed/DiffWorkingTreeEx/DiffWithOptions, no legacy calls)
+check-modules: W2 session single-source (index no facade cycle, no direct track writes, TUI via facade)
+check-modules: D37 frozen (16/144, all lanes + 30s + prefix + dispatch single-source + name exceptions + global-first order)
+check-modules: pool wiring single-source (registry + TUI exempt + subagent default-via-registry)
+check-modules: T7 bare System.* converged (text fold family zero, non-intrinsic frozen <= 33)
+check-modules: T7 editor family pure (no workspace.git/provider/runtime deep deps)
+check-modules: registry coverage (all code888 units registered, no stale rows)
+check-modules: allowlist body freshness PASS — module-allowlist: body 最新 — edges=3718 rows=3713 semantic=12
+check-modules: PASS (all rules + allowlist v2 + body fresh)

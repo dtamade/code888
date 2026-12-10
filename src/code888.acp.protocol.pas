@@ -80,10 +80,12 @@ type
     FActivePromptId: string;
     FPermissionTimeoutMs: Int64;
     FJobsActive: Integer;
+    FStopping: Boolean;
     FPromptSessions: TStringArray;
     FIdleEvent: IEvent;
     procedure WriteLine(const ALine: string);
-    procedure BeginJob(const ASessionId: string);
+    function BeginJob(const ASessionId: string): Boolean;
+    procedure BeginShutdown;
     procedure ReleaseSession(const ASessionId: string);
     procedure EndJob;
     function SessionBusy(const ASessionId: string): Boolean;
@@ -107,8 +109,12 @@ type
     destructor Destroy; override;
     { Feed one JSON line. Returns False only when the line is empty/EOF. }
     function HandleLine(const ALine: string): Boolean;
-    { Bounded drain for CLI EOF: wait until queued prompt jobs finish. }
+    { Bounded observation of queued prompt jobs and response writes. }
     function WaitIdle(const ATimeoutMs: Int64): Boolean;
+    { EOF closes admission after a grace period, then joins all jobs. The
+      second deadline emits a diagnostic; owners remain alive until joined. }
+    procedure Drain(const AGraceMs: Int64 = 2000;
+      const ADiagnosticMs: Int64 = 10000; const AWarning: TAcpWriteProc = nil);
     { Cancel the in-flight prompt (permission wait included) before draining. }
     procedure CancelActive;
     function Ask(const ASessionId, AToolName, AReason: string;
@@ -271,10 +277,13 @@ begin
   WriteLine(B.ToString);
 end;
 
-procedure TAcpServer.BeginJob(const ASessionId: string);
+function TAcpServer.BeginJob(const ASessionId: string): Boolean;
 begin
   FJobsMu.Acquire;
   try
+    if FStopping then
+      Exit(False);
+    Result := True;
     SetLength(FPromptSessions, Length(FPromptSessions) + 1);
     FPromptSessions[High(FPromptSessions)] := ASessionId;
     Inc(FJobsActive);
@@ -333,6 +342,44 @@ end;
 function TAcpServer.WaitIdle(const ATimeoutMs: Int64): Boolean;
 begin
   Result := FIdleEvent.WaitTimeout(ATimeoutMs * 1000000);
+  if Result then
+  begin
+    { EndJob signals under this lock; its final release must finish as well. }
+    FJobsMu.Acquire;
+    try
+      Result := FJobsActive = 0;
+    finally
+      FJobsMu.Release;
+    end;
+  end;
+end;
+
+procedure TAcpServer.BeginShutdown;
+begin
+  FJobsMu.Acquire;
+  try
+    FStopping := True;
+  finally
+    FJobsMu.Release;
+  end;
+  CancelActive;
+end;
+
+procedure TAcpServer.Drain(const AGraceMs, ADiagnosticMs: Int64;
+  const AWarning: TAcpWriteProc);
+var
+  Idle: Boolean;
+begin
+  Idle := WaitIdle(AGraceMs);
+  try
+    BeginShutdown;
+    if (not Idle) and (not WaitIdle(ADiagnosticMs)) and Assigned(AWarning) then
+      AWarning('acp: waiting for prompt jobs after EOF cancellation');
+  finally
+    FIdleEvent.Wait;
+    FJobsMu.Acquire;
+    FJobsMu.Release;
+  end;
 end;
 
 procedure TAcpServer.CancelActive;
@@ -449,20 +496,30 @@ begin
   AAlways := False;
   AFeedback := '';
   AErr := '';
-  FPendingMu.Acquire;
+  FJobsMu.Acquire;
   try
-    Inc(FNextReqId);
-    LReqId := FNextReqId;
-    FPendingId := LReqId;
-    FPendingSessionId := ASessionId;
-    FPendingDone := False;
-    FPendingOutcome := '';
-    FPendingErr := '';
-    FPendingEvent := Event(True);
+    if FStopping then
+    begin
+      AErr := 'server is shutting down';
+      Exit;
+    end;
+    FPendingMu.Acquire;
+    try
+      Inc(FNextReqId);
+      LReqId := FNextReqId;
+      FPendingId := LReqId;
+      FPendingSessionId := ASessionId;
+      FPendingDone := False;
+      FPendingOutcome := '';
+      FPendingErr := '';
+      FPendingEvent := Event(True);
+    finally
+      FPendingMu.Release;
+    end;
+    WritePermissionRequest(LReqId, ASessionId, AToolName, AReason);
   finally
-    FPendingMu.Release;
+    FJobsMu.Release;
   end;
-  WritePermissionRequest(LReqId, ASessionId, AToolName, AReason);
   LWoke := FPendingEvent.WaitTimeout(FPermissionTimeoutMs * 1000000);
   FPendingMu.Acquire;
   try
@@ -573,19 +630,34 @@ procedure TAcpServer.RunPromptJob(const ASessionId, AText,
   AReqIdJson: string);
 var
   Stop, Err: string;
-  Ok: Boolean;
+  Ok, Stopped: Boolean;
   B: IJsonBuilder;
 begin
   try
     FJobsMu.Acquire;
     try
-      FActivePromptId := ASessionId;
+      Stopped := FStopping;
+      if not Stopped then
+        FActivePromptId := ASessionId;
     finally
       FJobsMu.Release;
     end;
     FUpdateSessionId := ASessionId;
     try
-      Ok := FHost.Prompt(ASessionId, AText, @EmitUpdate, Stop, Err);
+      if Stopped then
+      begin
+        Ok := True;
+        Stop := 'cancelled';
+      end
+      else
+        Ok := FHost.Prompt(ASessionId, AText, @EmitUpdate, Stop, Err);
+      FJobsMu.Acquire;
+      try
+        if FStopping and Ok then
+          Stop := 'cancelled';
+      finally
+        FJobsMu.Release;
+      end;
     finally
       FUpdateSessionId := '';
       FJobsMu.Acquire;
@@ -620,7 +692,11 @@ procedure TAcpServer.SubmitPromptJob(const ASessionId, AText,
 var
   Job: TAcpJobProc;
 begin
-  BeginJob(ASessionId);
+  if not BeginJob(ASessionId) then
+  begin
+    WriteError(AReqIdJson, -32000, 'server is shutting down');
+    Exit;
+  end;
   if FExecutor = nil then
   begin
     RunPromptJob(ASessionId, AText, AReqIdJson);

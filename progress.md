@@ -19314,9 +19314,19 @@
 
 ## R15 — ACP 空闲会话关闭（2026-12-11）
 
-- 时间：开始 2026-12-11 02:20，结束 2026-12-11 02:39（+0800）。
+- 时间：开始 2026-12-11 02:20，结束 2026-12-11 02:36（+0800）。
 - 目标：`session/close` 空闲卸载/忙态拒绝，保留磁盘历史，可 load/resume。
 - 改动：`acp.protocol` prompt/session 占用与 close 准入；`acp.host` 锁内移除、锁外卸载；单元/真实进程测试；ACP/CLI/registry/ROADMAP/remediation/CHANGELOG/findings 同步。五仓取舍在 `docs/ide/ACP.md`。
 - 验证：旧实现单元 **10/2/0** → 当前 **12/0/0**；重编 CLI rc=0；`timeout 60 python3 -u scripts/check_acp.py build/bin/code888` **7/0/0**（close 历史字节不变/load/resume）；`check-core` 228/missing0、`check-cli-contract` 193、docs-check/docs-truth/check-modules/followup PASS。重复实现检查约四分钟未出结果后停止，未记通过；本轮未新增通用算法。证据 `docs/plans/verify/iacp-close.log`；只读 core a038c292ab、FPC3.3.1。
 - 结论：close 切片 DONE；本轮本地提交且不推送，CI/全量留阶段落地。未重跑 Zed UI，不声称新增真实编辑器证据。
 - 下一步：R15 复核派生 **I01a-e EOF 所有者生命周期**——`cli.acpops` 排空超时仍释放 server，先补慢任务/排队/权限失败门；之后回 **I01a-d** 工具执行结果呈现。完整卡已写入 remediation，ROADMAP 同指向 I01a-e。
+
+
+## R16 — ACP EOF 安全排空（2026-12-11）
+
+- 时间：开始 2026-12-11 02:36，结束 2026-12-11 02:44（+0800）。
+- 目标：停止准入/取消/排空全部响应后再释放 server/host/pool。
+- 改动：`acp.protocol.Drain` 收敛 grace→停止准入/权限→cancel→排队 cancelled→诊断→join；`cli.acpops` 显式池 join 后释放。`tests/server/test_acp.lpr` 慢 host/输出屏障门，`scripts/check_acp.py` 真 CLI EOF 场景；ACP/CLI/registry/ROADMAP/remediation/CHANGELOG/findings 同步，五仓取舍在 ACP 契约。
+- 验证：真实 CLI 新门先失败“queued turn executed after EOF”（7/1/0），当前 **8/0/0**；单元 **14/0/0**；撤最终 join 负控 **12/2/0** 精确命中慢 host/响应写入保护，逐字节恢复后 **14/0/0**。最终真实 CLI 重编 rc0、八场景全过；`make docs-check check-docs-truth check-modules` rc0（379 units/3718 edges），GEN4292；证据 `docs/plans/verify/iacp-eof.log`，只读 core a038c292ab、FPC3.3.1。
+- 结论：I01a-e DONE，形成 close→派生 EOF→修复→回到 diff 前置的闭环。本地提交，不推送、不启动 CI；安全排空无硬退出时限，卡死外部 IO 交给进程监督者。
+- 下一步：**I01a-d 工具执行结果文件变更呈现**；先 protocol CONTRACT + additive 有界文件事实/codec 的旧消息兼容与坏输入门，再串行 tools→ACP；卡片与 ROADMAP 同步。

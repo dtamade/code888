@@ -423,6 +423,54 @@ def scenario_close_lifecycle():
             c.proc.wait(timeout=10)
 
 
+def scenario_eof_pending():
+    """EOF cancels the active permission and settles queued work without a turn."""
+    home, chome, project = home_dirs()
+    write_config(chome, 'permission.rules = '
+                        '["confirm WriteFile \\"acp-approved.txt\\""]\n')
+    fixture = os.path.join(BASE, "seq-eof.json")
+    with open(fixture, "w") as f:
+        json.dump(scenario_seq(), f)
+    env = dict(os.environ, HOME=home, CODE888_HOME=chome,
+               CODE888_ACP_PROVIDER="replay", CODE888_REPLAY_FIXTURE=fixture)
+    c = Client(env)
+    try:
+        c.request("initialize", {"protocolVersion": 1})
+        sid = c.request("session/new", {"cwd": project})["result"]["sessionId"]
+        queued = c.request("session/new", {"cwd": project})["result"]["sessionId"]
+        c.send({"jsonrpc": "2.0", "id": 800, "method": "session/prompt",
+                "params": {"sessionId": sid,
+                           "prompt": [{"type": "text", "text": "wait for permission"}]}})
+        while c.read("EOF permission barrier").get("method") != "session/request_permission":
+            pass
+        c.send({"jsonrpc": "2.0", "id": 801, "method": "session/prompt",
+                "params": {"sessionId": queued,
+                           "prompt": [{"type": "text", "text": "queued before EOF"}]}})
+        c.proc.stdin.close()
+        results = {}
+        for line in c.proc.stdout:
+            doc = json.loads(line)
+            if doc.get("method") == "session/request_permission":
+                raise AssertionError("new permission request after EOF")
+            if doc.get("id") in (800, 801):
+                results[doc["id"]] = doc
+            if (doc.get("method") == "session/update"
+                    and doc["params"]["sessionId"] == queued):
+                raise AssertionError("queued turn executed after EOF")
+        rc = c.proc.wait(timeout=20)
+        if rc != 0:
+            raise AssertionError(f"EOF exit {rc}: {c.proc.stderr.read()[-400:]}")
+        for rid in (800, 801):
+            if results.get(rid, {}).get("result", {}).get("stopReason") != "cancelled":
+                raise AssertionError(f"EOF did not settle {rid} as cancelled: {results}")
+        if os.path.exists(os.path.join(project, "acp-approved.txt")):
+            raise AssertionError("EOF permission cancellation still wrote the file")
+    finally:
+        if c.proc.poll() is None:
+            c.proc.kill()
+            c.proc.wait(timeout=10)
+
+
 def scenario_negative():
     home, chome, project = home_dirs()
     write_config(chome)
@@ -463,6 +511,7 @@ def main():
                          ("new-during-prompt", scenario_new_during_prompt),
                          ("load-restore", scenario_load_restore),
                          ("close-lifecycle", scenario_close_lifecycle),
+                         ("eof-pending", scenario_eof_pending),
                          ("negative", scenario_negative)):
             signal.alarm(120)
             try:
@@ -481,7 +530,7 @@ def main():
         print(f"{len(fails)} gate(s) failed")
         sys.exit(1)
     print("PASS: check-acp (initialize/new/stream/permission/load/cancel/"
-          "fresh-load/session-race/close-lifecycle/errors)")
+          "fresh-load/session-race/close-lifecycle/eof-pending/errors)")
 
 
 if __name__ == "__main__":

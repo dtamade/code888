@@ -28,6 +28,9 @@ type
     FCancelEvent: IEvent;
     FActivePromptId: string;
     FNextSession: Integer;
+    FHoldEntered, FHoldRelease: IEvent;
+    FPromptCalls: Integer;
+    FPostStopAskRejected: Boolean;
   public
     constructor Create;
     function NewSession(const ACwd: string; out AId, AErr: string): Boolean;
@@ -38,6 +41,10 @@ type
     function CloseSession(const AId: string; out AErr: string): Boolean;
     procedure SetPermissionBroker(const ABroker: IAcpPermissionBroker);
     procedure SetUpdateSink(const ASink: TAcpUpdateProc);
+    property HoldEntered: IEvent read FHoldEntered;
+    property HoldRelease: IEvent read FHoldRelease;
+    property PromptCalls: Integer read FPromptCalls;
+    property PostStopAskRejected: Boolean read FPostStopAskRejected;
     property Cancelled: string read FCancelled;
     property Closed: string read FClosed;
     property CancelEvent: IEvent read FCancelEvent;
@@ -54,6 +61,8 @@ type
 var
   GCaptured: TStringArray;
   GCaptureMu: INativeMutex;
+  GDrainDone, GDrainWarning, GWriteEntered, GWriteRelease: IEvent;
+  GBlockedWriteId: Integer;
 
 procedure CaptureLine(const ALine: string);
 begin
@@ -64,6 +73,18 @@ begin
   finally
     GCaptureMu.Release;
   end;
+  if (GBlockedWriteId <> 0) and
+    (Pos('"id":' + IntToStr(GBlockedWriteId) + ',', ALine) > 0) then
+  begin
+    GWriteEntered.SetEvent;
+    GWriteRelease.Wait;
+  end;
+end;
+
+procedure CaptureDrainWarning(const ALine: string);
+begin
+  if Pos('waiting', ALine) > 0 then
+    GDrainWarning.SetEvent;
 end;
 
 procedure ResetCapture;
@@ -104,6 +125,8 @@ begin
   inherited Create;
   FCancelEvent := Event(True);
   FNextSession := 1;
+  FHoldEntered := Event(True);
+  FHoldRelease := Event(True);
 end;
 
 procedure TFakeHost.SetPermissionBroker(const ABroker: IAcpPermissionBroker);
@@ -137,6 +160,7 @@ var
   Ok, Always: Boolean;
   Feedback, Err: string;
 begin
+  Inc(FPromptCalls);
   AErr := '';
   AStopReason := 'end_turn';
   Result := (AId = 'sess-1') or (AId = 'sess-2');
@@ -146,6 +170,14 @@ begin
     Exit;
   end;
   FActivePromptId := AId;
+  if AText = 'hold after cancel' then
+  begin
+    FHoldEntered.SetEvent;
+    FHoldRelease.Wait;
+    FBroker.Ask(AId, 'WriteFile', 'after shutdown', Ok, Always, Feedback, Err);
+    FPostStopAskRejected := (not Ok) and (Err = 'server is shutting down');
+    Exit;
+  end;
   if (AText = 'ask allow') or (AText = 'ask reject') or (AText = 'ask timeout')
     or (AText = 'ask cancel') then
   begin
@@ -697,10 +729,111 @@ begin
   end;
 end;
 
+procedure TestDrainRetainsActiveAndSkipsQueued;
+var
+  H: TFakeHost;
+  S: TAcpServer;
+  Pool, Runner: IThreadPool;
+  Executor: IAcpExecutor;
+  Doc: IJsonDocument;
+  Line: string;
+begin
+  ResetCapture;
+  GDrainDone := Event(True);
+  GDrainWarning := Event(True);
+  Pool := ThreadPool(1);
+  Runner := ThreadPool(1);
+  Executor := TPoolExecutor.Create(Pool);
+  H := TFakeHost.Create;
+  S := TAcpServer.Create(H, @CaptureLine, Executor);
+  try
+    S.HandleLine('{"jsonrpc":"2.0","id":50,"method":"session/prompt","params":' +
+      '{"sessionId":"sess-1","prompt":[{"type":"text","text":"hold after cancel"}]}}');
+    CheckTrue(H.HoldEntered.WaitTimeout(5000000000), 'slow host entered');
+    S.HandleLine('{"jsonrpc":"2.0","id":51,"method":"session/prompt","params":' +
+      '{"sessionId":"sess-2","prompt":[{"type":"text","text":"queued"}]}}');
+    Runner.Submit(procedure
+      begin
+        S.Drain(0, 0, @CaptureDrainWarning);
+        GDrainDone.SetEvent;
+      end);
+    CheckTrue(GDrainWarning.WaitTimeout(5000000000), 'slow drain diagnosed');
+    CheckFalse(GDrainDone.WaitTimeout(50000000), 'owner retained beyond diagnostic deadline');
+    S.HandleLine('{"jsonrpc":"2.0","id":52,"method":"session/prompt","params":' +
+      '{"sessionId":"sess-2","prompt":[{"type":"text","text":"late"}]}}');
+    Doc := LastJson;
+    CheckEqual(Int64(-32000), Doc.Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'shutdown rejects new prompt admission');
+    H.HoldRelease.SetEvent;
+    CheckTrue(GDrainDone.WaitTimeout(5000000000), 'drain joins slow host');
+    CheckEqual(1, H.PromptCalls, 'queued turn never reaches host');
+    CheckTrue(H.PostStopAskRejected, 'shutdown rejects late permission wait');
+    CheckTrue(WaitForResult(50, 0, 5000, Line), 'active response written');
+    Doc := JsonParse(Line);
+    CheckEqual('cancelled', Doc.Root.ObjectGet('result').ObjectGet('stopReason').AsStr.ToString,
+      'active shutdown result');
+    CheckTrue(WaitForResult(51, 0, 5000, Line), 'queued response written');
+    Doc := JsonParse(Line);
+    CheckEqual('cancelled', Doc.Root.ObjectGet('result').ObjectGet('stopReason').AsStr.ToString,
+      'queued shutdown result');
+    S.Drain(0, 0, @CaptureDrainWarning);
+    CheckTrue(S.WaitIdle(0), 'drain is idempotent');
+  finally
+    H.HoldRelease.SetEvent;
+    Runner.Shutdown;
+    Pool.Shutdown;
+    S.Free;
+  end;
+end;
+
+procedure TestDrainWaitsForResponseWrite;
+var
+  H: TFakeHost;
+  S: TAcpServer;
+  Pool, Runner: IThreadPool;
+  Executor: IAcpExecutor;
+begin
+  ResetCapture;
+  GDrainDone := Event(True);
+  GDrainWarning := Event(True);
+  GWriteEntered := Event(True);
+  GWriteRelease := Event(True);
+  GBlockedWriteId := 60;
+  Pool := ThreadPool(1);
+  Runner := ThreadPool(1);
+  Executor := TPoolExecutor.Create(Pool);
+  H := TFakeHost.Create;
+  S := TAcpServer.Create(H, @CaptureLine, Executor);
+  try
+    S.HandleLine('{"jsonrpc":"2.0","id":60,"method":"session/prompt","params":' +
+      '{"sessionId":"sess-1","prompt":[{"type":"text","text":"reply"}]}}');
+    CheckTrue(GWriteEntered.WaitTimeout(5000000000), 'response write barrier');
+    Runner.Submit(procedure
+      begin
+        S.Drain(0, 0, @CaptureDrainWarning);
+        GDrainDone.SetEvent;
+      end);
+    CheckTrue(GDrainWarning.WaitTimeout(5000000000), 'blocked write diagnosed');
+    CheckFalse(GDrainDone.WaitTimeout(50000000), 'drain includes response write lifetime');
+    CheckFalse(S.WaitIdle(0), 'blocked response remains active');
+    GWriteRelease.SetEvent;
+    CheckTrue(GDrainDone.WaitTimeout(5000000000), 'writer joined');
+    CheckTrue(S.WaitIdle(0), 'response completely drained');
+  finally
+    GWriteRelease.SetEvent;
+    Runner.Shutdown;
+    Pool.Shutdown;
+    S.Free;
+    GBlockedWriteId := 0;
+  end;
+end;
+
 begin
   GCaptureMu := Mutex;
   T := TTestSuite.Create('code888.acp.protocol');
   T.Test('initialize golden', @TestInitializeGolden);
+  T.Test('EOF drain retains active and skips queued', @TestDrainRetainsActiveAndSkipsQueued);
+  T.Test('EOF drain waits for response write', @TestDrainWaitsForResponseWrite);
   T.Test('session close golden', @TestCloseSessionGolden);
   T.Test('session close active and queued guard', @TestClosePendingSession);
   T.Test('session/new golden', @TestSessionNewGolden);

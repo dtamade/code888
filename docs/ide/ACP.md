@@ -91,12 +91,12 @@ session events + 隔离 settings）。关键坑：Zed `--user-data-dir` 的配�
 
 - `tests/server/test_acp.lpr`：initialize/session-new/prompt/cancel/错误 golden +
   权限 allow/reject/timeout/cancel-during-permission + **他会话 cancel 不影响
-  在等权限**（**12/0/0**；新增 close golden、活动/排队关闭 busy 保护）。
+  在等权限**（**14/0/0**；含 close busy、EOF 慢 host 与响应写入保护）。
 - `scripts/check_acp.py` + `make check-acp`：真进程 approve（流式 + 权限 +
   **tool_call pending → permission → tool_call_update completed** 顺序断言 +
   写文件 + load + 二轮 prompt）、reject（不写文件）、延迟 turn 中途 cancel
   （`stopReason:"cancelled"`）、**prompt 期间 session/new**、**跨进程 load**、
-  **跨进程 session/resume**、**close-lifecycle**（活动/排队 busy、其他空闲 session 可关闭、磁盘轨不变、关闭后 prompt 拒绝再 load/resume）、协议负控（`-32700/-32601/-32602`）。
+  **跨进程 session/resume**、**close-lifecycle**（活动/排队 busy、其他空闲 session 可关闭、磁盘轨不变、关闭后 prompt 拒绝再 load/resume）、**eof-pending**（在等权限取消、排队 turn 无 host 调用且每个 prompt 有 cancelled 响应）、协议负控（`-32700/-32601/-32602`）。
 - 本轮 red→green：新增 close 用例在旧实现为 **10/2/0**（未知方法
   `-32601`），实现后 **12/0/0**；旧 CLI 的 close-lifecycle 因缺少 capability
   失败，重编后七场景通过。证据：[`iacp-close.log`](../plans/verify/iacp-close.log)。
@@ -125,3 +125,26 @@ t3code `effect-acp/src/rpc.ts` 对 close/delete 分方法建模。
 
 开发验证节奏（用户 2026-12-11 确认）：当前以模块实现和定向回归推进，
 本地 scoped commit 保存进展；CI、全量集成与推送集中到阶段落地/发布验收。
+
+
+## EOF 收口契约（I01a-e，R16）
+
+EOF 保留 2 秒自然完成窗口；随后关闭 prompt 准入，取消活动 turn（含在等
+权限），排队 turn 直接以 `cancelled` 回复。新的 prompt 返回 `-32000`，
+停机后新权限申请立即失败。再等 10 秒后仍在运行时写 stderr 诊断；所有者
+继续等待任务及响应写入完成，然后依次释放 server/host/pool。卡死或不可协作
+的外部调用由进程监督者强制停止；本层安全排空没有硬退出时限。
+
+取舍：采用 codex `app-server/src/lib.rs` 的关闭准入→排空与
+deepseek-harness `packages/acp/acp/src/index.ts::quiesce` 的 closed→cancel→
+await owned records；opencode `packages/cli/src/acp/service.ts` 的 turn.close
+后 detach 支持同一释放顺序；grok-build `agent/app.rs` 将 stdin EOF 传给连接
+后由 LocalSet 作用域收口，保留取消/清理先后；t3code
+`effect-acp/src/client.ts` 的 `Effect.forkScoped` 让 RPC 任务归作用域所有。
+本仓使用 core event join 与既有单 worker；有界诊断保留可观察性，明确把
+硬退出交给进程监督者。无 per-job 线程或第二套线程池实现。
+
+
+R16 验证：真实 CLI 新门先因“queued turn executed after EOF”失败；当前
+八场景通过。单元 14/0/0；去掉诊断后的 join，慢 host 与输出屏障两门精准
+失败（12/2/0），逐字节还原后复绿。证据：[`iacp-eof.log`](../plans/verify/iacp-eof.log)。

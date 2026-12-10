@@ -458,17 +458,19 @@ code888 0.2.0 的强项是**可验证内核**：
 - **五仓选择**：采用 grok-build `crates/codegen/xai-grok-tools/src/types/output.rs::ApplyPatchFileResult` 和 deepseek-harness `packages/core/tools/src/presentation.ts::DiffResultView` 的结果拥有前后内容；codex SDK `FileChangeItem.status` 的成功/失败区分；opencode `packages/cli/src/acp/permission.ts::withCompletedDiffs` 明确拒对脚本变更事后重读，采此限制；t3code `provider-opencode/src/server/toolItems.ts` 的 provider-neutral 投影。实现不依赖对照仓。
 - **测试**：真实工具新建/覆盖/删除、同文件连续两次写、权限拒绝、dry-run、二进制/大文件与多文件部分失败；ACP 真进程断言每个 runtime call id 的 old/new 正确和状态顺序；负控删除 old-image 记录应点名失败。
 - **完成标准**：WriteFile/ApplyPatch 的真实已应用变更有单源呈现；Zed 工具卡 diff 可读，所有边界有定向测试，文档同步。本卡按 protocol→tools→ACP 模块串行完成，不扩展到命令执行的全目录追踪。
-- **下一步**：先写真实 WriteFile 连续覆盖的失败测试，钉住两次 call 各自的 old/new；再补结果呈现契约。close 已可独立交付，本卡作为编辑 diff 的阻塞前置。
+- **下一步**：先在 protocol CONTRACT 冻结 additive 文件变更事实与有界 codec，写 roundtrip/坏类型/旧消息缺字段门；再进入 tools 模块，用真实 WriteFile 连续覆盖失败测试钉住两次 call 各自的 old/new。close 与 EOF 生命周期已交付，本卡作为编辑 diff 的阻塞前置。
 
-### I01a-e ACP EOF 排空与所有者生命周期（R15 复核派生，下一刀）
+### I01a-e ACP EOF 排空与所有者生命周期（R15 复核派生，DONE）
 
 - **问题与证据**：`src/code888.cli.acpops.pas::CliAcp` 在 `DrainPromptJobs` 两次等待返回 false 后仍无条件 `Srv.Free`；worker 的闭包继续调用 server 的方法，broker/observer 仍可能引用它。源码声称保留 pool/host，实际只保留了 pool，存在释放后访问风险。
 - **根因**：超时诊断与资源释放准入混用；EOF 后排队任务还可进入 host 并请求已离线客户端的权限。
 - **目标形态**：保留短暂自然排空窗口；超时后关闭任务准入、取消活动任务，排队任务以 cancelled 结算。所有已接收任务和响应写入结束后才释放 server/host/pool；慢任务取消后的等待阈值用于诊断，所有者持续存活至真正 join。强制停止交由进程监督者。
 - **范围**：ACP protocol 的停止状态和 join、`cli.acpops` EOF 收口、单元与真实 CLI 进程测试、ACP/CLI 契约；不改 core、不扩展 diff 卡。
-- **测试**：确定性 executor/host 屏障覆盖活动+排队、停止后零新 host 调用、在等权限取消、所有者在慢任务完成前持续存活；真实 fake 延迟跨过旧 12 秒销毁窗口后必须收到 prompt 响应并正常退出；已完成/空输入 EOF 回归。负控为旧提前释放行为，门测必须失败。
+- **测试**：确定性 executor/host 屏障覆盖活动+排队、停止后零新 host 调用、在等权限取消、所有者在慢任务完成前持续存活；真实 CLI 通过权限屏障固定活动窗口，EOF 后每个已接收 prompt 都必须有响应并正常退出；旧超时越界由同一生产 Drain 的可注入短诊断窗口和慢 host 屏障确定性覆盖；已完成/空输入 EOF 回归。负控为旧提前释放行为，门测必须失败。
 - **完成标准**：实际 CLI EOF 路径按完成事实释放资源，排队工作无需等待离线权限；定向用例和七场景 ACP 回归通过，证据与文档同轮提交。
 - **下一步**：先加 EOF 慢任务与所有者释放的失败门，再收敛 shutdown/join 单源；之后回到 I01a-d 工具变更呈现。
+- **处置（2026-12-11，R16）**：DONE。`TAcpServer.Drain` 单源处理自然排空、停止准入/权限、活动取消、排队 cancelled 与最终 event join；CLI 随后 `Pool.Shutdown` 再释放所有者。`test_acp` 14/0/0，提前返回负控 12/2/0，真实 CLI 八场景通过。诊断阈值可注入让单元的慢 host/输出屏障覆盖旧超时越界，无需增加 12 秒固定等待。证据 `docs/plans/verify/iacp-eof.log`；不声称硬退出时限。下一刀 I01a-d。
+
 
 ### I02 官方 VS Code 扩展
 

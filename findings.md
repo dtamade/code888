@@ -247,3 +247,12 @@
 - 证据 `docs/plans/verify/iacp-close.log`：旧实现新增单元门 10/2/0 → 12/0/0；真实 CLI 七场景通过，覆盖活动/排队 busy、其他空闲 session、重复 close、历史字节不变与两种恢复。构建依赖只读 core `a038c292ab`，不声称最新 core 或远程 CI 已验。
 - 下一债务 I01a-e：`cli.acpops` 在 EOF 排空返回 false 后仍 `Srv.Free`，worker 可能继续使用 server；先完成安全 join 再回 I01a-d。
 - I01a-d 的设计结论：工具执行结果保存有界 old/new 事实，ACP 消费同一来源；授权通过前不捕获文件内容，同文件多次写入分别归属各 call。引用与完整边界在 remediation 卡。
+
+
+## 2026-12-11 R16 ACP EOF 所有者生命周期
+
+- `TAcpServer.Drain` 是 EOF 收口单源：2 秒自然完成→停止 prompt/permission 准入→活动取消→排队 cancelled→10 秒诊断→实际 job/响应写入 join。`cli.acpops` 显式 `Pool.Shutdown` 后才 `Srv.Free`。
+- 旧 CLI 在真实 EOF 活动权限+排队场景产生 queued session 更新；同一路径修后八场景全过。生产 Drain 的短诊断窗口+慢 host/输出屏障单元覆盖旧超时越界；撤 join 精确 12/2/0，恢复 14/0/0。证据 `docs/plans/verify/iacp-eof.log`。
+- 锁顺序：JobsMu 串行停止状态与权限注册/发布，PendingMu 只护权限结果；取消/host 执行位于 JobsMu 外，阻塞任务完成前所有者持续存活。EndJob 事件后复取 JobsMu，保证最终锁释放已结束。
+- 安全边界：本层不提供硬退出时限；不可协作 IO 由监督者杀进程。core 与公用线程池实现未改，继续只读 a038c292ab 验证。
+- 下一刀 I01a-d：protocol 先完成 additive 有界文件变更类型/codec/旧消息兼容门，再串行 tools→ACP。权限通过后的执行点捕获 old/new，避免跨调用归因和未授权读取。
