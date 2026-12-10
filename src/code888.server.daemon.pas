@@ -36,6 +36,8 @@ uses
   code888.server.notify,   { MC5 A 刀：daemon 域通知 hub }
   code888.server.conn,
   code888.server.eventhub, { P2-161 W4：进程级会话事件环（daemon 段共享） }
+  code888.server.bg,       { R01：后台会话注册表（daemon 段共享） }
+  code888.server.bg.intf,
   code888.server.transport,
   code888.server.diag,
   code888.server.http,
@@ -56,6 +58,8 @@ uses
   ASessions = daemon 段共享 owner registry；nil 保留独立 server 装配。 }
 var
   GDaemonLocalTransport: Boolean = False;
+  { R01：daemon 段共享后台会话注册表（nil = 本段未装配 bg 面）。 }
+  GDaemonBg: IServerBgRegistry = nil;
 
 procedure ServeAgentConnection(const AConn: ITcpStream; const AHome: string;
   const AGates: TSessionGateTable; const AAuthToken: string = '';
@@ -1782,6 +1786,8 @@ begin
   end;
   Server := TAgentServer.Create(AHome, @ConnWrite, AGates, Sink, AAuthToken, ACfg,
     AApprovals, ABreakpoints, ASessions);
+  if GDaemonBg <> nil then
+    Server.SetBgRegistry(GDaemonBg);
   if GDaemonLocalTransport then
     Server.MarkLocalTransport;
   { P2-161 W4：进程级事件环（本 daemon 段共享；nil = 事件流仅快照）。 }
@@ -2478,6 +2484,7 @@ var
   EventHub: TEventHub;
   Sessions: IServerSessionRegistry;
   SessionOptions: TServerSessionOptions;
+  BgDeps: TServerBgDeps;
   StopEv: IEvent;
   Lr: ITcpListenerRuntime;
   SockRt: ITcpSocketRuntime;
@@ -2544,6 +2551,24 @@ begin
   SessionOptions.StopEvent := StopEv;
   Sessions := NewServerSessionRegistry(AHome, SessionOptions,
     @AgentSessionEventRoute);
+  { R01：后台会话注册表面（与 sessions 同段；factory 用同一 gates/config/
+    approvals/breakpoints/eventhub，job 的 TAgentServer 继承同一执行策略）。
+    上一段残留先收口，避免同进程多段先后起停时旧 worker 仍碰旧 gate。 }
+  if GDaemonBg <> nil then
+  begin
+    GDaemonBg.Shutdown;
+    GDaemonBg := nil;
+  end;
+  BgDeps := Default(TServerBgDeps);
+  BgDeps.Home := AHome;
+  BgDeps.Gates := Gates;
+  BgDeps.Config := ACfg;
+  BgDeps.Approvals := Approvals;
+  BgDeps.Breakpoints := Breakpoints;
+  BgDeps.Sessions := Sessions;
+  BgDeps.EventHub := EventHub;
+  BgDeps.StopEvent := StopEv;
+  GDaemonBg := TServerBgRegistry.Create(BgDeps);
   { M14: 同端口 router 与 TCP 门闩同生命周期（Gates.Free 之前有效）。 }
   { R-B84：HTTP 面与 TCP 面共用**同一个** hub——网页/手机经 /rpc 轮询
     `event/stream` 才能看到与本地一致的真相。 }
@@ -2595,6 +2620,13 @@ begin
         raise;
     end;
   finally
+    { R01：先收后台会话 worker（其 TAgentServer 仍碰 gates/sessions），
+      再让 session registry 进入关停；连接层随后照旧 drain。 }
+    if GDaemonBg <> nil then
+    begin
+      GDaemonBg.Shutdown;
+      GDaemonBg := nil;
+    end;
     { owner 不再接新建/新 operation；现存 turn 在原执行池上完成。 }
     Sessions.BeginShutdown;
     GStopEvent := nil;
@@ -2820,6 +2852,8 @@ begin
   Ctx^.PumpIdle := False;
   Ctx^.Server := TAgentServer.Create(AHome, @ReactorConnWrite, Gates, Ctx^.Sink,
     AAuthToken, ACfg, AApprovals, Ctx^.Breakpoints, ASessions);
+  if GDaemonBg <> nil then
+    Ctx^.Server.SetBgRegistry(GDaemonBg);
   if GDaemonLocalTransport then
     Ctx^.Server.MarkLocalTransport;
   { P2-161 W4：进程级事件环（本 daemon 段共享；nil = 事件流仅快照）。 }

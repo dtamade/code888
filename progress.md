@@ -19256,3 +19256,12 @@
 - 结论：A05h DONE（derive→work→derive 第七环）；下一债务 I01a（ACP 服务器；client/display 已解除）。
 - 下一步：I01a ACP 服务器/金帧/真实 Zed 握手。
 - 推送与 CI：`origin/main` `09c4cacf..32171754..8d38e28f`；GitHub Actions run **48501330343**（HEAD `8d38e28f`）conclusion=success。
+
+## Phase 0.3.0-R01 — 后台会话 `code888 bg`（2026-12-10）
+
+- 时间：开始 2026-12-10 17:20，结束 2026-12-10 18:05（+0800）
+- 目标：R01 卡片达标——daemon detachable turn RPC + `cli.bgops` + 生命周期 e2e + 负控。
+- 改动：`server.bg.intf`/`server.bg`（job registry：每 job 独立 `TAgentServer` + runtime.pool `TThreadPool(1)`；共享 session registry/gates/approvals/config；journal `$CODE888_HOME/bg/*.json`，10 cap）；`server.agent`（六 `code888/bg/*` RPC + `SetBgRegistry`）；`server.daemon`（段建 registry/连接注入/收口）；`cli.bgops`（start/list/logs/attach/stop/rm/respawn/send）；CLI enum/parse/help/completion；`server.schema` 41 methods；`scripts/check_bg.py` + `make check-bg`（check/test-full-inner/CI）；CLI/server/module/testing 文档。
+- 验证：`make check-bg` **PASS**（真 daemon + CLI：start/list/运行中 rm 拒绝/attach 到终态/logs/respawn/stop/运行中 stop/rm、SIGKILL 重启 journal interrupted、10-cap、非法输入）；负控放开运行中 rm → 多项点名红（`{SCRATCH}/r01-neg.log`），还原 PASS（`r01-checkbg5.log`）；`check-cli-docs`/`check-cli-contract` 193、protocol 41、docs-truth、check-modules 376 单元、duplication、followup PASS。
+- 结论：R01 DONE；外部客户端/HTTP 限制与 `bg send` 输入语义如实记录在 remediation/BG.md；下一债务 I01a（ACP 服务器）。
+- 下一步：I01a `server.acp` + golden + Zed 握手。

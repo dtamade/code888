@@ -5,7 +5,7 @@
 
 - product version: `0.3.0`
 - wire protocol version: `1`
-- method count: `35`
+- method count: `41`
 - transport: JSON-RPC 2.0 over TCP / Unix domain socket / stdio, LSP framing
 
 ## Methods
@@ -31,22 +31,28 @@
 | 17 | `code888/breakpoint/list` | `sessionId`:string! | `BreakpointList` |
 | 18 | `code888/breakpoint/decide` | `sessionId`:string!, `id`:string!, `approved`:boolean! | `ApprovalRace` |
 | 19 | `code888/jobs/list` | `sessionId`:string! | `BreakpointList` |
-| 20 | `code888/permission/rules` | — | `PermissionRules` |
-| 21 | `code888/documents` | — | `DocumentsList` |
-| 22 | `textDocument/didOpen` | `textDocument`:object! | `NoResult` |
-| 23 | `textDocument/didChange` | `textDocument`:object!, `contentChanges`:array! | `NoResult` |
-| 24 | `textDocument/didClose` | `textDocument`:object! | `NoResult` |
-| 25 | `code888/commands/list` | `root`:string | `CommandsList` |
-| 26 | `code888/ide/context` | `selections`:array, `openTabs`:array, `activeTab`:string | `Ack` |
-| 27 | `code888/ide/context/get` | — | `IdeContext` |
-| 28 | `code888/event/subscribe` | `kinds`:array | `Null` |
-| 29 | `code888/event/unsubscribe` | `kinds`:array | `Null` |
-| 30 | `code888/event/stream` | `sessionId`:string!, `cursor`:integer, `max`:integer, `epoch`:string | `EventStreamReply` |
-| 31 | `code888/activity/get` | `sessionId`:string! | `ActivitySnapshot` |
-| 32 | `code888/activity/stream` | `sessionId`:string!, `cursor`:integer, `max`:integer | `ActivityStreamReply` |
-| 33 | `code888/control/ping` | — | `Pong` |
-| 34 | `code888/control/status` | — | `StatusInfo` |
-| 35 | `code888/control/shutdown` | — | `Null` |
+| 20 | `code888/bg/start` | `sessionId`:string!, `text`:string!, `root`:string! | `BgJob` |
+| 21 | `code888/bg/list` | — | `BgJobList` |
+| 22 | `code888/bg/logs` | `jobId`:string!, `after`:int | `BgLogs` |
+| 23 | `code888/bg/stop` | `jobId`:string! | `BgJob` |
+| 24 | `code888/bg/rm` | `jobId`:string! | `NoResult` |
+| 25 | `code888/bg/respawn` | `jobId`:string! | `BgJob` |
+| 26 | `code888/permission/rules` | — | `PermissionRules` |
+| 27 | `code888/documents` | — | `DocumentsList` |
+| 28 | `textDocument/didOpen` | `textDocument`:object! | `NoResult` |
+| 29 | `textDocument/didChange` | `textDocument`:object!, `contentChanges`:array! | `NoResult` |
+| 30 | `textDocument/didClose` | `textDocument`:object! | `NoResult` |
+| 31 | `code888/commands/list` | `root`:string | `CommandsList` |
+| 32 | `code888/ide/context` | `selections`:array, `openTabs`:array, `activeTab`:string | `Ack` |
+| 33 | `code888/ide/context/get` | — | `IdeContext` |
+| 34 | `code888/event/subscribe` | `kinds`:array | `Null` |
+| 35 | `code888/event/unsubscribe` | `kinds`:array | `Null` |
+| 36 | `code888/event/stream` | `sessionId`:string!, `cursor`:integer, `max`:integer, `epoch`:string | `EventStreamReply` |
+| 37 | `code888/activity/get` | `sessionId`:string! | `ActivitySnapshot` |
+| 38 | `code888/activity/stream` | `sessionId`:string!, `cursor`:integer, `max`:integer | `ActivityStreamReply` |
+| 39 | `code888/control/ping` | — | `Pong` |
+| 40 | `code888/control/status` | — | `StatusInfo` |
+| 41 | `code888/control/shutdown` | — | `Null` |
 
 `!` marks a required parameter; `?` (absent) is optional.
 

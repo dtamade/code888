@@ -87,9 +87,12 @@ procedure EnsureFakeRegistered(const ReplyText: string = 'fake-reply');
 implementation
 
 uses
+  nextpas.core.base,
   nextpas.core.time,
   nextpas.core.time.base,
-  nextpas.core.exception;
+  nextpas.core.exception,
+  nextpas.core.os.env,
+  nextpas.core.text.conv;
 
 procedure TFakeProvider.SetDelayMs(const Ms: Integer);
 begin
@@ -296,11 +299,16 @@ end;
 
 procedure EnsureFakeRegistered(const ReplyText: string);
 var
-  P: TLLMProvider;
+  P: TFakeProvider;
+  V: Int64;
 begin
   if ProviderRegistered('fake') then
     Exit;
   P := TFakeProvider.Create(ReplyText);
+  { Test/diagnostic only: make the fake turn occupy a bounded window so daemon
+    lifecycle tests can observe running/cancel/rm states deterministically. }
+  if TryStrToInt64(GetEnvironmentVariable('CODE888_FAKE_DELAY_MS'), V) and (V > 0) then
+    P.SetDelayMs(Integer(V));
   RegisterProvider('fake', P);
 end;
 

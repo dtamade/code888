@@ -40,6 +40,7 @@ const
   ccSessionId = code888.cli.base.ccSessionId;
   ccDoctor = code888.cli.base.ccDoctor;
   ccUsage = code888.cli.base.ccUsage;
+  ccBg = code888.cli.base.ccBg;
   ccCompletion = code888.cli.base.ccCompletion;
   ccSessionList = code888.cli.base.ccSessionList;
   ccSessionState = code888.cli.base.ccSessionState;
@@ -139,6 +140,7 @@ uses
   code888.cli.analyze,
   code888.cli.sessionops,
   code888.cli.usageops,
+  code888.cli.bgops,
   code888.cli.configops,
   code888.cli.errorsops,
   code888.cli.modelsops,
@@ -827,6 +829,11 @@ begin
     WriteLn(StdErr, 'error: usage only supports --format plain|json');
     Exit(1);
   end;
+  if (Cmd = ccBg) and (Fmt <> 'plain') and (Fmt <> 'json') then
+  begin
+    WriteLn(StdErr, 'error: bg only supports --format plain|json');
+    Exit(1);
+  end;
   if (Cmd = ccSessionList) and (Fmt = 'jsonl') then
   begin
     WriteLn(StdErr, 'error: session list only supports --format plain|json');
@@ -1022,6 +1029,8 @@ begin
       Exit(CliServerSchema(Rest));
     ccUsage:
       Exit(CliUsage(Rest, Fmt));
+    ccBg:
+      Exit(CliBg(Rest, Fmt));
     ccDoctor:
       { P2-164：`--format json` 追加 terminal 对象（plain 仍纯 env 自检）。
         JSON 由纯编解码单源产出，装配顶只做 env→caps 注入。 }

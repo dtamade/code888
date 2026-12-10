@@ -218,7 +218,7 @@ end;
 
 function CompletionCommandWords: string;
 begin
-  Result := 'version help analyze session worktree tui server doctor usage daemon config errors models init login logout auth completion export permission breakpoint jobs turn mcp workflow';
+  Result := 'version help analyze session worktree tui server doctor usage bg daemon config errors models init login logout auth completion export permission breakpoint jobs turn mcp workflow';
 end;
 
 function CompletionOptionWords: string;
@@ -283,6 +283,9 @@ begin
   WriteLn('  doctor           Environment self-check (--format json)');
   WriteLn('  usage [--session <id>] [--format plain|json]');
   WriteLn('                   Token/cost usage and budget remaining (local read-only)');
+  WriteLn('  bg list | start --session <id> --text <prompt> [--root <path>] | logs <id>');
+  WriteLn('       | attach <id> [--after n] | stop <id> | rm <id> | respawn <id> | send <id> <text>');
+  WriteLn('                   Daemon-held background sessions; logs/attach replay raw JSON events');
   WriteLn('  session list     List sessions under the current workspace');
   WriteLn('  session state --session <id>  Show one session snapshot (RPC-first when daemon up)');
   WriteLn('  session rewind --session <id> --to <n>  Drop trailing user turns (keep first n; --format plain|json)');

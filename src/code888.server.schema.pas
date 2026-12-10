@@ -25,7 +25,7 @@ const
 { Frozen method count (WriteMethod table length, hello included).
   Hello result echoes this; golden test_loopback_freeze pins table length. }
 const
-  kServerMethodCount = 35;
+  kServerMethodCount = 41;
 
 { 返回服务器 JSON-RPC 面 schema 文本（JsonBuilder 构造）。 }
 function BuildServerSchema: string;
@@ -189,6 +189,20 @@ begin
     permission 前）。 }
   WriteMethod(B, 'code888/jobs/list',
     [SF('sessionId', 'string', True)], 'BreakpointList');
+  { R01：daemon 后台会话控制面。start 立即返回 job；logs 按 cursor 拉帧；
+    stop 幂等；rm 仅终态；respawn 以同 session/prompt 起新 job。 }
+  WriteMethod(B, 'code888/bg/start',
+    [SF('sessionId', 'string', True), SF('text', 'string', True),
+     SF('root', 'string', True)], 'BgJob');
+  WriteMethod(B, 'code888/bg/list', [], 'BgJobList');
+  WriteMethod(B, 'code888/bg/logs',
+    [SF('jobId', 'string', True), SF('after', 'int', False)], 'BgLogs');
+  WriteMethod(B, 'code888/bg/stop',
+    [SF('jobId', 'string', True)], 'BgJob');
+  WriteMethod(B, 'code888/bg/rm',
+    [SF('jobId', 'string', True)], 'NoResult');
+  WriteMethod(B, 'code888/bg/respawn',
+    [SF('jobId', 'string', True)], 'BgJob');
   { L2-4：daemon 生效档位查询（无参；响应 PermissionRules{rules:行协议}；
     CLI permission rules RPC-first 消费本方法；位置钉死：approval 后、
     documents 前）。 }

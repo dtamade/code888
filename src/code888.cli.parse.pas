@@ -1352,6 +1352,16 @@ begin
     Result := 1;
     Exit;
   end;
+  if A = 'bg' then
+  begin
+    { R01：后台会话控制面。子式/旗标由 CliBg 细解析（裸 bg → 1）。 }
+    Cmd := ccBg;
+    N := PCount - 1;
+    SetLength(Rest, N);
+    for I := 1 to PCount - 1 do
+      Rest[I - 1] := Positional[I];
+    Exit;
+  end;
   if A = 'jobs' then
   begin
     { P2-9：jobs 只读面 argv 入口（list 单式；旗标集与 breakpoint list

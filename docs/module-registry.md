@@ -60,6 +60,8 @@
 
 **MC1.2（2026-11-20）**：`code888.server.sessions` 登记在上述 `server` 模块内，负责 daemon 作用域 registry/owner/payload/operation；连接 lease、授权与回包仍在 `server.agent`。同步原语只经既有 `nextpas.core.sync` facade，未增加 core 能力或 RTL 旁路。`test_server_sessions` 已纳入 `make test-server`；生命周期与兼容边界单源见 [server CONTRACT §9.45](server/CONTRACT.md)。
 
+**R01（2026-12-10）**：后台会话面登记在 `server` + `cli` 两行：`server.bg.intf`（接口叶，agent 消费）与 `server.bg`（daemon 段 job registry；复用 session registry/gates/approvals，job 的 `TAgentServer` 与连接服务器同策略）在 `server` 行；`cli.bgops`（bg 子命令解析/渲染 + 复用 `cli.sessionops.BpCall` daemon RPC）在 `cli` 行。job journal 位于 `$CODE888_HOME/bg/*.json`，事件真相仍归会话 `events.jsonl`。
+
 1. `nextpas.core` **不得** depends `code888.*`  
 2. code888 **不得**再实现第二套 http/git/tui/toml  
 3. 通用缺口 → **反哺 core**（bridge §5–§6）  

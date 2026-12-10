@@ -41,6 +41,7 @@ type
     ccSessionId,     // -s <id>：OpenOrCreateSession
     ccDoctor,        // code888 doctor（M11：环境自检，退出 4）
     ccUsage,         // code888 usage [--session <id>] [--format plain|json]（A05：本地 usage/cost 汇总）
+    ccBg,            // code888 bg list|start|logs|attach|stop|rm|respawn|send（R01：daemon 后台会话）
     ccModels,        // code888 models [--provider] [--format plain|json]（A03a：builtin 模型目录，未知模型透传）
     ccLogin,         // code888 login [provider] [--api-key-stdin|--device]（A01：隐藏输入/device code）
     ccLogout,        // code888 logout [provider|--all]（A01：清本地凭据）
@@ -101,6 +102,7 @@ function RunCli(args: array of string): int;
 6. 匹配 `server schema` → 返回 `ccServerSchema`（静态 JSON Schema 输出）
 7. 匹配 `doctor` / `completion` → 运维子命令（环境自检 / shell 补全脚本）
 7a. 匹配 `usage` → 返回 `ccUsage`（A05/A05g：`--session` 可选，本地只读汇总 usage_update；预算输出 `budget_known/remaining/used/limit` 四组字段，会话 meta 主源、旧会话回落末条 `budget_updated`；plain|json，jsonl/未知旗 → 1；无会话 unknown=true；不写 meta）
+7b. 匹配 `bg` → 返回 `ccBg`（R01：daemon 持有后台会话；start/list/logs/attach/stop/rm/respawn/send；logs/attach 回放原始 JSON-RPC 帧；运行中 rm/未知 job → 1；无 daemon → 2；详见 [`BG.md`](./BG.md)）
 8. 匹配 `session list` → 返回 `ccSessionList`（L2：RPC 优先本地兜底；daemon 可达走 `state/get` 列表形，JSON 信封带 `source=daemon`，plain 行 `id status display_title`；不可达回退 D19 当前 workspace-key 本地直读）
 8b. 匹配 `export` → 返回 `ccExport`（刀 18：`--session` 必需；脱敏默认开/`--raw` 显式关/`--out` 落盘/`--share-link` 走分享三态门恒拒；退出 0/1/2/3；L2-2：daemon 可达走 `session/export` RPC，Doc 原样落盘/打印，缺席回退本地，连上硬错退出码同口径）
 9. 匹配 `worktree list|create|remove|apply` → 返回 `ccWorktreeList`/`ccWorktreeCreate`/`ccWorktreeRemove`/`ccWorktreeApply`（B154/B172：cwd 仓库托管树；参数语义各分支严格校验）

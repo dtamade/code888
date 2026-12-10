@@ -69,7 +69,7 @@ jobs:
           export NEXTPAS_CORE="$PWD/../nextPas/core"
           make CODE888_REQUIRE_TMUX=1 check-toolchain
           make check-release-contract check-docs-truth check-plan-id-graph
-          make docs-check check-modules check-duplication check-editor-structure check-cli-contract check-cli-docs check-usage check-test-tempdir
+          make docs-check check-modules check-duplication check-editor-structure check-cli-contract check-cli-docs check-usage check-bg check-test-tempdir
       - name: Full tests
         run: FULL=1 make test
       - name: Full static gates

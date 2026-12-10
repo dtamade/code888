@@ -25,6 +25,7 @@ type
     ccSessionId,
     ccDoctor,
     ccUsage,
+    ccBg,          // code888 bg list/start/logs/attach/stop/rm/respawn (R01)
     ccCompletion,
     ccSessionList,
     ccSessionState,

@@ -474,7 +474,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **性能**：attach ≤500ms；环有界；10 会话预算。
 - **兼容·迁移**：新增；`jobs list` 保留；会话格式不变。
 - **完成标准**：CLI e2e 全生命周期；daemon 崩溃不丢已完成 turn；补全/文档。
-- **处置（2026-12-10）**：**BLOCKED（daemon detachable-turn RPC contract absent）**——证据 [`docs/plans/verify/blockers-2026-12-10/r01.log`](plans/verify/blockers-2026-12-10/r01.log)：`grep` 在 `server.schema/agent` 无 `code888/bg|session/jobs` RPC 方法（只有只读 `code888/jobs/list`）；现有 `turn/run` 异步路径把响应绑定到机器终态（`RunTurnAsync`），无立即 ACK/后台注册/attach 输入通道；`code888 bg list` rc=1 unknown command。未交付 `cli.bgops` 与生命周期 e2e。前置：新增 daemon `bg/start|list|logs|attach|stop|rm` RPC 合同并保持 server schema/golden 同步；本卡不伪造本地 detach 替身。
+- **落地结果（2026-12-10）**：**DONE**。新增 `server.bg.intf`（接口叶）/`server.bg`（daemon 段 job registry：每 job 独立 `TAgentServer` + `TThreadPool(1)` 经 runtime.pool 注册表，共享 session registry/gates/approvals/config；journal `$CODE888_HOME/bg/<jobId>.json`）；`server.agent` 增 `code888/bg/start|list|logs|stop|rm|respawn`（`SetBgRegistry` 注入，未知方法 fail-closed），`server.daemon` 段建/收共享 registry 并在连接服务器注入；`cli.bgops` 增 `code888 bg` 全子命令 + `BpCall` 导出复用。状态 `running|completed|failed|cancelled|interrupted`；10 live job 上限；`rm` 仅终态；daemon SIGKILL 后 journal 把 running 读成 interrupted，`respawn` 可重跑。门测：`scripts/check_bg.py`（真 daemon + 真 CLI：start/list/运行中 rm 拒绝/attach 到终态/logs/respawn/stop/运行中 stop/rm、SIGKILL 重启 journal、10-job cap、非法输入）**PASS**；负控放开运行中 rm → gate 点名红，还原 PASS（`{SCRATCH}/r01-neg.log`）。协议面 41 methods（PROTOCOL 生成）；CLI 48 commands（REFERENCE 生成）；`check-modules`/duplication/docs-truth/check-cli-docs/check-cli-contract PASS。**限制**：HTTP 面未装配 bg registry（本版仅 UDS/TCP）；`attach` 为日志跟随，运行中输入以 `bg send`/同 session 新 turn 表达；未做跨 daemon leader。
 
 ### R02 远程 TLS + 设备配对（扩展现有 pair/TLS）
 

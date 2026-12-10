@@ -1269,3 +1269,11 @@ turn）。门测 `TestNotifyFailureBucketsVisible`（429→`throttled`、
 **未覆盖（诚实）**：`unhandled`/渠道实现内部异常仅防御位；`nfChannelError`
 无确定性触发路径（须先有注入点）。真机/公网送达、权限弹窗、token 轮换与
 APNs 环境（sandbox/prod）仍待 MC5 设备与 hub 联调，不得以本层门替代。
+
+## 9.47 后台会话控制面（R01，2026-12-10；§9.46 后追加，只增不改旧节）
+
+- **面**：`code888/bg/start{sessionId!, text!, root!}`→`BgJob`；`bg/list{}`→`BgJobList`；`bg/logs{jobId!, after?}`→`BgLogs`（`job` + `frames[{seq,frame}]` + `cursor`）；`bg/stop{jobId!}`→`BgJob`（幂等）；`bg/rm{jobId!}`→`NoResult`（仅终态，运行中 -32602）；`bg/respawn{jobId!}`→`BgJob`（同 session/root/prompt 新 id）。
+- **宿主**：daemon 段 `TServerBgRegistry` 与连接服务器共享 `TServerSessionRegistry`/`TSessionGateTable`/approvals/breakpoints/config；每个 job 持独立 `TAgentServer`（`SetJsonRpcSinkFn` 收集原始帧），worker 走 `TThreadPool(1)`，读循环不阻塞。上限 10 live jobs。
+- **状态**：`running|completed|failed|cancelled|interrupted`；`stop` 向会话 runtime `RequestCancel`；`rm` 只允许终态。
+- **journal**：`$CODE888_HOME/bg/<jobId>.json`（0600，start/terminal 原子写）；daemon 重启把 `running` 读成 `interrupted`，`respawn` 可重跑。事件真相仍是会话 `events.jsonl`。
+- **门测**：`scripts/check_bg.py`（真 daemon + 真 CLI：start/list/运行中 rm 拒绝/attach 到终态/logs/respawn/stop/rm、SIGKILL 后重启 journal interrupted、10-job cap、非法输入）；负控运行中 rm 与未知 job/缺 session 均点名红。HTTP 面未装配 bg registry，本版只走 UDS/TCP。

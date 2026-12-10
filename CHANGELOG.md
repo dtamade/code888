@@ -8,6 +8,12 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-10 — 0.3.0 W1 R01 后台会话 `code888 bg`
+
+- 新增 daemon 后台会话注册表 `server.bg`（每 job 独立 `TAgentServer` + `TThreadPool(1)`，共享 session registry/gates/approvals/config；journal `$CODE888_HOME/bg/*.json`；10 live job 上限）。
+- 新增 RPC `code888/bg/start|list|logs|stop|rm|respawn`（`server.agent` + daemon 段注入）；CLI `bg` 全生命周期（start/list/logs/attach/stop/rm/respawn/send）；运行中 rm 拒绝；daemon SIGKILL 后 journal 标 interrupted 且可 respawn。
+- 验证：`make check-bg` PASS（真 daemon+CLI 生命周期、运行中 stop/rm、重启 journal、10-cap、非法输入）；负控放开运行中 rm → gate 点名红。协议 41 methods、CLI 48 commands、check-modules/duplication/docs-truth/CLI gates PASS。
+
 ## 2026-12-10 — 0.3.0 W1 A05h usage 成本估算缓存感知（A05g 派生）
 
 - `TModelPrice` 增 `CacheReadPerMTok/CacheWritePerMTok`，catalog JSON additive 输出；Anthropic Sonnet/Opus、OpenAI gpt-4o/mini 填公开缓存单价，write 0 或缺价按 input 保守回退。

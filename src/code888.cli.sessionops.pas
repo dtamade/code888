@@ -107,6 +107,11 @@ function BpParamsJson(const ASession, AId, ATool, AInput: string;
   AWithApproved: Boolean; AApproved: Boolean): string;
 function BpListToText(const AResultJson: string; out AText: string): Boolean;
 function BpErrToExit(AErrCode: Integer): Integer;
+{ R01：daemon 通用 RPC 调用（UDS 缺省 / TCP 显式 --addr+--port）。返回
+  AResultJson 或错误码；bgops 复用同一发现/鉴权路径。 }
+function BpCall(const AMethod, AParamsJson, AAddr: string; APort: UInt16;
+  AHasTcp: Boolean; out AResultJson, AErrText: string;
+  out AErrCode: Integer): Boolean;
 
 implementation
 

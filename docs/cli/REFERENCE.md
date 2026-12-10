@@ -13,6 +13,7 @@
 | `tui [--uds <path> \| --addr <h> --port <p>]` | Run the interactive TUI (follow link override: UDS path or TCP endpoint; default follows home daemon) |
 | `doctor` | Environment self-check (--format json) |
 | `usage [--session <id>] [--format plain\|json]` | Token/cost usage and budget remaining (local read-only) |
+| `bg list \| start --session <id> --text <prompt> [--root <path>] \| logs <id>` | \| attach <id> [--after n] \| stop <id> \| rm <id> \| respawn <id> \| send <id> <text> Daemon-held background sessions; logs/attach replay raw JSON events |
 | `session list` | List sessions under the current workspace |
 | `session state --session <id>` | Show one session snapshot (RPC-first when daemon up) |
 | `session rewind --session <id> --to <n>` | Drop trailing user turns (keep first n; --format plain\|json) |

@@ -21,6 +21,7 @@ uses
   code888.server.transport,
   code888.server.gate,
   code888.server.sessions,
+  code888.server.bg.intf,
   code888.server.approval,
   code888.server.conn,
   code888.server.eventhub, { P2-161 W4：进程级会话事件环（接口签名需 TEventHub） }
@@ -145,6 +146,7 @@ type
   private
     FHome: string;
     FSessions: IServerSessionRegistry;
+    FBgRegistry: IServerBgRegistry;
     FSharedSessions: Boolean;
     { C9 修复：**本连接所属 daemon 的**停机事件（accept 循环的 StopEv）。
       关停必须投递给「接下这条连接的那个 daemon」，不能走进程级全局
@@ -376,6 +378,10 @@ type
     function HandleSessionLoad(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const P: TJsonValue): Boolean;
+    { R01：code888/bg/* 后台会话控制面（daemon registry）。 }
+    function HandleBg(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue): Boolean;
     function HandleSessionScoped(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const P: TJsonValue): Boolean;
@@ -561,6 +567,8 @@ type
     { P2-161 W4：装配进程级事件环（daemon 段共享；nil = 关闭事件流共享，
       事件流退化为仅快照）。不 owns。 }
     procedure SetEventHub(AHub: TEventHub);
+    { R01：daemon 段共享的后台会话注册表（nil = 本连接不支持 code888/bg/*）。 }
+    procedure SetBgRegistry(const ARegistry: IServerBgRegistry);
     { S1：出站槽位切换（daemon 握手后同实例切异步；会话句柄沿用，无悬空）。
       接口赋值原子；调用方保证切换时无在飞读写（测试直调串行）。 }
     procedure SetSink(const ASink: IConnSink);
@@ -1589,6 +1597,11 @@ begin
   if FSharedSessions and (AHub = nil) then Exit;
   if FSessions <> nil then FSessions.SetEventHub(AHub);
   FEventHub := AHub;
+end;
+
+procedure TAgentServer.SetBgRegistry(const ARegistry: IServerBgRegistry);
+begin
+  FBgRegistry := ARegistry;
 end;
 
 { S1：出站槽位切换（见接口注记）。 }
@@ -5852,6 +5865,170 @@ begin
   end;
 end;
 
+procedure WriteBgInfoJson(const B: IJsonBuilder; const AInfo: TServerBgJobInfo);
+begin
+  B.BeginObject;
+  B.StrField('jobId', AInfo.JobId);
+  B.StrField('sessionId', AInfo.SessionId);
+  B.StrField('root', AInfo.Root);
+  B.StrField('prompt', AInfo.Prompt);
+  B.StrField('state', ServerBgStateToStr(AInfo.State));
+  B.StrField('startedAt', AInfo.StartedAt);
+  B.StrField('endedAt', AInfo.EndedAt);
+  B.StrField('error', AInfo.Error);
+  B.Key('frameCount');
+  B.Int(AInfo.FrameCount);
+  B.EndObject;
+end;
+
+function TAgentServer.HandleBg(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue): Boolean;
+var
+  B: IJsonBuilder;
+  Info: TServerBgJobInfo;
+  Infos: TServerBgJobInfos;
+  Frames: TServerBgFrames;
+  JobId, SessId, Text, Root, Err: string;
+  After: Int64;
+  I: Integer;
+  V: TJsonValue;
+begin
+  Result := False;
+  if Copy(AMsg.Method, 1, 11) <> 'code888/bg/' then
+    Exit;
+  Result := True;
+  if FBgRegistry = nil then
+  begin
+    RespondError(AMsg, JSONRPC_INTERNAL_ERROR,
+      'background registry unavailable', AResponse, AHasResponse);
+    Exit;
+  end;
+  JobId := '';
+  SessId := '';
+  Text := '';
+  Root := '';
+  After := 0;
+  V := P.ObjectGet('jobId');
+  if V.IsValid and (V.Kind = jnkString) then JobId := V.AsStr.ToString;
+  V := P.ObjectGet('sessionId');
+  if V.IsValid and (V.Kind = jnkString) then SessId := V.AsStr.ToString;
+  V := P.ObjectGet('text');
+  if V.IsValid and (V.Kind = jnkString) then Text := V.AsStr.ToString;
+  V := P.ObjectGet('root');
+  if V.IsValid and (V.Kind = jnkString) then Root := V.AsStr.ToString;
+  V := P.ObjectGet('after');
+  if V.IsValid and (V.Kind = jnkInt) then After := V.AsInt;
+
+  if AMsg.Method = 'code888/bg/start' then
+  begin
+    if not FBgRegistry.Start(SessId, Text, Root, Info, Err) then
+    begin
+      RespondError(AMsg, JSONRPC_INVALID_PARAMS, Err, AResponse, AHasResponse);
+      Exit;
+    end;
+    B := JsonBuilder(256);
+    B.BeginObject;
+    B.Key('job');
+    WriteBgInfoJson(B, Info);
+    B.EndObject;
+    RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+    Exit;
+  end;
+
+  if AMsg.Method = 'code888/bg/list' then
+  begin
+    Infos := FBgRegistry.List;
+    B := JsonBuilder(512);
+    B.BeginObject;
+    B.Key('jobs');
+    B.BeginArray;
+    for I := 0 to High(Infos) do
+      WriteBgInfoJson(B, Infos[I]);
+    B.EndArray;
+    B.EndObject;
+    RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+    Exit;
+  end;
+
+  if AMsg.Method = 'code888/bg/logs' then
+  begin
+    if not FBgRegistry.Logs(JobId, After, Frames, Info, Err) then
+    begin
+      RespondError(AMsg, JSONRPC_INVALID_PARAMS, Err, AResponse, AHasResponse);
+      Exit;
+    end;
+    B := JsonBuilder(512);
+    B.BeginObject;
+    B.Key('job');
+    WriteBgInfoJson(B, Info);
+    B.Key('frames');
+    B.BeginArray;
+    for I := 0 to High(Frames) do
+    begin
+      B.BeginObject;
+      B.Key('seq');
+      B.Int(Frames[I].Seq);
+      B.Key('frame');
+      B.RawJson(Frames[I].Json);
+      B.EndObject;
+    end;
+    B.EndArray;
+    B.Key('cursor');
+    B.Int(Info.FrameCount);
+    B.EndObject;
+    RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+    Exit;
+  end;
+
+  if AMsg.Method = 'code888/bg/stop' then
+  begin
+    if not FBgRegistry.Stop(JobId, Info, Err) then
+    begin
+      RespondError(AMsg, JSONRPC_INVALID_PARAMS, Err, AResponse, AHasResponse);
+      Exit;
+    end;
+    B := JsonBuilder(256);
+    B.BeginObject;
+    B.Key('job');
+    WriteBgInfoJson(B, Info);
+    B.EndObject;
+    RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+    Exit;
+  end;
+
+  if AMsg.Method = 'code888/bg/rm' then
+  begin
+    if not FBgRegistry.Remove(JobId, Err) then
+    begin
+      RespondError(AMsg, JSONRPC_INVALID_PARAMS, Err, AResponse, AHasResponse);
+      Exit;
+    end;
+    RespondResult(AMsg, '{}', AResponse, AHasResponse);
+    Exit;
+  end;
+
+  if AMsg.Method = 'code888/bg/respawn' then
+  begin
+    if not FBgRegistry.Respawn(JobId, Info, Err) then
+    begin
+      RespondError(AMsg, JSONRPC_INVALID_PARAMS, Err, AResponse, AHasResponse);
+      Exit;
+    end;
+    B := JsonBuilder(256);
+    B.BeginObject;
+    B.Key('job');
+    WriteBgInfoJson(B, Info);
+    B.EndObject;
+    RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+    Exit;
+  end;
+
+  { Known prefix but unknown verb: fail closed with invalid params. }
+  RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+    'unknown background method: ' + AMsg.Method, AResponse, AHasResponse);
+end;
+
 function TAgentServer.HandleSessionScoped(const AMsg: TJsonRpcMessage;
   var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
   const P: TJsonValue): Boolean;
@@ -6151,6 +6328,7 @@ begin
     try
       if HandleSessionCreate(AMsg, AResponse, AHasResponse, P) then Exit;
       if HandleSessionLoad(AMsg, AResponse, AHasResponse, P) then Exit;
+      if HandleBg(AMsg, AResponse, AHasResponse, P) then Exit;
       if HandleSessionScoped(AMsg, AResponse, AHasResponse, P) then
       begin
         if (LRKey <> '') and AHasResponse and (AResponse.Result <> '') then
