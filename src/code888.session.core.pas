@@ -104,6 +104,11 @@ type
     { LR-44: meta format version. Missing in 0.1.x = 1; future > current is
       refused by TryMetaFromJSON. }
     FormatVersion: Integer;
+    { A05d: session budget limits are persisted so `usage` can report the
+      configured allowance before any budget_updated event exists. 0 = no
+      limit (legacy meta missing both keys reads as 0). }
+    BudgetTokensLimit: Int64;
+    BudgetToolsLimit: Int64;
   end;
 
   TSessionMetaArray = array of TSessionMeta;
@@ -404,11 +409,17 @@ type
   end;
 function ForkPreview(const AHome, ASourceId, ABeforeMessageId: string; out P: TForkPreview): Boolean;
 function LoadSessionById(const AHome, ASessionId: string): TSession;
+{ A05d：只读解析变体（`usage` 等纯读命令用；与可写变体同一路径解析，
+  但装载后任何字段变化都不落盘——meta.updated_at 不被读操作刷新）。 }
+function LoadSessionByIdReadOnly(const AHome, ASessionId: string): TSession;
 { R908：工作区优先解析。当前工作区存在同 id 会话（目录在即算，含损坏档，
   避免损坏时静默漂到别的 workspace）→ 只认本地；本地没有 → 回退既有
   跨 workspace 全枚举（保留 `-r` / 全局快照的便利语义）。
   用于 rewind/recover/replay 等「会作用于本地会话」的命令。 }
 function LoadSessionByIdInWorkspace(const AHome, AWorkspaceKey,
+  ASessionId: string): TSession;
+{ A05d：工作区优先解析的只读变体（`usage` 用）。 }
+function LoadSessionByIdInWorkspaceReadOnly(const AHome, AWorkspaceKey,
   ASessionId: string): TSession;
 function ListSessions(const AHome, AWorkspaceKey: string; AIncludeHidden: Boolean = False): TSessionMetaArray;
 function ListSessionsRecent(const AHome, AWorkspaceKey: string; ALimit: Integer; AIncludeHidden: Boolean = False): TSessionMetaArray;
@@ -969,6 +980,9 @@ begin
   Result.Effort := FEffort;
   Result.ParentSessionId := FParentSessionId;
   Result.ProjectId := FProjectId;
+  { A05d：限额随 meta 落盘（用量仍是运行态，不入 meta）。 }
+  Result.BudgetTokensLimit := FBudget.TokensLimit;
+  Result.BudgetToolsLimit := FBudget.ToolsLimit;
   { SESSION-TREE 摘要行只读面：写侧唯一派生点（锁内，消息轨在手）；
     读侧 ListRecent/左树零 IO 取用 }
   SessionSummaryFromMessages(FMessages, Result.LastUserText, Result.Rounds);
@@ -1774,6 +1788,10 @@ begin
   FBudget := EmptySessionBudget;
   FBudget.TokensLimit := ATokensLimit;
   FBudget.ToolsLimit := AToolsLimit;
+  { A05d：限额随 meta.json 原子落盘，`usage` 在无 budget_updated 事件时也能
+    回答配置额；只读装载与无持久会话零写。 }
+  if FPersist and (not FReadOnlyLoad) then
+    SaveMeta;
 end;
 
 function TSession.BudgetRemainingTokens: Int64;
@@ -2804,6 +2822,9 @@ begin
   { SESSION-TREE 摘要行只读面（新键；旧档缺键 → 读侧回落 '' / -1） }
   B.Key('last_user_text'); B.Str(M.LastUserText);
   B.Key('rounds'); B.Int(M.Rounds);
+  { A05d：预算限额（0 = 未设/无限；旧档缺键同义）。 }
+  B.Key('budget_tokens_limit'); B.Int(M.BudgetTokensLimit);
+  B.Key('budget_tools_limit'); B.Int(M.BudgetToolsLimit);
   B.Key('session_format'); B.Int(1);
   B.EndObject;
   Result := B.ToString;
@@ -2832,6 +2853,8 @@ begin
   M.LastUserText := '';
   M.Rounds := -1;
   M.FormatVersion := 1;
+  M.BudgetTokensLimit := 0;
+  M.BudgetToolsLimit := 0;
   Doc := JsonParse(Json);
   if Doc.HasError then
   begin
@@ -2908,6 +2931,42 @@ begin
     M.Rounds := Integer(Root.ObjectGet('rounds').AsInt)
   else
     M.Rounds := -1;
+  { A05d：缺键 = 旧档未供给限额（0 = 无限）；负数/错误类型拒绝，
+    避免伪造一个不可能运行的预算。 }
+  if Root.ObjectHas('budget_tokens_limit') then
+  begin
+    V := Root.ObjectGet('budget_tokens_limit');
+    if (not V.IsValid) or (V.Kind <> jnkInt) then
+    begin
+      Err := 'meta budget_tokens_limit not integer';
+      Exit(False);
+    end;
+    M.BudgetTokensLimit := V.AsInt;
+    if M.BudgetTokensLimit < 0 then
+    begin
+      Err := 'meta budget_tokens_limit negative';
+      Exit(False);
+    end;
+  end
+  else
+    M.BudgetTokensLimit := 0;
+  if Root.ObjectHas('budget_tools_limit') then
+  begin
+    V := Root.ObjectGet('budget_tools_limit');
+    if (not V.IsValid) or (V.Kind <> jnkInt) then
+    begin
+      Err := 'meta budget_tools_limit not integer';
+      Exit(False);
+    end;
+    M.BudgetToolsLimit := V.AsInt;
+    if M.BudgetToolsLimit < 0 then
+    begin
+      Err := 'meta budget_tools_limit negative';
+      Exit(False);
+    end;
+  end
+  else
+    M.BudgetToolsLimit := 0;
   Err := '';
   Result := True;
 end;
@@ -3027,6 +3086,11 @@ begin
     Loaded.FModelName := Meta.ModelName;
     Loaded.FEffort := Meta.Effort;
     Loaded.FParentSessionId := Meta.ParentSessionId;
+    { A05d：从 meta 恢复预算限额（不改用量计数——事件重放不重建运行态）；
+      直接写 FBudget 而不走 InitBudget，保证只读装载零写盘。 }
+    Loaded.FBudget := EmptySessionBudget;
+    Loaded.FBudget.TokensLimit := Meta.BudgetTokensLimit;
+    Loaded.FBudget.ToolsLimit := Meta.BudgetToolsLimit;
   except
     Loaded.Free;
     raise;
@@ -3135,7 +3199,8 @@ begin
     Result := List[0].Id;
 end;
 
-function LoadSessionById(const AHome, ASessionId: string): TSession;
+function LoadSessionByIdInternal(const AHome, ASessionId: string;
+  AReadOnly: Boolean): TSession;
 var
   Root: string;
   Entries: TDirEntryArray;
@@ -3179,18 +3244,52 @@ begin
   end;
   if not Found then
     raise ESessionNotFound.Create('SessionNotFound: ' + ASessionId);
-  Result := LoadSession(AHome, BestWKey, ASessionId);
+  if AReadOnly then
+    Result := LoadSessionReadOnly(AHome, BestWKey, ASessionId)
+  else
+    Result := LoadSession(AHome, BestWKey, ASessionId);
+end;
+
+function LoadSessionById(const AHome, ASessionId: string): TSession;
+begin
+  Result := LoadSessionByIdInternal(AHome, ASessionId, False);
+end;
+
+function LoadSessionByIdReadOnly(const AHome, ASessionId: string): TSession;
+begin
+  Result := LoadSessionByIdInternal(AHome, ASessionId, True);
+end;
+
+function LoadSessionByIdInWorkspaceInternal(const AHome, AWorkspaceKey,
+  ASessionId: string; AReadOnly: Boolean): TSession;
+begin
+  { 目录在即视为本地命中：损坏档必须本地报错，不能静默读到别的 workspace。 }
+  if (AWorkspaceKey <> '') and
+    IsDir(SessionPersistPath(AHome, AWorkspaceKey, ASessionId)) then
+  begin
+    if AReadOnly then
+      Result := LoadSessionReadOnly(AHome, AWorkspaceKey, ASessionId)
+    else
+      Result := LoadSession(AHome, AWorkspaceKey, ASessionId);
+  end
+  else if AReadOnly then
+    Result := LoadSessionByIdReadOnly(AHome, ASessionId)
+  else
+    Result := LoadSessionById(AHome, ASessionId);
 end;
 
 function LoadSessionByIdInWorkspace(const AHome, AWorkspaceKey,
   ASessionId: string): TSession;
 begin
-  { 目录在即视为本地命中：损坏档必须本地报错，不能静默读到别的 workspace。 }
-  if (AWorkspaceKey <> '') and
-    IsDir(SessionPersistPath(AHome, AWorkspaceKey, ASessionId)) then
-    Result := LoadSession(AHome, AWorkspaceKey, ASessionId)
-  else
-    Result := LoadSessionById(AHome, ASessionId);
+  Result := LoadSessionByIdInWorkspaceInternal(AHome, AWorkspaceKey,
+    ASessionId, False);
+end;
+
+function LoadSessionByIdInWorkspaceReadOnly(const AHome, AWorkspaceKey,
+  ASessionId: string): TSession;
+begin
+  Result := LoadSessionByIdInWorkspaceInternal(AHome, AWorkspaceKey,
+    ASessionId, True);
 end;
 
 { F-series Wave 1a: 事件行扫描单源——Fork/Cursor/Preview 同口径

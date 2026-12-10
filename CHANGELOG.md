@@ -8,6 +8,12 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-10 — 0.3.0 W1 A05d 预算限额持久化（A05c 派生）
+
+- `TSessionMeta` 增 `budget_tokens_limit/budget_tools_limit`（旧档缺键=0 无限额，负数/错类型 fail-closed）；`InitBudget` 变更后经 `SaveMeta`/`WriteAtomic` 原子落盘，`LoadSessionInternal` 恢复限额。
+- 新增只读装载变体 `LoadSessionByIdReadOnly`/`LoadSessionByIdInWorkspaceReadOnly`；`usage` 改用只读装载（不再刷新 `meta.updated_at`），无 `budget_updated` 事件时回落 meta 限额（`limit - used`），事件仍优先，限额 0 不冒充已知。
+- 验证：`test-session` 260/0/0（meta roundtrip/旧档/负值/只读零写）、`test-usage` 3/0/0、`check-usage` PASS（meta 100/5、事件优先、999/9 回落、清限负控、meta 字节不变）；负控禁用回落 → 点名红。下一债务 A05e（预算用量跨 resume 恢复）。
+
 ## 2026-12-10 — 0.3.0 W1 A05c usage 多 provider 映射/预算余量（A05b 派生）
 
 - 新增 `code888.provider.usage`：openai/anthropic/gemini/grok/fake/replay 字段支持表；不支持的 cache-write/reasoning 清零，未知 provider 透传。

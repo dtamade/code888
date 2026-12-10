@@ -142,6 +142,11 @@ $CODE888_HOME/sessions/<workspace-key>/<session-id>/
   #   Load 读回；键缺失=无记录（omit 继承时视为空→缺省 fake）；cli analyze 漂移对比数据源；
   #   TUI NewBound 同源记录（B193：生效名取 `ConfiguredProviderName`，warn-and-adopt +
   #   状态条 drift note，不拒绑）
+  # ★ budget_tokens_limit / budget_tools_limit（2026-12-10 落定，A05d）：会话预算
+  #   限额（int64，0 = 未配置/无限）。写侧 = `TSession.InitBudget`（变化即经
+  #   SaveMeta/WriteAtomic 原子落盘）；Load 恢复到 FBudget（只读装载零写）；
+  #   events 无新事件类型；`usage` 在无 budget_updated 事件时按限额回答余量，
+  #   事件优先。旧档缺键 → 0 = 无限额（兼容）；负数/错类型 meta fail-closed。
 ```
 
 | 段 | 含义 |
@@ -181,8 +186,11 @@ procedure TSession.SaveMeta;                       // meta.json 经 core.json �
 function  TSession.SnapshotOf(const StateName: string): TSessionSnapshot;  // 深拷贝
 // 自由函数（Load/List/Fork 等）
 function  LoadSession(home, workspaceKey, sessionId): TSession;
+function  LoadSessionReadOnly(home, workspaceKey, sessionId): TSession; // R912/A05d：禁写装载（不建目录/不愈合 torn tail/不重建索引/析构不 flush）
 function  LoadSessionById(home, sessionId): TSession;  // 跨 workspace 扫描（CLI -r）
+function  LoadSessionByIdReadOnly(home, sessionId): TSession; // A05d：只读解析（usage 等纯读命令）
 function  LoadSessionByIdInWorkspace(home, workspaceKey, sessionId): TSession; // R908：本地优先，缺席才全局回退
+function  LoadSessionByIdInWorkspaceReadOnly(home, workspaceKey, sessionId): TSession; // A05d：R908 解析 + 只读装载
 function  ListSessions(home, workspaceKey): TSessionMetaArray; // updated_at 降序
 function  FindRecentSessionId(home, workspaceKey): string;
 function  SessionExists(home, workspaceKey, sessionId): Boolean;
@@ -209,6 +217,7 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 - **LoadSessionById**：同 id 多 workspace-key 时取 `updated_at` **最新**桶  
 - **LoadSessionByIdInWorkspace（R908）**：同 id 多 workspace-key 时**本地目录在即认本地**（损坏也本地抛，不静默漂到别的 workspace）；本地没有该 id 才回退 `LoadSessionById` 全局最新桶。`session rewind` / `session recover` / `session replay` 走这条（会作用于本地会话的命令）；`-r` / `session state` / `export` 仍走全局语义。门测 `test_session` R908（本地优先 + 缺席回退 + 本地损坏不回退）
 - **SessionIntegrityCheck（R910）**：只读五面体检（`session.integrity`）。events 逐行用 `protocol.TryEventFromJSON` 审计（中段坏行 error / 尾 torn tail warn），生产 `LoadSession` 重放为 oracle；meta 与重放计数对账（warn）；旁车 `ReplayIndexLoadFile` 判 hit/missing/stale；飞行记录 `FlightRecList` 看 corrupt/truncated；journal 由 `RunJournalAudit` 具名计数坏行。**R912**：经 `LoadSessionReadOnly`（`FReadOnlyLoad`）全路径零写——不建目录、不截断 torn tail、不删/重建 `events.idx`、析构不 flush；事实面与派生缓存均不改写。`LoadSession` 默认行为逐字不变。CLI `session verify --session <id>`（plain|json，退出 0/1/2）。**R913**：新增 `SessionIntegrityRepair` —— `--repair-plan`（dry-run 零写）/`--apply`（显式写，先写 `.corrupt` 备份）只修半写尾行与坏/stale `events.idx` 两类；`EventSourceHasUnrepairable` 使中段坏行/真源缺失/前缀不可解析/备份已存在一律 fail-closed 拒修；不改 meta/journal/flightrec 或中段事件坏行。**R914**：台账本体在 `runtime.tooljournal`（执行前 fsync intent、结果进事件轨后 commit），不声称 exactly-once 副作用。**R915**：seq 从会话级台账 `ToolLedgerMaxSeq` 续写（跨 turn 不断裂）。**R916**：`session recover --retry` 落 `supersede` 取代旧未决，审计把它从 active `InFlight` 移到 `Superseded`，不冒充 commit。**R917**：`IntegrityAddFinding` 公开单源，counts 与 Findings 数组同源；CLI 追加 tool_ledger 结论（含逐条 `unresolved_call`）也走这里，json 与 plain 一致。**R922**：公开 `EventSourceHasUnrepairable`（CLI 修复资格单源，不再靠 `R.ErrorCount>0` 猜真源）；`BuildVerifyReport` 六面单源供前置报告与 `--apply` 后 `R2` 共用，杜绝漏 CLI 追加面而谎报健康；区分「修复动作成功」与「会话整体仍不健康」。
+- **预算限额持久化（A05d，2026-12-10）**：`InitBudget` 设置限额后经既有 `SaveMeta`（`WriteAtomic`）落盘 `budget_tokens_limit`/`budget_tools_limit`；`LoadSession*` 恢复限额到 `FBudget`，用量计数保持 0（运行态不从 meta 猜测）。只读装载变体（`LoadSessionReadOnly`/`LoadSessionByIdReadOnly`/`LoadSessionByIdInWorkspaceReadOnly`）不写 meta；`usage` 用只读变体并优先读取最后一条 `budget_updated`，无事件时用 meta 限额（`limit - used`，used=0）回答 `budget_known=true`；限额 0 不冒充已知。门测 `test_session` `A05d budget limits persist/reload` + `check-usage`（meta 限额/事件优先/无事件回落/清限负控/零写字节比对）。
 - **BudgetCommitReserved** → 可选 `budget_updated` Event（用量可观测）  
 - **Terminate** → `session_state` Terminated + Load 恢复 life  
 - **增量重放预研（2026-08-14 登记，P2）**：`LoadEventsSince(home, workspaceKey, id, afterSeq)` / `ApplyEventsSince(session, events)` —— 按 `afterSeq` 追尾重放，供多连接追尾（server S13 已有 reload 判定）与 resume 用量回放复用；**接口形状预留、不排期**（避免 server 侧重造）  

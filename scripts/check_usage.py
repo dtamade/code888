@@ -78,8 +78,17 @@ def main():
             fail.append("usage-a meta missing")
         else:
             doc = json.load(open(meta))
+            # A05d: limits must be persisted by InitBudget, not invented by usage.
+            if doc.get("budget_tokens_limit") != 100:
+                fail.append(f"meta budget_tokens_limit {doc.get('budget_tokens_limit')}")
+            if doc.get("budget_tools_limit") != 5:
+                fail.append(f"meta budget_tools_limit {doc.get('budget_tools_limit')}")
             doc["provider_name"] = "anthropic"
             doc["model"] = "claude-sonnet-4-20250514"
+            # A05d event precedence: a different meta limit must not override the
+            # last budget_updated snapshot while events exist.
+            doc["budget_tokens_limit"] = 999
+            doc["budget_tools_limit"] = 9
             json.dump(doc, open(meta, "w"))
             e = run(home, ["usage", "--session", "usage-a", "--format", "json"])
             if e.returncode != 0:
@@ -88,9 +97,52 @@ def main():
                 d = parse_usage(e.stdout)
                 if d.get("cost_source") != "estimated" or d["cost_nanos"] <= 0:
                     fail.append(f"catalog estimate missing: {d}")
-        p = run(home, ["usage", "--session", "usage-a"])
-        if p.returncode != 0 or "unknown=false" not in p.stdout:
-            fail.append(f"plain usage: rc={p.returncode} {p.stdout[:200]}")
+                if d.get("budget_known") is not True:
+                    fail.append(f"event precedence budget_known {d.get('budget_known')}")
+                if not (0 <= d.get("budget_remaining_tokens", -1) < 100):
+                    fail.append(f"event precedence tokens {d.get('budget_remaining_tokens')}")
+                if d.get("budget_remaining_tools") != 5:
+                    fail.append(f"event precedence tools {d.get('budget_remaining_tools')}")
+
+            p = run(home, ["usage", "--session", "usage-a"])
+            if p.returncode != 0 or "unknown=false" not in p.stdout:
+                fail.append(f"plain usage: rc={p.returncode} {p.stdout[:200]}")
+
+            # A05d meta fallback: no budget_updated event (new/trimmed session),
+            # remaining comes from the persisted limits and is not fabricated.
+            before = open(meta, "rb").read()
+            ev = os.path.join(os.path.dirname(meta), "events.jsonl")
+            open(ev, "w").close()
+            f = run(home, ["usage", "--session", "usage-a", "--format", "json"])
+            if f.returncode != 0:
+                fail.append(f"meta-fallback usage rc={f.returncode}: {f.stderr[:200]}")
+            else:
+                d = parse_usage(f.stdout)
+                if d.get("budget_known") is not True:
+                    fail.append(f"meta fallback budget_known {d.get('budget_known')}")
+                if d.get("budget_remaining_tokens") != 999:
+                    fail.append(f"meta fallback tokens {d.get('budget_remaining_tokens')}")
+                if d.get("budget_remaining_tools") != 9:
+                    fail.append(f"meta fallback tools {d.get('budget_remaining_tools')}")
+                if d.get("unknown") is not True:
+                    fail.append("empty event track must stay unknown")
+            after = open(meta, "rb").read()
+            # usage is read-only: neither bytes nor updated_at may change.
+            if before != after:
+                fail.append("usage rewrote session meta")
+
+            # Negative control: with limits cleared, budget must be unknown again.
+            doc = json.load(open(meta))
+            doc["budget_tokens_limit"] = 0
+            doc["budget_tools_limit"] = 0
+            json.dump(doc, open(meta, "w"))
+            g = run(home, ["usage", "--session", "usage-a", "--format", "json"])
+            if g.returncode != 0:
+                fail.append(f"no-limit usage rc={g.returncode}")
+            else:
+                d = parse_usage(g.stdout)
+                if d.get("budget_known") is not False:
+                    fail.append(f"no-limit budget_known {d.get('budget_known')}")
 
     # No usage/session at all: explicit unknown, zero numbers.
     empty_home = tempfile.mkdtemp(prefix="code888-usage-empty-")

@@ -411,6 +411,66 @@ begin
   end;
 end;
 
+{ A05d：InitBudget 原子落盘限额；Load 恢复；只读装载零写；旧档/负值边界。 }
+procedure TestBudgetLimitsPersistReload;
+const
+  kSessionId = 'budget-persist';
+var
+  Home, WKey, MetaP, Before, After, Json, Err: string;
+  S, L: TSession;
+  M: TSessionMeta;
+begin
+  Home := TempHome('code888-budgetmeta-' + TempHomeSuffix());
+  WKey := EncodeWorkspaceKey('/ws/budgetmeta');
+  S := TSession.Create(kSessionId, '/ws/budgetmeta');
+  try
+    S.EnablePersist(Home, WKey);
+    S.InitBudget(100, 5);
+  finally
+    S.Free;
+  end;
+  MetaP := PathJoin2(SessionPersistPath(Home, WKey, kSessionId), 'meta.json');
+  CheckTrue(TryMetaFromJSON(ReadFileText(MetaP), M, Err),
+    'budget meta parse: ' + Err);
+  CheckEqual(Int64(100), M.BudgetTokensLimit, 'meta tokens limit persisted');
+  CheckEqual(Int64(5), M.BudgetToolsLimit, 'meta tools limit persisted');
+
+  { 只读装载恢复限额且逐字节不改 meta（usage 等纯读命令的零写保证）。 }
+  Before := ReadFileText(MetaP);
+  L := LoadSessionReadOnly(Home, WKey, kSessionId);
+  try
+    CheckEqual(Int64(100), L.Budget.TokensLimit, 'load restores tokens limit');
+    CheckEqual(Int64(5), L.Budget.ToolsLimit, 'load restores tools limit');
+    CheckEqual(Int64(100), L.BudgetRemainingTokens, 'fresh budget tokens remain');
+    CheckEqual(Int64(5), L.BudgetRemainingTools, 'fresh budget tools remain');
+  finally
+    L.Free;
+  end;
+  After := ReadFileText(MetaP);
+  CheckEqual(Before, After, 'read-only load keeps budget meta bytes');
+
+  { 重新设限额（0/0 = 解除）也随 meta 更新。 }
+  S := LoadSession(Home, WKey, kSessionId);
+  try
+    S.InitBudget(0, 0);
+  finally
+    S.Free;
+  end;
+  CheckTrue(TryMetaFromJSON(ReadFileText(MetaP), M, Err),
+    'unlimited meta parse: ' + Err);
+  CheckEqual(Int64(0), M.BudgetTokensLimit, 'unlimited tokens cleared');
+  CheckEqual(Int64(0), M.BudgetToolsLimit, 'unlimited tools cleared');
+
+  { 负限额/错类型 meta fail-closed，不加载成伪造预算。 }
+  Json := '{"id":"x","session_format":1,"budget_tokens_limit":-1}';
+  CheckTrue(not TryMetaFromJSON(Json, M, Err), 'negative meta tokens rejected');
+  CheckTrue(Pos('negative', Err) > 0, 'negative meta tokens err named');
+  Json := '{"id":"x","session_format":1,"budget_tools_limit":-2}';
+  CheckTrue(not TryMetaFromJSON(Json, M, Err), 'negative meta tools rejected');
+  Json := '{"id":"x","session_format":1,"budget_tokens_limit":"100"}';
+  CheckTrue(not TryMetaFromJSON(Json, M, Err), 'non-integer meta tokens rejected');
+end;
+
 procedure TestBindOneActive;
 var
   S: TSession;
@@ -867,6 +927,9 @@ begin
   { T-23：模型/强度选择 round-trip }
   M.ModelName := 'claude-x';
   M.Effort := 'high';
+  { A05d：预算限额 round-trip }
+  M.BudgetTokensLimit := 12345;
+  M.BudgetToolsLimit := 7;
   Json := MetaToJSON(M);
   CheckTrue(TryMetaFromJSON(Json, M2, Err), 'from json: ' + Err);
   CheckEqual(M.Id, M2.Id, 'id');
@@ -881,6 +944,8 @@ begin
   CheckEqual(Int64(7), Int64(M2.Rounds), 'rounds round-trip');
   CheckEqual('claude-x', M2.ModelName, 'model round-trip');
   CheckEqual('high', M2.Effort, 'effort round-trip');
+  CheckEqual(Int64(12345), M2.BudgetTokensLimit, 'budget tokens limit round-trip');
+  CheckEqual(Int64(7), M2.BudgetToolsLimit, 'budget tools limit round-trip');
   { 旧 meta（无 bound_worktree_id 键）向后兼容 → 空 }
   Json := '{"id":"x","workspace_key":"k","root":"/r","title":"","' +
     'event_count":0,"message_count":0,"updated_at":"t","hidden":false}';
@@ -901,6 +966,9 @@ begin
   { T-23：旧档缺模型键 → 空（读侧回落配置/provider，不编造） }
   CheckEqual('', M2.ModelName, 'legacy meta defaults empty model');
   CheckEqual('', M2.Effort, 'legacy meta defaults empty effort');
+  { A05d：旧档缺预算键 → 0 = 无限额（不阻断加载） }
+  CheckEqual(Int64(0), M2.BudgetTokensLimit, 'legacy meta tokens limit 0');
+  CheckEqual(Int64(0), M2.BudgetToolsLimit, 'legacy meta tools limit 0');
 end;
 
 { SESSION-TREE 摘要行只读面派生（纯函数直驱）：user 轮数 + 末条 user
@@ -10764,6 +10832,7 @@ begin
   T.Test('FUNC sort by updated desc (B103)', @TestSortSessionsByUpdatedDesc);
   T.Test('FUNC recent non-positive limit (B105)', @TestListSessionsRecentNonPositiveLimit);
   T.Test('EDGE budget negative rejected', @TestBudgetRejectNegative);
+  T.Test('A05d budget limits persist/reload', @TestBudgetLimitsPersistReload);
   T.Test('FUNC bind one active', @TestBindOneActive);
   T.Test('FUNC compact meta event', @TestCompactMeta);
   T.Test('EDGE terminated write', @TestTerminatedRejectsWrite);

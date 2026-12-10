@@ -85,6 +85,23 @@ begin
     end;
 end;
 
+{ A05d：无 budget_updated 事件时（新会话/事件被裁剪）从 meta 恢复的限额
+  计算剩余；事件始终优先（上面的最后快照）。0 限额 = 未配置，不冒充已知。 }
+function UsageBudgetFromSession(ASession: TSession; out ATokens,
+  ATools: Int64): Boolean;
+var
+  B: TSessionBudget;
+begin
+  B := ASession.Budget;
+  Result := (B.TokensLimit > 0) or (B.ToolsLimit > 0);
+  ATokens := 0;
+  ATools := 0;
+  if not Result then
+    Exit;
+  ATokens := ASession.BudgetRemainingTokens;
+  ATools := ASession.BudgetRemainingTools;
+end;
+
 function CliUsage(const ARest: array of string; const Fmt: string): Integer;
 var
   I: Integer;
@@ -140,7 +157,7 @@ begin
   Found := False;
   try
     try
-      S := LoadSessionByIdInWorkspace(Home, WKey, SessId);
+      S := LoadSessionByIdInWorkspaceReadOnly(Home, WKey, SessId);
     except
       on E: Exception do
       begin
@@ -155,8 +172,12 @@ begin
     if not Found then
       L.Unknown := True;
     { A05c：预算余量取最后一条 budget_updated 事件（持久化、跨进程可读；
-      不依赖当前进程内 session budget，不发请求）。 }
+      不依赖当前进程内 session budget，不发请求）。A05d：没有事件时回落
+      meta 限额（InitBudget 已原子落盘），事件仍优先。 }
     if UsageBudgetFromEvents(S, L.BudgetRemainingTokens,
+      L.BudgetRemainingTools) then
+      L.BudgetKnown := True
+    else if UsageBudgetFromSession(S, L.BudgetRemainingTokens,
       L.BudgetRemainingTools) then
       L.BudgetKnown := True;
     { A05b：provider 未给 CostNanos 时，按会话 provider/model 的 catalog

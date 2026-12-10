@@ -342,6 +342,19 @@ code888 0.2.0 的强项是**可验证内核**：
 - **测试与验证**：meta roundtrip（限额/旧档）；新会话限额→usage budget_known；事件优先；负数拒绝；只读 verify 零写；负控（伪造限额/事件覆盖）。
 - **完成标准**：限额持久化/还原/事件优先级/负控；文档。
 - **优先级**：P1（A05 完整限额的最小 0.3 补丁）。
+- **落地结果（2026-12-10）**：`TSessionMeta` 增 `BudgetTokensLimit/BudgetToolsLimit`（meta 键 `budget_tokens_limit/budget_tools_limit`，旧档缺键=0 无限额，负数/错类型 fail-closed）；`InitBudget` 变更后经既有 `SaveMeta`/`WriteAtomic` 原子落盘；`LoadSessionInternal` 恢复限额且不重建用量；新增 `LoadSessionByIdReadOnly`/`LoadSessionByIdInWorkspaceReadOnly` 与门面转发，`usage` 改用只读装载（不再刷新 meta.updated_at）；`cli.usageops` 事件优先，无 `budget_updated` 时回落会话 meta 限额（`limit - used`）置 `budget_known=true`，限额 0 保持 false。门测：`test-session` **260/0/0**（meta roundtrip/旧档/负值/错类型、InitBudget 落盘、只读装载恢复且 meta 字节不变、0/0 清除；`{SCRATCH}/a05d-test-session.log`）、`test-usage` 3/0/0、`check-usage` PASS（真机 fake：meta 100/5；事件优先 0..99/5；清空 events 后回落 999/9；清限 0/0 → budget_known=false；usage 前后 meta 字节相同）。负控：禁用 meta 回落 → `check-usage` 点名 `meta fallback budget_known/tokens/tools` 三项红（`{SCRATCH}/a05d-neg.log`），还原后 PASS（`{SCRATCH}/a05d-gate.log`）。**下一债务 A05e**：resume/多进程运行时预算用量被 `InitBudget` 重置（见下卡）。
+
+### A05e 预算用量跨 resume 恢复（A05d 派生，0.3.0 下一刀）
+
+- **问题**：预算用量（`tokens_used`/`tools_used`）在会话重载/新进程续跑时归零：同一会话连续两次 `analyze -s`（`token_budget=100`）每次 `usage` 都显示 `budget_remaining_tokens=59`，两条 `budget_updated` 事件都是 `tokens_used=41`，而真实累计消耗=82（`input=1/output=10` 两轮；首轮 41 加权 token）。预算可被「每轮起新进程」绕过。
+- **根因**：`LoadSessionInternal` 只从 meta 恢复限额，`FBudget.TokensUsed/ToolsUsed` 仍为 0；`TRuntimeBudget.BindSession` 对暂存限额调用 `TSession.InitBudget`，后者无条件 `FBudget := EmptySessionBudget` 再设限额，把已用计数清零；meta 也未存用量。
+- **目标形态**：meta additive 增 `budget_tokens_used/budget_tools_used`（与限额同一次 `SaveMeta` 原子落盘，`budget_updated` 快照后自然携带）；`LoadSessionInternal` 恢复 used（reserved 仍为 0）；`InitBudget` 保持「新建账户=清零」语义，新增 `InitBudgetPreserveUsage`（只设限额、保留 used/reserved）供 `TRuntimeBudget.BindSession`/`SetBudgetLimits` 使用；`usage` 无事件回落时按 `limit - used` 计算（A05d 的 `UsageBudgetFromSession` 自然生效）。
+- **涉及范围**：`session.core`（TSessionMeta/MetaToJSON/TryMetaFromJSON/SnapshotMetaLocked/InitBudget/InitBudgetPreserveUsage/LoadSessionInternal）、`runtime.budget`（BindSession/SetBudgetLimits）、`cli.usageops`、`tests/session`/`tests/runtime/test_usage.lpr`、`scripts/check_usage.py`、`docs/session/CONTRACT.md`、`docs/cli/CONTRACT.md`。
+- **API·架构**：meta 缺键=0（旧档兼容）；负数/错类型 fail-closed；reserved 不持久化（恢复后为 0，避免把崩溃时在飞预留当已用）；限额下调后 used 可大于 limit（剩余钳 0，`BudgetIsExhausted` 为真）。
+- **前置依赖**：A05d。
+- **测试与验证**：meta used roundtrip（含 0/旧档）；load 后 remaining=limit-used；`InitBudget` 清零 vs `InitBudgetPreserveUsage` 保留；`TRuntimeBudget` 二次 BindSession 不重置；`check-usage` 连续两次 analyze 后 `turns=2`、`tokens_used=82`、`remaining=18`（负控：重置路径得 59/41，门红）；只读装载仍零写。
+- **完成标准**：用量跨进程恢复/保留语义/事件优先/负控；文档口径。
+- **优先级**：P1（预算不可被重启绕过的安全语义）。
 
 ### I01 ACP 服务器
 

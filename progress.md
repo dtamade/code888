@@ -19187,3 +19187,12 @@
 - 验证：`test-usage` 3/0/0；`check-usage` PASS（budget_known=true、remaining tokens 0..99/tools 5；fake cache/reasoning 清零；双跑一致）；A05d 已写成下一债务。
 - 结论：A05c DONE（derive→work→derive 第二环）；下一债务 A05d（预算限额持久化）。
 - 下一步：A05d。
+
+## Phase 0.3.0-A05d — 预算限额持久化（2026-12-10）
+
+- 时间：开始 2026-12-10 09:00，结束 2026-12-10 09:52（+0800）
+- 目标：A05d 卡片达标——meta 原子持久限额、load 恢复、`usage` 无事件回落、事件优先、只读零写、负控。
+- 改动：`src/code888.session.core.pas`（TSessionMeta `BudgetTokensLimit/BudgetToolsLimit`、MetaToJSON/TryMetaFromJSON 负值/错类型 fail-closed、SnapshotMetaLocked、InitBudget 经 SaveMeta 落盘、LoadSessionInternal 恢复限额、`LoadSessionByIdReadOnly`/`LoadSessionByIdInWorkspaceReadOnly`）；`src/code888.session.pas` 门面转发；`src/code888.cli.usageops.pas`（只读装载 + `UsageBudgetFromSession` 无事件回落）；`tests/session/test_session.lpr`（meta roundtrip/旧档/负值/落盘/只读零写 +1 用例）；`scripts/check_usage.py`（meta 限额/事件优先/999-9 回落/清限负控/零写字节比对）；`docs/{session,cli}/CONTRACT.md`、`docs/cli/README.md`、`docs/user-guide.md`、remediation/ROADMAP/CHANGELOG。
+- 验证：`make test-session` **260/0/0**（`{SCRATCH}/a05d-test-session.log`，13 shard PASS）；`make test-usage` 3/0/0；`make check-usage` **PASS**（`{SCRATCH}/a05d-gate.log`）；负控禁用 meta 回落 → 三项点名红（`{SCRATCH}/a05d-neg.log`），还原后 PASS。
+- 结论：A05d DONE（derive→work→derive 第三环）；下一债务 A05e（预算用量跨 resume 恢复）。
+- 下一步：A05e。

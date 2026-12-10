@@ -118,8 +118,13 @@ type
   TForkPreview = code888.session.core.TForkPreview;
 function ForkPreview(const AHome, ASourceId, ABeforeMessageId: string; out P: TForkPreview): Boolean; inline;
 function LoadSessionById(const AHome, ASessionId: string): TSession; inline;
+{ A05d：只读解析变体（`usage` 等纯读命令；不刷新 meta.updated_at）。 }
+function LoadSessionByIdReadOnly(const AHome, ASessionId: string): TSession; inline;
 { R908：工作区优先解析（本地目录在即认本地；否则回退全局）。 }
 function LoadSessionByIdInWorkspace(const AHome, AWorkspaceKey,
+  ASessionId: string): TSession; inline;
+{ A05d：工作区优先解析的只读变体。 }
+function LoadSessionByIdInWorkspaceReadOnly(const AHome, AWorkspaceKey,
   ASessionId: string): TSession; inline;
 function ListSessions(const AHome, AWorkspaceKey: string; AIncludeHidden: Boolean = False): TSessionMetaArray; inline;
 function ListSessionsRecent(const AHome, AWorkspaceKey: string; ALimit: Integer; AIncludeHidden: Boolean = False): TSessionMetaArray; inline;
@@ -315,10 +320,22 @@ begin
   Result := code888.session.core.LoadSessionById(AHome, ASessionId);
 end;
 
+function LoadSessionByIdReadOnly(const AHome, ASessionId: string): TSession; inline;
+begin
+  Result := code888.session.core.LoadSessionByIdReadOnly(AHome, ASessionId);
+end;
+
 function LoadSessionByIdInWorkspace(const AHome, AWorkspaceKey,
   ASessionId: string): TSession; inline;
 begin
   Result := code888.session.core.LoadSessionByIdInWorkspace(AHome,
+    AWorkspaceKey, ASessionId);
+end;
+
+function LoadSessionByIdInWorkspaceReadOnly(const AHome, AWorkspaceKey,
+  ASessionId: string): TSession; inline;
+begin
+  Result := code888.session.core.LoadSessionByIdInWorkspaceReadOnly(AHome,
     AWorkspaceKey, ASessionId);
 end;
 
