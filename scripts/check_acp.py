@@ -209,6 +209,94 @@ def scenario_approve():
             c.proc.kill()
 
 
+def tool_round(call_id, name, data):
+    return [
+        {"kind": "tool_use_start", "tool_id": call_id,
+         "tool_name": name, "tool_index": 0},
+        {"kind": "tool_use_end", "tool_id": call_id,
+         "tool_input": json.dumps(data)},
+        {"kind": "message_end", "finish_reason": "tool_calls", "done": True},
+    ]
+
+
+def scenario_file_diffs():
+    before = len(fails)
+    _, chome, project = home_dirs()
+    write_config(chome, "permission.rules = ['confirm WriteFile \"acp-diff.txt\"']\n")
+    target = os.path.join(project, "acp-diff.txt")
+    with open(target, "w") as f:
+        f.write("base\n")
+    binary = os.path.join(project, "binary.txt")
+    with open(binary, "wb") as f:
+        f.write(b"binary\0before")
+    partial = ("--- /dev/null\n+++ b/created.txt\n@@ -0,0 +1,1 @@\n+created\n"
+               "--- a/acp-diff.txt\n+++ b/acp-diff.txt\n@@ -1,1 +1,1 @@\n-two\n+three\n"
+               "--- a/acp-diff.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-three\n"
+               "--- a/missing.txt\n+++ b/missing.txt\n@@ -1,1 +1,1 @@\n-no\n+yes\n")
+    fixture = os.path.join(BASE, "seq-file-diffs.json")
+    responses = [
+        tool_round("diff_w1", "WriteFile", {"path": "acp-diff.txt", "content": "one\n"}),
+        tool_round("diff_w2", "WriteFile", {"path": "acp-diff.txt", "content": "two\n"}),
+        tool_round("diff_patch", "ApplyPatch", {"patch": partial}),
+        tool_round("diff_dry", "ApplyPatch", {"patch": "--- /dev/null\n+++ b/dry.txt\n@@ -0,0 +1,1 @@\n+dry\n", "dry_run": True}),
+        tool_round("diff_unknown", "WriteFile", {"path": "binary.txt", "content": "text now\n"}),
+        [{"kind": "text_delta", "text": "diffs finished"},
+         {"kind": "message_end", "finish_reason": "stop", "done": True}],
+    ]
+    with open(fixture, "w") as f:
+        json.dump({"responses": responses}, f)
+    env = dict(os.environ, CODE888_HOME=chome, CODE888_ACP_PROVIDER="replay",
+               CODE888_REPLAY_FIXTURE=fixture)
+    c = Client(env)
+    try:
+        c.request("initialize", {"protocolVersion": 1})
+        sid = c.request("session/new", {"cwd": project})["result"]["sessionId"]
+        doc, _, _, docs = run_prompt(c, sid, 20, "apply actual diffs", "allow_once")
+        if doc.get("result", {}).get("stopReason") != "end_turn":
+            fail(f"file diffs: prompt result {doc}")
+        results = {d["params"]["update"]["toolCallId"]: d["params"]["update"]
+                   for d in docs if d.get("method") == "session/update"
+                   and d["params"]["update"].get("sessionUpdate") == "tool_call_update"}
+        def diffs(call_id):
+            return [x for x in results.get(call_id, {}).get("content", [])
+                    if x.get("type") == "diff"]
+        for call_id, old, new in (("diff_w1", "base\n", "one\n"),
+                                  ("diff_w2", "one\n", "two\n")):
+            ds = diffs(call_id)
+            if len(ds) != 1 or (ds[0].get("path"), ds[0].get("oldText"), ds[0].get("newText")) != (target, old, new):
+                fail(f"file diffs: {call_id} actual-call owned old/new missing or wrong: {ds}")
+        ds = diffs("diff_patch")
+        expected = [(os.path.join(project, "created.txt"), None, "created\n", "create"),
+                    (target, "two\n", "three\n", "update"),
+                    (target, "three\n", "", "delete")]
+        actual = [(d.get("path"), d.get("oldText"), d.get("newText"),
+                   d.get("_meta", {}).get("code888.action")) for d in ds]
+        if actual != expected or results.get("diff_patch", {}).get("status") != "failed":
+            fail(f"file diffs: partial failure retains all completed operations: {actual}")
+        if diffs("diff_dry") or os.path.exists(os.path.join(project, "dry.txt")):
+            fail("file diffs: dry-run has no applied diff or file")
+        if diffs("diff_unknown") or not any(x.get("type") == "content" and "unavailable" in x.get("content", {}).get("text", "").lower()
+                                             for x in results.get("diff_unknown", {}).get("content", [])):
+            fail("file diffs: unknown old image must be explicit, zero fabricated complete diff")
+        if os.path.exists(target) or open(os.path.join(project, "created.txt")).read() != "created\n":
+            fail("file diffs: production patch final disk state incorrect")
+        for call_id in ("diff_w1", "diff_w2", "diff_patch", "diff_dry", "diff_unknown"):
+            start = next((i for i,d in enumerate(docs) if d.get("method") == "session/update" and
+                          d["params"]["update"].get("sessionUpdate") == "tool_call" and
+                          d["params"]["update"].get("toolCallId") == call_id), None)
+            end = next((i for i,d in enumerate(docs) if d.get("method") == "session/update" and
+                        d["params"]["update"].get("sessionUpdate") == "tool_call_update" and
+                        d["params"]["update"].get("toolCallId") == call_id), None)
+            if start is None or end is None or start >= end:
+                fail(f"file diffs: lifecycle order {call_id}")
+        if len(fails) == before:
+            print("file diffs: two call-owned writes, partial create/update/delete, dry-run, unknown and lifecycle checked")
+        c.close()
+    finally:
+        if c.proc.poll() is None:
+            c.proc.kill()
+
+
 def scenario_reject():
     home, chome, project = home_dirs()
     write_config(chome, 'permission.rules = '
@@ -223,13 +311,19 @@ def scenario_reject():
         r = c.request("initialize", {"protocolVersion": 1})
         r = c.request("session/new", {"cwd": project, "mcpServers": []})
         sid = r["result"]["sessionId"]
-        doc, _, perm, _ = run_prompt(c, sid, 2, "write it", "reject_once")
+        doc, _, perm, docs = run_prompt(c, sid, 2, "write it", "reject_once")
         if perm is None:
             fail("reject: no permission request")
         if doc.get("result", {}).get("stopReason") != "end_turn":
             fail(f"reject: stopReason {doc}")
         if os.path.exists(os.path.join(project, "acp-approved.txt")):
             fail("reject: file written despite rejection")
+        if any(x.get("type") == "diff" for d in docs
+               if d.get("method") == "session/update"
+               and d["params"]["update"].get("sessionUpdate") == "tool_call_update"
+               for x in d["params"]["update"].get("content", [])
+               if isinstance(x, dict)):
+            fail("reject: denied operation emitted applied diff")
         c.close()
     finally:
         if c.proc.poll() is None:
@@ -505,7 +599,8 @@ def handler(signum, frame):
 def main():
     signal.signal(signal.SIGALRM, handler)
     try:
-        for name, fn in (("approve", scenario_approve),
+        for name, fn in (("file-diffs", scenario_file_diffs),
+                         ("approve", scenario_approve),
                          ("reject", scenario_reject),
                          ("cancel", scenario_cancel),
                          ("new-during-prompt", scenario_new_during_prompt),
@@ -515,8 +610,10 @@ def main():
                          ("negative", scenario_negative)):
             signal.alarm(120)
             try:
+                before = len(fails)
                 fn()
-                print(f"ok: acp {name}")
+                if len(fails) == before:
+                    print(f"ok: acp {name}")
             except Exception as e:
                 fail(f"acp {name}: {e}")
             finally:
@@ -530,7 +627,7 @@ def main():
         print(f"{len(fails)} gate(s) failed")
         sys.exit(1)
     print("PASS: check-acp (initialize/new/stream/permission/load/cancel/"
-          "fresh-load/session-race/close-lifecycle/eof-pending/errors)")
+          "fresh-load/session-race/close-lifecycle/eof-pending/file-diffs/errors)")
 
 
 if __name__ == "__main__":

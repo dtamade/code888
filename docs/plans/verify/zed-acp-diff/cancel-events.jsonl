@@ -1,0 +1,7 @@
+{"id":"e-acp-01a2622b317373a296c912f2d0dafff0-2","ts":"2026-12-11T06:55:29","source":"runtime","kind":"user_message_queued","payload":{"id":"q-acp-01a2622b317373a296c912f2d0dafff0-1","text":"cancel slow turn"}}
+{"id":"e-acp-01a2622b317373a296c912f2d0dafff0-4","ts":"2026-12-11T06:55:29","source":"runtime","kind":"user_message_promoted","payload":{"id":"q-acp-01a2622b317373a296c912f2d0dafff0-1","msg_id":"msg-acp-01a2622b317373a296c912f2d0dafff0-3"}}
+{"id":"ev-acp-01a2622b317373a296c912f2d0dafff0-6","ts":"2026-12-11T06:55:29","source":"runtime","kind":"session_state","payload":{"state":"Preparing"}}
+{"id":"ev-acp-01a2622b317373a296c912f2d0dafff0-7","ts":"2026-12-11T06:55:29","source":"runtime","kind":"message_appended","payload":{"id":"msg-acp-01a2622b317373a296c912f2d0dafff0-3","role":"user","budget":{"tokens_used":0,"tokens_limit":0,"tools_used":0,"tools_limit":0},"parts":[{"kind":"text","text":"cancel slow turn"}]}}
+{"id":"ev-acp-01a2622b317373a296c912f2d0dafff0-8","ts":"2026-12-11T06:55:29","source":"runtime","kind":"session_state","payload":{"state":"Inferring"}}
+{"id":"ev-acp-01a2622b317373a296c912f2d0dafff0-9","ts":"2026-12-11T06:55:32","source":"runtime","kind":"session_state","payload":{"state":"Cancelled","reason":"user_cancel"}}
+{"id":"ev-acp-01a2622b317373a296c912f2d0dafff0-11","ts":"2026-12-11T06:55:32","source":"runtime","kind":"session_state","payload":{"state":"Cancelled"}}

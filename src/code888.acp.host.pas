@@ -34,6 +34,7 @@ uses
   nextpas.core.json.types,
   nextpas.core.json.builder,
   code888.protocol.types,
+  code888.acp.toolresult,
   code888.session,
   code888.runtime,
   code888.provider,
@@ -253,34 +254,18 @@ end;
 procedure TAcpRuntimeHost.EmitToolResult(const ASessionId: string;
   const APart: TJsonValue);
 var
-  B: IJsonBuilder;
-  Id, Text, Status: string;
-  OkV: TJsonValue;
+  S: TAcpSession;
+  Root, Update: string;
 begin
   if not Assigned(FUpdateSink) then
     Exit;
-  Id := JsonFieldStr(APart, 'id');
-  if Id = '' then
-    Exit;
-  OkV := APart.ObjectGet('ok');
-  if OkV.IsValid and OkV.IsBool and OkV.AsBool then
-    Status := 'completed'
-  else
-    Status := 'failed';
-  Text := JsonFieldStr(APart, 'text');
-  if Text = '' then
-    Text := JsonFieldStr(APart, 'error');
-  B := JsonBuilder(256);
-  B.BeginObject;
-  B.Key('sessionUpdate'); B.Str('tool_call_update');
-  B.Key('toolCallId'); B.Str(Id);
-  B.Key('status'); B.Str(Status);
-  if Text <> '' then
-  begin
-    B.Key('rawOutput'); B.Str(Text);
-  end;
-  B.EndObject;
-  FUpdateSink(ASessionId, B.ToString);
+  Root := '';
+  S := Find(ASessionId);
+  if S <> nil then
+    Root := S.Rt.Assembly.ToolLogicalRoot;
+  Update := AcpToolResultUpdate(APart, Root);
+  if Update <> '' then
+    FUpdateSink(ASessionId, Update);
 end;
 
 procedure TAcpRuntimeHost.ObserveSession(const ASessionId, AKind,

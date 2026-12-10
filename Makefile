@@ -169,6 +169,7 @@ docs-check:
 
 # 模块化守护：依赖方向朝内（module-registry 分层）+ FPC RTL 禁止 + protocol 零依赖
 check-modules: check-followup
+	@python3 tests/tooling/test_uses_graph.py
 	@sh scripts/check-modules.sh
 
 # T-56：src/ 后刀/FOLLOW-UP 零容忍门禁（口径单源 scripts/check-followup.sh）

@@ -17,7 +17,7 @@
 #   USES_GRAPH_EDGES=<file>  已提取的边文件复用口（dep-closure.sh all 用它避免每 target 重扫）
 #
 # 提取语义（本脚本＝唯一提取源；check-modules.sh / dep-closure.sh 只消费，不再自带解析）：
-#   1. 注释剥离：{ … } / (* … * … *) / //（行注释剥到行尾）
+#   1. 单遍词法剥离：{ … } / (* … *) / // 注释与 Pascal 单引号字符串（含双单引号转义）
 #   2. 取词：code888\.[a-z0-9._]+ | nextpas\.core\.[a-z0-9._]+ | \b(Classes|SysUtils|Math|StrUtils|DateUtils|Process)\b
 #      （字符类须含 0-9 与 _：漏 0-9 会把 code888.tools.k8 截成 code888.tools；
 #        漏 _ 会把 nextpas.core.tui.widget.input_editor 截成 …widget.input——两者都会
@@ -26,7 +26,7 @@
 #      会残留尾点 `nextpas.core.base.`；剥离后与真实单元名合一（规则/白名单只见真名）
 #   4. code888.* 归一＝canon_code888 同形：去尾点后逐级上剥直到命中 src/<unit>.pas；
 #      无命中回「去尾点原值」（与 check-modules.sh 的 UNKNOWN-DEP 口径一致）
-#   注释剥离为单遍顺序扫描（首个闭合符胜出）；等价性实测：与 check-modules.sh 旧内联
+#   注释/字符串剥离为单遍顺序扫描（ObjFPC 嵌套注释按匹配栈关闭）；历史等价性：与 check-modules.sh 旧内联
 #   两阶段版全量边集逐行 diff 零差异（旧版删除前，证据 build/logs/t51a-equiv-edges.txt）。
 #   自引用（unit → unit）与 check-modules.sh 主循环同形剔除（closure 仍含自身）。
 # 性能：全仓单次提取约 0.2 s（deps() 两阶段版约 10 s，原因是缓冲区反复 substr）。
@@ -85,34 +85,41 @@ unit_list() {
   done
 }
 
-# 注释剥离扫描器；每文件首行打印 `@@unit` 分隔符（单文件调用时由下游 cut 掉）
+# Pascal comments and quoted strings share one scanner, so comment markers in
+# literals cannot swallow code and metadata strings cannot create dependency edges.
 scan_files() {
   awk '
+    BEGIN { quote = sprintf("%c", 39) }
     FNR == 1 {
       u = FILENAME; sub(/.*\//, "", u); sub(/\.pas$/, "", u)
       print "@@" u
-      c = 0
+      depth = 0; quoted = 0
     }
     {
-      s = $0
-      while (1) {
-        if (c == 1) { e = index(s, "}");  if (e == 0) { s = ""; break } s = substr(s, e + 1); c = 0; continue }
-        if (c == 2) { e = index(s, "*)"); if (e == 0) { s = ""; break } s = substr(s, e + 2); c = 0; continue }
-        i = index(s, "{"); k = index(s, "(*"); j = index(s, "//"); b = i
-        if (k > 0 && (b == 0 || k < b)) b = k
-        if (j > 0 && (b == 0 || j < b)) b = j
-        if (b == 0) break
-        if (b == j) { s = substr(s, 1, j - 1); break }
-        if (b == k) {
-          e = index(substr(s, k + 2), "*)")
-          if (e == 0) { s = substr(s, 1, k - 1); c = 2; break }
-          s = substr(s, 1, k - 1) substr(s, k + e + 2); continue
+      out = ""
+      for (i = 1; i <= length($0); i++) {
+        ch = substr($0, i, 1); pair = substr($0, i, 2)
+        if (depth > 0) {
+          if (ch == "{") stack[++depth] = 1
+          else if (pair == "(*") { stack[++depth] = 2; i++ }
+          else if (stack[depth] == 1 && ch == "}") depth--
+          else if (stack[depth] == 2 && pair == "*)") { depth--; i++ }
+          continue
         }
-        e = index(substr(s, i + 1), "}")
-        if (e == 0) { s = substr(s, 1, i - 1); c = 1; break }
-        s = substr(s, 1, i - 1) substr(s, i + e + 1)
+        if (quoted) {
+          if (ch == quote) {
+            if (substr($0, i + 1, 1) == quote) i++
+            else quoted = 0
+          }
+          continue
+        }
+        if (ch == quote) { quoted = 1; out = out " "; continue }
+        if (ch == "{") { stack[++depth] = 1; out = out " "; continue }
+        if (pair == "(*") { stack[++depth] = 2; i++; out = out " "; continue }
+        if (pair == "//") break
+        out = out ch
       }
-      print s
+      print out
     }
   ' "$@"
 }

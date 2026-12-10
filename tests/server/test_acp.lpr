@@ -14,6 +14,9 @@ uses
   nextpas.core.json.value,
   nextpas.core.json.types,
   nextpas.core.text.conv,
+  code888.protocol.types,
+  code888.protocol.filechanges,
+  code888.acp.toolresult,
   code888.acp.protocol;
 
 var
@@ -828,9 +831,182 @@ begin
   end;
 end;
 
+function ProjectResult(const AFacts, ARoot: string): IJsonDocument;
+var Input: IJsonDocument;
+begin
+  Input := JsonParse('{"id":"call","ok":false,"error":"partial failure",' +
+    '"file_changes":' + AFacts + '}');
+  CheckFalse(Input.HasError, 'valid input fixture');
+  Result := JsonParse(AcpToolResultUpdate(Input.Root, ARoot));
+  CheckFalse(Result.HasError, 'valid projected JSON');
+  CheckEqual('failed', Result.Root.ObjectGet('status').AsStr.ToString,
+    'original failure retained');
+  CheckEqual('partial failure', Result.Root.ObjectGet('rawOutput').AsStr.ToString,
+    'original output retained');
+end;
+
+function CompleteChange(const APath: string): TFileChange;
+begin
+  Result := Default(TFileChange);
+  Result.Path := APath;
+  Result.Action := fcaUpdate;
+  Result.OldKnown := True;
+  Result.NewKnown := True;
+  Result.OldText := 'old' + #10;
+  Result.NewText := 'new' + #10;
+end;
+
+procedure TestToolResultLegacy;
+var Input: IJsonDocument;
+begin
+  Input := JsonParse('{"id":"legacy","ok":true,"text":"done"}');
+  CheckEqual('{"sessionUpdate":"tool_call_update","toolCallId":"legacy",' +
+    '"status":"completed","rawOutput":"done"}',
+    AcpToolResultUpdate(Input.Root, ''), 'absent facts byte compatible');
+  Input := JsonParse('{"id":"legacy","ok":false,"text":"","error":"bad"}');
+  CheckEqual('{"sessionUpdate":"tool_call_update","toolCallId":"legacy",' +
+    '"status":"failed","rawOutput":"bad"}',
+    AcpToolResultUpdate(Input.Root, ''), 'error fallback byte compatible');
+  Input := JsonParse('{"ok":true}');
+  CheckEqual('', AcpToolResultUpdate(Input.Root, '/work'), 'missing call ignored');
+  Input := JsonParse('[]');
+  CheckEqual('', AcpToolResultUpdate(Input.Root, '/work'), 'non-object ignored');
+end;
+
+procedure TestToolResultAppliedOrder;
+var
+  C: TFileChanges;
+  Doc: IJsonDocument;
+  Items, Item: TJsonValue;
+begin
+  C := Default(TFileChanges);
+  SetLength(C.Files, 3);
+  C.Files[0] := CompleteChange('sub/../created.txt');
+  C.Files[0].Action := fcaCreate;
+  C.Files[0].OldText := '';
+  C.Files[1] := CompleteChange('/work/created.txt');
+  C.Files[2] := CompleteChange('created.txt');
+  C.Files[2].Action := fcaDelete;
+  C.Files[2].NewText := '';
+  Doc := ProjectResult(FileChangesToJSON(C), '/work');
+  Items := Doc.Root.ObjectGet('content');
+  CheckEqual(Int64(3), Int64(Items.ArrayLen), 'each applied operation retained');
+  Item := Items.ArrayGet(0);
+  CheckEqual('diff', Item.ObjectGet('type').AsStr.ToString, 'standard diff');
+  CheckEqual('/work/created.txt', Item.ObjectGet('path').AsStr.ToString, 'absolute path');
+  CheckEqual('null', Item.ObjectGet('oldText').RawSlice.ToString, 'create absent image');
+  CheckEqual('new' + #10, Item.ObjectGet('newText').AsStr.ToString, 'new image');
+  CheckEqual('create', Item.ObjectGet('_meta').ObjectGet('code888.action').AsStr.ToString,
+    'create action metadata');
+  CheckEqual('old' + #10, Items.ArrayGet(1).ObjectGet('oldText').AsStr.ToString,
+    'update owns original content');
+  CheckEqual('', Items.ArrayGet(2).ObjectGet('newText').AsStr.ToString,
+    'delete absent new image');
+  CheckEqual('delete', Items.ArrayGet(2).ObjectGet('_meta').ObjectGet('code888.action').AsStr.ToString,
+    'delete action metadata');
+end;
+
+procedure TestToolResultIncomplete;
+var C: TFileChanges; Doc: IJsonDocument; Items: TJsonValue;
+begin
+  C := Default(TFileChanges);
+  SetLength(C.Files, 2);
+  C.Files[0] := CompleteChange('binary.txt');
+  C.Files[0].OldKnown := False;
+  C.Files[0].OldText := '';
+  C.Files[1] := C.Files[0];
+  C.Files[1].Truncated := True;
+  C.Omitted := 2;
+  Doc := ProjectResult(FileChangesToJSON(C), '/work');
+  Items := Doc.Root.ObjectGet('content');
+  CheckEqual(Int64(3), Int64(Items.ArrayLen), 'unknown/truncated/omitted notices');
+  CheckEqual('content', Items.ArrayGet(0).ObjectGet('type').AsStr.ToString, 'no fabricated diff');
+  CheckContains(Items.ArrayGet(0).ObjectGet('content').ObjectGet('text').AsStr.ToString,
+    'old_known=false', 'unknown explicit');
+  CheckContains(Items.ArrayGet(1).ObjectGet('content').ObjectGet('text').AsStr.ToString,
+    'truncated=true', 'truncated explicit');
+  CheckContains(Items.ArrayGet(2).ObjectGet('content').ObjectGet('text').AsStr.ToString,
+    'omitted: 2', 'omitted explicit');
+end;
+
+procedure TestToolResultPathBoundary;
+var C: TFileChanges; Doc: IJsonDocument; I: Integer;
+const Paths: array[0..2] of string = ('../escape.txt', '/work-sibling/a', '/other/a');
+begin
+  C := Default(TFileChanges);
+  SetLength(C.Files, 1);
+  for I := 0 to High(Paths) do
+  begin
+    C.Files[0] := CompleteChange(Paths[I]);
+    Doc := ProjectResult(FileChangesToJSON(C), '/work');
+    CheckEqual('content', Doc.Root.ObjectGet('content').ArrayGet(0).ObjectGet('type').AsStr.ToString,
+      'out-of-root receives notice');
+  end;
+  C.Files[0] := CompleteChange('file.txt');
+  Doc := ProjectResult(FileChangesToJSON(C), 'relative-root');
+  CheckEqual('content', Doc.Root.ObjectGet('content').ArrayGet(0).ObjectGet('type').AsStr.ToString,
+    'unknown absolute root receives notice');
+end;
+
+procedure TestToolResultInvalidFacts;
+var Doc: IJsonDocument; I: Integer;
+const Bad: array[0..3] of string = ('null', '[]', '{"files":[],"omitted":-1}',
+  '{"files":[{"path":"a"}],"omitted":0}');
+begin
+  for I := 0 to High(Bad) do
+  begin
+    Doc := ProjectResult(Bad[I], '/work');
+    CheckContains(Doc.Root.ObjectGet('content').ArrayGet(0).ObjectGet('content').ObjectGet('text').AsStr.ToString,
+      'invalid', 'bad snapshot explicitly downgraded');
+  end;
+  Doc := ProjectResult('{"files":[],"omitted":0}', '/work');
+  CheckEqual(Int64(0), Int64(Doc.Root.ObjectGet('content').ArrayLen), 'zero applications zero content');
+end;
+
+procedure TestToolResultBudget;
+var Doc: IJsonDocument; Facts, RawItem, Many: string; I: Integer;
+begin
+  Facts := '{"files":[],"omitted":0,"padding":"' +
+    StringOfChar('x', kFileChangesWireMaxBytes) + '"}';
+  Doc := ProjectResult(Facts, '/work');
+  CheckContains(Doc.Root.ObjectGet('content').ArrayGet(0).ObjectGet('content').ObjectGet('text').AsStr.ToString,
+    'oversized', 'wire cap');
+  RawItem := '{"path":"a","action":"update","old_known":true,"new_known":true,' +
+    '"old_text":"' + StringOfChar('x', kFileChangeTextMaxBytes + 1) +
+    '","new_text":"","truncated":false}';
+  Doc := ProjectResult('{"files":[' + RawItem + '],"omitted":0}', '/work');
+  CheckEqual('content', Doc.Root.ObjectGet('content').ArrayGet(0).ObjectGet('type').AsStr.ToString,
+    'per-image cap notice');
+  RawItem := '{"path":"a","action":"update","old_known":true,"new_known":true,' +
+    '"old_text":"","new_text":"","truncated":false}';
+  Many := '';
+  for I := 0 to kFileChangesMaxFiles do
+  begin
+    if I > 0 then Many := Many + ',';
+    Many := Many + RawItem;
+  end;
+  Doc := ProjectResult('{"files":[' + Many + '],"omitted":0}', '/work');
+  CheckEqual('content', Doc.Root.ObjectGet('content').ArrayGet(0).ObjectGet('type').AsStr.ToString,
+    'file count cap notice');
+  RawItem := '{"path":"a","action":"update","old_known":true,"new_known":true,' +
+    '"old_text":"' + StringOfChar('x', kFileChangeTextMaxBytes) +
+    '","new_text":"' + StringOfChar('y', kFileChangeTextMaxBytes) +
+    '","truncated":false}';
+  Doc := ProjectResult('{"files":[' + RawItem + ',' + RawItem + ',' + RawItem +
+    '],"omitted":0}', '/work');
+  CheckEqual('content', Doc.Root.ObjectGet('content').ArrayGet(0).ObjectGet('type').AsStr.ToString,
+    'decoded total cap notice');
+end;
+
 begin
   GCaptureMu := Mutex;
   T := TTestSuite.Create('code888.acp.protocol');
+  T.Test('tool result legacy bytes', @TestToolResultLegacy);
+  T.Test('tool result applied operation order', @TestToolResultAppliedOrder);
+  T.Test('tool result incomplete facts', @TestToolResultIncomplete);
+  T.Test('tool result workspace boundary', @TestToolResultPathBoundary);
+  T.Test('tool result invalid facts', @TestToolResultInvalidFacts);
+  T.Test('tool result snapshot budgets', @TestToolResultBudget);
   T.Test('initialize golden', @TestInitializeGolden);
   T.Test('EOF drain retains active and skips queued', @TestDrainRetainsActiveAndSkipsQueued);
   T.Test('EOF drain waits for response write', @TestDrainWaitsForResponseWrite);

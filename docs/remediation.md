@@ -513,7 +513,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **runtime处置（R23）**：DONE。真实RunTurnText双会话第二目标/纯删除屏障先红0/2/0；FileLanePaths复用tools完整目标与core StringsUnique，按实际Invoke快照的LogicalRoot形成有序去重词法键，串行/并行同源。PathsHeld/PathCount记录已持锁前缀，取消/超时/异常逆序释放并还门。8态真实竞争+3低层门绿；首目标第二目标/删除负控和缺根连接别名负控各0/1/0，源码hash逐字节恢复；runtime306+phase1 252+ACP14+agent192=764/0/0，真实ACP八场景通过，GEN4338、core234缺0、模块3743边。证据 `docs/plans/verify/runtime-path-locks.log`；词法保证覆盖相对/绝对/点段与不同根，符号链接/硬链接/外部进程写入仍无隔离保证，见runtime CONTRACT §3.16。无新CI/全项目重跑。
 - **下一步**：I01a-d5 ACP当次文件事实→content diff投影。先真实WriteFile连续覆盖CLI失败门，再单源纯投影与Zed可读diff/删除/取消恢复验收。
 
-### I01a-d5 ACP 已应用文件变更投影（R23派生，下一刀 OPEN）
+### I01a-d5 ACP 已应用文件变更投影（R23派生，R24主投影DONE）
 
 - **问题与证据**：`acp.host.EmitToolResult`仅从工具part取ok/text/error并发status/rawOutput；整个acp.host未消费file_changes。R17–R19已把有界owned快照送入tool_result事件，R23补全执行临界区锁，编辑器仍看不到逐调用diff。`docs/ide/ACP.md`明确content未映射。
 - **根因**：host映射器仍停在文本结果协议，缺少provider-neutral文件事实→ACP content纯投影；事后读取最终磁盘会混淆连续写或部分失败。
@@ -522,6 +522,28 @@ code888 0.2.0 的强项是**可验证内核**：
 - **测试**：从真实TAcpRuntimeHost/stdio prompt执行生产WriteFile连续覆盖及ApplyPatch create/update/delete/部分失败，检查各call的旧新像/磁盘实际值/工具状态与事件顺序；拒绝/dry-run零diff；unknown/二进制/超帽/坏快照保status/rawOutput且不伪完整内容；跨进程load/resume与close/cancel回归。负控跳过file_changes投影必须点名真实连续写/删除diff缺失。
 - **完成标准**：纯投影+真实host+CLI边界绿、负控红→逐字节恢复、相关CONTRACT/ACP/CLI文档与证据同轮提交；真实Zed工具卡验证可读diff/删除/取消后恢复，环境不足时明确BLOCKED并保留未验证项。CI继续按当前开发节奏，不自动推送。
 - **第一步**：打开acp CONTRACT与Zed当前支持的ACP content schema；在现有真实CLI权限审批夹具加入“同文件两次WriteFile各自有当次old/new diff”失败门，然后实现单一投影。五仓设计比较在acp契约中随实现落盘。
+
+- **处置（R24）**：主投影DONE。acp.toolresult纯面由host按绑定runtime.ToolLogicalRoot消费当次owned事实；六类纯面20/0/0与真实CLI九场景通过，去content生产负控四断言红→逐字节恢复复绿。真实Zed批准写入后显示red/green前后像与纯删除红行，实际磁盘/事件一致，证据 `docs/plans/verify/acp-file-diffs.log`、`docs/plans/verify/zed-acp-diff/`。取消后继续的UI验收发现后续回合被旧取消标志吞掉，**这项验收失败并转I01a-f**；完整UI历史恢复继续OPEN。构建词法阻塞已修复并新增6项门；既有闭包生成失败仍复用旧片段的准入缺口列V02。原卡的全部客户端验收尚未完成。
+
+### I01a-f ACP 取消后下一回合被吞（R24真实Zed派生，下一刀OPEN）
+
+- **问题与证据**：Zed点击停止后，下一条prompt只有用户bubble，没有assistant文本，事件轨也无第二user；见 `docs/plans/verify/zed-acp-diff/{03-before-cancel.png,04-cancelled.png,05-followup-missing.png,cancel-events.jsonl}`。host.Prompt仅在入场消费CancelEvent，活动turn结束时标志仍保持set。
+- **根因**：同一取消信号同时代表排队前取消和活动turn取消，已完成回合的取消未消费，下一次Prompt走入场early-return。
+- **目标形态**：取消由对应回合消费，活动回合取消结算后恢复下一次准入；保留queued-before-start取消、权限等待中取消、EOF关闭准入等既有边界。错误/异常清理同一出口，无上一回合残留文本fallback。
+- **范围**：acp.host生命周期与protocol必要仲裁、tests/server和真实CLI；复用runtime取消面，零core/tool改动。先复现，再选最小单源设计并补五仓取舍到ACP主契约。
+- **测试**：真实stdio以生产WriteFile权限请求作为活动屏障→cancel→原prompt cancelled→同session新prompt必须真实运行并输出文本/落第二user事件；queued-before-start cancel、他session权限隔离、EOF/close回归；恢复旧残留标志负控必须红。Zed实际点击停止后继续同线程验证。
+- **完成标准**：真实路径红绿与负控、相关ACP/CLI文档/进度/证据同轮提交；取消后下一回合不再被跳过；跨进程历史回放单列未验证边界。
+- **第一步**：给 `scripts/check_acp.py` 增权限barrier后取消并继续的真实场景，确保当前host稳定失败；随后实现按回合消费并复用已有取消边界测试。
+
+### V02 依赖闭包刷新失败仍复用旧产物（R24负控派生，OPEN，I01a-f后）
+
+- **问题与证据**：R24首次去投影负控仍绿，`r24-negative-build.log`先报 `闭包内单元未登记: code888.action` 后报 `SKIP code888 (incremental, fingerprint match)`。已在 `docs/plans/verify/acp-file-diffs.log`保留；此次结果无效。字符串/嵌套注释提取根因本轮已修并有6项真实工具门，重做负控正确四红。
+- **根因**：Makefile对已有 `build/closures.mk` 使用可选 `-include`；重新生成失败时GNU make继续消费旧片段，CLOSURE的空变量全源回退无法覆盖“旧值非空但已过期”。
+- **目标形态**：已有片段重建失败时显式阻断编译/跳过决策，首次无片段按契约生成；旧片段原子保留仅供诊断，下次成功刷新可恢复。失效准入单源，无手工删缓存作为修复。
+- **范围**：Makefile片段include/生成规则与tests/tooling构建夹具；不扩大到编译器/core或各模块实现。文档真源docs/testing.md。
+- **测试**：临时完整最小Make夹具走真实Makefile逻辑，先成功生成含新依赖的闭包，再注入生成器失败；make必须非0且编译/skip均未执行；恢复生成后重新成功。首次缺片段、既有片段有效、并行原子写与普通局部增量保持；旧可选include负控必须失败。
+- **完成标准**：真实Make路径失败优先门/负控、正常code888构建与图门绿，失败输出/退出码/源码hash和文档同轮提交。
+- **第一步**：先写已有片段且刷新失败仍编译的最小真实make红门，随后收紧include失败准入。
 
 ### I01a-e ACP EOF 排空与所有者生命周期（R15 复核派生，DONE）
 

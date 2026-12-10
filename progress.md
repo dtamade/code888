@@ -19403,3 +19403,13 @@
 - 验证：生产双runtime后目标/删除屏障先红 **0/2/0**（旧表Waiters=0、contender invoked=True）→ **2/0/0**，扩8态 **8/0/0**。原单路径提取裁掉文件名前导空格补门 **2/1/0**→原始文本+表键边界修正后 **3/0/0**。生产退回首目标的第二目标/删除两门、删除root连接的别名门各 **0/1/0**；逐字节恢复lane SHA4ccf0391…。`make test-runtime test-phase1 test-acp <绝对test_agent> code888`rc0（236.593秒，17套572/0/0）；`timeout600 test_agent` **192/0/0 rc0**（42.037秒）；合计 **764/0/0**。真实`python3 scripts/check_acp.py build/bin/code888`八场景通过（11.398秒）；旧五项评审源码/捕获/CI历史核对均在。docs-check/docstruth/modules/core rc0（GEN4338、381units/3743edges，core29afb/234缺0；曾重复登记单元已去重），git diff--check rc0；证据 `docs/plans/verify/runtime-path-locks.log`。
 - 结论：I01a-d4 DONE（R22 tools+R23 runtime），词法路径锁范围与兼容迁移见runtime CONTRACT §3.16；符号链接/硬链接/外部进程写入不在本轮隔离保证内。未改变CLI/config/会话格式；低层lane相对路径调用方需明确绝对根，持有记录不复制。无core改动/推送/新CI/新Zed截图；R21全量4168/0/6仍对应冻结1eb2cdf4，当前按直接影响回归。
 - 下一步：**I01a-d5 ACP已应用文件变更投影**。真实host.EmitToolResult仅status/rawOutput，尚未消费file_changes；先真实连续WriteFile逐call旧新像diff失败门，再有界纯投影/CLI/真实Zed diff/删除/取消恢复。D01b/E02外部阻塞保持，计划命名捕获更新到本轮最终SHA。
+
+
+## R24 — ACP当次文件变更diff投影（2026-12-11）
+
+- 时间：开始2026-12-11 06:33，结束2026-12-11 06:59（+0800）。
+- 目标：I01a-d5有界纯投影与真实host/CLI逐call diff、Zed写删显示。
+- 改动：基线57587aa6单main干净；acp.toolresult纯投影复用protocol codec，host使用绑定runtime执行根；真实CLI连续写/部分失败/未知/dry-run/拒绝门，ACP纯面六类边界，CLI文档/契约/registry/allowlist同步。负控遇依赖图把字符串metadata当单元，补脚本6门驱动同源字符串/嵌套注释词法修复；Makefile check-modules接门，core零改动。
+- 验证：真实stdio先四断言红（初次TOML夹具错误单独保留），纯面20/0/0+CLI九场景绿；首次负控构建闭包失败仍SKIP，属无效结果并保留。词法6门原失败→绿后重做负控四断言红，逐字节恢复SHA abd2784a…；make test-acp 20/0/0与CLI九场景复绿。Zed真实批准→写入diff red/green+删除red行/实际磁盘与事件一致。docs-check首次因GEN4338→4344漂移红，刷新生成块后docs-check/docstruth/CLI docs/CLI contract193/modules全rc0（45.87秒，GEN4344、382units/3751edges）；不全项目重跑/不推送/无新CI。
+- 结论：主投影完成；Zed取消后继续验收发现真实缺陷：上一turn CancelEvent残留让下一Prompt early-return，截图/事件保存并转I01a-f，整卡客户端恢复仍OPEN。依赖词法阻塞已修；闭包刷新失败准入派生V02。复用审视：事实codec/路径/JSON/core复用，新增逻辑仅ACP领域投影，无新通用运行时或core反哺。
+- 下一步：I01a-f真实权限屏障取消→同session继续红门与生命周期修复；之后V02闭包刷新失败显式阻断。证据 `docs/plans/verify/acp-file-diffs.log`、`docs/plans/verify/zed-acp-diff/`，路线图/完整卡同向。

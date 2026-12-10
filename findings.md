@@ -322,3 +322,10 @@
 - 证据 `docs/plans/verify/runtime-path-locks.log`：原0/2→矩阵8/0；旧首目标第二目标/删除、缺root别名三负控各0/1，SHA4ccf0391…恢复后runtime306+phase1 252+ACP14+agent192=764/0/0、真实ACP8场景通过。模块381/3743边、core234缺0、GEN4338，CLI构建/文档门通过。R21完整门仍是1eb2cdf4的历史冻结验证，本轮按直接影响验收，无新CI/core改动/浏览器或Zed证据。
 - 复用审视：领域目标取tools.patch单源，通用path/排序去重/互斥/条件等待均core facade；零通用算法/锁副本。词法身份显式不覆盖符号链接/硬链接和外部写入。低层PathHeld→PathsHeld/PathCount与wave.Path→Paths迁移同轮完成，默认CLI/config/session兼容。
 - 下一债务I01a-d5来自`acp.host.EmitToolResult`的实际字段缺口：仅ok/text/error→status/rawOutput，未消费已经过codec/执行/事件拥有的file_changes。完整卡含真实逐call连续写失败门、未知/截断/部分失败/删除边界、负控与Zed验收；三进度主源同向。
+
+
+## 2026-12-11 R24 ACP执行事实投影与实客户端缺口
+
+- acp.toolresult纯叶复用protocol.filechanges严格decoder/预算；host根取实际runtime.ToolLogicalRoot；不读磁盘，部分失败已完成操作与重复顺序保持。无facts字节兼容，未知/超帽/越根明确降级；20/0/0与真实CLI九场景绿，去content负控四红并恢复。
+- 首次负控无效根因为uses图把 `code888.action` 字符串当单元，已有闭包刷新失败后make继续SKIP；词法扫描增加字符串/双单引号转义及嵌套注释，6项脚本门含实际ACP闭包/replay依赖。重做负控真实四红，修复后图382单元/3751边。Make失败准入残余列V02，避免以手工清缓存掩盖。
+- 实Zed1.32批准写入显示before/after红绿，ApplyPatch纯删除红行，事件/实际磁盘一致。UI停止延迟turn成功落Cancelled，下一prompt无assistant且事件轨无第二user；host入口读到上一轮CancelEvent后返回，I01a-f以生产权限屏障红门起步。完整UI历史恢复仍未验收。证据单源 `docs/plans/verify/acp-file-diffs.log` 与 `docs/plans/verify/zed-acp-diff/`。

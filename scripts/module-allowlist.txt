@@ -59,6 +59,7 @@
 #   · code888.tui.udssnap     -> code888.server（D2 L1 只读 UDS 快照客户端；TC-DEP-003）
 # ===== body：机器源（每行一个登记项；再生成命令见上）=====
 code888.acp.host	code888.acp.protocol	baseline	-
+code888.acp.host	code888.acp.toolresult	baseline	-
 code888.acp.host	code888.config	baseline	-
 code888.acp.host	code888.protocol.types	baseline	-
 code888.acp.host	code888.provider	baseline	-
@@ -86,6 +87,13 @@ code888.acp.protocol	nextpas.core.json.types	baseline	-
 code888.acp.protocol	nextpas.core.json.value	baseline	-
 code888.acp.protocol	nextpas.core.sync	baseline	-
 code888.acp.protocol	nextpas.core.text.conv	baseline	-
+code888.acp.toolresult	code888.protocol.filechanges	baseline	-
+code888.acp.toolresult	code888.protocol.types	baseline	-
+code888.acp.toolresult	nextpas.core.json.builder	baseline	-
+code888.acp.toolresult	nextpas.core.json.types	baseline	-
+code888.acp.toolresult	nextpas.core.json.value	baseline	-
+code888.acp.toolresult	nextpas.core.path	baseline	-
+code888.acp.toolresult	nextpas.core.text.conv	baseline	-
 code888.auth	code888.provider.model	baseline	-
 code888.auth	code888.secrets	baseline	-
 code888.auth	nextpas.core.base	baseline	-

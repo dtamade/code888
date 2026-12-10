@@ -1,0 +1,407 @@
+R24 ACP applied file diffs; baseline 57587aa607b34e405b1648cd0d9102410090c4b3; default core29afb32fbe, unchanged.
+
+Commands use inherited toolchain/HOME/config/cache defaults. Zed isolated --user-data-dir under ignored project build.
+
+No new push/CI/full project suite. Scoped ACP + build graph verification.
+
+
+=== r24-cli-red.log sha256=3130fc47f20efa42a284df05569c33d598222fd7aa51e0431bb3b753a59f10dd ===
+FAIL: acp file-diffs: eof waiting initialize: error: config: config load failed: /home/dtamade/projects/code888/build/code888-acp-mk_i5_do/home-nvt0jmsh/.code888/config.toml: Config file load error: /home/dtamade/projects/code888/build/code888-acp-mk_i5_do/home-nvt0jmsh/.code888/config.toml: TOML parse error at line 2, column 41 (offset 61): expected , or ]
+
+ok: acp approve
+ok: acp reject
+ok: acp cancel
+ok: acp new-during-prompt
+ok: acp load-restore
+ok: acp close-lifecycle
+ok: acp eof-pending
+ok: acp negative
+1 gate(s) failed
+
+
+=== r24-cli-red2.log sha256=731927ebea19fce3963ea3f8739b46dc24bd7d2bba8eac28a53c46f4ce0749ed ===
+FAIL: file diffs: diff_w1 actual-call owned old/new missing or wrong: []
+FAIL: file diffs: diff_w2 actual-call owned old/new missing or wrong: []
+FAIL: file diffs: partial failure retains all completed operations: []
+FAIL: file diffs: unknown old image must be explicit, zero fabricated complete diff
+file diffs: two call-owned writes, partial create/update/delete, dry-run, unknown and lifecycle checked
+ok: acp file-diffs
+ok: acp approve
+ok: acp reject
+ok: acp cancel
+ok: acp new-during-prompt
+ok: acp load-restore
+ok: acp close-lifecycle
+ok: acp eof-pending
+ok: acp negative
+4 gate(s) failed
+
+
+=== r24-unit.log sha256=b5d3506c89a7c897625eed3b919354f1ea2a56d19ebad2f0c5f5f5856fb2c3b5 ===
+
+
+> code888.acp.protocol (20 tests)
+  + tool result legacy bytes
+  + tool result applied operation order
+  + tool result incomplete facts
+  + tool result workspace boundary
+  + tool result invalid facts
+  + tool result snapshot budgets (10ms)
+  + initialize golden
+  + EOF drain retains active and skips queued (50ms)
+  + EOF drain waits for response write (50ms)
+  + session close golden
+  + session close active and queued guard (10ms)
+  + session/new golden
+  + prompt golden
+  + cancel notification
+  + errors golden
+  + permission allow golden (10ms)
+  + permission reject (10ms)
+  + permission timeout (153ms)
+  + cancel during permission (10ms)
+  + cancel other session keeps permission (10ms)
+
+  Slowest tests:
+    153ms  permission timeout
+    50ms  EOF drain retains active and skips queued
+    50ms  EOF drain waits for response write
+    10ms  cancel other session keeps permission
+    10ms  cancel during permission
+  20 passed, 0 failed, 0 skipped
+
+
+=== r24-cli-green.log sha256=fb857239d09c2ba78bc076330959d04707da49b49ce3a6b5c814484fdd885774 ===
+file diffs: two call-owned writes, partial create/update/delete, dry-run, unknown and lifecycle checked
+ok: acp file-diffs
+ok: acp approve
+ok: acp reject
+ok: acp cancel
+ok: acp new-during-prompt
+ok: acp load-restore
+ok: acp close-lifecycle
+ok: acp eof-pending
+ok: acp negative
+PASS: check-acp (initialize/new/stream/permission/load/cancel/fresh-load/session-race/close-lifecycle/eof-pending/file-diffs/errors)
+
+
+=== r24-negative-cli.log sha256=fb857239d09c2ba78bc076330959d04707da49b49ce3a6b5c814484fdd885774 ===
+file diffs: two call-owned writes, partial create/update/delete, dry-run, unknown and lifecycle checked
+ok: acp file-diffs
+ok: acp approve
+ok: acp reject
+ok: acp cancel
+ok: acp new-during-prompt
+ok: acp load-restore
+ok: acp close-lifecycle
+ok: acp eof-pending
+ok: acp negative
+PASS: check-acp (initialize/new/stream/permission/load/cancel/fresh-load/session-race/close-lifecycle/eof-pending/file-diffs/errors)
+
+
+=== r24-graph-red.log sha256=69cf0d1a4009ec269558cef5e9f3a80db2022001fa5274eb8cd3ba5e443725a2 ===
+FFFFFF
+======================================================================
+FAIL: test_actual_acp_closure_contains_projection (__main__.UsesGraphTests.test_actual_acp_closure_contains_projection)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/dtamade/projects/code888/tests/tooling/test_uses_graph.py", line 38, in test_actual_acp_closure_contains_projection
+    self.assertEqual(proc.returncode, 0, proc.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 2 != 0 : dep-closure: 闭包内单元未登记: code888.action
+
+
+======================================================================
+FAIL: test_escaped_quote_and_comments (__main__.UsesGraphTests.test_escaped_quote_and_comments)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/dtamade/projects/code888/tests/tooling/test_uses_graph.py", line 32, in test_escaped_quote_and_comments
+    self.assertEqual(self.deps("unit code888.fixture;\n{ code888.hidden }\n(* nextpas.core.hidden *)\nbegin\n X := 'it''s code888.action'; // nextpas.core.fake\n nextpas.core.json.Parse;\nend."),
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                     ['code888.fixture', 'nextpas.core.json'])
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: ['code888.action', 'code888.fixture', 'nextpas.core.json'] != ['code888.fixture', 'nextpas.core.json']
+
+First differing element 0:
+'code888.action'
+'code888.fixture'
+
+First list contains 1 additional elements.
+First extra element 2:
+'nextpas.core.json'
+
+- ['code888.action', 'code888.fixture', 'nextpas.core.json']
+?  ------------------
+
++ ['code888.fixture', 'nextpas.core.json']
+
+======================================================================
+FAIL: test_literal_comment_markers_preserve_following_code (__main__.UsesGraphTests.test_literal_comment_markers_preserve_following_code) (text='{')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/dtamade/projects/code888/tests/tooling/test_uses_graph.py", line 28, in test_literal_comment_markers_preserve_following_code
+    self.assertEqual(self.deps("unit code888.fixture; begin X := '" + text + "'; nextpas.core.json.Parse; end."),
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                     ['code888.fixture', 'nextpas.core.json'])
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: ['code888.fixture'] != ['code888.fixture', 'nextpas.core.json']
+
+Second list contains 1 additional elements.
+First extra element 1:
+'nextpas.core.json'
+
+- ['code888.fixture']
++ ['code888.fixture', 'nextpas.core.json']
+
+======================================================================
+FAIL: test_literal_comment_markers_preserve_following_code (__main__.UsesGraphTests.test_literal_comment_markers_preserve_following_code) (text='(*')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/dtamade/projects/code888/tests/tooling/test_uses_graph.py", line 28, in test_literal_comment_markers_preserve_following_code
+    self.assertEqual(self.deps("unit code888.fixture; begin X := '" + text + "'; nextpas.core.json.Parse; end."),
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                     ['code888.fixture', 'nextpas.core.json'])
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: ['code888.fixture'] != ['code888.fixture', 'nextpas.core.json']
+
+Second list contains 1 additional elements.
+First extra element 1:
+'nextpas.core.json'
+
+- ['code888.fixture']
++ ['code888.fixture', 'nextpas.core.json']
+
+======================================================================
+FAIL: test_literal_comment_markers_preserve_following_code (__main__.UsesGraphTests.test_literal_comment_markers_preserve_following_code) (text='//')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/dtamade/projects/code888/tests/tooling/test_uses_graph.py", line 28, in test_literal_comment_markers_preserve_following_code
+    self.assertEqual(self.deps("unit code888.fixture; begin X := '" + text + "'; nextpas.core.json.Parse; end."),
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                     ['code888.fixture', 'nextpas.core.json'])
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: ['code888.fixture'] != ['code888.fixture', 'nextpas.core.json']
+
+Second list contains 1 additional elements.
+First extra element 1:
+'nextpas.core.json'
+
+- ['code888.fixture']
++ ['code888.fixture', 'nextpas.core.json']
+
+======================================================================
+FAIL: test_literal_metadata_is_not_dependency (__main__.UsesGraphTests.test_literal_metadata_is_not_dependency)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/dtamade/projects/code888/tests/tooling/test_uses_graph.py", line 22, in test_literal_metadata_is_not_dependency
+    self.assertEqual(self.deps("unit code888.fixture; uses nextpas.core.json; begin B.Key('code888.action'); end."),
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                     ['code888.fixture', 'nextpas.core.json'])
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: ['code888.action', 'code888.fixture', 'nextpas.core.json'] != ['code888.fixture', 'nextpas.core.json']
+
+First differing element 0:
+'code888.action'
+'code888.fixture'
+
+First list contains 1 additional elements.
+First extra element 2:
+'nextpas.core.json'
+
+- ['code888.action', 'code888.fixture', 'nextpas.core.json']
+?  ------------------
+
++ ['code888.fixture', 'nextpas.core.json']
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.546s
+
+FAILED (failures=6)
+
+
+=== r24-graph-nested-red.log sha256=c3551e7852317c8399e50a77149fda3b25a8bd1c107fe226d661b026e6b1f54e ===
+.F...F
+======================================================================
+FAIL: test_actual_replay_dependencies_survive_documented_json (__main__.UsesGraphTests.test_actual_replay_dependencies_survive_documented_json)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/dtamade/projects/code888/tests/tooling/test_uses_graph.py", line 41, in test_actual_replay_dependencies_survive_documented_json
+    self.assertTrue({'nextpas.core.fs', 'nextpas.core.json', 'nextpas.core.json.value',
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                     'nextpas.core.os.env', 'nextpas.core.text.conv'}.issubset(set(deps)), deps)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not true : ['code888.protocol', 'code888.provider', 'code888.provider.replay']
+
+======================================================================
+FAIL: test_nested_comments_match_objfpc (__main__.UsesGraphTests.test_nested_comments_match_objfpc)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/dtamade/projects/code888/tests/tooling/test_uses_graph.py", line 36, in test_nested_comments_match_objfpc
+    self.assertEqual(self.deps("unit code888.fixture; { outer {nested} it's code888.fake }\nuses nextpas.core.json;"),
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                     ['code888.fixture', 'nextpas.core.json'])
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: ['code888.fixture'] != ['code888.fixture', 'nextpas.core.json']
+
+Second list contains 1 additional elements.
+First extra element 1:
+'nextpas.core.json'
+
+- ['code888.fixture']
++ ['code888.fixture', 'nextpas.core.json']
+
+----------------------------------------------------------------------
+Ran 6 tests in 5.386s
+
+FAILED (failures=2)
+
+
+=== r24-graph-final.log sha256=69331ba647c4131efc4acc5525ed181a69caee101655df77166d2ee81e531b5f ===
+......
+----------------------------------------------------------------------
+Ran 6 tests in 5.697s
+
+OK
+
+
+=== r24-negative-cli2.log sha256=2070b6250100bff87e3c4002b67dd22bc2a2666c9162cbdb9b9bc63b21787295 ===
+FAIL: file diffs: diff_w1 actual-call owned old/new missing or wrong: []
+FAIL: file diffs: diff_w2 actual-call owned old/new missing or wrong: []
+FAIL: file diffs: partial failure retains all completed operations: []
+FAIL: file diffs: unknown old image must be explicit, zero fabricated complete diff
+ok: acp approve
+ok: acp reject
+ok: acp cancel
+ok: acp new-during-prompt
+ok: acp load-restore
+ok: acp close-lifecycle
+ok: acp eof-pending
+ok: acp negative
+4 gate(s) failed
+
+
+=== r24-cli-final.log sha256=fb857239d09c2ba78bc076330959d04707da49b49ce3a6b5c814484fdd885774 ===
+file diffs: two call-owned writes, partial create/update/delete, dry-run, unknown and lifecycle checked
+ok: acp file-diffs
+ok: acp approve
+ok: acp reject
+ok: acp cancel
+ok: acp new-during-prompt
+ok: acp load-restore
+ok: acp close-lifecycle
+ok: acp eof-pending
+ok: acp negative
+PASS: check-acp (initialize/new/stream/permission/load/cancel/fresh-load/session-race/close-lifecycle/eof-pending/file-diffs/errors)
+
+
+=== r24-build.log sha256=d4012268a3109a2dfac1a95b0b3fae5d931059810aea1363526704b84b9059a0 (selected build/summary lines) ===
+dep-closure: 闭包内单元未登记: code888.action
+Compiling ./src/code888.acp.toolresult.pas
+code888.acp.toolresult.pas(75,40) Error: Wrong number of parameters specified for call to "BoolToStr"
+nextpas.core.text.conv.pas(293,10) Error: Found declaration: BoolToStr(const Boolean):System.AnsiString;
+nextpas.core.text.conv.pas(298,10) Error: Found declaration: BoolToStr(const Boolean;const AnsiString;const AnsiString):System.AnsiString;
+code888.acp.toolresult.pas(76,40) Error: Wrong number of parameters specified for call to "BoolToStr"
+nextpas.core.text.conv.pas(293,10) Error: Found declaration: BoolToStr(const Boolean):System.AnsiString;
+nextpas.core.text.conv.pas(298,10) Error: Found declaration: BoolToStr(const Boolean;const AnsiString;const AnsiString):System.AnsiString;
+code888.acp.toolresult.pas(77,40) Error: Wrong number of parameters specified for call to "BoolToStr"
+nextpas.core.text.conv.pas(293,10) Error: Found declaration: BoolToStr(const Boolean):System.AnsiString;
+nextpas.core.text.conv.pas(298,10) Error: Found declaration: BoolToStr(const Boolean;const AnsiString;const AnsiString):System.AnsiString;
+code888.acp.toolresult.pas(127) Fatal: There were 9 errors compiling module, stopping
+Fatal: Compilation aborted
+Error: /opt/fpcupdeluxe/fpc/bin/x86_64-linux/ppcx64 returned an error exitcode
+
+=== r24-build2.log sha256=b64ee5c86988a530806509ebc3750d3a5bc79e2fe29db21e21cf3db3ca987df7 (selected build/summary lines) ===
+dep-closure: 闭包内单元未登记: code888.action
+Compiling ./src/code888.acp.toolresult.pas
+1488 lines compiled, 13.7 sec, 3280048 bytes code, 2440192 bytes data
+170144 lines compiled, 68.6 sec, 14910160 bytes code, 8688880 bytes data
+
+=== r24-negative-build.log sha256=2a6e068fbfe894bc82d80c04e002e0e50b8ad749e84390085adb0dc067640a20 (selected build/summary lines) ===
+dep-closure: 闭包内单元未登记: code888.action
+SKIP code888 (incremental, fingerprint match)
+
+=== r24-negative-build2.log sha256=85198ac79aa8a8d1e9bddad2edfe4d19f2a012aff05577de560a4f52ebd48d40 (selected build/summary lines) ===
+Compiling ./src/code888.acp.toolresult.pas
+2998 lines compiled, 4.7 sec, 14910144 bytes code, 8688936 bytes data
+
+=== r24-restored.log sha256=ddd659ae0f775edf26b57262f4b491a805de47d3b199e388657cb8ec31aa49c8 (selected build/summary lines) ===
+Compiling ./src/code888.acp.toolresult.pas
+2998 lines compiled, 4.4 sec, 14910160 bytes code, 8688936 bytes data
+1198 lines compiled, 0.9 sec, 3280608 bytes code, 2440432 bytes data
+  20 passed, 0 failed, 0 skipped
+
+Restored toolresult sha256=abd2784a17b201d6e99d725d0234480dfa0d45013e0afe5418a1c484d93d4464
+Negative2 actual build rc0; actual CLI rc1 four assertions; restored make test-acp + CLI rc0, 20/0/0 and nine scenarios.
+Initial negative CLI rc0 is INVALID: closure failure reused stale target. Lexical dependency defect repaired with 6 actual script tests; fail-open include recorded V02.
+Zed write/delete passed; UI cancel -> next turn FAILED and derived I01a-f. Screens/events/fixture: zed-acp-diff/. Full cross-process UI history restore remains OPEN.
+
+Static command: make docs-check check-docs-truth check-cli-docs check-cli-contract check-modules
+rc0, 45.87s; CLI193; GEN4344; module382/3751edges; tooling6/0/0.
+light_targets=29
+light_binaries=130
+ttest_entries=4344
+light_list=test-protocol test-outcome test-acp test-inbox test-usage test-session test-session-gc test-provider test-catalog test-permission test-git test-secrets test-auth test-init test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples 
+gen-test-count: PASS
+PASS: tui-suites-check (75 suites: tui-suites.txt == Makefile test-tui ∪ test-tui-nested; run-tui-shards.sh reads the list)
+check-editor-plan: ledger ids=129 unique=129
+check-editor-plan: cards=63 unique=63
+check-editor-plan: card fields missing=0
+check-editor-plan: §9 ids=129 missing=0 extra=0
+check-editor-plan: tasks in §9 not cards=0
+check-editor-plan: cards not in §7=0
+check-editor-plan: cards not in §10.10=0
+PASS: check-editor-plan
+docs: all relative links OK
+PASS: check-docs-truth
+core src         : /home/dtamade/projects/nextPas/core/src
+checkout rev     : 29afb32fbeee6a8fd7976f49d2c92e199353071f
+checkout branch  : main (date 2026-12-11)
+src dirty files  : 0
+vs origin/main   : behind 0 / ahead 2
+recorded rev     : 29afb32fbeee6a8fd7976f49d2c92e199353071f (2026-12-11)
+capabilities     : checked 234 (units 119 + symbols 115, scan units+symbols), missing 0
+check-core: PASS (follow latest main; checkout 29afb32fbeee6a8fd7976f49d2c92e199353071f [main] @ 2026-12-11, src dirty 0; record 29afb32fbeee6a8fd7976f49d2c92e199353071f; capabilities checked 234 = units 119 + symbols 115 [scan units+symbols], missing 0)
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/bin/code888 /home/dtamade/projects/code888/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/lib -FE/home/dtamade/projects/code888/build/bin -Fu/home/dtamade/projects/code888/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/generated -Fi/home/dtamade/projects/code888/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.acp.host.pas src/code888.acp.protocol.pas src/code888.acp.toolresult.pas src/code888.auth.pas src/code888.buildinfo.inc src/code888.cli.acpops.pas src/code888.cli.analyze.pas src/code888.cli.authops.pas src/code888.cli.base.pas src/code888.cli.bgops.pas src/code888.cli.configops.pas src/code888.cli.daemon.pas src/code888.cli.daemonstatus.pas src/code888.cli.errorsops.pas src/code888.cli.format.pas src/code888.cli.initops.pas src/code888.cli.mcp.pas src/code888.cli.modelsops.pas src/code888.cli.parse.pas src/code888.cli.pas src/code888.cli.serverops.pas src/code888.cli.sessionops.pas src/code888.cli.support.pas src/code888.cli.usageops.pas src/code888.cli.workflow.pas src/code888.cli.worktreeops.pas src/code888.config.pas src/code888.context.prompt.pas src/code888.diag.profile.pas src/code888.errors.pas src/code888.hooks.pas src/code888.lsp.client.pas src/code888.lsp.transport.pas src/code888.permission.policy.pas src/code888.promptlib.pas src/code888.protocol.codec.pas src/code888.protocol.filechanges.pas src/code888.protocol.fold.pas src/code888.protocol.pas src/code888.protocol.types.pas src/code888.protocol.validate.pas src/code888.provider.adaptercommon.pas src/code888.provider.agentbridge.pas src/code888.provider.anthropic.pas src/code888.provider.assemble.pas src/code888.provider.catalog.pas src/code888.provider.coremapping.pas src/code888.provider.fake.pas src/code888.provider.gateway.pas src/code888.provider.grok.pas src/code888.provider.http.pas src/code888.provider.model.pas src/code888.provider.openai.pas src/code888.provider.pas src/code888.provider.replay.pas src/code888.provider.reqmapping.pas src/code888.provider.responses.pas src/code888.provider.retry.pas src/code888.provider.routing.pas src/code888.provider.sampling.pas src/code888.provider.sse.pas src/code888.provider.transport.pas src/code888.provider.types.pas src/code888.provider.usage.pas src/code888.runtime.activity.pas src/code888.runtime.breakpoint.pas src/code888.runtime.budget.pas src/code888.runtime.cluster.pas src/code888.runtime.compact.pas src/code888.runtime.config.pas src/code888.runtime.confirmctx.pas src/code888.runtime.env.pas src/code888.runtime.hosts.pas src/code888.runtime.inbox.pas src/code888.runtime.jobs.pas src/code888.runtime.journal.pas src/code888.runtime.ops.pas src/code888.runtime.outcome.pas src/code888.runtime.pas src/code888.runtime.pool.pas src/code888.runtime.ports.pas src/code888.runtime.queue.pas src/code888.runtime.request.pas src/code888.runtime.retry.pas src/code888.runtime.sched.pas src/code888.runtime.state.pas src/code888.runtime.steer.pas src/code888.runtime.subagent.pas src/code888.runtime.subagent.seeds.pas src/code888.runtime.tooljournal.pas src/code888.runtime.turn.filelane.pas src/code888.runtime.turn.pas src/code888.runtime.usage.pas src/code888.runtime.workflow.exec.pas src/code888.runtime.workflow.pas src/code888.runtime.workflow.run.pas src/code888.runtime.workflow.spec.pas src/code888.secrets.pas src/code888.server.activity.pas src/code888.server.agent.documents.pas src/code888.server.agent.pas src/code888.server.approval.pas src/code888.server.auth.pas src/code888.server.bg.intf.pas src/code888.server.bg.pas src/code888.server.breakpoint.pas src/code888.server.client.pas src/code888.server.commands.pas src/code888.server.conn.pas src/code888.server.daemon.pas src/code888.server.diag.pas src/code888.server.discover.pas src/code888.server.eventhub.pas src/code888.server.eventstream.pas src/code888.server.facade.pas src/code888.server.gate.pas src/code888.server.http.pas src/code888.server.ide.pas src/code888.server.lifecycle.pas src/code888.server.notify.pas src/code888.server.opid.pas src/code888.server.relay.audit.pas src/code888.server.relay.envelope.pas src/code888.server.relay.link.pas src/code888.server.relay.pas src/code888.server.relay.stats.pas src/code888.server.rpc.pas src/code888.server.schema.pas src/code888.server.sessions.pas src/code888.server.signals.pas src/code888.server.superset.pas src/code888.server.tcprpc.pas src/code888.server.transport.pas src/code888.server.udsrpc.pas src/code888.server.web.pas src/code888.session.checkpoint.pas src/code888.session.core.pas src/code888.session.cursor.pas src/code888.session.export.pas src/code888.session.flightrec.pas src/code888.session.gc.pas src/code888.session.index.pas src/code888.session.integrity.pas src/code888.session.migration.pas src/code888.session.pas src/code888.session.phase.pas src/code888.session.project.pas src/code888.session.pure.pas src/code888.session.replayindex.pas src/code888.shared.consent.pas src/code888.shared.jsonscalar.pas src/code888.shared.permissionprofile.pas src/code888.shared.redact.pas src/code888.shared.shell.pas src/code888.shared.text.pas src/code888.shared.textfit.pas src/code888.shared.tokens.pas src/code888.tools.assemble.pas src/code888.tools.base.pas src/code888.tools.errors.pas src/code888.tools.exec.pas src/code888.tools.fetch.pas src/code888.tools.filechanges.pas src/code888.tools.flock.pas src/code888.tools.fs.pas src/code888.tools.fuzzy.pas src/code888.tools.git.pas src/code888.tools.k8.pas src/code888.tools.lsp.codec.pas src/code888.tools.lsp.pas src/code888.tools.mcp.config.pas src/code888.tools.mcp.oauth.pas src/code888.tools.mcp.pas src/code888.tools.mcp.runtime.pas src/code888.tools.mcp.store.pas src/code888.tools.mcp.wire.pas src/code888.tools.media.pas src/code888.tools.meta.pas src/code888.tools.pas src/code888.tools.patch.pas src/code888.tools.pipeline.pas src/code888.tools.planmode.pas src/code888.tools.question.pas src/code888.tools.registry.pas src/code888.tools.search.pas src/code888.tools.skill.pas src/code888.tools.truncate.pas src/code888.tools.validate.pas src/code888.tui.app.pas src/code888.tui.app.status.pas src/code888.tui.app.view.pas src/code888.tui.blockrender.pas src/code888.tui.clipimage.pas src/code888.tui.cliptext.pas src/code888.tui.complete.pas src/code888.tui.dirty.pas src/code888.tui.editor.ai.context.pas src/code888.tui.editor.ai.patch.pas src/code888.tui.editor.ai.queue.pas src/code888.tui.editor.ai.review.pas src/code888.tui.editor.blame.pas src/code888.tui.editor.buffers.pas src/code888.tui.editor.command.pas src/code888.tui.editor.complete.pas src/code888.tui.editor.completion.ui.pas src/code888.tui.editor.decor.pas src/code888.tui.editor.diagnostics.pas src/code888.tui.editor.diff.semantic.pas src/code888.tui.editor.diskdiff.pas src/code888.tui.editor.doc.pas src/code888.tui.editor.document.pas src/code888.tui.editor.encoding.pas src/code888.tui.editor.find.pas src/code888.tui.editor.findbar.pas src/code888.tui.editor.findbar.ui.pas src/code888.tui.editor.fold.pas src/code888.tui.editor.foldkeys.pas src/code888.tui.editor.gitmark.pas src/code888.tui.editor.gutter.pas src/code888.tui.editor.highlight.pas src/code888.tui.editor.keytables.pas src/code888.tui.editor.lsp.actions.pas src/code888.tui.editor.lsp.complete.pas src/code888.tui.editor.lsp.edits.pas src/code888.tui.editor.lsp.hover.pas src/code888.tui.editor.lsp.hover.state.pas src/code888.tui.editor.lsp.locations.pas src/code888.tui.editor.lsp.overlay.state.pas src/code888.tui.editor.lsp.pas src/code888.tui.editor.lsp.reference.state.pas src/code888.tui.editor.lsp.requests.pas src/code888.tui.editor.lsp.semantics.pas src/code888.tui.editor.lsp.signature.state.pas src/code888.tui.editor.lsp.symbols.pas src/code888.tui.editor.merge3.pas src/code888.tui.editor.mouse.pas src/code888.tui.editor.multi.pas src/code888.tui.editor.multictl.pas src/code888.tui.editor.navkey.pas src/code888.tui.editor.navstate.pas src/code888.tui.editor.options.pas src/code888.tui.editor.pair.pas src/code888.tui.editor.pas src/code888.tui.editor.problems.pas src/code888.tui.editor.recovery.pas src/code888.tui.editor.view.pas src/code888.tui.editor.wrap.pas src/code888.tui.escape.pas src/code888.tui.facade.pas src/code888.tui.filepane.pas src/code888.tui.foldpersist.pas src/code888.tui.img.pas src/code888.tui.input.pas src/code888.tui.keybinds.pas src/code888.tui.launch.pas src/code888.tui.launch.policy.pas src/code888.tui.layout.pas src/code888.tui.lex.pas src/code888.tui.link.pas src/code888.tui.loop.pas src/code888.tui.loop.services.pas src/code888.tui.lsp.bridge.pas src/code888.tui.memo.pas src/code888.tui.memostore.pas src/code888.tui.mermaid.canvas.pas src/code888.tui.mermaid.draw.pas src/code888.tui.mermaid.graph.pas src/code888.tui.mermaid.layout.pas src/code888.tui.mermaid.model.pas src/code888.tui.mermaid.pas src/code888.tui.mermaid.render.pas src/code888.tui.mermaid.worker.pas src/code888.tui.modal.pas src/code888.tui.motion.pas src/code888.tui.port.pas src/code888.tui.render.pas src/code888.tui.render.row.pas src/code888.tui.review.pas src/code888.tui.rowrender.pas src/code888.tui.runtimeport.cells.pas src/code888.tui.runtimeport.pas src/code888.tui.scroll.pas src/code888.tui.scrollback.layout.pas src/code888.tui.scrollback.mermaid.pas src/code888.tui.scrollback.model.pas src/code888.tui.scrollback.projection.pas src/code888.tui.scrollback.types.pas src/code888.tui.scrollback.viewport.pas src/code888.tui.selection.pas src/code888.tui.session.clipboard.pas src/code888.tui.session.clipop.pas src/code888.tui.session.commands.pas src/code888.tui.session.completion.pas src/code888.tui.session.composer.pas src/code888.tui.session.confirm.prompt.pas src/code888.tui.session.confirm.types.pas src/code888.tui.session.derive.pas src/code888.tui.session.editor.pas src/code888.tui.session.escarm.pas src/code888.tui.session.export.pas src/code888.tui.session.filepane.pas src/code888.tui.session.fold.pas src/code888.tui.session.frame.pas src/code888.tui.session.input.pas src/code888.tui.session.keyroute.pas src/code888.tui.session.lsp.pas src/code888.tui.session.memoctl.pas src/code888.tui.session.mermaid.pas src/code888.tui.session.navring.pas src/code888.tui.session.nodemodal.pas src/code888.tui.session.pas src/code888.tui.session.paste.pas src/code888.tui.session.picker.pas src/code888.tui.session.pickerctl.pas src/code888.tui.session.pointerctl.pas src/code888.tui.session.review.pas src/code888.tui.session.state.pas src/code888.tui.session.statusbar.pas src/code888.tui.session.stream.pas src/code888.tui.session.subviews.pas src/code888.tui.session.tree.pas src/code888.tui.session.view.anim.pas src/code888.tui.session.view.commands.pas src/code888.tui.session.view.confirm.pas src/code888.tui.session.view.coord.pas src/code888.tui.session.view.fold.pas src/code888.tui.session.view.frame.pas src/code888.tui.session.view.geom.pas src/code888.tui.session.view.hover.pas src/code888.tui.session.view.image.pas src/code888.tui.session.view.lspinfo.pas src/code888.tui.session.view.modal.pas src/code888.tui.session.view.panel.pas src/code888.tui.session.view.picker.pas src/code888.tui.session.view.problems.pas src/code888.tui.session.view.review.pas src/code888.tui.session.view.seam.pas src/code888.tui.session.view.sel.pas src/code888.tui.session.view.slash.pas src/code888.tui.session.view.status.pas src/code888.tui.session.view.subview.pas src/code888.tui.sessiontree.pas src/code888.tui.sessiontree.view.pas src/code888.tui.settings.pas src/code888.tui.slash.pas src/code888.tui.statusproc.pas src/code888.tui.syntax.pas src/code888.tui.terminal.fix.pas src/code888.tui.terminal.pas src/code888.tui.terminal.runtime.pas src/code888.tui.theme.pas src/code888.tui.themeconfig.pas src/code888.tui.tree.nav.pas src/code888.tui.tree.pas src/code888.tui.udssnap.pas src/code888.version.pas src/code888.workspace.core.pas src/code888.workspace.git.pas src/code888.workspace.permission.accepts.pas src/code888.workspace.permission.gitrisk.pas src/code888.workspace.permission.pas src/code888.workspace.restore.pas src/code888.workspace.worktree.guard.pas src/code888.workspace.worktree.pas src/code888.workspace.worktree.store.pas src/code888.workspace.worktree.util.pas
+SKIP code888 (incremental, fingerprint match)
+PASS: check-cli-docs (zero drift, documented commands valid)
+PASS: check-cli-docs (zero drift + 2 negative controls red)
+python3 scripts/check_cli_contract.py
+check_cli_contract: --format 支持矩阵
+check_cli_contract: --format 位置无关
+check_cli_contract: --format 缺值
+check_cli_contract: 退出码分类
+check_cli_contract: verify 修复旗标互斥/重复
+check_cli_contract: verify 修复模式 json 单文档 / ok 同源
+check_cli_contract: verify 修复资格/六面同源（R922）
+check_cli_contract: config cvStrArray 类型门（R923）
+check_cli_contract: 坏配置自救（LR-31）
+check_cli_contract: models 目录（A03a）
+check_cli_contract: auth login/status/logout（A01）
+check_cli_contract: init 非交互（A04）
+
+PASS: check_cli_contract (193 项全一致)
+check-followup: PASS (src/ 零后刀/FOLLOW-UP 标记)
+......
+----------------------------------------------------------------------
+Ran 6 tests in 5.507s
+
+OK
+check-modules: 382 单元依赖方向朝内、RTL 干净、core 门面 TC-DEP 收敛
+check-modules: programs/tests/benchmarks RTL 干净（豁免：tests/provider/test_provider.lpr）
+check-modules: retired surface gone (Bridge*8/SetSandboxMode/PlaceImageEncoded zero hits)
+check-modules: K16c retired shims gone (TRuntime*31/ws-wo*19 zero hits)
+check-modules: K16c fat bridge confined (RegisterFatBridge only in tools.assemble)
+check-modules: T2 dirty/invert/theme single-source (anim Full, no StyleInverted, explicit theme)
+check-modules: T4 approval single-source (view.approval present, no new refs to old permission/plan/question)
+check-modules: G12 call-site convergence (IRuntimePort confined, loop as-free, block explicit)
+check-modules: D2 tui-server single exception (udssnap only)
+check-modules: G13 image cap single-source (64MB zero consumers)
+check-modules: git new API single-source (StatusDetailed/DiffWorkingTreeEx/DiffWithOptions, no legacy calls)
+check-modules: W2 session single-source (index no facade cycle, no direct track writes, TUI via facade)
+check-modules: D37 frozen (16/144, all lanes + 30s + prefix + dispatch single-source + name exceptions + global-first order)
+check-modules: pool wiring single-source (registry + TUI exempt + subagent default-via-registry)
+check-modules: T7 bare System.* converged (text fold family zero, non-intrinsic frozen <= 33)
+check-modules: T7 editor family pure (no workspace.git/provider/runtime deep deps)
+check-modules: registry coverage (all code888 units registered, no stale rows)
+check-modules: allowlist body freshness PASS — module-allowlist: body 最新 — edges=3751 rows=3746 semantic=12
+check-modules: PASS (all rules + allowlist v2 + body fresh)
