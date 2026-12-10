@@ -1160,24 +1160,30 @@ end;
 
 procedure TestCancelKeepsPartialOutput;
 var
-  Sess: TSession;
+  Sess, Restored: TSession;
+  Home, WKey: string;
   Rt: TRuntime;
   Pool: IThreadPool;
   Pump: ILLMPumpSubmit;
+  Release: IEvent;
   Prov: TPartialProvider;
   Act: TActivitySnapshot;
   M: TMessage;
   I: Integer;
   Found: Boolean;
-  SawEvent: Boolean;
+  SawEvent, FoundPartial: Boolean;
 begin
-  Sess := TSession.Create('rb82-cancel');
+  Home := TempDir('', 'code888-message-defaults-');
+  WKey := EncodeWorkspaceKey('/ws/rb82-cancel');
+  Sess := TSession.Create('rb82-cancel', '/ws/rb82-cancel');
+  Restored := nil;
   Rt := TRuntime.Create;
   Pool := ThreadPool(2);
   Prov := TPartialProvider.Create;
   try
     Prov.Entered := Event;
-    Prov.Release := Event;
+    Release := Event;
+    Prov.Release := Release;
     GActLock := SpinLock;
     GActBegins := 0;
     GActEnds := 0;
@@ -1186,6 +1192,7 @@ begin
     Rt.SetActivityObserver(@CollectActivity);
     Rt.SetProvider(Prov);
     Rt.BindSession(Sess, False);
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
     Pump := TGatProbePump.Create(Pool);
     CheckTrue(Rt.RunTurnMachine('answer please', Pump, Pool, nil, nil),
       'turn starts');
@@ -1199,7 +1206,7 @@ begin
     CheckFalse(Act.Closed, 'activity open while streaming');
     CheckTrue(Act.Seq > 0, 'activity live version');
     Rt.RequestCancel;
-    Prov.Release.SetEvent;
+    Release.SetEvent;
     CheckTrue(WaitAssistantCount(Sess, 2, 30000),
       'cancelled turn settled with partial message');
     CheckTrue(WaitActivityClosed(Rt, 30000), 'activity closed at terminal');
@@ -1240,13 +1247,45 @@ begin
     CheckTrue(WaitTurnIdle(Rt, 30000), 'next turn returns to idle');
     CheckTrue(Prov.SawPartial, 'next request includes cancelled partial');
     CheckTrue(Prov.SawCancelled, 'next request sees cancelled flag');
+    CheckTrue(Pool.WaitAllTimeout(30000000000), 'all turn writes settled');
+    M := Sess.GetMessage(Sess.MessageCount - 1);
+    CheckEqual('second done', MessageTextOf(M), 'new complete reply recorded');
+    CheckFalse(M.Cancelled, 'new complete reply clears partial marker');
+    for I := 0 to Sess.MessageCount - 1 do
+      if MessageTextOf(Sess.GetMessage(I)) = 'half answer' then
+        CheckTrue(Sess.GetMessage(I).Cancelled, 'old partial retains its own marker');
+    Sess.FlushPersist;
+    Rt.Free; Rt := nil;
+    Sess.Free; Sess := nil;
+    Restored := LoadSession(Home, WKey, 'rb82-cancel');
+    Found := False;
+    FoundPartial := False;
+    for I := 0 to Restored.MessageCount - 1 do
+    begin
+      M := Restored.GetMessage(I);
+      if MessageTextOf(M) = 'half answer' then
+      begin
+        FoundPartial := True;
+        CheckTrue(M.Cancelled, 'restored partial remains cancelled');
+      end;
+      if MessageTextOf(M) = 'second done' then
+      begin
+        Found := True;
+        CheckFalse(M.Cancelled, 'restored complete reply remains normal');
+      end;
+    end;
+    CheckTrue(Found, 'restored complete reply exists');
+    CheckTrue(FoundPartial, 'restored cancelled prefix exists');
+
   finally
-    Rt.SetActivityObserver(nil);
-    Prov.Release.SetEvent;
+    if Rt <> nil then Rt.SetActivityObserver(nil);
+    Release.SetEvent;
     if Pool <> nil then
       Pool.ShutdownTimeout(20000000000);
     Rt.Free;
     Sess.Free;
+    Restored.Free;
+    RemoveAll(Home);
   end;
 end;
 

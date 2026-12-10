@@ -345,3 +345,11 @@
 - 原子生成机制已存在且保持：PID临时片段、成功mv、失败清tmp，旧完整片段供诊断；生成器恢复后新依赖进入实际编译参数。有效片段复用及两进程并发刷新无半读片段。真实FPC构建与恢复后的正式模块门随后记录于 `docs/plans/verify/closure-admission.log`。
 - 五仓取舍主源docs/testing.md：codex代码生成Result、opencode顶层await、grok按需Result、deepseek依赖失败阻下游、t3影响图有效缓存。复用GNU Make已具备的严格include与原子生成，无新算法/core改动/缓存删除开关。
 - 后继I01a-g来自R25实际Zed事件：完整成功回复携cancelled=true，已定位MakeMessage和FinishAssistantMessage未初始化新增普通Boolean。先半截取消→同变量完整fold失败门再修构造单源，完整卡/ROADMAP/progress同向；该根因仍待失败门确认。
+
+
+## 2026-12-11 R27 / I01a-g 消息默认值
+
+- 基线d8b0f898；原生产源码四门2/2/0：新构造/成功完整fold复用原本通过，Finish未完成build与Fold早期错误的out输出保留Cancelled=True。三个构造/输出入口收敛Default(TMessage)，部分取消显式True保持。唯一Zed异常逐栈来源未被确定复现，既有事实不自动改写。
+- 四门4/0/0；实际异步runtime屏障取消→续答→flush→释放runtime/session→LoadSession，旧半截True/新完整False与消息存在均通过1/0/0。夹具首次WaitAll参数编译错误、后续finally触碰已释放provider导致AV均保留；真实API改WaitAllTimeout、独立Release:IEvent持有至清理后复绿。原生产types/fold负控再现2/2/0，两源hash完全恢复；消费者/真实ACP门收口中。
+- 复用/五仓选择单源protocol CONTRACT §13，零core变化。ACP脚本取消续答读取实际events，继承用户HOME，仅保留应用CODE888_HOME隔离。没有新增CLI/config/wire字段。
+- 派生I01a-h：host.LoadSession只有加载+SetupRuntime，protocol load/resume共用后直接回{}；旧fresh-load门丢弃响应前更新，仅证明runtime恢复，UI历史尚无投影。完整卡含load回放/resume静默分离、原生产红门、只读/权限/执行边界及真实Zed独立验收；ROADMAP同向。

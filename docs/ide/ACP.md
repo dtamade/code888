@@ -78,13 +78,13 @@ permission.rules = ["confirm WriteFile \"out.txt\""]
 session events + 隔离 settings）。关键坑：Zed `--user-data-dir` 的配置在
 `<data>/config/settings.json`，不是 `$XDG_CONFIG_HOME/zed/settings.json`。
 
-## 明确未做（诚实）
+## 当前边界
 
 - **`session/delete`** 未实现；磁盘删除使用现有 CLI `session delete` 的确认/互斥路径。
-- **`toolCall.content` 编辑 diff** 未映射；工具卡有 status/rawInput/rawOutput，
-  但没有逐行 diff/诊断/plan 视图。
-- **Zed UI 取消/恢复截图**未取；取消、fresh-process load 与 resume 已由
-  `make check-acp` 真进程覆盖。
+- **诊断/plan 视图** 留后继；文件 diff 已有当次事实投影与真实Zed写删证据。
+- **Zed 跨进程历史恢复** 未验收；取消后同线程继续已有R25真实截图。
+  当前 fresh-process load/resume 证明runtime磁盘恢复与下一轮可运行，
+  `session/load` 尚未向客户端回放历史更新，I01a-h将单独驱动该红门。
 - 会话内并发 `session/prompt` 仍按单 worker 串行（多会话可排队）；stdio 单客户端。
 
 ## 门测（本轮证据）
@@ -103,9 +103,8 @@ session events + 隔离 settings）。关键坑：Zed `--user-data-dir` 的配�
 
 ## 下一步（I01a-c 剩余）
 
-1. I01a-d5：protocol事实、tools执行捕获、runtime错误保留与全目标词法锁已交付；下一模块将当次FileChanges映射为 `toolCall.content` 编辑diff。诊断/plan视图保持后继。
-2. `session/delete` 复用既有删除/互斥流程。
-3. Zed UI 取消/恢复真实截图（隔离环境）。
+1. I01a-h：真实stdio fresh-load保留响应前更新，先证明历史未回放；随后load回放/resume静默附着分离，补真实Zed跨进程可见恢复。完整卡见remediation。
+2. `session/delete` 复用既有删除/互斥流程。诊断/plan视图保持后继。
 
 ## 会话关闭契约（I01a-c，2026-12-11）
 
@@ -188,3 +187,12 @@ CLI/config/会话格式保持；内部host实现须接收对应prompt event并�
 负责设置取消。完整跨进程Zed历史回放继续OPEN，wire load/resume与UI恢复分开验收。
 
 R25验证：`make test-acp` 21/0/0，真实CLI十二场景全绿；旧生产host/protocol负控四断言红并逐字节恢复。真实Zed停止后同线程继续显示fake-reply，证据 [`zed-acp-cancel`](../plans/verify/zed-acp-cancel/README.md) 与 [`acp-cancel.log`](../plans/verify/acp-cancel.log)。
+
+
+## 消息取消元数据（I01a-g，R27）
+
+完整消息与fold输出由protocol全记录初始化，真实runtime取消半截后续答、
+flush并释放后重载保持旧前缀Cancelled=True、新完整回复False；真实ACP门
+检查两个正常回复的事件均省略cancelled。原源码两个失败输出残留由红门确认；
+R25 Zed成功回复异常的唯一逐栈来源仍未确定。历史已存消息保持原事实。
+契约与证据主源见 [protocol §13](../protocol/CONTRACT.md#13-消息构造与完整折叠默认值i01a-gr27)。

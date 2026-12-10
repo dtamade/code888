@@ -135,7 +135,7 @@ def scenario_approve():
                         '["confirm WriteFile \\"acp-approved.txt\\""]\n')
     fixture = os.path.join(BASE, "seq-approve.json")
     json.dump(scenario_seq(), open(fixture, "w"))
-    env = dict(os.environ, HOME=home, CODE888_HOME=chome,
+    env = dict(os.environ, CODE888_HOME=chome,
                CODE888_ACP_PROVIDER="replay",
                CODE888_REPLAY_FIXTURE=fixture)
     c = Client(env)
@@ -303,7 +303,7 @@ def scenario_reject():
                         '["confirm WriteFile \\"acp-approved.txt\\""]\n')
     fixture = os.path.join(BASE, "seq-reject.json")
     json.dump(scenario_seq(), open(fixture, "w"))
-    env = dict(os.environ, HOME=home, CODE888_HOME=chome,
+    env = dict(os.environ, CODE888_HOME=chome,
                CODE888_ACP_PROVIDER="replay",
                CODE888_REPLAY_FIXTURE=fixture)
     c = Client(env)
@@ -333,7 +333,7 @@ def scenario_reject():
 def scenario_cancel():
     home, chome, project = home_dirs()
     write_config(chome)
-    env = dict(os.environ, HOME=home, CODE888_HOME=chome,
+    env = dict(os.environ, CODE888_HOME=chome,
                CODE888_FAKE_DELAY_MS="1500")
     c = Client(env)
     try:
@@ -391,9 +391,14 @@ def scenario_cancel_continue():
             fail(f'cancel-continue: idle cancel leaked: result={doc}, text={updates}')
         events = glob.glob(os.path.join(chome, 'sessions', '*', sid, 'events.jsonl'))
         with open(events[0]) as f:
-            users = [p['text'] for line in f for e in [json.loads(line)]
-                     if e.get('kind') == 'message_appended' and e['payload'].get('role') == 'user'
-                     for p in e['payload']['parts'] if p.get('kind') == 'text']
+            messages = [e['payload'] for line in f for e in [json.loads(line)]
+                        if e.get('kind') == 'message_appended']
+        users = [p['text'] for m in messages if m.get('role') == 'user'
+                 for p in m['parts'] if p.get('kind') == 'text']
+        replies = [m for m in messages if m.get('role') == 'assistant'
+                   and any(p.get('text') == 'done' for p in m['parts'])]
+        if len(replies) != 2 or any('cancelled' in m for m in replies):
+            fail(f'cancel-continue: complete replies carry stale metadata: {replies}')
         if users != ['cancel at permission', 'continue now', 'after idle cancel']:
             fail(f'cancel-continue: actual admitted users {users}')
         if os.path.exists(os.path.join(project, 'acp-approved.txt')):
@@ -502,7 +507,7 @@ def scenario_new_during_prompt():
     """The read loop can add a session while a prompt worker runs."""
     home, chome, project = home_dirs()
     write_config(chome)
-    env = dict(os.environ, HOME=home, CODE888_HOME=chome,
+    env = dict(os.environ, CODE888_HOME=chome,
                CODE888_FAKE_DELAY_MS="800")
     c = Client(env)
     try:
@@ -538,7 +543,7 @@ def scenario_load_restore():
     """Fresh process: session/load must take the on-disk restore path."""
     home, chome, project = home_dirs()
     write_config(chome)
-    env = dict(os.environ, HOME=home, CODE888_HOME=chome)
+    env = dict(os.environ, CODE888_HOME=chome)
     c = Client(env)
     try:
         c.request("initialize", {"protocolVersion": 1})
@@ -590,7 +595,7 @@ def scenario_close_lifecycle():
     fixture = os.path.join(BASE, "seq-close.json")
     with open(fixture, "w") as f:
         json.dump(scenario_seq(), f)
-    env = dict(os.environ, HOME=home, CODE888_HOME=chome,
+    env = dict(os.environ, CODE888_HOME=chome,
                CODE888_ACP_PROVIDER="replay", CODE888_REPLAY_FIXTURE=fixture)
     c = Client(env)
     try:
@@ -666,7 +671,7 @@ def scenario_eof_pending():
     fixture = os.path.join(BASE, "seq-eof.json")
     with open(fixture, "w") as f:
         json.dump(scenario_seq(), f)
-    env = dict(os.environ, HOME=home, CODE888_HOME=chome,
+    env = dict(os.environ, CODE888_HOME=chome,
                CODE888_ACP_PROVIDER="replay", CODE888_REPLAY_FIXTURE=fixture)
     c = Client(env)
     try:
@@ -709,7 +714,7 @@ def scenario_eof_pending():
 def scenario_negative():
     home, chome, project = home_dirs()
     write_config(chome)
-    env = dict(os.environ, HOME=home, CODE888_HOME=chome)
+    env = dict(os.environ, CODE888_HOME=chome)
     c = Client(env)
     try:
         c.proc.stdin.write("{not json\n")

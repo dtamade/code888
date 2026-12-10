@@ -47,8 +47,11 @@ codec 构造有界不可变快照。完整已知前后文本、未知/截断、�
 严格校验；旧结果省略 `file_changes`，字节形状保持兼容。示例和预算见
 [CONTRACT §12](CONTRACT.md#12-工具结果文件变更事实i01a-d--protocol-切片)。
 
-快照可经消息/事件持久化，模型请求继续使用结果正文。本轮只交付事实通道；
-WriteFile/ApplyPatch 捕获与 ACP diff 显示沿 I01a-d 后续模块推进。
+快照可经消息/事件持久化，模型请求继续使用结果正文。WriteFile/ApplyPatch
+执行捕获与 ACP diff 已由后续模块接入，详见 [ACP](../ide/ACP.md)。
+
+新消息与完整折叠输出使用全记录默认值初始化，正常回复省略 cancelled；
+部分取消保留显式 true。失败输出与复用边界见 [CONTRACT §13](CONTRACT.md#13-消息构造与完整折叠默认值i01a-gr27)。
 
 ## 相关
 

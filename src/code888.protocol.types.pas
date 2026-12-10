@@ -890,10 +890,9 @@ function MakeMessage(const AId: string; ARole: TMessageRole;
 var
   I: Integer;
 begin
+  Result := Default(TMessage);
   Result.Id := AId;
   Result.Role := ARole;
-  Result.Phase := mpNone;
-  Result.Budget := EmptyBudget;
   SetLength(Result.Parts, Length(AParts));
   for I := 0 to High(AParts) do
     Result.Parts[I] := AParts[I];

@@ -515,11 +515,8 @@ var
   Parts: array of TPart;
   N, I: Integer;
 begin
-  M.Id := '';
+  M := Default(TMessage);
   M.Role := mrAssistant;
-  SetLength(M.Parts, 0);
-  M.Budget := EmptyBudget;
-  M.Phase := mpNone;
 
   if B.Failed then
   begin
@@ -614,6 +611,7 @@ var
   B: TAssistantBuild;
   I: Integer;
 begin
+  M := Default(TMessage);
   B := InitAssistantBuild;
   for I := 0 to High(Deltas) do
     if not ApplyStreamDelta(B, Deltas[I], Err) then

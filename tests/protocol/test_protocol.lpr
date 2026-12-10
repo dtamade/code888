@@ -973,6 +973,67 @@ begin
   Result.Done := False;
 end;
 
+procedure TestMessageInitializationConstructor;
+var M: TMessage; R: TMessageRole; Json: string;
+begin
+  for R := Low(TMessageRole) to High(TMessageRole) do
+  begin
+    M := Default(TMessage);
+    M.Cancelled := True;
+    M.Phase := mpCommentary;
+    M.Budget.TokensUsed := 99;
+    M := MakeMessage('fresh', R, [MakeTextPart('new message')]);
+    CheckFalse(M.Cancelled, 'fresh constructor clears cancellation');
+    CheckEqual(Ord(mpNone), Ord(M.Phase), 'fresh phase');
+    CheckEqual(Int64(0), M.Budget.TokensUsed, 'fresh budget');
+    Json := MessageToJSON(M);
+    CheckEqual(0, Pos('"cancelled"', Json), 'normal wire omits cancellation');
+  end;
+end;
+
+procedure TestMessageInitializationCompleteFold;
+var D: TStreamDelta; Ds: array of TStreamDelta; M, Decoded: TMessage; Err, Json: string;
+begin
+  SetLength(Ds, 1);
+  D := InitDelta; D.Kind := sdkTextDelta; D.Text := 'cancelled prefix'; Ds[0] := D;
+  AssertOk(FoldStreamDeltasPartial(Ds, 'partial', M, Err), Err, 'seed actual partial');
+  CheckTrue(M.Cancelled, 'partial owns explicit marker');
+  SetLength(Ds, 2);
+  Ds[0].Text := 'complete reply';
+  D := InitDelta; D.Kind := sdkMessageEnd; D.Done := True; D.FinishReason := frStop; Ds[1] := D;
+  AssertOk(FoldStreamDeltas(Ds, 'complete', M, Err), Err, 'reuse complete fold');
+  CheckFalse(M.Cancelled, 'full fold clears previous partial marker');
+  CheckEqual(Ord(mpFinalAnswer), Ord(M.Phase), 'full fold phase retained');
+  Json := MessageToJSON(M);
+  CheckEqual(0, Pos('"cancelled"', Json), 'complete wire omits cancellation');
+  AssertOk(TryMessageFromJSON(Json, Decoded, Err), Err, 'normal codec roundtrip');
+  CheckFalse(Decoded.Cancelled, 'normal codec retains false');
+end;
+
+procedure TestMessageInitializationFailure;
+var M: TMessage; B: TAssistantBuild; Err: string;
+begin
+  M := MakeMessage('old', mrAssistant, [MakeTextPart('old')]);
+  M.Cancelled := True;
+  B := InitAssistantBuild;
+  CheckFalse(FinishAssistantMessage(B, 'unfinished', M, Err), 'unfinished fails');
+  CheckEqual('', M.Id, 'failed finish clears id');
+  CheckFalse(M.Cancelled, 'failed finish clears old cancellation');
+end;
+
+procedure TestMessageInitializationEarlyFailure;
+var D: TStreamDelta; Ds: array of TStreamDelta; M: TMessage; Err: string;
+begin
+  M := MakeMessage('old', mrAssistant, [MakeTextPart('old')]);
+  M.Cancelled := True;
+  SetLength(Ds, 1);
+  D := InitDelta; D.Kind := sdkError; D.ErrorCode := 'invalid'; D.ErrorMessage := 'broken'; Ds[0] := D;
+  CheckFalse(FoldStreamDeltas(Ds, 'failed', M, Err), 'early error delta fails');
+  CheckEqual('', M.Id, 'early fold error clears id');
+  CheckEqual(0, Length(M.Parts), 'early fold error clears prior text');
+  CheckFalse(M.Cancelled, 'early fold error clears old cancellation');
+end;
+
 { R-B82 MC2b-S1：取消半截折叠（安全前缀规则，对照 deepseek
   assembler.interruptedBlocks：只保留 closed/open 的 text/thinking 公开
   前缀，工具调用一律不入历史——避免伪造结果）。 }
@@ -2606,6 +2667,10 @@ begin
   T.Test('FUNC phase default', @TestFuncPhaseDefault);
   T.Test('CODEC message round-trip', @TestCodecMessageRoundTrip);
   T.Test('CODEC cancelled round-trip (R-B82)', @TestCodecCancelledRoundTrip);
+  T.Test('message initialization constructor', @TestMessageInitializationConstructor);
+  T.Test('message initialization complete fold', @TestMessageInitializationCompleteFold);
+  T.Test('message initialization failure', @TestMessageInitializationFailure);
+  T.Test('message initialization early failure', @TestMessageInitializationEarlyFailure);
   T.Test('FUNC partial fold on cancel (R-B82)', @TestFoldPartialOnCancel);
   T.Test('FUNC partial fold empty prefix (R-B82)', @TestFoldPartialEmptyPrefix);
   T.Test('CODEC reject tools[]', @TestCodecRejectTools);

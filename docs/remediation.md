@@ -549,15 +549,28 @@ code888 0.2.0 的强项是**可验证内核**：
 
 - **处置（R26）**：DONE。完整生产Makefile/真实生成器夹具先1/3/0红（已有/首次/半写失败仍执行编译），严格include后4/0/0；退回可选include负控1/3/0，Makefile SHA f1d13c94…恢复后正式check-modules重跑4/0/0与图6/0/0。真实make code888 rc0、第二次正常SKIP rc0，docs-check/docstruth/modules rc0（382units/3751edges，GEN4345）。失败清临时/旧片段保留、生成恢复含新依赖入编译参数、有效缓存/并发原子刷新均已验；五仓/迁移主源docs/testing.md。证据 `docs/plans/verify/closure-admission.log`；无core/产品语义/CI/推送。下一I01a-g构造元数据失败门。
 
-### I01a-g 完整消息取消元数据初始化（R25实客户端观察，R26定位，下一刀OPEN）
+### I01a-g 完整消息取消元数据初始化（R25实客户端观察，R27 DONE）
 
 - **问题与证据**：`docs/plans/verify/zed-acp-cancel/events.jsonl`中第二轮正常回复fake-reply且最终Idle，但assistant消息`cancelled=true`。`protocol.types.MakeMessage`逐字段构造时未初始化Cancelled；`protocol.fold.FinishAssistantMessage`的out重用路径也未清该字段。
-- **根因**：TMessage新增取消字段后，完整构造仍使用旧字段赋值清单，托管record自动初始化仅覆盖引用成员，复用存储的普通Boolean可能携带旧值；部分取消折叠会显式置True。构造与输出失败边界缺少全记录初始化。
+- **根因与证明边界**：TMessage新增取消字段后，完整构造仍使用旧字段赋值清单，托管record的out清理不能保证普通Boolean重置。两个实际失败出口确定保留旧True（R27原源码2/2/0）；构造/完整成功重用在此环境原本通过，属回归保护。R25 Zed异常的逐栈来源未确定复现，本轮不把该观察的唯一根因宣称为已证。部分取消折叠显式True保持。
 - **目标形态**：完整消息构造默认非取消，完整fold输出在成功/失败上确定初始化全部字段；取消半截显式置True保持。字段默认值单源，不在ACP投影层修改持久事实。
 - **范围**：protocol.types/fold及tests/protocol；验证codec序列化与直接provider/runtime消费者，零core/ACP修补。若真实失败门指向别的来源，先调整根因记录再修。
-- **测试**：同一TMessage先取消半截→完整fold，直接MakeMessage复用已取消变量；完整fold坏终态失败输出不留旧元数据；实际RunTurnText取消后继续与事件/释放后恢复比对，旧遗漏初始化负控必须红。
+- **测试**：同一TMessage先取消半截→完整fold，直接MakeMessage复用已取消变量；完整fold坏终态失败输出不留旧元数据；实际异步`RunTurnMachine`取消后继续与事件/释放后重载标志比对，旧遗漏初始化负控必须红。
 - **完成标准**：真实构造/fold红绿与负控、受影响protocol及provider/runtime门绿；已取消半截语义不变，文档/卡片/进度/证据同步提交。无协议字段/config迁移。
-- **第一步**：给protocol门补“半截取消后同变量完整fold必须cancelled=false”确定性失败门；再在MakeMessage与完整输出边界收敛默认值，随后真实runtime事件回归。
+- **失败门**：真实FinishAssistantMessage未完成build与FoldStreamDeltas错误delta复用已取消M，原实现两条失败输出留True。构造/完整成功重用门同步保护；初始化修复后四门全绿。后续以原生产types/fold负控和真实runtime/ACP事件收口。
+- **处置（R27）**：DONE。四项protocol门先2/2/0红（MakeMessage/完整成功复用本环境原本通过；两个失败输出稳定留True）→4/0/0；同一生产异步runtime门取消半截→续答→flush→释放runtime/session→LoadSession恢复，验证旧前缀true/新回复false，1/0/0。退回HEAD原types/fold后红门2/2，源SHA逐字节恢复；恢复后protocol/provider/mapper/runtime/session首轮共925/0/0，ACP 21/0/0，合计946/0/0。`make test-session`自动启动的第二次全套/分片重复由主代理停止；首轮261/0/0已完成，aggregate命令不记为rc0。真实ACP CLI十二场景通过，两个完成回复事件省略取消键；脚本继承用户HOME。静态门`docs-check check-docs-truth check-modules check-duplication check-core` rc0、`check-cli-docs check-cli-contract` rc0（193项及两条负控红）；GEN4349，382units/3751edges，core29afb干净、234项缺失0。完整原文/哈希/被停止重复说明见`docs/plans/verify/message-defaults.log`。无schema/CLI/config迁移、core改动、推送或新CI。R25 Zed成功消息异常的具体栈归因仍未独立复现；旧历史不自动修写。下一刀I01a-h。
+
+
+### I01a-h ACP session/load 历史回放（R27恢复审视派生，OPEN）
+
+- **问题与证据**：R27真实runtime释放后LoadSession恢复了旧前缀与新回复，ACP的fresh-load现有门仅验证load成功/下一prompt成功。`acp.protocol.HandleMethod`的load/resume共享LoadSession后直接`WriteResult('{}')`；host.LoadSession只有磁盘装载/运行时绑定，无历史消息投影。编辑器收到成功响应后缺历史更新；Zed跨进程UI恢复继续未验收。
+- **根因**：将runtime恢复和客户端transcript恢复合并为“load成功”；host接口没有历史输出边界，现有Client.request还丢弃响应前的更新，无法证明显示恢复。
+- **目标形态**：session/load按持久消息顺序在响应前发标准session/update历史；session/resume保持静默附着。纯投影复用protocol codec与ACP工具结果呈现，保留user/assistant公开文本、thinking和工具关联，明确暂不支持的内容与预算错误；系统提示/凭据不回放。历史消息不追加事件、不运行provider/工具、不请求权限。
+- **范围**：只主攻ACP模块及内部host接口、真实stdio脚本/单元、ACP/CLI契约。同会话active/queued时拒绝load，其他会话继续；内存重载/磁盘首次加载都走相同投影。预算与快照先校验后输出，失败无半套成功历史；保持已交付关闭/EOF/取消所有权。零core改动。
+- **测试**：先加强`scenario_load_restore`读取load响应前帧，种真实user→assistant/tool→assistant、结束进程、再新进程load，断言顺序/id/内容/工具diff；原实现须红。resume无重放、重复load不改events、空历史/失败/活动会话/多会话隔离和预算边界。去历史发送负控须红，恢复后ACP单元/完整真实进程门绿。
+- **五仓方向**：opencode `packages/cli/src/acp/service.ts`区分load调用ACPReplay.history和resume只attach；grok-build `agent/mvp_agent/session_setup.rs::AttachPolicy`同样Load/Resume分离且有replay gate。正式实施前补codex/deepseek/t3code的历史快照/事件投影比较并写ACP主契约。
+- **完成标准**：实际CLI红绿/负控与hash恢复、历史只读和无权限/执行副作用断言；CLI/ACP/卡片/路线图同步、本地提交。真实Zed跨进程可见历史为独立客户端验收，未取得时明确OPEN；session/delete仍单列后继。
+- **第一步**：改真实stdio fresh-load夹具让它保留load响应前更新，断言已提交user和assistant确实回放，保存原生产红门；随后按五仓方案划定纯投影与快照/准入边界。
 
 ### I01a-e ACP EOF 排空与所有者生命周期（R15 复核派生，DONE）
 

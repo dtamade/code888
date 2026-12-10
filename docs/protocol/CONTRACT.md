@@ -771,3 +771,38 @@ SDK `items.ts` 的动作与状态分离；opencode `acp/permission.ts` 对脚本
 事后重读的拒绝说明了归属边界；t3code `provider-opencode/.../toolItems.ts`
 提供中立投影参照。选 immutable owned snapshot 适配本仓值复制；typed 临时
 结构限于编解码，未知值不补造 diff。执行捕获与 ACP 视图在后续串行切片。
+
+
+## 13. 消息构造与完整折叠默认值（I01a-g，R27）
+
+`MakeMessage` 从 `Default(TMessage)` 构造后赋 Id/Role/Parts；所有角色的
+新消息均为 `Cancelled=False`、`Phase=mpNone`、零 Budget。完整折叠成功后
+按终态赋 Phase/Usage；`FoldStreamDeltasPartial` 成功时显式置取消标记。
+
+`FinishAssistantMessage` 和完整 `FoldStreamDeltas` 在入口初始化输出记录。
+未完成/失败build等前置拒绝，以及ApplyStreamDelta的早退，均清掉旧标量
+与引用内容；Finish 保持原 assistant Role。后续成功组装按显式赋值生成，
+校验错误仍通过 False+Err 报告。部分取消的安全前缀规则保持 §3.4.1。
+
+JSON 继续只在真取消时写 `cancelled:true`；旧缺键按 False 解码。已存盘的
+历史记录保持原事实，无自动修写；新构造、续答与重新载入不继承旧取消标记。
+公开签名、CLI、配置与事件格式保持，无调用迁移。
+
+复用归属：protocol.types 拥有新消息默认值，protocol.fold 负责输出生命周期，
+provider/runtime/session/ACP 共用；Pascal 原生 Default 可覆盖后继新增字段，
+零额外 IO、工具层或 core 能力。新增字段时扩展契约和构造/失败门。
+
+### 五仓取舍
+
+| 来源（本机源码） | 借鉴与边界 |
+|---|---|
+| codex `codex-rs/protocol/src/items.rs::AgentMessageItem` | 可选元数据有明确 serde 缺省；借默认值显式化，Rust 自动初始化语义无需照搬。 |
+| opencode `packages/ai/src/schema/messages.ts::AssistantMessage/make` | 新对象构造收敛 schema；借唯一构造入口，保留本仓值 record。 |
+| grok-build `crates/codegen/xai-grok-shell/src/session/acp_conversion.rs`（取消条目测试） | completed 条目无 meta，取消条目显式 true；性能/UI 维度借明确标志，不在投影层修补持久事实。 |
+| deepseek-harness `packages/acp/acp/src/updates.ts::assistantUpdates` | 从已提交消息投影；借事实所有权，取消元数据在消息构造层确定。 |
+| t3code `packages/contracts/src/orchestrationV2.ts::OrchestrationV2RunStatus` | completed/interrupted/failed/cancelled 闭集区分；本轮保持现有 Boolean wire，不扩状态模型。 |
+
+五仓均没有 Pascal 托管 record 的 `out` 标量清零问题；该语言级处理采用
+`Default(TMessage)`。R25 Zed 成功回复的异常标记是派生线索；本轮原生产
+源码确定性复现的是两个失败输出残留，成功构造/折叠用例属于回归保护。
+证据见 [message-defaults.log](../plans/verify/message-defaults.log)。

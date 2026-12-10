@@ -375,3 +375,21 @@ old/new 不进入模型 wire。tools/runtime/ACP 定向套件保障结果类型�
 执行层捕获与编辑器 diff 留 I01a-d 后续；本门不声称真实工具已产 diff。
 
 依赖图回归：`sh tests/protocol/check_dependencies.sh` 驱动生产 `proto_denied` 谓词的 49 条边；新叶回指 codec/validate/facade、依赖外层和未登记叶均拒绝。该门纳入 `make test-protocol`。
+
+
+## I01a-g 消息默认值
+
+- `message initialization constructor`：复用已取消变量、遍历所有 Role，检查
+  Phase/Budget/Cancelled 与正常 JSON 省略取消键。
+- `message initialization complete fold`：真实部分取消折叠后，同变量完整
+  折叠并 codec 往返，完整回复恢复非取消。
+- `message initialization failure` 与 `early failure`：未完成 build 和错误
+  delta 在两条生产返回路径清掉旧取消标记。退回原 types/fold 必须两门红。
+- runtime `R-B82 cancel keeps partial output`：真实异步流屏障取消、续答，
+  确认旧前缀 true/新回复 false；flush、释放 runtime/session 后实际 LoadSession
+  重载，两条消息及各自标志保持。
+- `scripts/check_acp.py` 的 cancel-continue 从实际 events.jsonl 检查两个完整
+  回复都省略 cancelled；全脚本继承用户 HOME，只隔离应用 CODE888_HOME。
+
+构造/成功折叠在原生产源码也通过；红门及负控的确定性证据来自失败输出，
+实客户端旧事件不会被本轮自动改写。完整证据 `docs/plans/verify/message-defaults.log`。

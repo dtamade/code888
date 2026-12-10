@@ -19433,3 +19433,13 @@
 - 验证：先1/3/0红（生成失败后仍rc0并调用编译出口）→4/0/0；退回可选include负控1/3/0，逐字节恢复Makefile SHA f1d13c94…。恢复后实际make code888 rc0，第二次SKIP fingerprint match rc0；make docs-check check-docs-truth check-modules rc0（脚本6+4全绿，GEN4345，382units/3751edges），合计107.25秒。原红夹具缺version/core记录的sed噪声已补齐，原始失败输出保留。git diff--check rc0。完整日志证据 `docs/plans/verify/closure-admission.log`。
 - 结论：V02 DONE；严格生成准入适用于读Makefile的所有目标，修好依赖/生成器后重试，既有缓存无需删除；通用失败传播取GNU Make单源，无core反哺/新依赖/新CI/推送。未受影响的R25真实ACP21/0/0+十二场景沿用。
 - 下一步：I01a-g完整消息取消元数据初始化，源自R25实际Zed事件第二轮Idle成功却cancelled=true；已定位MakeMessage/FinishAssistantMessage遗漏Cancelled默认初始化，先半截取消→同变量完整fold失败门，再构造单源修复与直接消费者回归。完整卡/ROADMAP同向；跨进程UI恢复/session-delete继续OPEN，D01b/E02外部阻塞保持。
+
+
+## R27 — 完整消息取消元数据默认值（2026-12-11）
+
+- 时间：开始2026-12-11 07:24，结束2026-12-11 07:48（+0800）。
+- 目标：I01a-g，真实protocol构造与完整fold输出确定初始化取消元数据，部分取消保持。
+- 改动：基线d8b0f898单main干净；只主攻protocol，先重用已取消消息变量红门，再初始化单源与codec/直接消费者。
+- 验证：原四门2/2/0→4/0/0；实际runtime取消续答/释放后重载1/0/0；原生产负控再次2/2/0，types/fold两源逐字节恢复。恢复后protocol101/provider257/runtime306/session261首套合计925/0/0；make test-session自动第二全套/分片复检由主代理停止，无重复计数，原aggregate非rc0；随后make test-acp/code888 rc0（21/0/0），最终四门4/0/0与真实ACP十二场景rc0。直接消费者合计946/0/0；源码hash保持，static收口中。完整输出docs/plans/verify/message-defaults.log。
+- 结论：I01a-g DONE。完整记录初始化收敛在protocol.types/fold，Cancelled wire保持原兼容；历史已存消息不自动修写。R25 Zed成功回复异常的唯一逐栈来源仍未确定复现；本轮红门证明两条失败输出的标量残留，不夸大为已证明成功路径根因。无core改动、push或新CI。
+- 下一步：I01a-h ACP session/load历史回放，完整卡/ROADMAP同向。先保留真实fresh-load响应前更新红门；load历史与resume静默分离，真实Zed跨进程UI单列，session/delete后继。
