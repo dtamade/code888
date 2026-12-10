@@ -286,3 +286,12 @@
 - 证据 `docs/plans/verify/ifilefacts-runtime.log`：丢快照负控5/3/0；逐字节恢复后phase1 252/runtime25/parallel8/ACP14=299/0/0；文档/模块守卫通过，GEN4318，381 units/3738 edges。无core更改/新CI/全项目门/新Zed证据。
 - 复用审视：runtime只保存已有owned值，零新JSON/IO/编码或公开API；五仓决策单源runtime CONTRACT §6，采用codex错误仍传committed_delta与四仓结果显示分层。
 - 下一刀I01a-d4补强根因：现PatchFirstPath跳过devnull，纯删除无锁；后续目标无锁；锁表只做词法normalize、lane未消费LogicalRoot，相对/绝对及跨根身份未统一。完整卡已补tools→runtime串行分层、全目标排序/去重/取消清槽与双会话屏障完成标准；ACP投影依赖该卡。
+
+
+## 2026-12-11 R20 指定全量门结果
+
+- de06cb37干净树按默认core29afb32fbe执行`FULL=1 make test && FULL=1 make check`；test rc2，58个可见摘要2689/1/0，唯一async turn的idle断言失败，后续目标未执行。session内建复检PASS不重复计入可见数量，原&&短路。
+- 同二进制定向async turn1/0/0、完整test_loop151/0/0；测试/bridge两文件与9de83571哈希相同，磁盘IO压力有只读观测。证据指向WaitIdle固定循环与持久IO时序，失败瞬间worker栈未验证；未据此擅自判定产品无缺陷。
+- 独立FULL=1 make check rc0（ACP8场景、usage/bg、CLI docs零漂移/双负控、配置94/34、模块381/3738、duplication等），CLI193/docstruth补验rc0；version/usage双跑一致，dirty=false。证据单源`docs/plans/verify/full-de06cb37.log`，含完整输出哈希与诚实退出状态。
+- 五项旧skeptic缺口在29110fa7及后继已有修复；本轮实际ACP隔离/并发新建/跨进程恢复重跑通过，CLI文档与历史CI48581978779/9de83571记录在位。当前提交无新远程CI证明。
+- 产品下一刀I01a-d4保持；全量test稳定性为未解决验收限制。当前只增加证据/文档，无通用能力、core反哺或行为迁移。

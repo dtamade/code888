@@ -19360,3 +19360,13 @@
 - 验证：初测因测试误用不存在Stage字段编译失败，改为正式阶段前缀断言；行为先红 **4/3/0**（三条错误分支丢快照）→ **7/0/0**，补输出截断 **8/0/0**。移除共享函数快照回填负控 **5/3/0**→逐字节恢复，重编后phase1 **252/0/0**、runtime **25/0/0**、parallel **8/0/0**、ACP **14/0/0**，合计 **299/0/0**。`make NEXTPAS_CORE=<只读a038c292ab>/core docs-check check-docs-truth check-modules` rc0（GEN4318，381 units/3738 edges）；core233/缺0沿用R18证据。`git diff --check` rc0；证据 `docs/plans/verify/ifilefacts-runtime.log`。
 - 结论：I01a-d3 DONE，本地提交、不推送/不跑CI/不重跑全项目；真实snapshot来自工具，runtime无文件读取/重建，模型正文与公开API/config保持，无迁移。无新增编辑器UI证据。
 - 下一步：**I01a-d4 多目标补丁路径锁**，证据 `tools.flock.PatchFirstPath` 只取首个非devnull目标，纯删除零锁；`runtime.turn.filelane.FileLaneAcquireBudget` 相对路径直接入表，未接LogicalRoot。先tools复用ParseUnifiedPatch做全目标纯提取门，再runtime统一身份/排序取锁/取消释放/双会话屏障；之后ACP/Zed diff。主卡/ROADMAP同向，D01b/E02外部阻塞维持。
+
+
+## R20 — de06cb37 默认环境全量验收与失败分流（2026-12-11）
+
+- 时间：开始 2026-12-11 03:45，结束 2026-12-11 05:02（+0800）。
+- 目标：执行指定 `FULL=1 make test && FULL=1 make check`，保留完整输出、退出码、通过/失败计数；复核五项旧意见在当前树的处置。
+- 改动：产品源码/测试/超时/依赖配置零修改。记录 `docs/plans/verify/full-de06cb37.log`、ROADMAP/findings/remediation验收边界；基线de06cb37单main干净，默认core29afb32fbe干净且前后不变，无执行依赖与HOME/config/cache覆盖。
+- 验证：`FULL=1 make test` **rc2**，3642.562秒，58个可见套件摘要 **2689/1/0**；`test_loop` 的async turn断言“idle after turn”失败，原`&&`的check未执行。session261/0/0、内建第二全套及13分片PASS；失败后Make目标未运行，未计为skip/通过。仅同套件定向 `timeout 120 build/bin/test_loop --filter='async turn'` **1/0/0 rc0**，`timeout 600 build/bin/test_loop` **151/0/0 rc0**。随后独立 `FULL=1 make check` **rc0**（577.774秒，ACP八场景/usage/bg/CLI docs双负控/模块/duplication等PASS）；补 `make check-cli-contract check-docs-truth check-core` **rc0**（CLI193）。version/usage JSON各双跑rc0且逐字节一致，commit=de06cb37、core29afb、dirty=false。原始全量失败保持；证据含完整日志指纹、失败片段、全部可见摘要与独立check原文。
+- 结论：**本轮全量test验收未通过**。test_loop/runtimeport自9de83571逐字节未变，WaitIdle为5000次1ms轮询，默认磁盘环境观测jbd2提交等待、IO压力；同套件复验通过，证据指向既有时序窗口，失败瞬间worker栈未捕获，根因最终归属未验证。未以复验覆盖原失败、未猜改无关实现、未重跑相同全量。五项旧复核修复/文档/历史CI均在；当前SHA无新CI，不推送。
+- 下一步：产品继续 **I01a-d4 多目标路径锁**（完整卡、ROADMAP同向）；全量交付仍须处理/定位async turn完成等待的不稳定性并保留当前失败限制。ACP/Zed与D01b/E02状态保持。本轮无接口/配置/行为变化，无迁移文档需求。

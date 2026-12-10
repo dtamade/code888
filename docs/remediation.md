@@ -487,6 +487,8 @@ code888 0.2.0 的强项是**可验证内核**：
 
 - **处置（R19）**：DONE。NormalizeInvokedToolResult 私有单源覆盖串行/并行worker；真实 runtime 八项从执行到事件/销毁后恢复同值。旧路径4/3/0红、丢快照负控5/3/0红→恢复后phase1 **252/0/0**、runtime **25/0/0**、parallel **8/0/0**、ACP **14/0/0**，合计299/0/0。证据 `docs/plans/verify/ifilefacts-runtime.log`。错误正文/API/config与模型wire保持，下一刀d4；无新CI/Zed UI证据。
 
+- **后继全量验收（R20）**：de06cb37默认core29afb32fbe的FULL test rc2，唯一test_loop async turn完成等待断言失败（可见2689/1/0），定向loop151/0/0；独立FULL check rc0（真实ACP八场景PASS），CLI193/启动双跑通过。本轮无源码/配置更改；全量test保持未通过，时序失败最终根因未验证。证据`docs/plans/verify/full-de06cb37.log`。d3模块完成结论与全项目验收分开，下一产品卡d4保持。
+
 ### I01a-d4 多目标补丁路径锁（R18/R19 派生，下一刀 OPEN）
 
 - **问题与证据**：`docs/tools/CONTRACT.md` §6.1 与 `tools.flock.PathExtractKindOf/PatchFirst` 当前只提取首个 +++；runtime.filelane 仅持该路径。跨会话写补丁后续目标可并发，执行前像不具跨会话完整隔离。R19 复核还确认 PatchFirstPath 跳过 /dev/null，纯删除补丁零路径锁；FileLaneAcquireBudget 将输入相对路径直接交给锁表，NormalizePath 仅做词法规范化，未接收 LogicalRoot，同文件相对/绝对拼写可能分裂、不同workspace同名可能误互斥。

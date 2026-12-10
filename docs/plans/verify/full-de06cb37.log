@@ -1,0 +1,664 @@
+R20 / de06cb37 final local verification — RESULT: FULL TEST FAILED; independent CHECK PASSED
+
+Verified code tree: de06cb378099ad965534d7c9dad982055f0bc2f5
+Default core: /home/dtamade/projects/nextPas/core @29afb32fbeee6a8fd7976f49d2c92e199353071f
+FPC3.3.1 / Linux. Source trees clean before and after both gates; same core rev throughout.
+Inherited TMPDIR=/home/dtamade/.cache/gotmp; no HOME/config/cache/dependency override added.
+No product/test implementation changes, no timeout weakening, no new CI/push/Zed UI proof.
+Raw complete command stdout/stderr and machine-readable state captured separately.
+This committed record retains command results, log hashes, every visible suite summary,
+the failing assertion and diagnostic excerpts, independent check output and launch values.
+No claim that the full project passed.
+
+=== Exact requested sequence ===
+FULL=1 make test && FULL=1 make check
+Start2026-12-11 03:46:10+0800; test ended04:46:52+0800; elapsed3642.562s; exit2.
+Original check short-circuited (not run by &&).
+58 visible test summary lines sum2689 passed /1 failed /0 skipped.
+Counts cover executed visible summaries only. Failure short-circuited remaining Make targets;
+those unexecuted targets are not skips and have no pass result. Session internal full +13
+shard reruns have PASS markers but suppressed individual counts, excluded from2689.
+
+=== Separately invoked full check ===
+FULL=1 make check
+Start2026-12-11 04:49:02+0800; end04:58:40+0800; elapsed577.774s; exit0.
+This independent rc0 does not change the original sequence exit2.
+
+
+=== Full raw output identities (SHA256 / bytes) ===
+
+full-test-r20-de06cb37.log fec59c31d0e48dae88e0f3e6fcad090dc26aad8856baafb235551a64b34e5564 1167483 bytes
+
+full-check-r20-de06cb37.log 87e96b1787e50af8f552fc825b38ddd86f7db5c13335ac95a6bd23a5dc37dbcc 20710 bytes
+
+r20-test-loop-rerun.log 7060916068873531d94601ab264fcc7151704b40581cea224f823d37145256c0 6247 bytes
+
+r20-async-turn-repro.log c5d8553e87ee3704c0ee6347afc20718daa8cd2cc834fcdc20d8e1796c5097c2 137 bytes
+
+r20-skeptic-dispositions.log eec06e6cb57f3a10598c2de6c3fb561566b281e9ed9e991fe1dc515af85931e3 18006 bytes
+
+
+=== Every visible suite header/summary and session rerun marker from original test log ===
+
+> code888.protocol (97 tests)
+
+  97 passed, 0 failed, 0 skipped
+
+> code888.runtime.outcome (3 tests)
+
+  3 passed, 0 failed, 0 skipped
+
+> code888.acp.protocol (14 tests)
+
+  14 passed, 0 failed, 0 skipped
+
+> code888.runtime.inbox (5 tests)
+
+  5 passed, 0 failed, 0 skipped
+
+> code888.runtime.usage (3 tests)
+
+  3 passed, 0 failed, 0 skipped
+
+> code888.session (261 tests)
+
+  261 passed, 0 failed, 0 skipped
+
+SESSION-SHARD: full run (authoritative)
+
+SESSION-SHARD: PASS full
+
+SESSION-SHARD: PASS ckpt
+
+SESSION-SHARD: PASS K98
+
+SESSION-SHARD: PASS K99
+
+SESSION-SHARD: PASS K100
+
+SESSION-SHARD: PASS B27
+
+SESSION-SHARD: PASS move
+
+SESSION-SHARD: PASS sanitize
+
+SESSION-SHARD: PASS export
+
+SESSION-SHARD: PASS share
+
+SESSION-SHARD: PASS index
+
+SESSION-SHARD: PASS presence
+
+SESSION-SHARD: PASS phase
+
+SESSION-SHARD: PASS fts
+
+SESSION-SHARD: ran=13 fail=0
+
+> code888.session.gc (7 tests)
+
+  7 passed, 0 failed, 0 skipped
+
+> code888.provider (252 tests)
+
+  252 passed, 0 failed, 0 skipped
+
+> mapper-extend (5 tests)
+
+  5 passed, 0 failed, 0 skipped
+
+> code888.provider.catalog (5 tests)
+
+  5 passed, 0 failed, 0 skipped
+
+> code888.workspace.permission (147 tests)
+
+  147 passed, 0 failed, 0 skipped
+
+> code888.workspace.git (42 tests)
+
+  42 passed, 0 failed, 0 skipped
+
+> code888.secrets (6 tests)
+
+  6 passed, 0 failed, 0 skipped
+
+> code888.auth (7 tests)
+
+  7 passed, 0 failed, 0 skipped
+
+> code888.cli.init (6 tests)
+
+  6 passed, 0 failed, 0 skipped
+
+> code888.workspace (60 tests)
+
+  60 passed, 0 failed, 0 skipped
+
+> code888.workspace.worktree (58 tests)
+
+  58 passed, 0 failed, 0 skipped
+
+> code888.tools (416 tests)
+
+  416 passed, 0 failed, 0 skipped
+
+> k8 (7 tests)
+
+  7 passed, 0 failed, 0 skipped
+
+> steer (25 tests)
+
+  25 passed, 0 failed, 0 skipped
+
+> runtime activity (MC3) (5 tests)
+
+  5 passed, 0 failed, 0 skipped
+
+> team (42 tests)
+
+  42 passed, 0 failed, 0 skipped
+
+> jobs (37 tests)
+
+  37 passed, 0 failed, 0 skipped
+
+> interject (7 tests)
+
+  7 passed, 0 failed, 0 skipped
+
+> compact (22 tests)
+
+  22 passed, 0 failed, 0 skipped
+
+> checkpoint-wire (7 tests)
+
+  7 passed, 0 failed, 0 skipped
+
+> code888 runtime plan (wave4 knife14) (7 tests)
+
+  7 passed, 0 failed, 0 skipped
+
+> retry (11 tests)
+
+  11 passed, 0 failed, 0 skipped
+
+> sched (64 tests)
+
+  64 passed, 0 failed, 0 skipped
+
+> runtime workflow K11 (22 tests)
+
+  22 passed, 0 failed, 0 skipped
+
+> coord (5 tests)
+
+  5 passed, 0 failed, 0 skipped
+
+> parallel (8 tests)
+
+  8 passed, 0 failed, 0 skipped
+
+> context-prompt (14 tests)
+
+  14 passed, 0 failed, 0 skipped
+
+> runtime-journal (19 tests)
+
+  19 passed, 0 failed, 0 skipped
+
+> code888.hooks (48 tests)
+
+  48 passed, 0 failed, 0 skipped
+
+> code888.config (73 tests)
+
+  73 passed, 0 failed, 0 skipped
+
+> code888 tui link (k21) (12 tests)
+
+  12 passed, 0 failed, 0 skipped
+
+> tui_img (22 tests)
+
+  22 passed, 0 failed, 0 skipped
+
+> code888 tui scroll (M13 S21) (7 tests)
+
+  7 passed, 0 failed, 0 skipped
+
+> code888 tui modal (MODAL) (16 tests)
+
+  16 passed, 0 failed, 0 skipped
+
+> code888 tui sessiontree (SESSION-TREE) (46 tests)
+
+  46 passed, 0 failed, 0 skipped
+
+> code888 tui selection (M13 S13) (16 tests)
+
+  16 passed, 0 failed, 0 skipped
+
+> code888.tui.tree (32 tests)
+
+  32 passed, 0 failed, 0 skipped
+
+> code888 tui session (M13 S10) (282 tests)
+
+  282 passed, 0 failed, 0 skipped
+
+> tui sel session (M13 S13b) (18 tests)
+
+  18 passed, 0 failed, 0 skipped
+
+> tui block render (M13 S14a + t05 enum registry) (13 tests)
+
+  13 passed, 0 failed, 0 skipped
+
+> tui mermaid (k29) (39 tests)
+
+  39 passed, 0 failed, 0 skipped
+
+> mermaid worker (P2-162) (8 tests)
+
+  8 passed, 0 failed, 0 skipped
+
+> tui motion (M13 S16a) (9 tests)
+
+  9 passed, 0 failed, 0 skipped
+
+> tui syntax (M13 S17a) (17 tests)
+
+  17 passed, 0 failed, 0 skipped
+
+> tui slash (M13 S18) (12 tests)
+
+  12 passed, 0 failed, 0 skipped
+
+> tui review (wave4 knife13) (31 tests)
+
+  31 passed, 0 failed, 0 skipped
+
+> tui completion pure functions (26 tests)
+
+  26 passed, 0 failed, 0 skipped
+
+> tui prompt library (S34) (8 tests)
+
+  8 passed, 0 failed, 0 skipped
+
+> code888 tui app (M13 S7) (43 tests)
+
+  43 passed, 0 failed, 0 skipped
+
+> code888.tui.foldpersist (S41 + S45b) (30 tests)
+
+  30 passed, 0 failed, 0 skipped
+
+> code888.tui.memo (M-memo) (35 tests)
+
+  35 passed, 0 failed, 0 skipped
+
+> code888.tui.runtimeport (151 tests)
+
+  150 passed, 1 failed, 0 skipped
+
+
+=== First failing assertion verbatim ===
+  + provider drift note (B193) (312ms)
+  + model selection bridge (T-23) (658ms)
+  + model selection provider drift (T-23) (261ms)
+  x async turn (10.32s)
+    idle after turn
+  + run request with image (k57) (6.28s)
+  + reject reentry (21.33s)
+  + cancel (6.09s)
+  + quit (1.40s)
+
+  Slowest tests:
+    21.33s  reject reentry
+    10.32s  async turn
+    7.60s  resume
+    6.28s  run request with image (k57)
+    6.09s  cancel
+  150 passed, 1 failed, 0 skipped
+make[1]: *** [Makefile:732：test-tui-nested] 错误 1
+make: *** [Makefile:857：test] 错误 2
+
+
+=== Focused triage; same binary/source/default environment ===
+timeout 120 build/bin/test_loop --filter='async turn' -> rc0,1/0/0 (11.18s case elapsed)
+timeout 600 build/bin/test_loop -> rc0,151/0/0 (89.40s command elapsed)
+The focused/full failing-suite reruns are separate observations; original full remains failed.
+
+
+> code888.tui.runtimeport (151 tests)
+  + async turn (11.18s)
+
+  Slowest tests:
+    11.18s  async turn
+  1 passed, 0 failed, 0 skipped
+
+  + P2-167 fold warn hint edge (P2-167)
+  + confirm input handoff (R-B33)
+
+  Slowest tests:
+    23.28s  initial mirror
+    13.11s  workflow bridge gates (T-31)
+    5.81s  fold persist fail-soft (S41)
+    4.74s  bridge move session (K93)
+    3.83s  exec context drift note (M7xD19 knife-4)
+  151 passed, 0 failed, 0 skipped
+
+R20 full-test failure triage @ de06cb37
+The original FULL=1 make test failed rc2 after3642.562s.
+Only failure: async turn -> idle after turn in test_loop; visible 2689/1/0 across58 summary lines.
+A full-suite rerun of ONLY test_loop passed151/0/0. A preceding same-binary
+focused async-turn run passed1/0/0. These do not replace the full result.
+No source/test implementation/core/environment override applied.
+
+File identity comparisons (git show SHA:path -> sha256):
+9de83571 tests/tui/test_loop.lpr 00c0a3c427f9b392e858aab91e6988adf22044b78ce28c2bf8add0862272d600
+de06cb37 tests/tui/test_loop.lpr 00c0a3c427f9b392e858aab91e6988adf22044b78ce28c2bf8add0862272d600
+9de83571 src/code888.tui.runtimeport.pas 01063de88a0ede3571a9bebe232dfa69e11c3d2d57b1559c086094dc67bec009
+de06cb37 src/code888.tui.runtimeport.pas 01063de88a0ede3571a9bebe232dfa69e11c3d2d57b1559c086094dc67bec009
+
+WaitIdle lines254-266 and TestAsyncTurn lines777-796 unchanged.
+Runtime change adds result normalization reached only after a tool invocation;
+async turn fake text case invokes no write/patch tool. Strong evidence of
+pre-existing timing boundary; exact failed-time worker stack unverified.
+Disk pressure was captured read-only during the original run: jbd2_log_wait_commit/do_get_write_access, IO pressure full avg10~55%; source below.
+Independent FULL=1 make check completed rc0 after the short-circuit.
+
+
+At failed-time worker stack: unverified. No stable failure reproduced. Evidence supports a
+pre-existing completion-wait/timing boundary under heavy IO, with an explicit attribution limit.
+WaitIdle in tests/tui/test_loop.lpr:254-266 polls5000 times with1ms sleeps, then PollSnapshot;
+TestAsyncTurn:777-796 checks not busy. FinishTurn sets FBusy=False after final SetMirror.
+Both test_loop and runtimeport files are byte-identical to historical9de83571; production
+new normalizer runs only after a tool invocation; this fake text-only turn invokes no write/patch.
+No unrelated fix was guessed or implemented. This timing failure remains unresolved.
+
+=== Original IO diagnostic (read-only; test was left running) ===
+2026-12-11 03:55:22 +0800
+ 03:55:22 up 2 days,  7:27,  2 users,  load average: 42.71, 24.59, 17.52
+session test and kernel wait
+    PID     ELAPSED %CPU STAT WCHAN
+1565397       07:49  1.2 D    jbd2_log_wait_commit
+some avg10=56.28 avg60=53.97 avg300=37.47 total=62756649346
+full avg10=52.96 avg60=50.69 avg300=35.29 total=59912956023
+last completed case and actual next case
+  + W7 checkpoint staging isolated (449ms)
+  + W7 payload corrupt has line no (226ms)
+  + W1 presence touch honest serial (329ms)
+  + W1 presence cap trims oldest (4ms)
+  + W1 presence parallel touch last-wins (642ms)
+  约 2s）定截窗 hazard 语义；EventCount 为窗口值，SnapshotOf.EventCount 为全量；
+  DiskHasMoreEvents 传全量即假——server reload 游标必须传全量。 }
+procedure TestW1WindowVsTotalSemantics;
+var
+  Home, WKey: string;
+  S: TSession;
+  Snap: TSessionSnapshot;
+  I: Integer;
+begin
+  Home := TempHome('code888-wint-' + TempHomeSuffix());
+  WKey := EncodeWorkspaceKey('/ws/wint');
+  S := CreatePersistedSession(Home, '/ws/wint', 'wint1');
+  try
+    for I := 1 to 400 do
+      S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'm' + IntToStr(I)), 'test');
+    S.FlushPersist;
+    Snap := S.SnapshotOf('');
+    CheckEqual(Int64(400), Int64(S.EventCount), 'below trim threshold, window intact');
+    CheckEqual(Int64(400), Int64(Snap.EventCount), 'below threshold, total equals window');
+    CheckTrue(not DiskHasMoreEvents(Home, WKey, 'wint1', Snap.EventCount),
+      'total value => no more (reload cursor)');
+  finally
+    S.Free;
+  end;
+  { 截窗 hazard 面（纯内存会话零 IO：EventCount 窗口 < FEventTotal 全量时，
+    传窗口值即假阳性真——server reload 游标禁传窗口值，见 CONTRACT 口径节） }
+  S := CreatePersistedSession(Home, '/ws/wint', 'wint2');
+  try
+    for I := 1 to 2300 do
+      S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'n' + IntToStr(I)), 'test');
+    Snap := S.SnapshotOf('');
+    CheckTrue((S.EventCount >= 2000) and (S.EventCount <= 2256), 'memory window bounded');
+    CheckTrue(S.EventCount < Snap.EventCount, 'window strictly below total');
+    CheckEqual(Int64(2300), Int64(Snap.EventCount), 'memory total exact');
+    S.FlushPersist;
+    CheckTrue(not DiskHasMoreEvents(Home, WKey, 'wint2', Snap.EventCount),
+      'persisted total => no more (reload cursor)');
+
+
+=== Complete independent FULL=1 make check output (all lines retained) ===
+check-followup: PASS (src/ 零后刀/FOLLOW-UP 标记)
+check-modules: 381 单元依赖方向朝内、RTL 干净、core 门面 TC-DEP 收敛
+check-modules: programs/tests/benchmarks RTL 干净（豁免：tests/provider/test_provider.lpr）
+check-modules: retired surface gone (Bridge*8/SetSandboxMode/PlaceImageEncoded zero hits)
+check-modules: K16c retired shims gone (TRuntime*31/ws-wo*19 zero hits)
+check-modules: K16c fat bridge confined (RegisterFatBridge only in tools.assemble)
+check-modules: T2 dirty/invert/theme single-source (anim Full, no StyleInverted, explicit theme)
+check-modules: T4 approval single-source (view.approval present, no new refs to old permission/plan/question)
+check-modules: G12 call-site convergence (IRuntimePort confined, loop as-free, block explicit)
+check-modules: D2 tui-server single exception (udssnap only)
+check-modules: G13 image cap single-source (64MB zero consumers)
+check-modules: git new API single-source (StatusDetailed/DiffWorkingTreeEx/DiffWithOptions, no legacy calls)
+check-modules: W2 session single-source (index no facade cycle, no direct track writes, TUI via facade)
+check-modules: D37 frozen (16/144, all lanes + 30s + prefix + dispatch single-source + name exceptions + global-first order)
+check-modules: pool wiring single-source (registry + TUI exempt + subagent default-via-registry)
+check-modules: T7 bare System.* converged (text fold family zero, non-intrinsic frozen <= 33)
+check-modules: T7 editor family pure (no workspace.git/provider/runtime deep deps)
+check-modules: registry coverage (all code888 units registered, no stale rows)
+check-modules: allowlist body freshness PASS — module-allowlist: body 最新 — edges=3738 rows=3733 semantic=12
+check-modules: PASS (all rules + allowlist v2 + body fresh)
+check-duplication: 用量/路径/token/Retry-After/主子重试 + T8.7 保持项(E4/E5/E8/E15/R5/B6/B8/C21) + T3.6 弹层外壳 单源收敛
+check-test-tempdir: PASS (all test temp dirs use core TempDir single source)
+check-core-resolve-single: PASS (release-check + check-core-negatives use the single resolver)
+check-release-filter: PASS (3 benign ignored, 3 real alerts still caught)
+python3 scripts/check_turn_phase_contract.py
+TURN-PHASE-CONTRACT PASS: enum=5 case_arms=5 declared_edges=7 (tmDone has no outgoing transition)
+light_targets=29
+light_binaries=130
+ttest_entries=4318
+light_list=test-protocol test-outcome test-acp test-inbox test-usage test-session test-session-gc test-provider test-catalog test-permission test-git test-secrets test-auth test-init test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
+gen-test-count: PASS
+PASS: tui-suites-check (75 suites: tui-suites.txt == Makefile test-tui ∪ test-tui-nested; run-tui-shards.sh reads the list)
+check-editor-plan: ledger ids=129 unique=129
+check-editor-plan: cards=63 unique=63
+check-editor-plan: card fields missing=0
+check-editor-plan: §9 ids=129 missing=0 extra=0
+check-editor-plan: tasks in §9 not cards=0
+check-editor-plan: cards not in §7=0
+check-editor-plan: cards not in §10.10=0
+PASS: check-editor-plan
+docs: all relative links OK
+ok: valid PASS
+ok: probe missing-dir fail-closed
+ok: probe missing-facade fail-closed
+ok: probe missing-record fail-closed
+ok: probe malformed-record fail-closed
+ok: probe rev-mismatch PASS
+ok: probe capability-present PASS
+ok: probe capability-comments-ignored PASS
+ok: probe capability-missing message names [ZZZ_ABSENT_SYMBOL_T01]
+ok: probe capability-missing fail-closed
+ok: probe capability-unit-missing message names [absent_unit.pas]
+ok: probe capability-unit-missing fail-closed
+check-core-negatives: PASS (valid + rev-mismatch + capability-present/comment-ignored PASS；missing-dir/missing-facade/missing-record/malformed-record/capability-missing/capability-unit-missing fail-closed 且点名缺口)
+PASS: 负控生效（严格 801 行 / 41 方法、冻结 +1 行 / +1 方法、字段多所有者，共 5 组均判红）
+PASS: 负控生效: 23 个严格单元 ≤800 行 / 类 ≤40 常规方法；35 个冻结单元只许减 (code888.tui.session.editor.pas=6521L/257M, code888.tui.editor.complete.pas=1356L/6M, code888.tui.editor.find.pas=909L/0M, code888.tui.lsp.bridge.pas=824L/22M, code888.tui.session.pas=4847L/409M, code888.tui.loop.pas=4477L/84M, code888.tui.runtimeport.pas=4341L/99M, code888.tui.app.pas=2178L/0M, code888.tui.session.nodemodal.pas=2159L/94M, code888.tui.loop.services.pas=2002L/10M, code888.tui.session.keyroute.pas=1773L/28M, code888.tui.rowrender.pas=1626L/12M, code888.tui.render.pas=1529L/25M, code888.tui.session.state.pas=1465L/0M, code888.tui.scrollback.projection.pas=1427L/0M, code888.tui.theme.pas=1369L/0M, code888.tui.mermaid.draw.pas=1368L/0M, code888.tui.mermaid.render.pas=1354L/0M, code888.tui.udssnap.pas=1315L/5M, code888.tui.session.input.pas=1230L/0M, code888.tui.tree.pas=1085L/0M, code888.tui.runtimeport.cells.pas=1064L/0M, code888.tui.port.pas=1048L/0M, code888.tui.session.pickerctl.pas=992L/38M, code888.tui.filepane.pas=962L/0M, code888.tui.sessiontree.pas=931L/0M, code888.tui.complete.pas=923L/1M, code888.tui.syntax.pas=916L/0M, code888.tui.session.export.pas=913L/0M, code888.tui.session.pointerctl.pas=906L/48M, code888.tui.statusproc.pas=894L/12M, code888.tui.session.filepane.pas=884L/38M, code888.tui.selection.pas=856L/0M, code888.tui.session.tree.pas=832L/32M, code888.tui.editor.navstate.pas=831L/0M)；字段单一所有者
+core src         : /home/dtamade/projects/nextPas/core/src
+checkout rev     : 29afb32fbeee6a8fd7976f49d2c92e199353071f
+checkout branch  : main (date 2026-12-11)
+src dirty files  : 0
+vs origin/main   : behind 0 / ahead 2
+recorded rev     : 6ddde041c509efbacfa5543f21802eede0825d00 (2026-12-08)
+note: checkout != recorded rev (expected: record = last verified point; refresh after a green FULL run: make core-record)
+capabilities     : checked 233 (units 119 + symbols 114, scan units+symbols), missing 0
+check-core: PASS (follow latest main; checkout 29afb32fbeee6a8fd7976f49d2c92e199353071f [main] @ 2026-12-11, src dirty 0; record 6ddde041c509efbacfa5543f21802eede0825d00; capabilities checked 233 = units 119 + symbols 114 [scan units+symbols], missing 0)
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/bin/code888 /home/dtamade/projects/code888/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/lib -FE/home/dtamade/projects/code888/build/bin -Fu/home/dtamade/projects/code888/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/generated -Fi/home/dtamade/projects/code888/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.acp.host.pas src/code888.acp.protocol.pas src/code888.auth.pas src/code888.buildinfo.inc src/code888.cli.acpops.pas src/code888.cli.analyze.pas src/code888.cli.authops.pas src/code888.cli.base.pas src/code888.cli.bgops.pas src/code888.cli.configops.pas src/code888.cli.daemon.pas src/code888.cli.daemonstatus.pas src/code888.cli.errorsops.pas src/code888.cli.format.pas src/code888.cli.initops.pas src/code888.cli.mcp.pas src/code888.cli.modelsops.pas src/code888.cli.parse.pas src/code888.cli.pas src/code888.cli.serverops.pas src/code888.cli.sessionops.pas src/code888.cli.support.pas src/code888.cli.usageops.pas src/code888.cli.workflow.pas src/code888.cli.worktreeops.pas src/code888.config.pas src/code888.context.prompt.pas src/code888.diag.profile.pas src/code888.errors.pas src/code888.hooks.pas src/code888.lsp.client.pas src/code888.lsp.transport.pas src/code888.permission.policy.pas src/code888.promptlib.pas src/code888.protocol.codec.pas src/code888.protocol.filechanges.pas src/code888.protocol.fold.pas src/code888.protocol.pas src/code888.protocol.types.pas src/code888.protocol.validate.pas src/code888.provider.adaptercommon.pas src/code888.provider.agentbridge.pas src/code888.provider.anthropic.pas src/code888.provider.assemble.pas src/code888.provider.catalog.pas src/code888.provider.coremapping.pas src/code888.provider.fake.pas src/code888.provider.gateway.pas src/code888.provider.grok.pas src/code888.provider.http.pas src/code888.provider.model.pas src/code888.provider.openai.pas src/code888.provider.pas src/code888.provider.replay.pas src/code888.provider.reqmapping.pas src/code888.provider.responses.pas src/code888.provider.retry.pas src/code888.provider.routing.pas src/code888.provider.sampling.pas src/code888.provider.sse.pas src/code888.provider.transport.pas src/code888.provider.types.pas src/code888.provider.usage.pas src/code888.runtime.activity.pas src/code888.runtime.breakpoint.pas src/code888.runtime.budget.pas src/code888.runtime.cluster.pas src/code888.runtime.compact.pas src/code888.runtime.config.pas src/code888.runtime.confirmctx.pas src/code888.runtime.env.pas src/code888.runtime.hosts.pas src/code888.runtime.inbox.pas src/code888.runtime.jobs.pas src/code888.runtime.journal.pas src/code888.runtime.ops.pas src/code888.runtime.outcome.pas src/code888.runtime.pas src/code888.runtime.pool.pas src/code888.runtime.ports.pas src/code888.runtime.queue.pas src/code888.runtime.request.pas src/code888.runtime.retry.pas src/code888.runtime.sched.pas src/code888.runtime.state.pas src/code888.runtime.steer.pas src/code888.runtime.subagent.pas src/code888.runtime.subagent.seeds.pas src/code888.runtime.tooljournal.pas src/code888.runtime.turn.filelane.pas src/code888.runtime.turn.pas src/code888.runtime.usage.pas src/code888.runtime.workflow.exec.pas src/code888.runtime.workflow.pas src/code888.runtime.workflow.run.pas src/code888.runtime.workflow.spec.pas src/code888.secrets.pas src/code888.server.activity.pas src/code888.server.agent.documents.pas src/code888.server.agent.pas src/code888.server.approval.pas src/code888.server.auth.pas src/code888.server.bg.intf.pas src/code888.server.bg.pas src/code888.server.breakpoint.pas src/code888.server.client.pas src/code888.server.commands.pas src/code888.server.conn.pas src/code888.server.daemon.pas src/code888.server.diag.pas src/code888.server.discover.pas src/code888.server.eventhub.pas src/code888.server.eventstream.pas src/code888.server.facade.pas src/code888.server.gate.pas src/code888.server.http.pas src/code888.server.ide.pas src/code888.server.lifecycle.pas src/code888.server.notify.pas src/code888.server.opid.pas src/code888.server.relay.audit.pas src/code888.server.relay.envelope.pas src/code888.server.relay.link.pas src/code888.server.relay.pas src/code888.server.relay.stats.pas src/code888.server.rpc.pas src/code888.server.schema.pas src/code888.server.sessions.pas src/code888.server.signals.pas src/code888.server.superset.pas src/code888.server.tcprpc.pas src/code888.server.transport.pas src/code888.server.udsrpc.pas src/code888.server.web.pas src/code888.session.checkpoint.pas src/code888.session.core.pas src/code888.session.cursor.pas src/code888.session.export.pas src/code888.session.flightrec.pas src/code888.session.gc.pas src/code888.session.index.pas src/code888.session.integrity.pas src/code888.session.migration.pas src/code888.session.pas src/code888.session.phase.pas src/code888.session.project.pas src/code888.session.pure.pas src/code888.session.replayindex.pas src/code888.shared.consent.pas src/code888.shared.jsonscalar.pas src/code888.shared.permissionprofile.pas src/code888.shared.redact.pas src/code888.shared.shell.pas src/code888.shared.text.pas src/code888.shared.textfit.pas src/code888.shared.tokens.pas src/code888.tools.assemble.pas src/code888.tools.base.pas src/code888.tools.errors.pas src/code888.tools.exec.pas src/code888.tools.fetch.pas src/code888.tools.filechanges.pas src/code888.tools.flock.pas src/code888.tools.fs.pas src/code888.tools.fuzzy.pas src/code888.tools.git.pas src/code888.tools.k8.pas src/code888.tools.lsp.codec.pas src/code888.tools.lsp.pas src/code888.tools.mcp.config.pas src/code888.tools.mcp.oauth.pas src/code888.tools.mcp.pas src/code888.tools.mcp.runtime.pas src/code888.tools.mcp.store.pas src/code888.tools.mcp.wire.pas src/code888.tools.media.pas src/code888.tools.meta.pas src/code888.tools.pas src/code888.tools.patch.pas src/code888.tools.pipeline.pas src/code888.tools.planmode.pas src/code888.tools.question.pas src/code888.tools.registry.pas src/code888.tools.search.pas src/code888.tools.skill.pas src/code888.tools.truncate.pas src/code888.tools.validate.pas src/code888.tui.app.pas src/code888.tui.app.status.pas src/code888.tui.app.view.pas src/code888.tui.blockrender.pas src/code888.tui.clipimage.pas src/code888.tui.cliptext.pas src/code888.tui.complete.pas src/code888.tui.dirty.pas src/code888.tui.editor.ai.context.pas src/code888.tui.editor.ai.patch.pas src/code888.tui.editor.ai.queue.pas src/code888.tui.editor.ai.review.pas src/code888.tui.editor.blame.pas src/code888.tui.editor.buffers.pas src/code888.tui.editor.command.pas src/code888.tui.editor.complete.pas src/code888.tui.editor.completion.ui.pas src/code888.tui.editor.decor.pas src/code888.tui.editor.diagnostics.pas src/code888.tui.editor.diff.semantic.pas src/code888.tui.editor.diskdiff.pas src/code888.tui.editor.doc.pas src/code888.tui.editor.document.pas src/code888.tui.editor.encoding.pas src/code888.tui.editor.find.pas src/code888.tui.editor.findbar.pas src/code888.tui.editor.findbar.ui.pas src/code888.tui.editor.fold.pas src/code888.tui.editor.foldkeys.pas src/code888.tui.editor.gitmark.pas src/code888.tui.editor.gutter.pas src/code888.tui.editor.highlight.pas src/code888.tui.editor.keytables.pas src/code888.tui.editor.lsp.actions.pas src/code888.tui.editor.lsp.complete.pas src/code888.tui.editor.lsp.edits.pas src/code888.tui.editor.lsp.hover.pas src/code888.tui.editor.lsp.hover.state.pas src/code888.tui.editor.lsp.locations.pas src/code888.tui.editor.lsp.overlay.state.pas src/code888.tui.editor.lsp.pas src/code888.tui.editor.lsp.reference.state.pas src/code888.tui.editor.lsp.requests.pas src/code888.tui.editor.lsp.semantics.pas src/code888.tui.editor.lsp.signature.state.pas src/code888.tui.editor.lsp.symbols.pas src/code888.tui.editor.merge3.pas src/code888.tui.editor.mouse.pas src/code888.tui.editor.multi.pas src/code888.tui.editor.multictl.pas src/code888.tui.editor.navkey.pas src/code888.tui.editor.navstate.pas src/code888.tui.editor.options.pas src/code888.tui.editor.pair.pas src/code888.tui.editor.pas src/code888.tui.editor.problems.pas src/code888.tui.editor.recovery.pas src/code888.tui.editor.view.pas src/code888.tui.editor.wrap.pas src/code888.tui.escape.pas src/code888.tui.facade.pas src/code888.tui.filepane.pas src/code888.tui.foldpersist.pas src/code888.tui.img.pas src/code888.tui.input.pas src/code888.tui.keybinds.pas src/code888.tui.launch.pas src/code888.tui.launch.policy.pas src/code888.tui.layout.pas src/code888.tui.lex.pas src/code888.tui.link.pas src/code888.tui.loop.pas src/code888.tui.loop.services.pas src/code888.tui.lsp.bridge.pas src/code888.tui.memo.pas src/code888.tui.memostore.pas src/code888.tui.mermaid.canvas.pas src/code888.tui.mermaid.draw.pas src/code888.tui.mermaid.graph.pas src/code888.tui.mermaid.layout.pas src/code888.tui.mermaid.model.pas src/code888.tui.mermaid.pas src/code888.tui.mermaid.render.pas src/code888.tui.mermaid.worker.pas src/code888.tui.modal.pas src/code888.tui.motion.pas src/code888.tui.port.pas src/code888.tui.render.pas src/code888.tui.render.row.pas src/code888.tui.review.pas src/code888.tui.rowrender.pas src/code888.tui.runtimeport.cells.pas src/code888.tui.runtimeport.pas src/code888.tui.scroll.pas src/code888.tui.scrollback.layout.pas src/code888.tui.scrollback.mermaid.pas src/code888.tui.scrollback.model.pas src/code888.tui.scrollback.projection.pas src/code888.tui.scrollback.types.pas src/code888.tui.scrollback.viewport.pas src/code888.tui.selection.pas src/code888.tui.session.clipboard.pas src/code888.tui.session.clipop.pas src/code888.tui.session.commands.pas src/code888.tui.session.completion.pas src/code888.tui.session.composer.pas src/code888.tui.session.confirm.prompt.pas src/code888.tui.session.confirm.types.pas src/code888.tui.session.derive.pas src/code888.tui.session.editor.pas src/code888.tui.session.escarm.pas src/code888.tui.session.export.pas src/code888.tui.session.filepane.pas src/code888.tui.session.fold.pas src/code888.tui.session.frame.pas src/code888.tui.session.input.pas src/code888.tui.session.keyroute.pas src/code888.tui.session.lsp.pas src/code888.tui.session.memoctl.pas src/code888.tui.session.mermaid.pas src/code888.tui.session.navring.pas src/code888.tui.session.nodemodal.pas src/code888.tui.session.pas src/code888.tui.session.paste.pas src/code888.tui.session.picker.pas src/code888.tui.session.pickerctl.pas src/code888.tui.session.pointerctl.pas src/code888.tui.session.review.pas src/code888.tui.session.state.pas src/code888.tui.session.statusbar.pas src/code888.tui.session.stream.pas src/code888.tui.session.subviews.pas src/code888.tui.session.tree.pas src/code888.tui.session.view.anim.pas src/code888.tui.session.view.commands.pas src/code888.tui.session.view.confirm.pas src/code888.tui.session.view.coord.pas src/code888.tui.session.view.fold.pas src/code888.tui.session.view.frame.pas src/code888.tui.session.view.geom.pas src/code888.tui.session.view.hover.pas src/code888.tui.session.view.image.pas src/code888.tui.session.view.lspinfo.pas src/code888.tui.session.view.modal.pas src/code888.tui.session.view.panel.pas src/code888.tui.session.view.picker.pas src/code888.tui.session.view.problems.pas src/code888.tui.session.view.review.pas src/code888.tui.session.view.seam.pas src/code888.tui.session.view.sel.pas src/code888.tui.session.view.slash.pas src/code888.tui.session.view.status.pas src/code888.tui.session.view.subview.pas src/code888.tui.sessiontree.pas src/code888.tui.sessiontree.view.pas src/code888.tui.settings.pas src/code888.tui.slash.pas src/code888.tui.statusproc.pas src/code888.tui.syntax.pas src/code888.tui.terminal.fix.pas src/code888.tui.terminal.pas src/code888.tui.terminal.runtime.pas src/code888.tui.theme.pas src/code888.tui.themeconfig.pas src/code888.tui.tree.nav.pas src/code888.tui.tree.pas src/code888.tui.udssnap.pas src/code888.version.pas src/code888.workspace.core.pas src/code888.workspace.git.pas src/code888.workspace.permission.accepts.pas src/code888.workspace.permission.gitrisk.pas src/code888.workspace.permission.pas src/code888.workspace.restore.pas src/code888.workspace.worktree.guard.pas src/code888.workspace.worktree.pas src/code888.workspace.worktree.store.pas src/code888.workspace.worktree.util.pas
+SKIP code888 (incremental, fingerprint match)
+python3 scripts/check_web_ui.py
+PASS: /readyz 200 (same port as /ui/*)
+PASS: /ui 200 html (status=200 ctype='text/html; charset=utf-8')
+PASS: /ui/ 200 html (status=200 ctype='text/html; charset=utf-8')
+PASS: /ui/index.html 200 html (status=200 ctype='text/html; charset=utf-8')
+PASS: /ui/chat 200 html (status=200 ctype='text/html; charset=utf-8')
+PASS: /ui/approve 200 html (status=200 ctype='text/html; charset=utf-8')
+PASS: /ui/manifest.webmanifest start_url=/ui/ (status=200)
+PASS: /ui/sw.js 200 javascript (status=200)
+PASS: web ui gate green (PWA mounted on the daemon HTTP surface)
+python3 scripts/gen_config_docs.py --bin /home/dtamade/projects/code888/build/bin/code888 --check
+PASS: check-config-docs (94 keys, 34 extended)
+python3 scripts/gen_protocol_docs.py --bin /home/dtamade/projects/code888/build/bin/code888 --check
+PASS: protocol schema doc in sync (41 methods, protocol 1)
+python3 scripts/gen_error_docs.py --bin /home/dtamade/projects/code888/build/bin/code888 --check
+PASS: error catalog in sync (22 codes)
+python3 scripts/check_daemon_lifecycle.py /home/dtamade/projects/code888/build/bin/code888
+PASS: check-daemon-lifecycle
+PASS: check-install-channels (static)
+PASS: check-cli-docs (zero drift, documented commands valid)
+PASS: check-cli-docs (zero drift + 2 negative controls red)
+python3 scripts/check_usage.py /home/dtamade/projects/code888/build/bin/code888
+PASS: check-usage (fake usage, twice-run JSON identity, unknown, error paths)
+python3 scripts/check_bg.py /home/dtamade/projects/code888/build/bin/code888
+PASS: check-bg (start/list/attach/logs/respawn/stop/rm, restart journal, cap, negative controls)
+python3 scripts/check_acp.py /home/dtamade/projects/code888/build/bin/code888
+ok: acp approve
+ok: acp reject
+ok: acp cancel
+ok: acp new-during-prompt
+ok: acp load-restore
+ok: acp close-lifecycle
+ok: acp eof-pending
+ok: acp negative
+PASS: check-acp (initialize/new/stream/permission/load/cancel/fresh-load/session-race/close-lifecycle/eof-pending/errors)
+
+
+=== Additional plan gates (CLI contract/docs truth/core) rc0 ===
+core src         : /home/dtamade/projects/nextPas/core/src
+checkout rev     : 29afb32fbeee6a8fd7976f49d2c92e199353071f
+checkout branch  : main (date 2026-12-11)
+src dirty files  : 0
+vs origin/main   : behind 0 / ahead 2
+recorded rev     : 6ddde041c509efbacfa5543f21802eede0825d00 (2026-12-08)
+note: checkout != recorded rev (expected: record = last verified point; refresh after a green FULL run: make core-record)
+capabilities     : checked 233 (units 119 + symbols 114, scan units+symbols), missing 0
+check-core: PASS (follow latest main; checkout 29afb32fbeee6a8fd7976f49d2c92e199353071f [main] @ 2026-12-11, src dirty 0; record 6ddde041c509efbacfa5543f21802eede0825d00; capabilities checked 233 = units 119 + symbols 114 [scan units+symbols], missing 0)
+sh scripts/compile-pas.sh code888 /home/dtamade/projects/code888/build/bin/code888 /home/dtamade/projects/code888/programs/code888.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/lib -FE/home/dtamade/projects/code888/build/bin -Fu/home/dtamade/projects/code888/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/generated -Fi/home/dtamade/projects/code888/src -Fi/home/dtamade/projects/nextPas/core/src -- programs/code888.lpr src/code888.acp.host.pas src/code888.acp.protocol.pas src/code888.auth.pas src/code888.buildinfo.inc src/code888.cli.acpops.pas src/code888.cli.analyze.pas src/code888.cli.authops.pas src/code888.cli.base.pas src/code888.cli.bgops.pas src/code888.cli.configops.pas src/code888.cli.daemon.pas src/code888.cli.daemonstatus.pas src/code888.cli.errorsops.pas src/code888.cli.format.pas src/code888.cli.initops.pas src/code888.cli.mcp.pas src/code888.cli.modelsops.pas src/code888.cli.parse.pas src/code888.cli.pas src/code888.cli.serverops.pas src/code888.cli.sessionops.pas src/code888.cli.support.pas src/code888.cli.usageops.pas src/code888.cli.workflow.pas src/code888.cli.worktreeops.pas src/code888.config.pas src/code888.context.prompt.pas src/code888.diag.profile.pas src/code888.errors.pas src/code888.hooks.pas src/code888.lsp.client.pas src/code888.lsp.transport.pas src/code888.permission.policy.pas src/code888.promptlib.pas src/code888.protocol.codec.pas src/code888.protocol.filechanges.pas src/code888.protocol.fold.pas src/code888.protocol.pas src/code888.protocol.types.pas src/code888.protocol.validate.pas src/code888.provider.adaptercommon.pas src/code888.provider.agentbridge.pas src/code888.provider.anthropic.pas src/code888.provider.assemble.pas src/code888.provider.catalog.pas src/code888.provider.coremapping.pas src/code888.provider.fake.pas src/code888.provider.gateway.pas src/code888.provider.grok.pas src/code888.provider.http.pas src/code888.provider.model.pas src/code888.provider.openai.pas src/code888.provider.pas src/code888.provider.replay.pas src/code888.provider.reqmapping.pas src/code888.provider.responses.pas src/code888.provider.retry.pas src/code888.provider.routing.pas src/code888.provider.sampling.pas src/code888.provider.sse.pas src/code888.provider.transport.pas src/code888.provider.types.pas src/code888.provider.usage.pas src/code888.runtime.activity.pas src/code888.runtime.breakpoint.pas src/code888.runtime.budget.pas src/code888.runtime.cluster.pas src/code888.runtime.compact.pas src/code888.runtime.config.pas src/code888.runtime.confirmctx.pas src/code888.runtime.env.pas src/code888.runtime.hosts.pas src/code888.runtime.inbox.pas src/code888.runtime.jobs.pas src/code888.runtime.journal.pas src/code888.runtime.ops.pas src/code888.runtime.outcome.pas src/code888.runtime.pas src/code888.runtime.pool.pas src/code888.runtime.ports.pas src/code888.runtime.queue.pas src/code888.runtime.request.pas src/code888.runtime.retry.pas src/code888.runtime.sched.pas src/code888.runtime.state.pas src/code888.runtime.steer.pas src/code888.runtime.subagent.pas src/code888.runtime.subagent.seeds.pas src/code888.runtime.tooljournal.pas src/code888.runtime.turn.filelane.pas src/code888.runtime.turn.pas src/code888.runtime.usage.pas src/code888.runtime.workflow.exec.pas src/code888.runtime.workflow.pas src/code888.runtime.workflow.run.pas src/code888.runtime.workflow.spec.pas src/code888.secrets.pas src/code888.server.activity.pas src/code888.server.agent.documents.pas src/code888.server.agent.pas src/code888.server.approval.pas src/code888.server.auth.pas src/code888.server.bg.intf.pas src/code888.server.bg.pas src/code888.server.breakpoint.pas src/code888.server.client.pas src/code888.server.commands.pas src/code888.server.conn.pas src/code888.server.daemon.pas src/code888.server.diag.pas src/code888.server.discover.pas src/code888.server.eventhub.pas src/code888.server.eventstream.pas src/code888.server.facade.pas src/code888.server.gate.pas src/code888.server.http.pas src/code888.server.ide.pas src/code888.server.lifecycle.pas src/code888.server.notify.pas src/code888.server.opid.pas src/code888.server.relay.audit.pas src/code888.server.relay.envelope.pas src/code888.server.relay.link.pas src/code888.server.relay.pas src/code888.server.relay.stats.pas src/code888.server.rpc.pas src/code888.server.schema.pas src/code888.server.sessions.pas src/code888.server.signals.pas src/code888.server.superset.pas src/code888.server.tcprpc.pas src/code888.server.transport.pas src/code888.server.udsrpc.pas src/code888.server.web.pas src/code888.session.checkpoint.pas src/code888.session.core.pas src/code888.session.cursor.pas src/code888.session.export.pas src/code888.session.flightrec.pas src/code888.session.gc.pas src/code888.session.index.pas src/code888.session.integrity.pas src/code888.session.migration.pas src/code888.session.pas src/code888.session.phase.pas src/code888.session.project.pas src/code888.session.pure.pas src/code888.session.replayindex.pas src/code888.shared.consent.pas src/code888.shared.jsonscalar.pas src/code888.shared.permissionprofile.pas src/code888.shared.redact.pas src/code888.shared.shell.pas src/code888.shared.text.pas src/code888.shared.textfit.pas src/code888.shared.tokens.pas src/code888.tools.assemble.pas src/code888.tools.base.pas src/code888.tools.errors.pas src/code888.tools.exec.pas src/code888.tools.fetch.pas src/code888.tools.filechanges.pas src/code888.tools.flock.pas src/code888.tools.fs.pas src/code888.tools.fuzzy.pas src/code888.tools.git.pas src/code888.tools.k8.pas src/code888.tools.lsp.codec.pas src/code888.tools.lsp.pas src/code888.tools.mcp.config.pas src/code888.tools.mcp.oauth.pas src/code888.tools.mcp.pas src/code888.tools.mcp.runtime.pas src/code888.tools.mcp.store.pas src/code888.tools.mcp.wire.pas src/code888.tools.media.pas src/code888.tools.meta.pas src/code888.tools.pas src/code888.tools.patch.pas src/code888.tools.pipeline.pas src/code888.tools.planmode.pas src/code888.tools.question.pas src/code888.tools.registry.pas src/code888.tools.search.pas src/code888.tools.skill.pas src/code888.tools.truncate.pas src/code888.tools.validate.pas src/code888.tui.app.pas src/code888.tui.app.status.pas src/code888.tui.app.view.pas src/code888.tui.blockrender.pas src/code888.tui.clipimage.pas src/code888.tui.cliptext.pas src/code888.tui.complete.pas src/code888.tui.dirty.pas src/code888.tui.editor.ai.context.pas src/code888.tui.editor.ai.patch.pas src/code888.tui.editor.ai.queue.pas src/code888.tui.editor.ai.review.pas src/code888.tui.editor.blame.pas src/code888.tui.editor.buffers.pas src/code888.tui.editor.command.pas src/code888.tui.editor.complete.pas src/code888.tui.editor.completion.ui.pas src/code888.tui.editor.decor.pas src/code888.tui.editor.diagnostics.pas src/code888.tui.editor.diff.semantic.pas src/code888.tui.editor.diskdiff.pas src/code888.tui.editor.doc.pas src/code888.tui.editor.document.pas src/code888.tui.editor.encoding.pas src/code888.tui.editor.find.pas src/code888.tui.editor.findbar.pas src/code888.tui.editor.findbar.ui.pas src/code888.tui.editor.fold.pas src/code888.tui.editor.foldkeys.pas src/code888.tui.editor.gitmark.pas src/code888.tui.editor.gutter.pas src/code888.tui.editor.highlight.pas src/code888.tui.editor.keytables.pas src/code888.tui.editor.lsp.actions.pas src/code888.tui.editor.lsp.complete.pas src/code888.tui.editor.lsp.edits.pas src/code888.tui.editor.lsp.hover.pas src/code888.tui.editor.lsp.hover.state.pas src/code888.tui.editor.lsp.locations.pas src/code888.tui.editor.lsp.overlay.state.pas src/code888.tui.editor.lsp.pas src/code888.tui.editor.lsp.reference.state.pas src/code888.tui.editor.lsp.requests.pas src/code888.tui.editor.lsp.semantics.pas src/code888.tui.editor.lsp.signature.state.pas src/code888.tui.editor.lsp.symbols.pas src/code888.tui.editor.merge3.pas src/code888.tui.editor.mouse.pas src/code888.tui.editor.multi.pas src/code888.tui.editor.multictl.pas src/code888.tui.editor.navkey.pas src/code888.tui.editor.navstate.pas src/code888.tui.editor.options.pas src/code888.tui.editor.pair.pas src/code888.tui.editor.pas src/code888.tui.editor.problems.pas src/code888.tui.editor.recovery.pas src/code888.tui.editor.view.pas src/code888.tui.editor.wrap.pas src/code888.tui.escape.pas src/code888.tui.facade.pas src/code888.tui.filepane.pas src/code888.tui.foldpersist.pas src/code888.tui.img.pas src/code888.tui.input.pas src/code888.tui.keybinds.pas src/code888.tui.launch.pas src/code888.tui.launch.policy.pas src/code888.tui.layout.pas src/code888.tui.lex.pas src/code888.tui.link.pas src/code888.tui.loop.pas src/code888.tui.loop.services.pas src/code888.tui.lsp.bridge.pas src/code888.tui.memo.pas src/code888.tui.memostore.pas src/code888.tui.mermaid.canvas.pas src/code888.tui.mermaid.draw.pas src/code888.tui.mermaid.graph.pas src/code888.tui.mermaid.layout.pas src/code888.tui.mermaid.model.pas src/code888.tui.mermaid.pas src/code888.tui.mermaid.render.pas src/code888.tui.mermaid.worker.pas src/code888.tui.modal.pas src/code888.tui.motion.pas src/code888.tui.port.pas src/code888.tui.render.pas src/code888.tui.render.row.pas src/code888.tui.review.pas src/code888.tui.rowrender.pas src/code888.tui.runtimeport.cells.pas src/code888.tui.runtimeport.pas src/code888.tui.scroll.pas src/code888.tui.scrollback.layout.pas src/code888.tui.scrollback.mermaid.pas src/code888.tui.scrollback.model.pas src/code888.tui.scrollback.projection.pas src/code888.tui.scrollback.types.pas src/code888.tui.scrollback.viewport.pas src/code888.tui.selection.pas src/code888.tui.session.clipboard.pas src/code888.tui.session.clipop.pas src/code888.tui.session.commands.pas src/code888.tui.session.completion.pas src/code888.tui.session.composer.pas src/code888.tui.session.confirm.prompt.pas src/code888.tui.session.confirm.types.pas src/code888.tui.session.derive.pas src/code888.tui.session.editor.pas src/code888.tui.session.escarm.pas src/code888.tui.session.export.pas src/code888.tui.session.filepane.pas src/code888.tui.session.fold.pas src/code888.tui.session.frame.pas src/code888.tui.session.input.pas src/code888.tui.session.keyroute.pas src/code888.tui.session.lsp.pas src/code888.tui.session.memoctl.pas src/code888.tui.session.mermaid.pas src/code888.tui.session.navring.pas src/code888.tui.session.nodemodal.pas src/code888.tui.session.pas src/code888.tui.session.paste.pas src/code888.tui.session.picker.pas src/code888.tui.session.pickerctl.pas src/code888.tui.session.pointerctl.pas src/code888.tui.session.review.pas src/code888.tui.session.state.pas src/code888.tui.session.statusbar.pas src/code888.tui.session.stream.pas src/code888.tui.session.subviews.pas src/code888.tui.session.tree.pas src/code888.tui.session.view.anim.pas src/code888.tui.session.view.commands.pas src/code888.tui.session.view.confirm.pas src/code888.tui.session.view.coord.pas src/code888.tui.session.view.fold.pas src/code888.tui.session.view.frame.pas src/code888.tui.session.view.geom.pas src/code888.tui.session.view.hover.pas src/code888.tui.session.view.image.pas src/code888.tui.session.view.lspinfo.pas src/code888.tui.session.view.modal.pas src/code888.tui.session.view.panel.pas src/code888.tui.session.view.picker.pas src/code888.tui.session.view.problems.pas src/code888.tui.session.view.review.pas src/code888.tui.session.view.seam.pas src/code888.tui.session.view.sel.pas src/code888.tui.session.view.slash.pas src/code888.tui.session.view.status.pas src/code888.tui.session.view.subview.pas src/code888.tui.sessiontree.pas src/code888.tui.sessiontree.view.pas src/code888.tui.settings.pas src/code888.tui.slash.pas src/code888.tui.statusproc.pas src/code888.tui.syntax.pas src/code888.tui.terminal.fix.pas src/code888.tui.terminal.pas src/code888.tui.terminal.runtime.pas src/code888.tui.theme.pas src/code888.tui.themeconfig.pas src/code888.tui.tree.nav.pas src/code888.tui.tree.pas src/code888.tui.udssnap.pas src/code888.version.pas src/code888.workspace.core.pas src/code888.workspace.git.pas src/code888.workspace.permission.accepts.pas src/code888.workspace.permission.gitrisk.pas src/code888.workspace.permission.pas src/code888.workspace.restore.pas src/code888.workspace.worktree.guard.pas src/code888.workspace.worktree.pas src/code888.workspace.worktree.store.pas src/code888.workspace.worktree.util.pas
+SKIP code888 (incremental, fingerprint match)
+python3 scripts/check_cli_contract.py
+check_cli_contract: --format 支持矩阵
+check_cli_contract: --format 位置无关
+check_cli_contract: --format 缺值
+check_cli_contract: 退出码分类
+check_cli_contract: verify 修复旗标互斥/重复
+check_cli_contract: verify 修复模式 json 单文档 / ok 同源
+check_cli_contract: verify 修复资格/六面同源（R922）
+check_cli_contract: config cvStrArray 类型门（R923）
+check_cli_contract: 坏配置自救（LR-31）
+check_cli_contract: models 目录（A03a）
+check_cli_contract: auth login/status/logout（A01）
+check_cli_contract: init 非交互（A04）
+
+PASS: check_cli_contract (193 项全一致)
+PASS: check-docs-truth
+make: 对“check-core”无需做任何事。
+
+
+=== Real binary twice-run identity, inherited default environment ===
+{
+  "version": {
+    "command": "build/bin/code888 version --format json",
+    "rc": [
+      0,
+      0
+    ],
+    "byte_identical": true,
+    "sha256": "f78ca69314e8957010d4351e8b1e5b936f6cbe9b423de38e2c12f22d8b34533a",
+    "json": {
+      "name": "code888",
+      "version": "0.3.0",
+      "channel": "dev",
+      "commit": "de06cb378099ad965534d7c9dad982055f0bc2f5",
+      "commit_short": "de06cb378099",
+      "core_rev": "29afb32fbeee6a8fd7976f49d2c92e199353071f",
+      "core_short": "29afb32fbeee",
+      "fpc": "3.3.1",
+      "build_date": "2026-12-10",
+      "dirty": false
+    }
+  },
+  "usage": {
+    "command": "build/bin/code888 usage --format json",
+    "rc": [
+      0,
+      0
+    ],
+    "byte_identical": true,
+    "sha256": "133cba2906be0d64b940dc2211066dae56eb461a45c85bd5401944d950802cc1",
+    "json": {
+      "schema": "code888.usage.v1",
+      "session": "cli-analyze",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "total_tokens": 0,
+      "non_cached_input_tokens": 0,
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 0,
+      "reasoning_tokens": 0,
+      "cost_nanos": 0,
+      "cost_source": "unknown",
+      "turns": 0,
+      "unknown": true,
+      "budget_known": false,
+      "budget_remaining_tokens": 0,
+      "budget_remaining_tools": 0,
+      "budget_tokens_used": 0,
+      "budget_tools_used": 0,
+      "budget_tokens_limit": 0,
+      "budget_tools_limit": 0
+    }
+  },
+  "environment": "inherited defaults; no HOME/CODE888_HOME/cache/config/dependency overrides",
+  "when": "2026-12-11T04:59:24.938133+08:00"
+}
+
+
+=== Five skeptic findings: current-tree dispositions ===
+1. session cancel permission scope fixed29110fa7: FPendingSessionId registered in Ask,
+   checked under PendingMu in ResolvePendingCancel. Two-session test:
+   tests/server/test_acp.lpr::TestCancelOtherSessionPermission (this original full: ACP14/0/0).
+2. host session map fixed29110fa7: heap TAcpSession objects; mutex-protected Find/AddSession/
+   CloseSession; real scenario_new_during_prompt passed in independent check.
+3. fresh process disk restore: scripts/check_acp.py::scenario_load_restore closes seed
+   process, then creates fresh Client for session/load, another fresh Client for resume;
+   post-load/resume prompt pass; actual load-restore scenario passed in check.
+4. docs/cli/CONTRACT.md:105 / README.md:107 and check_cli_contract.py describe/accept shipped
+   tools/permission/streaming/resume; full check-cli-docs zero drift +2 negative controls red,
+   independent check_cli_contract193 all consistent. Old 'tools off' claim retired.
+5. progress.md historical line19302 records48581978779/9de83571 success. Current plan-named
+   audit/delivery captures carry current W1 DONE/BLOCKED and next debt; latest CI stays historical.
+   No new CI success is attributed to de06cb37.
+Source details/earlier fixed-path evidence also committed: iacp-c-slice.log,
+iacp-close.log, iacp-eof.log in this same directory. Full raw audit retained externally.
+
+=== Next actionable product debt remains I01a-d4 OPEN ===
+Problem: tools.flock::PatchFirstPath only first nondevnull+++; deletion has zero lock;
+runtime.turn.filelane::FileLaneAcquireBudget passes lexical path without LogicalRoot identity.
+First tools slice: reuse ParseUnifiedPatch for all actual targets (delete old path),
+create/update/delete/duplicate/bad-input test-first; then runtime full-root path identity,
+sorted dedup acquire with one remaining budget and cancellation/failure cleanup; two-session
+barrier gates for shared later targets/deletion/relative-absolute aliases/different roots.
+Full card docs/remediation.md; ROADMAP next row/progress R20 point to it.
+ACP diff/Zed cancel+restore/delete OPEN; D01b release-assets and E02 manifest prerequisites BLOCKED.
+
+Final disposition: full make test rc2 remains an acceptance limitation; full check rc0,
+failing suite targeted151/0/0, CLI193 pass, real version/usage twice identical.
+
+=== Evidence-only docs update validation ===
+make docs-check check-docs-truth -> rc0; relative links OK, gen4318, docs truth PASS.
+git diff --check -> rc0. No behavior/interface/config changes; CHANGELOG behavior entries unchanged.
