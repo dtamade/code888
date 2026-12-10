@@ -548,7 +548,8 @@ end;
 procedure TestTurnFileLaneRead; forward;
 
 { T-5：临时目录登记（同 T-1..T-4 单源纪律）。file-lane 夹具目录此前从不删除
-  ——实测单跑残留 1 个；只清本进程登记过的路径。 }
+  ——实测单跑残留 1 个；只清本进程登记过的路径。
+  根路径经 GetTempDir（TMPDIR 优先，共享 /tmp 满时门测仍可跑）。 }
 var
   GTestTempPaths: array of string;
 
@@ -872,11 +873,11 @@ begin
   CheckTrue(RegisterPhase3Tools, 'register phase3');
   Rt.SetTools(ListToolSpecs);
   PermCtx := DefaultPermissionContext;
-  PermCtx.LogicalRoot := '/tmp';
+  PermCtx.LogicalRoot := GetTempDir;
   PermCtx.Trusted := True;
   Rt.Assembly.SetPermissionContext(PermCtx);
   ToolCtx := Default(TToolContext);
-  ToolCtx.LogicalRoot := '/tmp';
+  ToolCtx.LogicalRoot := GetTempDir;
   Rt.Assembly.SetToolContext(ToolCtx);
   Rt.SetProvider(Prov);
   JobsConfirmCount := 0;
@@ -990,8 +991,8 @@ var
   TRs: TToolResultArray;
   R_, Q_, P_: Integer;
 begin
-  Root := TrackTempPath('/tmp/code888-filelane-' +
-    IntToStr(GetTickCount64 mod 1000000) + '-' + IntToStr(GetTickCount64));
+  Root := TrackTempPath(PathJoin2(GetTempDir, 'code888-filelane-' +
+    IntToStr(GetTickCount64 mod 1000000) + '-' + IntToStr(GetTickCount64)));
   ForceDirectories(Root);
   Sess := TSession.Create('file-lane');
   Rt := TRuntime.Create;
