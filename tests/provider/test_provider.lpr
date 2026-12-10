@@ -85,6 +85,11 @@ uses
     3. OnStreamEnd fires EXACTLY once: it is the liveness contract the
        turn resumes from, so a miss would hang the turn. }
 const
+  kDisplayFileFacts = '{"files":[{"path":"display-only.txt","action":"update",' +
+    '"old_known":true,"new_known":true,"old_text":"private-before-image",' +
+    '"new_text":"private-after-image","truncated":false}],"omitted":0}';
+
+const
   K70_SLOW_MS = 300;          { total stream duration }
   K70_RETURN_BOUND_MS = 80;   { caller must be back well before the stream ends }
   K70_WAIT_BOUND_MS = 5000;   { generous ceiling for the whole stream }
@@ -1082,6 +1087,7 @@ begin
   Parts[0] := MakeToolUsePart(Call);
   Msgs[1] := MakeMessage('a1', mrAssistant, Parts);
   Res := MakeToolResultOkText('call_w1', 'sunny 72F');
+  Res.FileChanges := TOwnedJson(kDisplayFileFacts);
   SetLength(Parts, 1);
   Parts[0] := MakeToolResultPart(Res);
   Msgs[2] := MakeMessage('t1', mrTool, Parts);
@@ -1102,6 +1108,9 @@ begin
   CheckTrue(Pos('"tool_call_id"', Body) > 0, 'tool_call_id');
   CheckTrue(Pos('"role":"tool"', Body) > 0, 'role tool');
   CheckTrue(Pos('sunny 72F', Body) > 0, 'result content');
+  CheckFalse(Pos('private-before-image', Body) > 0, 'display before image stays local');
+  CheckFalse(Pos('private-after-image', Body) > 0, 'display after image stays local');
+  CheckFalse(Pos('file_changes', Body) > 0, 'display facts excluded from model wire');
   CheckTrue(Pos('"type":"function"', Body) > 0, 'function type');
   { arguments 经 B.Str 转义后含转义引号 }
   CheckTrue(Pos('city', Body) > 0, 'args city key present');
@@ -1212,6 +1221,7 @@ begin
   Parts[0] := MakeToolUsePart(Call);
   Msgs[1] := MakeMessage('a1', mrAssistant, Parts);
   Res := MakeToolResultOkText('toolu_99', 'rain 55F');
+  Res.FileChanges := TOwnedJson(kDisplayFileFacts);
   SetLength(Parts, 1);
   Parts[0] := MakeToolResultPart(Res);
   Msgs[2] := MakeMessage('t1', mrTool, Parts);
@@ -1229,6 +1239,9 @@ begin
   CheckTrue(Pos('"tool_use_id"', Body) > 0, 'tool_use_id field');
   CheckTrue(Pos('"tool_use_id":"toolu_99"', Body) > 0, 'tool_use_id value');
   CheckTrue(Pos('rain 55F', Body) > 0, 'result text');
+  CheckFalse(Pos('private-before-image', Body) > 0, 'display before image stays local');
+  CheckFalse(Pos('private-after-image', Body) > 0, 'display after image stays local');
+  CheckFalse(Pos('file_changes', Body) > 0, 'display facts excluded from model wire');
   CheckTrue(Pos('"max_tokens":1024', Body) > 0, 'max_tokens');
   CheckTrue(Pos('/v1/messages', Mock.LastRequest.URL) > 0, 'url');
   { mrTool 映射为 user + tool_result，不是纯文本糊弄 }

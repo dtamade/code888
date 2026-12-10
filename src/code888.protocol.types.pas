@@ -159,6 +159,19 @@ type
     Status: TToolStatus;
   end;
 
+  TFileChangeAction = (fcaCreate, fcaUpdate, fcaDelete);
+  TFileChange = record
+    Path: string;
+    Action: TFileChangeAction;
+    OldKnown, NewKnown: Boolean;
+    OldText, NewText: string;
+    Truncated: Boolean;
+  end;
+  TFileChanges = record
+    Files: array of TFileChange;
+    Omitted: Integer;
+  end;
+
   TToolResult = record
     Id: string;
     Ok: Boolean;
@@ -166,6 +179,7 @@ type
     Output: TOwnedJson;  { trbJson }
     Text: string;        { trbText }
     Error: string;       { Ok=false / trbError；须含阶段前缀 }
+    FileChanges: TOwnedJson; { Immutable display facts; empty = absent. }
   end;
 
   TToolSpec = record
@@ -775,6 +789,7 @@ begin
   R.Output := '';
   R.Text := '';
   R.Error := '';
+  R.FileChanges := '';
 end;
 
 procedure ClearPartPayload(var P: TPart);
@@ -916,6 +931,7 @@ end;
 function MakeToolResultOkJson(const AId: string;
   const AOutput: TOwnedJson): TToolResult;
 begin
+  Result.FileChanges := '';
   Result.Id := AId;
   Result.Ok := True;
   Result.BodyKind := trbJson;
@@ -926,6 +942,7 @@ end;
 
 function MakeToolResultOkText(const AId, AText: string): TToolResult;
 begin
+  Result.FileChanges := '';
   Result.Id := AId;
   Result.Ok := True;
   Result.BodyKind := trbText;
@@ -937,6 +954,7 @@ end;
 function MakeToolResultError(const AId: string; AStage: TErrorStage;
   const AMsg: string): TToolResult;
 begin
+  Result.FileChanges := '';
   Result.Id := AId;
   Result.Ok := False;
   Result.BodyKind := trbError;

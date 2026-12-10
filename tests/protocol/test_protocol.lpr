@@ -14,7 +14,8 @@ uses
   nextpas.core.text.view,
   code888.protocol,
   code888.protocol.types,
-  code888.protocol.codec;
+  code888.protocol.codec,
+  code888.protocol.filechanges;
 
 var
   T: TTestSuite;
@@ -2378,6 +2379,214 @@ begin
   CheckEqual(Int64(Ord(ekiOther)), Int64(Ord(Env.KindId)), 'unlisted kind');
 end;
 
+function ExampleFileChanges: TFileChanges;
+begin
+  Result := Default(TFileChanges);
+  SetLength(Result.Files, 1);
+  Result.Files[0].Path := 'dir/你好.txt';
+  Result.Files[0].Action := code888.protocol.fcaUpdate;
+  Result.Files[0].OldKnown := True;
+  Result.Files[0].NewKnown := True;
+  Result.Files[0].OldText := 'before' + #10;
+  Result.Files[0].NewText := 'after' + #10;
+end;
+
+procedure TestFileChangesRoundTrip;
+var
+  C, C2: TFileChanges;
+  R: TToolResult;
+  P, P2: TPart;
+  M, M2: TMessage;
+  Json, Err: string;
+begin
+  C := ExampleFileChanges;
+  R := MakeToolResultOkText('edit-1', 'written');
+  R.FileChanges := TOwnedJson(FileChangesToJSON(C));
+  AssertOk(ValidateToolResult(R, Err), Err, 'typed mutation validates');
+  P := MakeToolResultPart(R);
+  Json := PartToJSON(P);
+  CheckContains(Json, 'file_changes', 'part carries facts');
+  AssertOk(TryPartFromJSON(Json, P2, Err), Err, 'mutation part read');
+  AssertOk(TryFileChangesFromJSON(string(P2.ToolResult.FileChanges), C2, Err), Err, 'mutation snapshot read');
+  CheckEqual(1, Length(C2.Files), 'one file');
+  CheckEqual('dir/你好.txt', C2.Files[0].Path, 'unicode path');
+  CheckEqual('before' + #10, C2.Files[0].OldText, 'before image');
+  CheckEqual('after' + #10, C2.Files[0].NewText, 'after image');
+  CheckTrue(C2.Files[0].OldKnown and C2.Files[0].NewKnown, 'complete images');
+  CheckEqual(Ord(fcaUpdate), Ord(C2.Files[0].Action), 'update action');
+  CheckContains(ToolResultToJSON(R), 'file_changes', 'standalone result shares facts writer');
+  M := MakeMessage('changes', mrTool, [P]);
+  AssertOk(TryMessageFromJSON(MessageToJSON(M), M2, Err), Err, 'message roundtrip');
+  CheckEqual(string(R.FileChanges), string(M2.Parts[0].ToolResult.FileChanges), 'message owns snapshot');
+  AssertOk(TryPartFromView(TStringView.FromStr(Json), P2, Err), Err, 'view result path');
+  CheckEqual(string(R.FileChanges), string(P2.ToolResult.FileChanges), 'view facts identical');
+end;
+
+procedure TestFileChangesCompatibilityAndCopies;
+var
+  C: TFileChanges;
+  R, CopyR: TToolResult;
+  P: TPart;
+  Json, Err: string;
+begin
+  R := MakeToolResultOkText('c', 'ok');
+  CheckEqual('{"id":"c","ok":true,"body_kind":"text","text":"ok"}', ToolResultToJSON(R), 'old result bytes');
+  CheckEqual('{"kind":"tool_result","id":"c","ok":true,"body_kind":"text","text":"ok"}', PartToJSON(MakeToolResultPart(R)), 'old part bytes');
+  AssertOk(TryPartFromJSON(PartToJSON(MakeToolResultPart(R)), P, Err), Err, 'old part loads');
+  CheckEqual('', string(P.ToolResult.FileChanges), 'missing facts remain absent');
+  C := ExampleFileChanges;
+  R.FileChanges := TOwnedJson(FileChangesToJSON(C));
+  CopyR := R;
+  C.Files[0].OldText := 'different';
+  R.FileChanges := TOwnedJson(FileChangesToJSON(C));
+  CheckContains(string(CopyR.FileChanges), 'before', 'record copy retains old facts');
+  Json := string(CopyR.FileChanges);
+  Json[1] := '[';
+  CheckEqual('{', Copy(string(CopyR.FileChanges), 1, 1), 'local string mutation is isolated');
+  R := MakeToolResultOkText('next', 'ok');
+  CheckEqual('', string(R.FileChanges), 'reused text constructor clears facts');
+  R.FileChanges := CopyR.FileChanges;
+  R := MakeToolResultOkJson('next', '{}');
+  CheckEqual('', string(R.FileChanges), 'json constructor clears facts');
+  R.FileChanges := CopyR.FileChanges;
+  R := MakeToolResultError('next', esExecuting, 'failed');
+  CheckEqual('', string(R.FileChanges), 'error constructor clears facts');
+  P := MakeToolResultPart(CopyR);
+  AssertOk(TryPartFromJSON('{"kind":"text","text":"plain"}', P, Err), Err, 'reuse part decoder');
+  CheckEqual('', string(P.ToolResult.FileChanges), 'clear payload clears facts');
+end;
+
+procedure TestFileChangesMalformed;
+const
+  Bad: array[0..12] of string = (
+    'null', '[]', '{}', '{"files":{},"omitted":0}',
+    '{"files":[],"omitted":-1}', '{"files":[],"omitted":true}',
+    '{"files":[{}],"omitted":0}',
+    '{"files":[{"path":"x","action":"move","old_known":true,"new_known":true,"old_text":"a","new_text":"b","truncated":false}],"omitted":0}',
+    '{"files":[{"path":"x","action":"update","old_known":"yes","new_known":true,"old_text":"a","new_text":"b","truncated":false}],"omitted":0}',
+    '{"files":[{"path":"x","action":"update","old_known":false,"new_known":true,"old_text":"a","new_text":"b","truncated":false}],"omitted":0}',
+    '{"files":[{"path":"x","action":"create","old_known":true,"new_known":true,"old_text":"a","new_text":"b","truncated":false}],"omitted":0}',
+    '{"files":[{"path":"x","action":"delete","old_known":true,"new_known":true,"old_text":"a","new_text":"b","truncated":false}],"omitted":0}',
+    '{"files":[{"path":"x","action":"update","old_known":true,"new_known":true,"old_text":"a","new_text":"b","truncated":true}],"omitted":0}'
+  );
+var
+  C: TFileChanges;
+  P: TPart;
+  I: Integer;
+  Err: string;
+begin
+  for I := Low(Bad) to High(Bad) do
+  begin
+    C := ExampleFileChanges;
+    CheckFalse(TryFileChangesFromJSON(Bad[I], C, Err), 'bad snapshot ' + IntToStr(I));
+    CheckTrue(Err <> '', 'bad snapshot reason');
+    CheckEqual(0, Length(C.Files), 'failed decode leaves no partial files');
+    CheckFalse(TryPartFromJSON('{"kind":"tool_result","id":"c","ok":true,"text":"ok","file_changes":' + Bad[I] + '}', P, Err), 'part rejects bad snapshot ' + IntToStr(I));
+  end;
+end;
+
+procedure TestFileChangesBounds;
+var
+  C: TFileChanges;
+  P: TPart;
+  Json, Err: string;
+  I: Integer;
+  Raised: Boolean;
+begin
+  C := ExampleFileChanges;
+  C.Files[0].OldText := StringOfChar('x', kFileChangeTextMaxBytes);
+  Json := FileChangesToJSON(C);
+  CheckTrue(ValidateFileChangesJSON(TOwnedJson(Json), Err), 'exact text limit accepted');
+  C.Files[0].OldText := C.Files[0].OldText + 'x';
+  CheckFalse(ValidateFileChanges(C, Err), 'per-side cap');
+  Raised := False;
+  try
+    Json := FileChangesToJSON(C);
+  except
+    on E: EInvalidArgument do Raised := True;
+  end;
+  CheckTrue(Raised, 'writer refuses oversized snapshot');
+  C := ExampleFileChanges;
+  C.Files[0].Path := StringOfChar('p', kFileChangePathMaxBytes + 1);
+  CheckFalse(ValidateFileChanges(C, Err), 'path cap');
+  C := ExampleFileChanges;
+  SetLength(C.Files, kFileChangesMaxFiles + 1);
+  CheckFalse(ValidateFileChanges(C, Err), 'file count cap');
+  C := ExampleFileChanges;
+  SetLength(C.Files, 3);
+  for I := 0 to High(C.Files) do
+  begin
+    C.Files[I] := C.Files[0];
+    C.Files[I].OldText := StringOfChar('a', kFileChangeTextMaxBytes);
+    C.Files[I].NewText := StringOfChar('b', kFileChangeTextMaxBytes);
+  end;
+  CheckFalse(ValidateFileChanges(C, Err), 'total payload cap');
+  Json := StringOfChar(' ', kFileChangesWireMaxBytes + 1);
+  CheckFalse(TryFileChangesFromJSON(Json, C, Err), 'wire cap before parsing');
+  CheckContains(Err, 'limit', 'wire bound reason');
+  CheckFalse(TryPartFromJSON('{"kind":"tool_result","id":"c","ok":true,' +
+    '"file_changes":{' + Json + '"files":[],"omitted":0}}', P, Err),
+    'part enforces wire limit before owned snapshot copy');
+  CheckContains(Err, 'limit', 'part wire bound reason');
+end;
+
+procedure TestFileChangesTextAndScope;
+var
+  C: TFileChanges;
+  P: TPart;
+  R: TToolResult;
+  Err: string;
+begin
+  C := ExampleFileChanges;
+  C.Files[0].NewText := 'a' + #0 + 'b';
+  CheckFalse(ValidateFileChanges(C, Err), 'NUL is binary');
+  C.Files[0].NewText := #$FF;
+  CheckFalse(ValidateFileChanges(C, Err), 'invalid UTF8');
+  C := ExampleFileChanges;
+  C.Files[0].Path := 'a' + #0 + 'b';
+  CheckFalse(ValidateFileChanges(C, Err), 'NUL path');
+  C := ExampleFileChanges;
+  R := MakeToolResultOkText('c', 'ok');
+  R.FileChanges := TOwnedJson(FileChangesToJSON(C));
+  P := MakeTextPart('text');
+  P.ToolResult.FileChanges := R.FileChanges;
+  CheckFalse(ValidatePart(P, Err), 'facts require tool-result kind');
+  CheckFalse(TryPartFromJSON('{"kind":"text","text":"x","file_changes":' + string(R.FileChanges) + '}', P, Err), 'decoder enforces facts scope');
+  R.FileChanges := 'null';
+  CheckFalse(ValidateToolResult(R, Err), 'result validator checks facts');
+end;
+
+procedure TestFileChangesPartialAndUnknown;
+var
+  C, C2: TFileChanges;
+  R: TToolResult;
+  P: TPart;
+  Err: string;
+begin
+  C := ExampleFileChanges;
+  C.Omitted := 2;
+  C.Files[0].OldKnown := False;
+  C.Files[0].OldText := '';
+  C.Files[0].Truncated := True;
+  R := MakeToolResultError('partial', esExecuting, 'second file failed');
+  R.FileChanges := TOwnedJson(FileChangesToJSON(C));
+  AssertOk(ValidateToolResult(R, Err), Err, 'failed batch keeps applied facts');
+  AssertOk(TryPartFromJSON(PartToJSON(MakeToolResultPart(R)), P, Err), Err, 'partial failure roundtrip');
+  AssertOk(TryFileChangesFromJSON(string(P.ToolResult.FileChanges), C2, Err), Err, 'partial facts read');
+  CheckFalse(C2.Files[0].OldKnown, 'unknown old image stays unknown');
+  CheckTrue(C2.Files[0].NewKnown, 'known new image stays known');
+  CheckTrue(C2.Files[0].Truncated, 'truncation explicit');
+  CheckEqual(2, C2.Omitted, 'omitted count retained');
+  C := ExampleFileChanges;
+  C.Files[0].Action := fcaCreate;
+  C.Files[0].OldText := '';
+  CheckTrue(ValidateFileChanges(C, Err), 'create has known absent before image');
+  C.Files[0].Action := fcaDelete;
+  C.Files[0].OldText := 'old';
+  C.Files[0].NewText := '';
+  CheckTrue(ValidateFileChanges(C, Err), 'delete has known absent after image');
+end;
+
 begin
   T := TTestSuite.Create('code888.protocol');
   T.Test('COMPILE symbols', @TestCompileSymbols);
@@ -2455,6 +2664,12 @@ begin
   T.Test('approval store clear-at named no window (R-B49)', @TestApprovalStoreClearAtNamedNoWindow);
   T.Test('approval store clear-at ex (R-B46)', @TestApprovalStoreClearAlwaysAtEx);
   T.Test('P9 tool-result error round-trip', @TestToolResultErrorRoundTrip);
+  T.Test('file changes roundtrip', @TestFileChangesRoundTrip);
+  T.Test('file changes compatibility and copies', @TestFileChangesCompatibilityAndCopies);
+  T.Test('file changes malformed', @TestFileChangesMalformed);
+  T.Test('file changes bounds', @TestFileChangesBounds);
+  T.Test('file changes text and scope', @TestFileChangesTextAndScope);
+  T.Test('file changes partial and unknown', @TestFileChangesPartialAndUnknown);
   T.Test('K68 think duration codec', @TestThinkDurationCodec);
   T.Test('K68 fold stamps think duration', @TestFoldStampsThinkDuration);
   T.Test('K73 fold stamps multi think durations', @TestFoldStampsMultipleThinkDurations);

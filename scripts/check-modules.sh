@@ -3,9 +3,9 @@
 # 模块化守护（module-registry.md + design-conventions §0.2/§3 的可执行检查）
 # 规则：
 #   1. 依赖朝内 —— 低层单元不得 uses 高层单元（分层见 layer()，与 module-registry 对齐）
-#   2. code888.protocol 四子单元内聚 —— types 零 code888 依赖；
-#      validate/codec 仅 types；fold 仅 types+validate；门面仅四子单元；
-#      子单元互指/回指门面/外层一律红（见 proto_denied()；四单元独立编译、无循环）
+#   2. code888.protocol 子域内聚 —— types 零 code888 依赖；
+#      filechanges 仅 types；validate/codec 仅 types+filechanges；fold 仅 types+validate；
+#      子单元互指/回指门面/外层一律红（见 proto_denied()；纯叶子独立编译、无循环）
 #   3. 禁止 FPC RTL 单元 —— Classes/SysUtils/Math/StrUtils/DateUtils/Process 不得出现在 uses
 #      （范围：src + programs + tests + benchmarks；唯一豁免见 RTL_EXEMPT：
 #       tests/provider/test_provider.lpr 的 SysUtils 仅 B10 异类异常替身，测试专用，不进产品路径）
@@ -51,7 +51,7 @@ fail=0
 # 注：本函数数字（0 protocol → 4 表层）与 registry 表 L1/L2/L3 编号相反、
 # 方向一致（均为依赖朝内）；行为判定以本脚本 exit code 为准）
 # protocol* 统一 0 仅表外层最内；子域内序见 proto_rank()，
-# 子域 allowlist 见 proto_denied()（四单元独立编译、无循环、越层必红）。
+# 子域 allowlist 见 proto_denied()（纯叶子独立编译、无循环、越层必红）。
 # 裁决：version=1 底座（零依赖，被所有外层依赖）；promptlib=4 表层
 # （依赖 tools.skill 中性类型，被 tui 消费，故必须外于 tools）；shared=1
 # 纯函数底座（含 shared.tokens，经 version D1-D4，被 tui/server 消费）。
@@ -83,13 +83,14 @@ canon_code888() {
   printf '%s' "$orig"
 }
 
-# protocol 子域内序（types 0 → validate/codec 1 → fold 2 → 门面 3；仅报错可视化）
+# protocol 子域内序（types 0 → filechanges 1 → validate/codec 2 → fold 3 → 门面 4；仅报错可视化）
 proto_rank() {
   case "$1" in
     code888.protocol.types) echo 0 ;;
-    code888.protocol.validate|code888.protocol.codec) echo 1 ;;
-    code888.protocol.fold) echo 2 ;;
-    code888.protocol) echo 3 ;;
+    code888.protocol.filechanges) echo 1 ;;
+    code888.protocol.validate|code888.protocol.codec) echo 2 ;;
+    code888.protocol.fold) echo 3 ;;
+    code888.protocol) echo 4 ;;
     *) echo 9 ;;
   esac
 }
@@ -101,14 +102,20 @@ proto_denied() {
     code888.protocol.types)
       case "$dep" in code888.*) return 0;; esac
       return 1 ;;
-    code888.protocol.validate|code888.protocol.codec)
+    code888.protocol.filechanges)
       case "$dep" in code888.protocol.types) return 1;; code888.*) return 0;; esac
+      return 1 ;;
+    code888.protocol.validate|code888.protocol.codec)
+      case "$dep" in code888.protocol.types|code888.protocol.filechanges) return 1;; code888.*) return 0;; esac
       return 1 ;;
     code888.protocol.fold)
       case "$dep" in code888.protocol.types|code888.protocol.validate) return 1;; code888.*) return 0;; esac
       return 1 ;;
     code888.protocol)
       case "$dep" in code888.protocol.types|code888.protocol.validate|code888.protocol.fold|code888.protocol.codec) return 1;; code888.*) return 0;; esac
+      return 1 ;;
+    code888.protocol.*)
+      case "$dep" in code888.*) return 0;; esac
       return 1 ;;
     *) return 1 ;;
   esac
@@ -554,7 +561,7 @@ for f in "$SRC"/*.pas; do
         echo "RTL-LEAK: $unit -> $dep  (禁止 FPC RTL，见设计公约 §0.2)"
         fail=1; continue ;;
     esac
-    # protocol 子域内聚：四单元独立编译、无循环、越层必红（先于外层判定）
+    # protocol 子域内聚：纯叶子独立编译、无循环、越层必红（先于外层判定）
     case "$unit" in
       code888.protocol|code888.protocol.*)
         case "$dep" in
@@ -564,7 +571,7 @@ for f in "$SRC"/*.pas; do
               fail=1; continue
             fi
             if proto_denied "$unit" "$dep"; then
-              echo "PROTOCOL-SUB-DEP: $unit(R$(proto_rank "$unit")) -> $dep(R$(proto_rank "$dep")) 越层/循环/越权（types零依赖；validate/codec仅types；fold仅types+validate；门面仅四子单元）"
+              echo "PROTOCOL-SUB-DEP: $unit(R$(proto_rank "$unit")) -> $dep(R$(proto_rank "$dep")) 越层/循环/越权（types零依赖；filechanges仅types；validate/codec仅types+filechanges；fold仅types+validate；门面四子单元）"
               fail=1
             fi
             continue ;;

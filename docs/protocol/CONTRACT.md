@@ -19,7 +19,7 @@ protocol 是全系统最稳的一层：session 落盘、provider 适配、runtim
 | **零 IO · 零业务** | 无 HTTP/fs/git/chdir；无执行/裁决/拼厂商 index |
 | **可测** | 构造、校验、序列化、派生查询全是纯函数 |
 | **可扩展** | Event kind / Part 种类有显式扩展流程；禁止静默扩 |
-| **可映射** | 每个域字段在 openai_compat / anthropic_messages 有去向（见 provider/mappings） |
+| **可映射** | 模型内容映射到 openai_compat / anthropic_messages；本地呈现事实明确留在本地（§12） |
 
 **旗舰标准：** 读完本文即可实现 `code888.protocol*` 与 `tests/protocol`，无需猜。
 
@@ -178,6 +178,7 @@ type TToolResult = record
   Output   : TOwnedJson       // trbJson
   Text     : string           // trbText
   Error    : string           // Ok=false 或 trbError；须含阶段前缀（§5）
+  FileChanges : TOwnedJson    // I01a-d：不可变呈现快照，空=无（§12）
 end;
 
 type TSideEffect = (seNone, seFilesystem, seProcess, seNetwork, seSessionMeta);
@@ -643,15 +644,16 @@ function ToolResultToJSON(const R: TToolResult): string        // 附带工具�
 
 ```text
 code888.protocol.types      // 全部 type + Make* 构造（含枚举名、派生投影）
-code888.protocol.validate   // Validate* / TryStr* 门控（依赖 types）
+code888.protocol.filechanges // 文件变更快照 codec/验证（依赖 types，§12）
+code888.protocol.validate   // Validate* / TryStr* 门控（依赖 types + filechanges）
 code888.protocol.fold       // 流式折叠 Init/Apply/Finish/Fold，见 §3.4.1（依赖 types + validate）
-code888.protocol.codec      // JSON 编解码（含事件构造；依赖 types）
+code888.protocol.codec      // JSON 编解码（含事件构造；依赖 types + filechanges）
 code888.protocol            // facade：薄转发重导出，零行为；外部 uses code888.protocol 不变
 ```
 
 无 `code888.protocol.construct` 单元；`uses code888.protocol.construct` 无法编译，新代码按需直用 `types`/`fold` 或经 facade。允许 M1 先单文件，但 **公开符号与本文 §2–§3 对齐**；拆分不改语义。
 
-Plan 验收映射：四单元按 `types → validate → fold / codec → facade` 顺序可独立编译且无循环（`types` 零 code888 依赖；`fold`/`codec` 只朝内依赖）；facade 重导出与直用子域单元等价（透传零拷贝、无额外分配，语义由子域承载）。
+Plan 验收映射：`types → filechanges → validate / codec → fold → facade` 为无环拓扑；types 零 code888 依赖，filechanges 仅 types，validate/codec 仅 types+filechanges，fold 仅 types+validate，facade 保持原四子单元直接重导出。未登记叶子不得依赖 code888。`tests/protocol/check_dependencies.sh` 验证 49 条允许/禁止边；facade 重导出与直用子域单元等价（透传零拷贝、无额外分配，语义由子域承载）。
 
 测试：`tests/protocol/` + `make test-protocol`；框架 **仅** `nextpas.core.test`。
 
@@ -730,3 +732,42 @@ Plan 验收映射：四单元按 `types → validate → fold / codec → facade
 ---
 
 本文件为 protocol **实现、评审与门测的唯一真源**。与实现冲突时先改本文（或显式修订 Dn），再改代码。
+
+
+## 12. 工具结果文件变更事实（I01a-d / protocol 切片）
+
+`TToolResult.FileChanges: TOwnedJson` 是执行结果拥有的不可变 JSON 快照。
+空串代表没有呈现事实，写出时省略 `file_changes`，旧消息字节形状保持不变。
+非空形状：
+
+```json
+{"files":[{"path":"a.txt","action":"update","old_known":true,"new_known":true,
+"old_text":"before","new_text":"after","truncated":false}],"omitted":0}
+```
+
+- `TFileChange` 提供 `Path/Action/OldKnown/NewKnown/OldText/NewText/Truncated`；
+  动作闭集 `create/update/delete`。`TFileChanges` 含 `Files` 和非负 Integer `Omitted`。
+- `OldKnown/NewKnown` 表示对应全文完整已知；未知侧文本必须空。空文件已知
+  文本为空；create 的已知前像为空，delete 的已知后像为空。`Truncated=true`
+  表示至少一侧受帽不可完整捕获；两侧全已知时不得标 truncated。create 的
+  前像与 delete 的后像必须已知为空。
+- 事实只描述已应用变更，批次失败允许保留先前成功文件；拒绝/dry-run 无已应用
+  事实。权限、捕获、部分失败归工具执行层，本模块只验证纯形状。
+- 边界：最多 64 个文件；path 为非空无 NUL 的 UTF-8，≤4096 bytes；每侧完整
+  文本 ≤64KiB，无 NUL 的 UTF-8；路径与两侧文本合计 ≤256KiB；wire ≤2MiB。
+  超出显示预算时执行层记录 unknown/truncated，超文件数记非负 `omitted`。
+- `FileChangesToJSON` 验证后编码，无效输入抛 core.base `EInvalidArgument`；
+  `TryFileChangesFromJSON` 验证类型/闭集/预算/已知侧不变量，失败 False+Err，
+  输出清空；`ValidateFileChangesJSON` 使用同一解码门，空串合法。
+- Message/Part 与独立 ToolResult writer 共用一个结果字段 writer；`file_changes`
+  仅适用于 tool_result，存在但类型错误/空值/矛盾时拒绝。session/runtime 的
+  普通 record/string 复制保持 owned 快照，不引入共享可变数组。
+- 复用：归属 protocol.filechanges，工具写入、会话编解码与 ACP/UI 读取共用；
+  无 fs/权限/厂商依赖。新动作须扩枚举/codec/契约和测试。
+
+五仓取舍：采用 grok-build `xai-grok-tools/src/types/output.rs` 的结果拥有 old/new、
+deepseek-harness `packages/core/tools/src/presentation.ts` 的结果时 diff、codex
+SDK `items.ts` 的动作与状态分离；opencode `acp/permission.ts` 对脚本重复变更
+事后重读的拒绝说明了归属边界；t3code `provider-opencode/.../toolItems.ts`
+提供中立投影参照。选 immutable owned snapshot 适配本仓值复制；typed 临时
+结构限于编解码，未知值不补造 diff。执行捕获与 ACP 视图在后续串行切片。

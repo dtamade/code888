@@ -29,6 +29,9 @@ function ValidateUsageSoft(const U: TTokenUsage; out Warn: string): Boolean;
 
 implementation
 
+uses
+  code888.protocol.filechanges;
+
 function IsValidOwnedJson(const S: TOwnedJson): Boolean;
 var
   Doc: IJsonDocument;
@@ -93,6 +96,8 @@ begin
       Exit(False);
     end;
   end;
+  if not ValidateFileChangesJSON(R.FileChanges, Err) then
+    Exit(False);
   Err := '';
   Result := True;
 end;
@@ -133,7 +138,8 @@ begin
         end;
         if (P.ToolResult.Id <> '') or (P.ToolResult.Output <> '') or
           (P.ToolResult.Text <> '') or (P.ToolResult.Error <> '') or
-          P.ToolResult.Ok or (P.ToolResult.BodyKind <> trbJson) then
+          P.ToolResult.Ok or (P.ToolResult.BodyKind <> trbJson) or
+          (P.ToolResult.FileChanges <> '') then
         begin
           Err := 'text Part must not carry ToolResult';
           Exit(False);
@@ -160,7 +166,8 @@ begin
         end;
         if (P.ToolResult.Id <> '') or (P.ToolResult.Output <> '') or
           (P.ToolResult.Text <> '') or (P.ToolResult.Error <> '') or
-          P.ToolResult.Ok or (P.ToolResult.BodyKind <> trbJson) then
+          P.ToolResult.Ok or (P.ToolResult.BodyKind <> trbJson) or
+          (P.ToolResult.FileChanges <> '') then
         begin
           Err := 'thinking Part must not carry ToolResult';
           Exit(False);
@@ -192,7 +199,8 @@ begin
         end;
         if (P.ToolResult.Id <> '') or (P.ToolResult.Output <> '') or
           (P.ToolResult.Text <> '') or (P.ToolResult.Error <> '') or
-          P.ToolResult.Ok or (P.ToolResult.BodyKind <> trbJson) then
+          P.ToolResult.Ok or (P.ToolResult.BodyKind <> trbJson) or
+          (P.ToolResult.FileChanges <> '') then
         begin
           Err := 'image Part must not carry ToolResult';
           Exit(False);
@@ -217,7 +225,8 @@ begin
         end;
         if (P.ToolResult.Id <> '') or (P.ToolResult.Output <> '') or
           (P.ToolResult.Text <> '') or (P.ToolResult.Error <> '') or
-          P.ToolResult.Ok or (P.ToolResult.BodyKind <> trbJson) then
+          P.ToolResult.Ok or (P.ToolResult.BodyKind <> trbJson) or
+          (P.ToolResult.FileChanges <> '') then
         begin
           Err := 'tool_use Part must not carry ToolResult';
           Exit(False);

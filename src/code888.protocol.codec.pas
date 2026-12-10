@@ -104,6 +104,10 @@ function MakeSessionStateEvent(const AId, ATs, ASource, AStateJson: string): TEv
 
 implementation
 
+uses
+  nextpas.core.base,
+  code888.protocol.filechanges;
+
 { P9: Try*FromJSON 公共前奏——解析 + 根必须为对象（收敛全部重复样板：
   capabilities / delta / toolspec）。ADoc 经 out 交还调用方保持存活——
   Root 指向 Doc 树，Doc 释放则悬垂。前置 forward 让早段消费者
@@ -224,9 +228,12 @@ begin
   Result := True;
 end;
 
-function ToolResultToBuilder(B: IJsonBuilder; const R: TToolResult): Boolean;
+procedure EmitToolResultFields(B: IJsonBuilder; const R: TToolResult);
+var
+  Err: string;
 begin
-  B.BeginObject;
+  if not ValidateFileChangesJSON(R.FileChanges, Err) then
+    raise EInvalidArgument.Create(Err);
   B.Key('id'); B.Str(R.Id);
   B.Key('ok'); B.Bool(R.Ok);
   B.Key('body_kind'); B.Str(ToolResultBodyKindToStr(R.BodyKind));
@@ -251,6 +258,16 @@ begin
     B.Key('error');
     B.Str(R.Error);
   end;
+  if R.FileChanges <> '' then
+  begin
+    B.Key('file_changes'); B.RawJson(string(R.FileChanges));
+  end;
+end;
+
+function ToolResultToBuilder(B: IJsonBuilder; const R: TToolResult): Boolean;
+begin
+  B.BeginObject;
+  EmitToolResultFields(B, R);
   B.EndObject;
   Result := True;
 end;
@@ -281,27 +298,7 @@ begin
         EmitToolCallFields(B, P.ToolUse);
       end;
     pkToolResult:
-      begin
-        B.Key('id'); B.Str(P.ToolResult.Id);
-        B.Key('ok'); B.Bool(P.ToolResult.Ok);
-        B.Key('body_kind');
-        B.Str(ToolResultBodyKindToStr(P.ToolResult.BodyKind));
-        if P.ToolResult.BodyKind = trbJson then
-        begin
-          B.Key('output');
-          B.RawJson(RawOrEmptyObject(P.ToolResult.Output));
-        end;
-        if P.ToolResult.BodyKind = trbText then
-        begin
-          B.Key('text');
-          B.Str(P.ToolResult.Text);
-        end;
-        if (P.ToolResult.Error <> '') or (P.ToolResult.BodyKind = trbError) then
-        begin
-          B.Key('error');
-          B.Str(P.ToolResult.Error);
-        end;
-      end;
+      EmitToolResultFields(B, P.ToolResult);
   end;
   { T-P9：空=无不上送（旧读取兼容） }
   if P.Metadata <> '' then
@@ -522,7 +519,7 @@ type
     mfCancelled);
   TPartField = (tfNone, tfKind, tfText, tfDurationMs, tfImageRef, tfImage,
     tfId, tfName, tfInput, tfInputError, tfStatus, tfOk, tfBodyKind,
-    tfOutput, tfError, tfMetadata);
+    tfOutput, tfError, tfMetadata, tfFileChanges);
   TBudgetField = (bfNone, bfTokensUsed, bfTokensLimit, bfToolsUsed,
     bfToolsLimit);
   TPartSeen = set of TPartField;
@@ -1066,6 +1063,9 @@ begin
     'e':
       if ViewEqLit(K, 'error', 5) then
         Exit(tfError);
+    'f':
+      if ViewEqLit(K, 'file_changes', 12) then
+        Exit(tfFileChanges);
     'm':
       if ViewEqLit(K, 'metadata', 8) then
         Exit(tfMetadata);
@@ -1190,7 +1190,7 @@ end;
 
 { 部件值单遍收集：kind 未定则字段归属未定（text 归 part 还是 tool_result、
   status 只在 tool_use 下校验），故先收原始字段再按 kind 定位——与 DOM
-  「先校验 kind 再取字段」的报错序一致。首键胜、非匹配类型宽容降级。
+  「先校验 kind 再取字段」的报错序一致。首键胜、非匹配类型宽容降级（file_changes 按独立严格契约拒载）。
   input/output/metadata 取原文切片（DOM 侧为 JsonStringify 规整串，同语义）。 }
 function TakePartValue(var C: TJsonCursor; const AKind: TJsonTokenKind;
   out P: TPart; out Err: string): Boolean;
@@ -1207,7 +1207,7 @@ var
   InErrV: TStringView;
   Duration: Int64;
   OkVal: Boolean;
-  InView, OutView, MetaView: TStringView;
+  InView, OutView, MetaView, ChangesView: TStringView;
   K2: TPartKind;
 begin
   Err := '';
@@ -1233,6 +1233,7 @@ begin
   InView := TStringView.Empty;
   OutView := TStringView.Empty;
   MetaView := TStringView.Empty;
+  ChangesView := TStringView.Empty;
   if not C.TakeKey(K, IsEnd) then
     Exit(False);
   while not IsEnd do
@@ -1329,6 +1330,14 @@ begin
             Exit(False);
           Captured := True;
         end;
+      tfFileChanges:
+        if not (tfFileChanges in Seen) then
+        begin
+          Include(Seen, tfFileChanges);
+          if not C.SkipValueView(Kd, ChangesView) then
+            Exit(False);
+          Captured := True;
+        end;
       tfMetadata:
         if not (tfMetadata in Seen) then
         begin
@@ -1361,6 +1370,18 @@ begin
     Exit(False);
   end;
   P.Kind := K2;
+  if tfFileChanges in Seen then
+  begin
+    Err := 'file_changes requires tool_result';
+    if K2 <> pkToolResult then
+      Exit(False);
+    Err := 'file_changes: wire limit exceeded';
+    if ChangesView.Len > kFileChangesWireMaxBytes then
+      Exit(False);
+    P.ToolResult.FileChanges := TOwnedJson(ChangesView.ToString);
+    if not ValidateFileChangesJSON(P.ToolResult.FileChanges, Err) then
+      Exit(False);
+  end;
   case K2 of
     pkText, pkThinking:
       begin

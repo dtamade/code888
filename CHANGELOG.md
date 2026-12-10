@@ -8,6 +8,12 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-11 — 工具结果文件变更事实通道
+
+- `TToolResult.FileChanges` 加性保存不可变 owned 快照；新 `protocol.filechanges` 类型化 codec 统一动作、已知前后像、截断与省略数量，并严格限制文件数/路径/文本/总载荷/wire 大小。
+- 消息、事件和独立结果共用单一字段 writer；旧结果省略 `file_changes`，保持字节兼容。session 副本和磁盘恢复保留事实；模型请求继续仅消费结果正文。
+- 本切片交付 protocol 通道；真实 WriteFile/ApplyPatch 捕获与 ACP/Zed diff 按 I01a-d2 后续模块推进。旧会话无需迁移。
+
 ## 2026-12-11 — ACP EOF 安全排空
 
 - EOF 保留 2 秒自然完成窗口；随后停止 prompt/权限准入、取消活动 turn，排队 turn 直接回复 cancelled。

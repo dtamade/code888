@@ -256,3 +256,15 @@
 - 锁顺序：JobsMu 串行停止状态与权限注册/发布，PendingMu 只护权限结果；取消/host 执行位于 JobsMu 外，阻塞任务完成前所有者持续存活。EndJob 事件后复取 JobsMu，保证最终锁释放已结束。
 - 安全边界：本层不提供硬退出时限；不可协作 IO 由监督者杀进程。core 与公用线程池实现未改，继续只读 a038c292ab 验证。
 - 下一刀 I01a-d：protocol 先完成 additive 有界文件变更类型/codec/旧消息兼容门，再串行 tools→ACP。权限通过后的执行点捕获 old/new，避免跨调用归因和未授权读取。
+
+
+## 2026-12-11 R17 protocol 文件变更事实
+
+- 选 owned JSON 快照保存 FileChanges，规避 session.CloneMessage 对 record 内可变数组的共享风险。typed 数组仅限临时编解码；普通消息副本由 string COW 隔离，RecordMessage→LoadSession 实测保留。
+- 单源 `protocol.filechanges`：64 files、4096B path、64KiB/侧、256KiB 总 decoded text/path、2MiB wire；unknown 侧文本空、create/delete 缺席侧已知为空，坏类型/NUL/UTF-8/超帽拒绝。Part view 在 owned 字符串复制前验证 wire 长度。
+- Part/独立结果统一 EmitToolResultFields，缺快照零键（旧字节不变）；构造/清理清空字段，模型 wire 仅用原结果正文。OpenAI/Anthropic mock 真实请求都排除 private before/after 标记。
+- 证据 `docs/plans/verify/ifilefacts-protocol.log`：protocol97、session定向1、provider252、runtime25、tools405、ACP14，全0失败；移除旧像编码95/2精确红→恢复97/0；实际CLI八场景6+2通过。首次60秒整组超时rc124，按原脚本120秒场景预算只补未完两项；未把中止记成整组成功。
+- 复用审视：agent 文件变更 schema 属 protocol，JSON/UTF-8/异常均复用 core；无底层能力副本或 core 改动。allowlist与core-required-symbols已登记。
+- 下一债务 I01a-d2：ToolWriteFile 用 WriteFileText 后仅回 written bytes，ToolApplyPatch 只回 applied，尚未产事实。先真实连续覆盖失败门，沿已授权执行点捕获；runtime.RunOneToolCall 与 ACP 映射继续在后续模块验证透传与显示。完整卡见 remediation。
+
+- 模块守卫同步：新增纯叶 filechanges→types，validate/codec 可依赖该叶，fold/facade原直连不变；49边生产谓词矩阵已接 test-protocol，未知protocol叶依赖code888也拒绝。最终 check-modules 380 units/3728 edges PASS。

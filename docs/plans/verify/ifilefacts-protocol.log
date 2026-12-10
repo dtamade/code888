@@ -1,0 +1,538 @@
+R17 I01a-d protocol file-change facts — focused evidence (2026-12-11)
+Baseline code888: 1f8bf751 + scoped protocol diff
+Dependency: read-only nextpas.core a038c292abfe6f34e9b0121bf45db3212e2455e9
+Linux / FPC 3.3.1; -MObjFPC -Sh -O1 -gl; no core edit/push/new CI.
+
+Test-first build: make NEXTPAS_CORE=<core>/core "$PWD/build/bin/test_protocol"
+Initial expected red: missing code888.protocol.filechanges unit.
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+test_protocol.lpr(18,3) Fatal: Can't find unit code888.protocol.filechanges used by test_protocol
+Fatal: Compilation aborted
+Error: /opt/fpcupdeluxe/fpc/bin/x86_64-linux/ppcx64 returned an error exitcode
+make: *** [Makefile:258：/home/dtamade/projects/code888/build/bin/test_protocol] 错误 1
+
+Implementation build correction: EInvalidArgument belongs to core.base;
+using core.exception failed compilation, corrected after reading facade definitions.
+Consumer-test fixture correction: display fact constant was initially local to
+an unrelated procedure; moved to program scope. These were build errors,
+not successful negative controls.
+
+Negative control: replace old_text writer's OldText with empty string, compile
+and run test_protocol. Exact original bytes restored in finally, then rebuild.
+Result 95 passed / 2 failed / 0 skipped; affected before-image/copy gates:
+
+
+> code888.protocol (97 tests)
+  + COMPILE symbols
+  + DOC stable event kinds
+  + FUNC user message
+  + FUNC five parts
+  + FUNC tools only in parts
+  + FUNC parallel hint D6
+  + FUNC tool spec
+  + FUNC tool call status
+  + FUNC tool result
+  + FUNC types clear single source
+  + FUNC budget mount
+  + FUNC stream delta lifecycle
+  + FUNC usage visible
+  + FUNC event fields
+  + FUNC phase default
+  + CODEC message round-trip
+  + CODEC cancelled round-trip (R-B82)
+  + FUNC partial fold on cancel (R-B82)
+  + FUNC partial fold empty prefix (R-B82)
+  + CODEC reject tools[]
+  + CODEC reject unknown role
+  + R715 unknown role single-source
+  + CODEC reject unknown part kind
+  + CODEC event round-trip
+  + CODEC enum strings
+  + CODEC tool spec
+  + CODEC tool exposure (S6)
+  + CODEC stream delta
+  + ERR stage prefixes
+  + ERR-002 no stage prefix
+  + INV part matrix
+  + INV ValidateCross tool_use+text
+  + INV ValidateCross tool_use+imageref
+  + INV ValidateCross tool_use+toolresult
+  + INV ValidateCross tool_use+duration
+  + INV ValidateCross image+tooluse
+  + INV ValidateCross image+text
+  + INV ValidateCross toolresult+text
+  + INV ValidateCross text+duration
+  + INV ValidateCross foreign ToolUse status
+  + INV ValidateCross foreign ToolResult body
+  + INV thinking negative duration
+  + INV no business symbols
+  + INV decide by class not name
+  + EDGE empty parts
+  + EDGE empty text
+  + EDGE empty tool input
+  + EDGE long image ref
+  + EDGE message_end no usage
+  + EDGE incomplete tool stream
+  + FUNC usage soft validate
+  + CODEC part round-trip
+  + FUNC TryMakeTextMessage strict role
+  + FUNC OwnedJson validate
+  + R925 fold incomplete tool recoverable
+  + R929 stream finish classification
+  + R925 fold incomplete tool cancel hard fails
+  + MOCK full turn e2e-equivalent
+  + S8 cap default
+  + S8 cap codec round-trip
+  + S8 cap spec round-trip
+  + S8 cap spec defaults
+  + S10 approval store empty
+  + S10 approval store put and has
+  + S10 approval store overwrite
+  + S10 approval store put bounded 4096 (63ms)
+  + S10 approval key
+  + approval store always admin (R-B37)
+  + approval store mirror semantics (R-B42)
+  + approval store clear-at (R-B44)
+  + approval store mirror rollback (R-B45) (121ms)
+  + approval store clear-at named (R-B49)
+  + approval store clear-at named no window (R-B49)
+  + approval store clear-at ex (R-B46)
+  + P9 tool-result error round-trip
+  x file changes roundtrip
+    before image: Strings differ at position 1:
+  expected: "before
+"
+    actual: ""
+            ^
+  x file changes compatibility and copies
+    record copy retains old facts: "{"files":[{"path":"dir/你好.txt","action":"update","old_known":true,"new_known":true,"old_text":"","new_text":"after\n","truncated":false}],"omitted":0}" does not contain "before"
+  + file changes malformed
+  + file changes bounds (1ms)
+  + file changes text and scope
+  + file changes partial and unknown
+  + K68 think duration codec
+  + K68 fold stamps think duration
+  + K73 fold stamps multi think durations
+  + K71 stream break detect
+  + P9 duplicate empty-id start rejected
+  + R-G13 fold orphan end rejected
+  + R-G13 fold orphan delta tolerated
+  + P6 metadata codec
+  + R924 fold bad tool input recoverable
+  + R924 tool input error codec
+  + R924 stream delta bad input JSON safe
+  + P6 cost nanos codec
+  + R824 json parse error single-source
+T-11 DIFF events: dom_accept=1723 view_accept=1722 both=1722 relax_violations=0 mut_caught_by_view=2290 fixture_muts=3000
+  + T-11 view vs DOM differential gate (183ms)
+  + T-11 message payload vs DOM (76ms)
+  + T-13 kind length dispatch
+
+  Slowest tests:
+    183ms  T-11 view vs DOM differential gate
+    121ms  approval store mirror rollback (R-B45)
+    76ms  T-11 message payload vs DOM
+    63ms  S10 approval store put bounded 4096
+    1ms  file changes bounds
+  95 passed, 2 failed, 0 skipped
+
+Final unit command (includes Part pre-copy wire cap and facade enum values):
+make NEXTPAS_CORE=<core>/core "$PWD/build/bin/test_protocol"
+timeout 60 build/bin/test_protocol
+97 passed / 0 failed / 0 skipped:
+
+
+> code888.protocol (97 tests)
+  + COMPILE symbols
+  + DOC stable event kinds
+  + FUNC user message
+  + FUNC five parts
+  + FUNC tools only in parts
+  + FUNC parallel hint D6
+  + FUNC tool spec
+  + FUNC tool call status
+  + FUNC tool result
+  + FUNC types clear single source
+  + FUNC budget mount
+  + FUNC stream delta lifecycle
+  + FUNC usage visible
+  + FUNC event fields
+  + FUNC phase default
+  + CODEC message round-trip
+  + CODEC cancelled round-trip (R-B82)
+  + FUNC partial fold on cancel (R-B82)
+  + FUNC partial fold empty prefix (R-B82)
+  + CODEC reject tools[]
+  + CODEC reject unknown role
+  + R715 unknown role single-source
+  + CODEC reject unknown part kind
+  + CODEC event round-trip
+  + CODEC enum strings
+  + CODEC tool spec
+  + CODEC tool exposure (S6)
+  + CODEC stream delta
+  + ERR stage prefixes
+  + ERR-002 no stage prefix
+  + INV part matrix
+  + INV ValidateCross tool_use+text
+  + INV ValidateCross tool_use+imageref
+  + INV ValidateCross tool_use+toolresult
+  + INV ValidateCross tool_use+duration
+  + INV ValidateCross image+tooluse
+  + INV ValidateCross image+text
+  + INV ValidateCross toolresult+text
+  + INV ValidateCross text+duration
+  + INV ValidateCross foreign ToolUse status
+  + INV ValidateCross foreign ToolResult body
+  + INV thinking negative duration
+  + INV no business symbols
+  + INV decide by class not name
+  + EDGE empty parts
+  + EDGE empty text
+  + EDGE empty tool input
+  + EDGE long image ref
+  + EDGE message_end no usage
+  + EDGE incomplete tool stream
+  + FUNC usage soft validate
+  + CODEC part round-trip
+  + FUNC TryMakeTextMessage strict role
+  + FUNC OwnedJson validate
+  + R925 fold incomplete tool recoverable
+  + R929 stream finish classification
+  + R925 fold incomplete tool cancel hard fails
+  + MOCK full turn e2e-equivalent
+  + S8 cap default
+  + S8 cap codec round-trip
+  + S8 cap spec round-trip
+  + S8 cap spec defaults
+  + S10 approval store empty
+  + S10 approval store put and has
+  + S10 approval store overwrite
+  + S10 approval store put bounded 4096 (65ms)
+  + S10 approval key
+  + approval store always admin (R-B37)
+  + approval store mirror semantics (R-B42)
+  + approval store clear-at (R-B44)
+  + approval store mirror rollback (R-B45) (127ms)
+  + approval store clear-at named (R-B49)
+  + approval store clear-at named no window (R-B49)
+  + approval store clear-at ex (R-B46)
+  + P9 tool-result error round-trip
+  + file changes roundtrip
+  + file changes compatibility and copies
+  + file changes malformed
+  + file changes bounds (10ms)
+  + file changes text and scope
+  + file changes partial and unknown
+  + K68 think duration codec
+  + K68 fold stamps think duration
+  + K73 fold stamps multi think durations
+  + K71 stream break detect
+  + P9 duplicate empty-id start rejected
+  + R-G13 fold orphan end rejected
+  + R-G13 fold orphan delta tolerated
+  + P6 metadata codec
+  + R924 fold bad tool input recoverable
+  + R924 tool input error codec
+  + R924 stream delta bad input JSON safe
+  + P6 cost nanos codec
+  + R824 json parse error single-source
+  + T-11 view vs DOM differential gate (217ms)
+  + T-11 message payload vs DOM (78ms)
+  + T-13 kind length dispatch
+
+  Slowest tests:
+    217ms  T-11 view vs DOM differential gate
+    127ms  approval store mirror rollback (R-B45)
+    78ms  T-11 message payload vs DOM
+    65ms  S10 approval store put bounded 4096
+    10ms  file changes bounds
+  97 passed, 0 failed, 0 skipped
+T-11 DIFF events: dom_accept=1723 view_accept=1722 both=1722 relax_violations=0 mut_caught_by_view=2290 fixture_muts=3000
+
+Facade enum negative: qualified code888.protocol.fcaUpdate before value export
+failed compile with Identifier not found fcaUpdate; adding the three const
+re-exports restored compilation (same numeric values; no ABI/behavior change).
+
+Direct consumer builds: make NEXTPAS_CORE=<core>/core "$PWD/build/bin/test_session"
+"$PWD/build/bin/test_provider" "$PWD/build/bin/test_runtime"
+"$PWD/build/bin/test_tools" "$PWD/build/bin/test_acp"; rc=0 after fixture correction.
+Session command: timeout 60 build/bin/test_session --filter='file changes persist and isolate'
+
+
+> code888.session (261 tests)
+  + file changes persist and isolate (10.92s)
+
+  Slowest tests:
+    10.92s  file changes persist and isolate
+  1 passed, 0 failed, 0 skipped
+
+$ timeout 120 build/bin/test_provider
+rc=0
+  + RB3 openai config injection
+
+  Slowest tests:
+    18.30s  Scan git repo config status (k42)
+    13.28s  Production assembly stays direct
+    3.12s  R production fallback switch event
+    3.06s  Q gateway verdict closes loop
+    2.43s  M4 sse pending returns to zero
+  252 passed, 0 failed, 0 skipped
+
+$ timeout 120 build/bin/test_runtime
+rc=0
+  + E quota overlay via BuildExecCtx
+  + budget deduct nil fails closed (R-G10)
+  + R-B20 needs-confirm gate
+
+  Slowest tests:
+    10ms  turn allowed gate surface (H-E)
+    5ms  R-B82 cancel keeps partial output
+    5ms  MC3 activity live snapshot
+  25 passed, 0 failed, 0 skipped
+
+$ timeout 120 build/bin/test_tools
+rc=0
+  + wstools facade injection (ban-first + stamp)
+
+  Slowest tests:
+    402ms  H4 sandbox blocks outside write
+    391ms  L6 exec mem cap kills child real (codeServer888 §5b)
+    389ms  TC-MCP OAuth transport fake
+    282ms  glob files cap truncates
+    249ms  TC-MCP shape stash forget disabled file
+  405 passed, 0 failed, 0 skipped
+
+$ timeout 120 build/bin/test_acp
+rc=0
+  + cancel other session keeps permission (10ms)
+
+  Slowest tests:
+    153ms  permission timeout
+    50ms  EOF drain retains active and skips queued
+    50ms  EOF drain waits for response write
+    10ms  session close active and queued guard
+    10ms  permission allow golden
+  14 passed, 0 failed, 0 skipped
+
+Direct-consumer scope: session append/GetMessage copies and events->LoadSession
+retain the before/after facts; provider OpenAI and Anthropic use real mock
+transport requests and exclude all display before/after markers from model wire.
+Runtime/tools/ACP suites cover additive TToolResult compatibility.
+Session scope is 1 filtered test out of 261; no claim of a full session suite run.
+Combined final units/consumer tests: 794 passed / 0 failed / 0 skipped.
+
+Actual CLI build: make NEXTPAS_CORE=<core>/core code888; rc=0:
+code888.tui.launch.pas(530,45) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+Linking /home/dtamade/projects/code888/build/bin/code888
+189757 lines compiled, 18.6 sec, 14903728 bytes code, 8687320 bytes data
+520 warning(s) issued
+327 note(s) issued
+
+Actual CLI regression first run: timeout 60 python3 -u scripts/check_acp.py build/bin/code888
+rc=124 (whole-run wrapper timeout), six completed independent scenarios:
+ok: acp approve
+ok: acp reject
+ok: acp cancel
+ok: acp new-during-prompt
+ok: acp load-restore
+ok: acp close-lifecycle
+
+Observed machine load at diagnosis: 26.53 / 37.39 / 33.37; no surviving ACP process.
+No product change was made for this timeout. Run only the two uncompleted,
+checked-in scenario functions via runpy.run_path('scripts/check_acp.py'),
+using the existing 120-second per-scenario alarm, same CLI binary/environment.
+start: scenario_eof_pending
+ok: scenario_eof_pending elapsed=13.05s
+start: scenario_negative
+ok: scenario_negative elapsed=0.01s
+PASS: remaining 2 ACP scenarios; earlier six retained from 60s run
+
+Thus all 8 real-process scenarios have passed across 6+2 scoped runs;
+there is no claim that the 60-second combined invocation returned zero.
+No new Zed UI evidence; real tool capture and ACP edit diff remain OPEN.
+Next implementation card: docs/remediation.md I01a-d2 (WriteFile/ApplyPatch
+capture in the authorized execution path); protocol CONTRACT section 12 is
+its single codec/budget source.
+
+Architecture gate initially rejected codec/validate -> filechanges because the
+shipped protocol subgraph still allowed only the original four leaves.
+The new dependency-matrix test failed against that predicate (filechanges
+self-dependency was unguarded). Updated precise topology in CONTRACT section 7
+and proto_denied: filechanges -> types only; codec/validate -> types+filechanges;
+fold and facade retain their original direct dependencies; unregistered leaves
+fail closed on code888 edges. No broad allowlist exception.
+$ sh tests/protocol/check_dependencies.sh
+PASS: protocol dependency matrix (49 cases; reverse/outer/unregistered edges denied)
+Included in make test-protocol.
+
+Final canonical scoped gates:
+$ make NEXTPAS_CORE=<core>/core test-protocol docs-check check-docs-truth check-modules
+rc=0
+dep-closure: note: lpr 无 code888 单元播种（core-only）: probes/e3t7_stat_probe.lpr
+dep-closure: note: skip unknown code888 unit 'code888.phase1' (tests/phase1/test_phase1.lpr)
+dep-closure: note: skip unknown code888 unit 'code888.tui.scrollback' (tests/tui/test_runner.lpr)
+core src         : /home/dtamade/.grok-gate-tmp/core-main-wt/core/src
+checkout rev     : a038c292abfe6f34e9b0121bf45db3212e2455e9
+checkout branch  : HEAD (date 2026-12-10)
+src dirty files  : 0
+vs origin/main   : behind 0 / ahead 0
+recorded rev     : 6ddde041c509efbacfa5543f21802eede0825d00 (2026-12-08)
+note: checkout != recorded rev (expected: record = last verified point; refresh after a green FULL run: make core-record)
+capabilities     : checked 229 (units 119 + symbols 110, scan units+symbols), missing 0
+check-core: PASS (follow latest main; checkout a038c292abfe6f34e9b0121bf45db3212e2455e9 [HEAD] @ 2026-12-10, src dirty 0; record 6ddde041c509efbacfa5543f21802eede0825d00; capabilities checked 229 = units 119 + symbols 110 [scan units+symbols], missing 0)
+timeout 600 /home/dtamade/projects/code888/build/bin/test_protocol
+
+
+> code888.protocol (97 tests)
+  + COMPILE symbols
+  + DOC stable event kinds
+  + FUNC user message
+  + FUNC five parts
+  + FUNC tools only in parts
+  + FUNC parallel hint D6
+  + FUNC tool spec
+  + FUNC tool call status
+  + FUNC tool result
+  + FUNC types clear single source
+  + FUNC budget mount
+  + FUNC stream delta lifecycle
+  + FUNC usage visible
+  + FUNC event fields
+  + FUNC phase default
+  + CODEC message round-trip
+  + CODEC cancelled round-trip (R-B82)
+  + FUNC partial fold on cancel (R-B82)
+  + FUNC partial fold empty prefix (R-B82)
+  + CODEC reject tools[]
+  + CODEC reject unknown role
+  + R715 unknown role single-source
+  + CODEC reject unknown part kind
+  + CODEC event round-trip
+  + CODEC enum strings
+  + CODEC tool spec
+  + CODEC tool exposure (S6)
+  + CODEC stream delta
+  + ERR stage prefixes
+  + ERR-002 no stage prefix
+  + INV part matrix
+  + INV ValidateCross tool_use+text
+  + INV ValidateCross tool_use+imageref
+  + INV ValidateCross tool_use+toolresult
+  + INV ValidateCross tool_use+duration
+  + INV ValidateCross image+tooluse
+  + INV ValidateCross image+text
+  + INV ValidateCross toolresult+text
+  + INV ValidateCross text+duration
+  + INV ValidateCross foreign ToolUse status
+  + INV ValidateCross foreign ToolResult body
+  + INV thinking negative duration
+  + INV no business symbols
+  + INV decide by class not name
+  + EDGE empty parts
+  + EDGE empty text
+  + EDGE empty tool input
+  + EDGE long image ref
+  + EDGE message_end no usage
+  + EDGE incomplete tool stream
+  + FUNC usage soft validate
+  + CODEC part round-trip
+  + FUNC TryMakeTextMessage strict role
+  + FUNC OwnedJson validate
+  + R925 fold incomplete tool recoverable
+  + R929 stream finish classification
+  + R925 fold incomplete tool cancel hard fails
+  + MOCK full turn e2e-equivalent
+  + S8 cap default
+  + S8 cap codec round-trip
+  + S8 cap spec round-trip
+  + S8 cap spec defaults
+  + S10 approval store empty
+  + S10 approval store put and has
+  + S10 approval store overwrite
+  + S10 approval store put bounded 4096 (62ms)
+  + S10 approval key
+  + approval store always admin (R-B37)
+  + approval store mirror semantics (R-B42)
+  + approval store clear-at (R-B44)
+  + approval store mirror rollback (R-B45) (121ms)
+  + approval store clear-at named (R-B49)
+  + approval store clear-at named no window (R-B49)
+  + approval store clear-at ex (R-B46)
+  + P9 tool-result error round-trip
+  + file changes roundtrip
+  + file changes compatibility and copies
+  + file changes malformed
+  + file changes bounds (11ms)
+  + file changes text and scope
+  + file changes partial and unknown
+  + K68 think duration codec
+  + K68 fold stamps think duration
+  + K73 fold stamps multi think durations
+  + K71 stream break detect
+  + P9 duplicate empty-id start rejected
+  + R-G13 fold orphan end rejected
+  + R-G13 fold orphan delta tolerated
+  + P6 metadata codec
+  + R924 fold bad tool input recoverable
+  + R924 tool input error codec
+  + R924 stream delta bad input JSON safe
+  + P6 cost nanos codec
+  + R824 json parse error single-source
+  + T-11 view vs DOM differential gate (191ms)
+  + T-11 message payload vs DOM (75ms)
+  + T-13 kind length dispatch
+
+  Slowest tests:
+    191ms  T-11 view vs DOM differential gate
+    121ms  approval store mirror rollback (R-B45)
+    75ms  T-11 message payload vs DOM
+    62ms  S10 approval store put bounded 4096
+    11ms  file changes bounds
+  97 passed, 0 failed, 0 skipped
+T-11 DIFF events: dom_accept=1723 view_accept=1722 both=1722 relax_violations=0 mut_caught_by_view=2290 fixture_muts=3000
+sh tests/protocol/check_dependencies.sh
+PASS: protocol dependency matrix (49 cases; reverse/outer/unregistered edges denied)
+light_targets=29
+light_binaries=130
+ttest_entries=4299
+light_list=test-protocol test-outcome test-acp test-inbox test-usage test-session test-session-gc test-provider test-catalog test-permission test-git test-secrets test-auth test-init test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
+gen-test-count: PASS
+PASS: tui-suites-check (75 suites: tui-suites.txt == Makefile test-tui ∪ test-tui-nested; run-tui-shards.sh reads the list)
+check-editor-plan: ledger ids=129 unique=129
+check-editor-plan: cards=63 unique=63
+check-editor-plan: card fields missing=0
+check-editor-plan: §9 ids=129 missing=0 extra=0
+check-editor-plan: tasks in §9 not cards=0
+check-editor-plan: cards not in §7=0
+check-editor-plan: cards not in §10.10=0
+PASS: check-editor-plan
+docs: all relative links OK
+PASS: check-docs-truth
+check-followup: PASS (src/ 零后刀/FOLLOW-UP 标记)
+check-modules: 380 单元依赖方向朝内、RTL 干净、core 门面 TC-DEP 收敛
+check-modules: programs/tests/benchmarks RTL 干净（豁免：tests/provider/test_provider.lpr）
+check-modules: retired surface gone (Bridge*8/SetSandboxMode/PlaceImageEncoded zero hits)
+check-modules: K16c retired shims gone (TRuntime*31/ws-wo*19 zero hits)
+check-modules: K16c fat bridge confined (RegisterFatBridge only in tools.assemble)
+check-modules: T2 dirty/invert/theme single-source (anim Full, no StyleInverted, explicit theme)
+check-modules: T4 approval single-source (view.approval present, no new refs to old permission/plan/question)
+check-modules: G12 call-site convergence (IRuntimePort confined, loop as-free, block explicit)
+check-modules: D2 tui-server single exception (udssnap only)
+check-modules: G13 image cap single-source (64MB zero consumers)
+check-modules: git new API single-source (StatusDetailed/DiffWorkingTreeEx/DiffWithOptions, no legacy calls)
+check-modules: W2 session single-source (index no facade cycle, no direct track writes, TUI via facade)
+check-modules: D37 frozen (16/144, all lanes + 30s + prefix + dispatch single-source + name exceptions + global-first order)
+check-modules: pool wiring single-source (registry + TUI exempt + subagent default-via-registry)
+check-modules: T7 bare System.* converged (text fold family zero, non-intrinsic frozen <= 33)
+check-modules: T7 editor family pure (no workspace.git/provider/runtime deep deps)
+check-modules: registry coverage (all code888 units registered, no stale rows)
+check-modules: allowlist body freshness PASS — module-allowlist: body 最新 — edges=3728 rows=3723 semantic=12
+check-modules: PASS (all rules + allowlist v2 + body fresh)
+
+The final core check reported 229 checked capabilities, missing 0; new symbol
+UTF8ValidString is in the read-only a038c292ab checkout, no core backfill needed.
+Whitespace: git diff --check rc=0.
+No config key/CLI command or option changed, so CLI generated reference and
+config schema were unchanged. There is no web layout/behavior change to verify.

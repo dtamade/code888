@@ -57,6 +57,9 @@ type
   TFinishReason = code888.protocol.types.TFinishReason;
   TStreamDeltaKind = code888.protocol.types.TStreamDeltaKind;
   TToolCall = code888.protocol.types.TToolCall;
+  TFileChangeAction = code888.protocol.types.TFileChangeAction;
+  TFileChange = code888.protocol.types.TFileChange;
+  TFileChanges = code888.protocol.types.TFileChanges;
   TToolResult = code888.protocol.types.TToolResult;
   TToolSpec = code888.protocol.types.TToolSpec;
   TToolSpecArray = code888.protocol.types.TToolSpecArray;
@@ -137,6 +140,9 @@ const
   trbJson = code888.protocol.types.trbJson;
   trbText = code888.protocol.types.trbText;
   trbError = code888.protocol.types.trbError;
+  fcaCreate = code888.protocol.types.fcaCreate;
+  fcaUpdate = code888.protocol.types.fcaUpdate;
+  fcaDelete = code888.protocol.types.fcaDelete;
   esInferring = code888.protocol.types.esInferring;
   esAuthorizing = code888.protocol.types.esAuthorizing;
   esExecuting = code888.protocol.types.esExecuting;

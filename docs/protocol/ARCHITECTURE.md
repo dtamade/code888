@@ -59,6 +59,10 @@ Surfaces (cli / tui / server)
   nextpas.core.json
 ```
 
+`filechanges` 是只依赖 types 的纯 codec 叶子；validate/codec 共享该叶，
+fold 继续只依赖 types+validate，facade 直接依赖保持原四单元。精确图与
+允许/禁止边测试见 CONTRACT §7 和 `tests/protocol/check_dependencies.sh`。
+
 无 `code888.protocol.construct` 单元（见 CONTRACT §7；`uses` 之无法编译）。
 
 M1 可先单 unit，**语义边界**仍按上图，避免将来把 IO 塞进 types。

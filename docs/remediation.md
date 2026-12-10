@@ -460,6 +460,19 @@ code888 0.2.0 的强项是**可验证内核**：
 - **完成标准**：WriteFile/ApplyPatch 的真实已应用变更有单源呈现；Zed 工具卡 diff 可读，所有边界有定向测试，文档同步。本卡按 protocol→tools→ACP 模块串行完成，不扩展到命令执行的全目录追踪。
 - **下一步**：先在 protocol CONTRACT 冻结 additive 文件变更事实与有界 codec，写 roundtrip/坏类型/旧消息缺字段门；再进入 tools 模块，用真实 WriteFile 连续覆盖失败测试钉住两次 call 各自的 old/new。close 与 EOF 生命周期已交付，本卡作为编辑 diff 的阻塞前置。
 
+- **protocol 切片（2026-12-11，R17）**：DONE。`TToolResult.FileChanges` 使用不可变 owned JSON；`protocol.filechanges` 严格有界 codec，Part/Message/view/独立结果同源，构造与清理保证无残留。protocol 97/0/0、session 持久化/隔离门 1/0/0、直接 provider252/runtime25/tools405/ACP14 全绿；删 old-image 编码负控 95/2/0。真实 CLI 八场景 6+2 分段通过；证据 `docs/plans/verify/ifilefacts-protocol.log`。本卡执行捕获和 ACP diff 仍 OPEN；第一执行步细化为 I01a-d2。
+
+### I01a-d2 授权后文件变更捕获（protocol 切片派生，下一刀）
+
+- **问题与证据**：`src/code888.tools.fs.pas::ToolWriteFile` 目前 `WriteFileText` 后只回 `written N bytes`；`src/code888.tools.patch.pas::ToolApplyPatch` 的返回只含 applied 结果。R17 protocol 已有 FileChanges 通道，真实执行层尚未填写，ACP 仍无已应用 diff。
+- **根因**：old/new 生命周期止于执行栈，既有结果正文服务模型，没有独立呈现快照捕获；最终磁盘读取不能区分连续调用。
+- **目标形态**：在授权通过后的真实执行临界区捕获有界完整前像和实际写入后像，填 `TToolResult.FileChanges`；同一路径多次改写各自携带当次事实。写/patch 的主体返回正文保持。
+- **范围**：tools 模块先行（`tools.fs`/`tools.patch`/已有文件锁与 core.fs 有界读）；后继 runtime/ACP 只透传消费。复用 protocol.filechanges 的类型/预算/codec，不复制 schema 或创建第二套读取 facade。
+- **失败边界**：拒绝/dry-run/零应用失败无 applied facts；大文件/二进制/不可读前像显式 unknown/truncated；超数量记 omitted；多文件部分失败仍保留已经完成的事实。捕获失败只影响呈现，不回滚已成功写入，不额外泄漏越根文件内容。
+- **测试**：真实 WriteFile 新建→连续覆盖两次，断言每次 old/new 和实际磁盘一致；patch 新建/修改/删除/dry-run/部分失败；权限拒绝证明捕获点未进入；边界与锁序定向回归。负控去掉旧像记录，点名 old/new 归属失败。
+- **完成标准**：真实工具执行结果包含有界准确事实，所有失败边界通过；tools CONTRACT/README 与证据同步并本地提交。ACP/Zed 显示保持后续模块完成标准。
+- **第一步**：读 tools CONTRACT，先写实际 ToolWriteFile 连续覆盖的失败用例，随后把捕获收敛到权限后、写入锁内的单一 owner。
+
 ### I01a-e ACP EOF 排空与所有者生命周期（R15 复核派生，DONE）
 
 - **问题与证据**：`src/code888.cli.acpops.pas::CliAcp` 在 `DrainPromptJobs` 两次等待返回 false 后仍无条件 `Srv.Free`；worker 的闭包继续调用 server 的方法，broker/observer 仍可能引用它。源码声称保留 pool/host，实际只保留了 pool，存在释放后访问风险。

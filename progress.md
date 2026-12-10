@@ -19330,3 +19330,13 @@
 - 验证：真实 CLI 新门先失败“queued turn executed after EOF”（7/1/0），当前 **8/0/0**；单元 **14/0/0**；撤最终 join 负控 **12/2/0** 精确命中慢 host/响应写入保护，逐字节恢复后 **14/0/0**。最终真实 CLI 重编 rc0、八场景全过；`make docs-check check-docs-truth check-modules` rc0（379 units/3718 edges），GEN4292；证据 `docs/plans/verify/iacp-eof.log`，只读 core a038c292ab、FPC3.3.1。
 - 结论：I01a-e DONE，形成 close→派生 EOF→修复→回到 diff 前置的闭环。本地提交，不推送、不启动 CI；安全排空无硬退出时限，卡死外部 IO 交给进程监督者。
 - 下一步：**I01a-d 工具执行结果文件变更呈现**；先 protocol CONTRACT + additive 有界文件事实/codec 的旧消息兼容与坏输入门，再串行 tools→ACP；卡片与 ROADMAP 同步。
+
+
+## R17 — protocol 文件变更事实（2026-12-11）
+
+- 时间：开始 2026-12-11 02:46，结束 2026-12-11 03:10（+0800）。
+- 目标：I01a-d 第一模块完成 additive owned 文件快照、严格有界 codec 与旧消息兼容。
+- 改动：protocol.types 的 FileChanges owned 快照、protocol.filechanges 纯 codec/校验、Part/结果 writer 收敛、构造/清理与 facade 枚举；session/provider 仅补直接消费者测试。CONTRACT §7/§12、README/ARCH/门测、registry/bridge/allowlist/core-symbols 同步；精确子域规则与49边矩阵纳入 test-protocol，保持反向/未登记叶拒绝。
+- 验证：新单元缺席编译红→protocol **97/0/0**；去掉 old-image 编码负控 **95/2/0** 精确红→逐字节恢复 **97/0/0**；session持久化/副本隔离定向 **1/0/0**、provider **252/0/0**、runtime **25/0/0**、tools **405/0/0**、ACP **14/0/0**，合计 **794/0/0**。依赖矩阵旧规则红→49条全过；标准 `make NEXTPAS_CORE=<a038c292ab只读core>/core test-protocol docs-check check-docs-truth check-modules` rc0（380 units/3728 edges），core229/missing0，GEN4299。实际 CLI 重编rc0；八场景6+2分段通过，首次60秒整组被总计时器截断rc124，未把中止算整组绿。证据 `docs/plans/verify/ifilefacts-protocol.log`。
+- 结论：I01a-d protocol 切片 DONE；本地提交、不推送/不跑CI；配置和CLI命令面无变化，无需生成文档迁移。执行捕获/ACP diff/Zed UI证据保持后续模块。
+- 下一步：派生 **I01a-d2 授权后文件变更捕获**。证据 `tools.fs.ToolWriteFile` 目前 WriteFileText 后只回 written bytes，`tools.patch.ToolApplyPatch` 只回 applied；先真实连续覆盖失败门，执行临界区捕获并复用 protocol 预算/codec；完整卡已写 remediation、ROADMAP同向。

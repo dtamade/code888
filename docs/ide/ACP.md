@@ -103,7 +103,7 @@ session events + 隔离 settings）。关键坑：Zed `--user-data-dir` 的配�
 
 ## 下一步（I01a-c 剩余）
 
-1. `toolCall.content` 编辑 diff（write/edit 前后文本）与诊断/plan 视图。
+1. I01a-d：protocol 文件变更事实已落类型化通道；先按 I01a-d2 完成工具执行捕获，再映射 `toolCall.content` 编辑 diff。诊断/plan 视图保持后继。
 2. `session/delete` 复用既有删除/互斥流程。
 3. Zed UI 取消/恢复真实截图（隔离环境）。
 

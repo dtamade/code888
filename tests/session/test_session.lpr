@@ -24,6 +24,7 @@ uses
   code888.protocol.types,
   code888.protocol.codec,
   code888.protocol.fold,
+  code888.protocol.filechanges,
   code888.session.flightrec,
   code888.session.integrity,
   code888.session.replayindex,
@@ -10900,10 +10901,57 @@ begin
   CheckTrue(Pos('load_failed:absent', Detail) > 0, 'absent detail: ' + Detail);
 end;
 
+procedure TestFileChangesPersistAndIsolate;
+var
+  S, Loaded: TSession;
+  R: TToolResult;
+  M, ReadBack: TMessage;
+  C: TFileChanges;
+  Home, WKey, Facts: string;
+begin
+  Home := TempHome('code888-facts-' + TempHomeSuffix());
+  WKey := EncodeWorkspaceKey('/ws/facts');
+  C := Default(TFileChanges);
+  SetLength(C.Files, 1);
+  C.Files[0].Path := 'a.txt';
+  C.Files[0].Action := fcaUpdate;
+  C.Files[0].OldKnown := True;
+  C.Files[0].NewKnown := True;
+  C.Files[0].OldText := 'before-image';
+  C.Files[0].NewText := 'after-image';
+  Facts := FileChangesToJSON(C);
+  R := MakeToolResultOkText('write-1', 'written');
+  R.FileChanges := TOwnedJson(Facts);
+  M := MakeMessage('facts', mrTool, [MakeToolResultPart(R)]);
+  S := TSession.Create('facts-1', '/ws/facts');
+  try
+    S.EnablePersist(Home, WKey);
+    S.RecordMessage(M);
+    S.SaveMeta;
+    M.Parts[0].ToolResult.FileChanges := '';
+    ReadBack := S.GetMessage(0);
+    CheckEqual(Facts, string(ReadBack.Parts[0].ToolResult.FileChanges), 'append owns facts');
+    ReadBack.Parts[0].ToolResult.FileChanges[1] := '[';
+    ReadBack := S.GetMessage(0);
+    CheckEqual(Facts, string(ReadBack.Parts[0].ToolResult.FileChanges), 'get copy cannot mutate facts');
+  finally
+    S.Free;
+  end;
+  Loaded := LoadSession(Home, WKey, 'facts-1');
+  try
+    ReadBack := Loaded.GetMessage(0);
+    CheckEqual(Facts, string(ReadBack.Parts[0].ToolResult.FileChanges), 'disk restore retains images');
+    CheckContains(ReadFileText(PathJoin2(Loaded.PersistDir, 'events.jsonl')), 'before-image', 'event track includes before image');
+  finally
+    Loaded.Free;
+  end;
+end;
+
 begin
   Randomize;
   GHome := '';
   T := TTestSuite.Create('code888.session');
+  T.Test('file changes persist and isolate', @TestFileChangesPersistAndIsolate);
   T.Test('R906 flightrec roundtrip', @TestFlightRecRoundtrip);
   T.Test('R906 flightrec crc rejects tamper', @TestFlightRecCrcRejectsTamper);
   T.Test('R906 flightrec expected mismatch', @TestFlightRecExpectedMismatch);

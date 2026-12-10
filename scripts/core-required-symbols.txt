@@ -259,3 +259,5 @@ NewSecretStore	-	OS 自动选择（Linux/macOS/typed unavailable）
 NewMemorySecretStore	-	测试/临时内存后端
 NewSecretServiceStore	-	Linux Secret Service 后端
 NewMacKeychainStore	-	macOS Keychain 后端
+
+UTF8ValidString	a038c292ab	I01a-d protocol.filechanges 完整文本 UTF-8 验证（只读已落 origin/main 能力）

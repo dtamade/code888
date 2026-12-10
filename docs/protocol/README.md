@@ -40,6 +40,16 @@ make test-protocol          # 模块门（必绿）
 
 **M1 DONE：** 类型 + Make/Validate/Codec/派生；`TOwnedJson`；Role 闭枚举；禁 `tools[]`；mock 全回合（StreamDelta→Message→Event）代替真 e2e。
 
+## 文件变更呈现事实
+
+工具结果可带 `FileChanges: TOwnedJson`，使用 `protocol.filechanges` 的类型化
+codec 构造有界不可变快照。完整已知前后文本、未知/截断、省略数量与动作均有
+严格校验；旧结果省略 `file_changes`，字节形状保持兼容。示例和预算见
+[CONTRACT §12](CONTRACT.md#12-工具结果文件变更事实i01a-d--protocol-切片)。
+
+快照可经消息/事件持久化，模型请求继续使用结果正文。本轮只交付事实通道；
+WriteFile/ApplyPatch 捕获与 ACP diff 显示沿 I01a-d 后续模块推进。
+
 ## 相关
 
 provider · session · tools · permission · [ROADMAP M1](../plans/ROADMAP.md) · [reference-codebases](../reference-codebases.md)

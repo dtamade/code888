@@ -254,6 +254,7 @@ $(BIN_DIR)/test_phase1: $(call CLOSURE,test_phase1)
 # M1 protocol 模块门测 — nextpas.core.test
 test-protocol: dirs check-core $(BIN_DIR)/test_protocol
 	timeout 600 $(BIN_DIR)/test_protocol
+	sh tests/protocol/check_dependencies.sh
 $(BIN_DIR)/test_protocol: $(call CLOSURE,test_protocol)
 	sh scripts/compile-pas.sh test_protocol $(BIN_DIR)/test_protocol $(PROTO_TEST_DIR)/test_protocol.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_protocol)
 

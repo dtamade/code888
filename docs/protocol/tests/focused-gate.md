@@ -357,3 +357,21 @@
 ---
 
 本文件与 CONTRACT 冲突时 **以 CONTRACT 为准** 并回写本文件。
+
+
+## I01a-d 文件变更事实（protocol 切片）
+
+`tests/protocol/test_protocol.lpr` 的 `file changes` 用例驱动纯 codec、
+ValidateToolResult/Part、Part/Message/view 真实入口，覆盖：
+
+- before/after UTF-8 roundtrip、旧消息逐字节兼容、record/string 副本隔离。
+- 必填字段类型、闭集动作、未知侧不带正文、create/delete 缺席侧不变量。
+- 文件数、路径/单侧/总载荷/wire 预算，NUL/坏 UTF-8，部分失败与 omitted。
+- 负控：把 `old_text` 编码为空，两条前像/副本门必须失败，恢复后复绿。
+
+直接消费者门：session 的 `file changes persist and isolate` 经真实
+RecordMessage→events→LoadSession；provider 的两个 mock 请求路径确认呈现
+old/new 不进入模型 wire。tools/runtime/ACP 定向套件保障结果类型加性兼容。
+执行层捕获与编辑器 diff 留 I01a-d 后续；本门不声称真实工具已产 diff。
+
+依赖图回归：`sh tests/protocol/check_dependencies.sh` 驱动生产 `proto_denied` 谓词的 49 条边；新叶回指 codec/validate/facade、依赖外层和未登记叶均拒绝。该门纳入 `make test-protocol`。
