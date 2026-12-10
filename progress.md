@@ -19255,3 +19255,4 @@
 - 验证：`make test-usage` 3/0/0；`make test-catalog` 5/0/0；`make check-usage` PASS（cache-aware cost 40,501,530,000 vs 旧 1,530,000）；负控改回 input-only → 点名红（`{SCRATCH}/a05h-neg.log`），还原 PASS（`a05h-gate2.log`）；`TMPDIR=/tmp FULL=1 make test` **rc=0**（`full-test-a05h.log`）、`FULL=1 make check` **rc=0**（`full-check-a05h.log`）；clean `32171754` 启动双跑 `version`/`usage` 逐字节一致（usage used=41/limit=100/rem=59/5）。
 - 结论：A05h DONE（derive→work→derive 第七环）；下一债务 I01a（ACP 服务器；client/display 已解除）。
 - 下一步：I01a ACP 服务器/金帧/真实 Zed 握手。
+- 推送与 CI：`origin/main` `09c4cacf..32171754..8d38e28f`；GitHub Actions run **48501330343**（HEAD `8d38e28f`）conclusion=success。
