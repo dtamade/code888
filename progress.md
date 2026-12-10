@@ -19242,6 +19242,6 @@
 - 时间：开始 2026-12-10 14:00，结束 2026-12-10 14:10（+0800）
 - 目标：A05g 卡片达标——used/limit 四字段、会话 budget 主源、旧事件回落、负控。
 - 改动：`runtime.usage`（`TUsageLedger` 四字段 + JSON/plain + Sum/Delta 归零）；`cli.usageops`（会话 budget 主源，旧会话回落末条 `budget_updated` 并推 limit）；`tests/runtime/test_usage.lpr`；`scripts/check_usage.py`（四字段/limit 变更/清限/空会话断言）；CLI/user/session 文档。
-- 验证：`make test-usage` 3/0/0；`make check-usage` PASS（单轮 41/100/59、limit 999→used 41/rem 958/tools 9、两轮 82/100/18、stale-meta 82、清限四字段 0、空会话 0）；负控关闭 used/limit 赋值 → 多项字段点名红（`{SCRATCH}/a05g-neg.log`），还原 PASS（`a05g-gate2.log`）。
+- 验证：`make test-usage` 3/0/0；`make check-usage` PASS（单轮 41/100/59、limit 999→used 41/rem 958/tools 9、两轮 82/100/18、stale-meta 82、清限四字段 0、空会话 0）；负控关闭 used/limit 赋值 → 多项字段点名红（`{SCRATCH}/a05g-neg.log`），还原 PASS（`a05g-gate2.log`）；`TMPDIR=/tmp FULL=1 make test` **rc=0**（`full-test-a05g.log`）、`FULL=1 make check` **rc=0**（`full-check-a05g.log`）；clean HEAD `dd737e8a` 启动双跑 `version`/`usage` 逐字节一致（usage used=41/limit=100/rem=59/5）。
 - 结论：A05g DONE（derive→work→derive 第六环）；下一债务 A05h（成本估算缓存感知）；I01a 保持 OPEN。
 - 下一步：A05h；文档/门禁收尾。
