@@ -68,6 +68,12 @@
 3. 通用缺口 → **反哺 core**（bridge §5–§6）  
 4. 模块间依赖只朝内（Surfaces → Runtime → … → Protocol → core）  
 
+**R28（2026-12-11）**：ACP 表层由 `acp.protocol`（stdio 帧/准入）、
+`acp.host`（session/runtime 所有者）、`acp.replay`（只读消息窗→有界更新批）与
+`acp.toolresult`（live/replay 共用工具/diff 投影）组成。JSON、同步、持久化
+继续来自 core 与既有 session；测试入口 `make test-acp` / `make check-acp`，
+行为与迁移单源 [ACP 契约](ide/ACP.md#历史回放契约i01a-hr28)。
+
 ## 3. 开发契约
 
 - **按模块开发**：一次主攻本表一行；实现序见 [`plans/ROADMAP.md`](./plans/ROADMAP.md) §1.3  

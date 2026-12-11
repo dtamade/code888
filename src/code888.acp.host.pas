@@ -32,8 +32,8 @@ uses
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.types,
-  nextpas.core.json.builder,
   code888.protocol.types,
+  code888.acp.replay,
   code888.acp.toolresult,
   code888.session,
   code888.runtime,
@@ -83,7 +83,8 @@ type
     constructor Create(const ACfg: TConfig);
     destructor Destroy; override;
     function NewSession(const ACwd: string; out AId, AErr: string): Boolean;
-    function LoadSession(const AId, ACwd: string; out AErr: string): Boolean;
+    function LoadSession(const AId, ACwd: string; AReplayHistory: Boolean;
+      out AErr: string): Boolean;
     function CloseSession(const AId: string; out AErr: string): Boolean;
     function Prompt(const AId, AText: string; const AEmit: TAcpUpdateSink;
       const ACancel: IEvent; out AStopReason, AErr: string): Boolean;
@@ -222,33 +223,18 @@ end;
 
 procedure TAcpRuntimeHost.EmitToolCall(const ASessionId: string;
   const APart: TJsonValue);
-var
-  B: IJsonBuilder;
-  Id, Name: string;
-  Input: TJsonValue;
+var Call: TToolCall; Name: string;
 begin
-  if not Assigned(FUpdateSink) then
-    Exit;
-  Id := JsonFieldStr(APart, 'id');
-  if Id = '' then
-    Exit;
+  if not Assigned(FUpdateSink) then Exit;
+  Call := Default(TToolCall);
+  Call.Id := JsonFieldStr(APart, 'id');
+  if Call.Id = '' then Exit;
   Name := JsonFieldStr(APart, 'name');
-  if Name = '' then
-    Name := 'tool';
-  B := JsonBuilder(256);
-  B.BeginObject;
-  B.Key('sessionUpdate'); B.Str('tool_call');
-  B.Key('toolCallId'); B.Str(Id);
-  B.Key('title'); B.Str(Name);
-  B.Key('kind'); B.Str(AcpToolKind(Name));
-  B.Key('status'); B.Str('pending');
-  Input := APart.ObjectGet('input');
-  if Input.IsValid then
-  begin
-    B.Key('rawInput'); B.RawJson(Input.RawSlice.ToString);
-  end;
-  B.EndObject;
-  FUpdateSink(ASessionId, B.ToString);
+  if Name = '' then Name := 'tool';
+  Call.Name := Name;
+  if APart.ObjectGet('input').IsValid then
+    Call.Input := TOwnedJson(APart.ObjectGet('input').RawSlice.ToString);
+  FUpdateSink(ASessionId, AcpToolCallUpdate(Call));
 end;
 
 procedure TAcpRuntimeHost.EmitToolResult(const ASessionId: string;
@@ -449,55 +435,66 @@ begin
 end;
 
 function TAcpRuntimeHost.LoadSession(const AId, ACwd: string;
-  out AErr: string): Boolean;
+  AReplayHistory: Boolean; out AErr: string): Boolean;
 var
   Sess: TSession;
   Rt: TRuntime;
   Root, LId: string;
   Existing: TAcpSession;
+  Updates: TAcpReplayUpdateArray;
+  Snap: TSessionSnapshot;
+  I: Integer;
 begin
   Result := False;
   AErr := '';
   Existing := Find(AId);
-  if Existing <> nil then
-    Exit(True);
-  Root := ACwd;
-  if Root = '' then
-    Root := '.';
+  Sess := nil;
+  Rt := nil;
   try
-    Sess := LoadSessionByIdInWorkspace(FHome, EncodeWorkspaceKey(Root), AId);
-  except
-    on E: TObject do
+    if Existing <> nil then
     begin
-      AErr := 'session load failed: ' + CurrentExceptionMessage;
-      Exit;
-    end;
-  end;
-  Rt := TRuntime.Create;
-  try
-    try
-      SetupRuntime(Rt, Sess, Root);
-    except
-      on E: TObject do
-      begin
-        Rt.Free;
-        Sess.Free;
-        AErr := 'runtime init failed: ' + CurrentExceptionMessage;
-        Exit;
+      Snap := Existing.Sess.SnapshotOf('');
+      Root := Existing.Rt.Assembly.ToolLogicalRoot;
+    end
+    else
+    begin
+      Root := ACwd;
+      if Root = '' then Root := '.';
+      try
+        Sess := LoadSessionByIdInWorkspace(FHome, EncodeWorkspaceKey(Root), AId);
+        Snap := Sess.SnapshotOf('');
+        Rt := TRuntime.Create;
+        SetupRuntime(Rt, Sess, Root);
+        Root := Rt.Assembly.ToolLogicalRoot;
+      except
+        on E: TObject do
+        begin
+          AErr := 'session load failed: ' + CurrentExceptionMessage;
+          Exit;
+        end;
       end;
     end;
-  except
+    if AReplayHistory and
+      not AcpReplayMessages(Snap.Messages, Root, Updates, AErr) then Exit;
+    if Sess <> nil then
+    begin
+      if not AddSession(Sess, Rt, LId) then
+      begin
+        AErr := 'session id already registered: ' + AId;
+        Exit;
+      end;
+      Sess := nil;
+      Rt := nil;
+    end;
+    { The reader serializes load/close/admission. A busy session was rejected
+      before snapshotting; unrelated prompt callbacks use their own session id. }
+    if AReplayHistory and Assigned(FUpdateSink) then
+      for I := 0 to High(Updates) do FUpdateSink(AId, Updates[I]);
+    Result := True;
+  finally
     Rt.Free;
     Sess.Free;
-    raise;
   end;
-  if not AddSession(Sess, Rt, LId) then
-  begin
-    { Another load won the race; keep the existing session. }
-    Rt.Free;
-    Sess.Free;
-  end;
-  Result := True;
 end;
 
 function TAcpRuntimeHost.CloseSession(const AId: string;

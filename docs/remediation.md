@@ -561,7 +561,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **处置（R27）**：DONE。四项protocol门先2/2/0红（MakeMessage/完整成功复用本环境原本通过；两个失败输出稳定留True）→4/0/0；同一生产异步runtime门取消半截→续答→flush→释放runtime/session→LoadSession恢复，验证旧前缀true/新回复false，1/0/0。退回HEAD原types/fold后红门2/2，源SHA逐字节恢复；恢复后protocol/provider/mapper/runtime/session首轮共925/0/0，ACP 21/0/0，合计946/0/0。`make test-session`自动启动的第二次全套/分片重复由主代理停止；首轮261/0/0已完成，aggregate命令不记为rc0。真实ACP CLI十二场景通过，两个完成回复事件省略取消键；脚本继承用户HOME。静态门`docs-check check-docs-truth check-modules check-duplication check-core` rc0、`check-cli-docs check-cli-contract` rc0（193项及两条负控红）；GEN4349，382units/3751edges，core29afb干净、234项缺失0。完整原文/哈希/被停止重复说明见`docs/plans/verify/message-defaults.log`。无schema/CLI/config迁移、core改动、推送或新CI。R25 Zed成功消息异常的具体栈归因仍未独立复现；旧历史不自动修写。下一刀I01a-h。
 
 
-### I01a-h ACP session/load 历史回放（R27恢复审视派生，OPEN）
+### I01a-h ACP session/load 历史回放（R27恢复审视派生，R28 DONE）
 
 - **问题与证据**：R27真实runtime释放后LoadSession恢复了旧前缀与新回复，ACP的fresh-load现有门仅验证load成功/下一prompt成功。`acp.protocol.HandleMethod`的load/resume共享LoadSession后直接`WriteResult('{}')`；host.LoadSession只有磁盘装载/运行时绑定，无历史消息投影。编辑器收到成功响应后缺历史更新；Zed跨进程UI恢复继续未验收。
 - **根因**：将runtime恢复和客户端transcript恢复合并为“load成功”；host接口没有历史输出边界，现有Client.request还丢弃响应前的更新，无法证明显示恢复。
@@ -571,6 +571,16 @@ code888 0.2.0 的强项是**可验证内核**：
 - **五仓方向**：opencode `packages/cli/src/acp/service.ts`区分load调用ACPReplay.history和resume只attach；grok-build `agent/mvp_agent/session_setup.rs::AttachPolicy`同样Load/Resume分离且有replay gate。正式实施前补codex/deepseek/t3code的历史快照/事件投影比较并写ACP主契约。
 - **完成标准**：实际CLI红绿/负控与hash恢复、历史只读和无权限/执行副作用断言；CLI/ACP/卡片/路线图同步、本地提交。真实Zed跨进程可见历史为独立客户端验收，未取得时明确OPEN；session/delete仍单列后继。
 - **第一步**：改真实stdio fresh-load夹具让它保留load响应前更新，断言已提交user和assistant确实回放，保存原生产红门；随后按五仓方案划定纯投影与快照/准入边界。
+
+- **处置（R28）**：DONE（协议/host面）。原fresh-process历史缺失红门→真实13场景通过；单元26/0/0；生产禁回放负控25/1/0及真实CLI三断言红，源码hash精确恢复后重建复绿。保留消息窗预算/图片提示/系统过滤/零事件副作用/失败不发布owner，契约与五仓取舍单源ACP文档；证据`verify/acp-history.log`。真实Zed跨进程可见恢复与完整长历史分页独立OPEN。下一I01a-i。
+
+### I01a-i 文本便捷消息构造器遗漏取消默认值（R28 边界门派生，OPEN）
+
+- **问题与证据**：R28 `replay message order and cancellation` 使用 `MakeTextMessage` 创建正常末条消息，25/1/0 失败于新消息仍有取消 meta；源码 `protocol.types.MakeTextMessage` 与 `TryMakeTextMessage` 坏 role 出口均未清 `Cancelled`。R27完整初始化只覆盖MakeMessage与fold；此次是独立便捷入口遗漏。
+- **目标与范围**：主攻protocol；MakeTextMessage委托已验证MakeMessage唯一构造器，TryMakeTextMessage失败出口整体Default；不在ACP投影修改既存事实。公开签名/CLI/config/session wire保持。
+- **失败门**：同一已取消TMessage反复MakeTextMessage，各role检查Id/parts/phase/budget/Cancelled；TryMakeTextMessage成功与未知role失败复用均检查完整默认；真实codec省略正常cancelled键。先保留原源码红门，旧实现负控准确红，再跑protocol与直接ACP消费门。
+- **验收与复用**：沿用protocol CONTRACT §13的五仓默认值取舍，复用现有MakeMessage与codec，零新core能力；更新契约/证据/日志/路线图，本地scoped commit，推导下一真实债务。
+- **边界**：R25历史Zed事件的唯一逐栈来源仍待确定；完整长历史分页、Zed跨进程UI恢复与session/delete独立OPEN。
 
 ### I01a-e ACP EOF 排空与所有者生命周期（R15 复核派生，DONE）
 

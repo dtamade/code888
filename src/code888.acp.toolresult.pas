@@ -5,28 +5,37 @@ unit code888.acp.toolresult;
 interface
 
 uses
-  nextpas.core.json.value;
+  nextpas.core.json.value,
+  code888.protocol.types;
 
-{ Pure projection of a committed tool_result; no file reads or permission changes. }
-function AcpToolResultUpdate(const APart: TJsonValue;
+{ Pure projection of committed tool facts; no file reads or permission changes. }
+function AcpToolCallUpdate(const ACall: TToolCall): string;
+function AcpToolResultUpdate(const AResult: TToolResult;
   const ALogicalRoot: string): string;
+function AcpToolResultUpdate(const APart: TJsonValue;
+  const ALogicalRoot: string): string; overload;
 
 implementation
 
 uses
+  nextpas.core.json,
   nextpas.core.json.types,
   nextpas.core.json.builder,
   nextpas.core.path,
   nextpas.core.text.conv,
-  code888.protocol.types,
-  code888.protocol.filechanges;
+  code888.protocol.filechanges,
+  code888.protocol.codec,
+  code888.acp.protocol;
 
 function FieldText(const APart: TJsonValue; const AKey: string): string;
-var V: TJsonValue;
+var
+  V: TJsonValue;
 begin
   V := APart.ObjectGet(AKey);
-  if V.IsValid and (V.Kind = jnkString) then Result := V.AsStr.ToString
-  else Result := '';
+  if V.IsValid and (V.Kind = jnkString) then
+    Result := V.AsStr.ToString
+  else
+    Result := '';
 end;
 
 procedure ContentNote(const B: IJsonBuilder; const AText: string);
@@ -93,6 +102,33 @@ begin
       ContentNote(B, 'File changes omitted: ' + IntToStr(Changes.Omitted) + '.');
   end;
   B.EndArray;
+end;
+
+function AcpToolCallUpdate(const ACall: TToolCall): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('sessionUpdate'); B.Str('tool_call');
+  B.Key('toolCallId'); B.Str(ACall.Id);
+  B.Key('title'); B.Str(ACall.Name);
+  B.Key('kind'); B.Str(AcpToolKind(ACall.Name));
+  B.Key('status'); B.Str('pending');
+  if ACall.Input <> '' then
+  begin
+    B.Key('rawInput'); B.RawJson(string(ACall.Input));
+  end;
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+function AcpToolResultUpdate(const AResult: TToolResult;
+  const ALogicalRoot: string): string;
+var Doc: IJsonDocument;
+begin
+  Doc := JsonParse(ToolResultToJSON(AResult));
+  Result := AcpToolResultUpdate(Doc.Root, ALogicalRoot);
 end;
 
 function AcpToolResultUpdate(const APart: TJsonValue;

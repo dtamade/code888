@@ -17,6 +17,7 @@ uses
   code888.protocol.types,
   code888.protocol.filechanges,
   code888.acp.toolresult,
+  code888.acp.replay,
   code888.acp.protocol;
 
 var
@@ -28,6 +29,7 @@ type
     FCancelled: string;
     FClosed: string;
     FBroker: IAcpPermissionBroker;
+    FUpdateSink: TAcpUpdateProc;
     FCancelEvent: IEvent;
     FActivePromptId: string;
     FNextSession: Integer;
@@ -37,7 +39,8 @@ type
   public
     constructor Create;
     function NewSession(const ACwd: string; out AId, AErr: string): Boolean;
-    function LoadSession(const AId, ACwd: string; out AErr: string): Boolean;
+    function LoadSession(const AId, ACwd: string; AReplayHistory: Boolean;
+      out AErr: string): Boolean;
     function Prompt(const AId, AText: string; const AEmit: TAcpUpdateSink;
       const ACancel: IEvent; out AStopReason, AErr: string): Boolean;
     procedure Cancel(const AId: string);
@@ -147,6 +150,7 @@ end;
 
 procedure TFakeHost.SetUpdateSink(const ASink: TAcpUpdateProc);
 begin
+  FUpdateSink := ASink;
 end;
 
 function TFakeHost.NewSession(const ACwd: string; out AId, AErr: string): Boolean;
@@ -157,12 +161,20 @@ begin
   Result := True;
 end;
 
-function TFakeHost.LoadSession(const AId, ACwd: string; out AErr: string): Boolean;
+function TFakeHost.LoadSession(const AId, ACwd: string; AReplayHistory: Boolean;
+  out AErr: string): Boolean;
 begin
   AErr := '';
   Result := (AId = 'sess-1') or (AId = 'sess-2');
   if not Result then
     AErr := 'unknown session: ' + AId;
+  if Result and AReplayHistory and Assigned(FUpdateSink) then
+  begin
+    FUpdateSink(AId, '{"sessionUpdate":"user_message_chunk","messageId":"u1",' +
+      '"content":{"type":"text","text":"hello"}}');
+    FUpdateSink(AId, '{"sessionUpdate":"agent_message_chunk","messageId":"a1",' +
+      '"content":{"type":"text","text":"answer"}}');
+  end;
 end;
 
 function TFakeHost.Prompt(const AId, AText: string; const AEmit: TAcpUpdateSink;
@@ -373,6 +385,135 @@ begin
     CheckTrue(not Doc.HasError, 'new json');
     CheckEqual('sess-1', Doc.Root.ObjectGet('result').ObjectGet('sessionId').AsStr.ToString,
       'session id');
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestReplayMessageOrder;
+var M: array of TMessage; U: TAcpReplayUpdateArray; Err: string;
+  R: TToolResult; D: IJsonDocument;
+begin
+  SetLength(M, 5);
+  M[0] := MakeMessage('s', mrSystem, [MakeTextPart('private system instructions')]);
+  M[1] := MakeMessage('u', mrUser, [MakeTextPart('hello'), MakeImagePart('secret-ref')]);
+  M[2] := MakeMessage('a', mrAssistant, [MakeThinkingPart('plan'),
+    MakeTextPart('partial'), MakeToolUsePart(MakeToolCall('c', 'WriteFile', '{}', tsCompleted))]);
+  M[2].Cancelled := True;
+  R := MakeToolResultError('c', esExecuting, 'denied');
+  M[3] := MakeMessage('t', mrTool, [MakeToolResultPart(R)]);
+  M[4] := MakeMessage('a2', mrAssistant, [MakeTextPart('complete')]);
+  CheckTrue(AcpReplayMessages(M, '/work', U, Err), Err);
+  CheckEqual(7, Length(U), 'message/part order excludes system');
+  CheckEqual('user_message_chunk', JsonParse(U[0]).Root.ObjectGet('sessionUpdate').AsStr.ToString, 'user chunk');
+  CheckEqual('user_message_chunk', JsonParse(U[1]).Root.ObjectGet('sessionUpdate').AsStr.ToString, 'image notice preserves user role');
+  CheckEqual(0, Pos('secret-ref', U[1]), 'image reference not exposed');
+  CheckEqual('agent_thought_chunk', JsonParse(U[2]).Root.ObjectGet('sessionUpdate').AsStr.ToString, 'thinking chunk');
+  CheckEqual('a', JsonParse(U[2]).Root.ObjectGet('messageId').AsStr.ToString, 'stable message identity');
+  CheckTrue(JsonParse(U[3]).Root.ObjectGet('_meta').ObjectGet('code888.cancelled').AsBool, 'partial keeps cancellation');
+  CheckEqual('tool_call', JsonParse(U[4]).Root.ObjectGet('sessionUpdate').AsStr.ToString, 'call before result');
+  CheckEqual('c', JsonParse(U[4]).Root.ObjectGet('toolCallId').AsStr.ToString, 'owned call id');
+  CheckEqual('failed', JsonParse(U[5]).Root.ObjectGet('status').AsStr.ToString, 'historical failure');
+  D := JsonParse(U[6]);
+  CheckFalse(D.Root.ObjectHas('_meta'), 'completed message has no cancelled marker');
+  CheckTrue(M[2].Cancelled, 'source snapshot remains unchanged');
+end;
+
+procedure TestReplayEmptyAndInvalid;
+var M: array of TMessage; U: TAcpReplayUpdateArray; Err: string;
+begin
+  M := nil;
+  CheckTrue(AcpReplayMessages(M, '/work', U, Err), 'empty history valid');
+  CheckEqual(0, Length(U), 'empty history zero updates');
+  SetLength(M, 2);
+  M[0] := MakeMessage('u', mrUser, [MakeTextPart('valid first')]);
+  M[1] := MakeMessage('bad', mrAssistant,
+    [MakeToolUsePart(MakeToolCall('c', 'WriteFile', '{broken', tsCompleted))]);
+  CheckFalse(AcpReplayMessages(M, '/work', U, Err), 'invalid owned input rejected');
+  CheckEqual(0, Length(U), 'invalid later part exposes no partial replay');
+  CheckTrue(Err <> '', 'failure explains invalid content');
+end;
+
+procedure TestReplayBudget;
+var M: array of TMessage; U: TAcpReplayUpdateArray; Err: string; I, Overhead: Integer;
+begin
+  SetLength(M, 1);
+  M[0] := MakeMessage('u', mrUser, []);
+  SetLength(M[0].Parts, 4096);
+  for I := 0 to High(M[0].Parts) do M[0].Parts[I] := MakeTextPart('');
+  CheckTrue(AcpReplayMessages(M, '/work', U, Err), 'exact update count accepted');
+  CheckEqual(4096, Length(U), 'exact count preserved');
+  SetLength(M[0].Parts, 4097);
+  M[0].Parts[4096] := MakeTextPart('overflow');
+  CheckFalse(AcpReplayMessages(M, '/work', U, Err), 'update count limit');
+  CheckEqual(0, Length(U), 'count rejection clears whole replay');
+  M[0] := MakeMessage('u', mrUser, [MakeTextPart(StringOfChar('x', kAcpReplayMaxBytes))]);
+  CheckFalse(AcpReplayMessages(M, '/work', U, Err), 'encoded byte limit includes framing');
+  CheckEqual(0, Length(U), 'byte rejection clears whole replay');
+  Overhead := Length(AcpMessageChunkUpdate('user_message_chunk', '', 'u'));
+  M[0] := MakeMessage('u', mrUser,
+    [MakeTextPart(StringOfChar('x', kAcpReplayMaxBytes - Overhead))]);
+  CheckTrue(AcpReplayMessages(M, '/work', U, Err), 'exact encoded byte limit accepted: ' + Err);
+  CheckEqual(kAcpReplayMaxBytes, Length(U[0]), 'encoded limit measured exactly');
+  M[0].Parts[0].Text := M[0].Parts[0].Text + 'x';
+  CheckFalse(AcpReplayMessages(M, '/work', U, Err), 'one byte over encoded limit');
+  CheckEqual(0, Length(U), 'encoded overflow atomically clears replay');
+end;
+
+procedure TestLoadBusyGuard;
+var H: TFakeHost; S: TAcpServer; Manual: TManualExecutor;
+  Executor: IAcpExecutor; Doc: IJsonDocument;
+begin
+  ResetCapture;
+  H := TFakeHost.Create;
+  Manual := TManualExecutor.Create;
+  Executor := Manual;
+  S := TAcpServer.Create(H, @CaptureLine, Executor);
+  try
+    S.HandleLine('{"jsonrpc":"2.0","id":82,"method":"session/prompt",' +
+      '"params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"queued"}]}}');
+    S.HandleLine('{"jsonrpc":"2.0","id":83,"method":"session/load",' +
+      '"params":{"sessionId":"sess-1","cwd":"/tmp"}}');
+    Doc := LastJson;
+    CheckEqual(Int64(-32000), Doc.Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'queued session rejects load');
+  finally
+    Manual.RunNext;
+    S.Free;
+  end;
+end;
+
+procedure TestLoadReplaysButResumeSilent;
+var
+  H: TFakeHost;
+  S: TAcpServer;
+  Doc: IJsonDocument;
+begin
+  ResetCapture;
+  H := TFakeHost.Create;
+  S := TAcpServer.Create(H, @CaptureLine);
+  try
+    S.HandleLine('{"jsonrpc":"2.0","id":80,"method":"session/load",' +
+      '"params":{"sessionId":"sess-1","cwd":"/tmp"}}');
+    CheckEqual(3, CapturedCount, 'load history updates precede result');
+    CheckEqual('user_message_chunk',
+      JsonParse(CapturedAt(0)).Root.ObjectGet('params').ObjectGet('update').
+        ObjectGet('sessionUpdate').AsStr.ToString, 'load user update');
+    CheckEqual('hello',
+      JsonParse(CapturedAt(0)).Root.ObjectGet('params').ObjectGet('update').
+        ObjectGet('content').ObjectGet('text').AsStr.ToString, 'load user text');
+    CheckEqual('agent_message_chunk',
+      JsonParse(CapturedAt(1)).Root.ObjectGet('params').ObjectGet('update').
+        ObjectGet('sessionUpdate').AsStr.ToString, 'load assistant update');
+    Doc := JsonParse(CapturedAt(2));
+    CheckTrue(Doc.Root.ObjectGet('result').IsObject, 'load result after history');
+
+    ResetCapture;
+    S.HandleLine('{"jsonrpc":"2.0","id":81,"method":"session/resume",' +
+      '"params":{"sessionId":"sess-1","cwd":"/tmp"}}');
+    CheckEqual(1, CapturedCount, 'resume stays silent');
+    Doc := LastJson;
+    CheckTrue(Doc.Root.ObjectGet('result').IsObject, 'resume result');
   finally
     S.Free;
   end;
@@ -1081,6 +1222,11 @@ begin
   T.Test('session close golden', @TestCloseSessionGolden);
   T.Test('session close active and queued guard', @TestClosePendingSession);
   T.Test('session/new golden', @TestSessionNewGolden);
+  T.Test('replay message order and cancellation', @TestReplayMessageOrder);
+  T.Test('replay empty and invalid history', @TestReplayEmptyAndInvalid);
+  T.Test('replay budgets', @TestReplayBudget);
+  T.Test('session/load busy guard', @TestLoadBusyGuard);
+  T.Test('session/load replays and resume stays silent', @TestLoadReplaysButResumeSilent);
   T.Test('prompt golden', @TestPromptGolden);
   T.Test('cancel notification', @TestCancelNotification);
   T.Test('errors golden', @TestErrorsGolden);

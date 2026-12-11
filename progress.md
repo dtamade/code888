@@ -19443,3 +19443,22 @@
 - 验证：原四门2/2/0→4/0/0；实际runtime取消续答/释放后重载1/0/0；原生产负控再次2/2/0，types/fold两源逐字节恢复。恢复后protocol101/provider257/runtime306/session261首套合计925/0/0；make test-session自动第二全套/分片复检由主代理停止，无重复计数，原aggregate非rc0；随后make test-acp/code888 rc0（21/0/0），最终四门4/0/0与真实ACP十二场景rc0。直接消费者合计946/0/0；源码hash保持，static收口中。完整输出docs/plans/verify/message-defaults.log。
 - 结论：I01a-g DONE。完整记录初始化收敛在protocol.types/fold，Cancelled wire保持原兼容；历史已存消息不自动修写。R25 Zed成功回复异常的唯一逐栈来源仍未确定复现；本轮红门证明两条失败输出的标量残留，不夸大为已证明成功路径根因。无core改动、push或新CI。
 - 下一步：I01a-h ACP session/load历史回放，完整卡/ROADMAP同向。先保留真实fresh-load响应前更新红门；load历史与resume静默分离，真实Zed跨进程UI单列，session/delete后继。
+
+
+## R28 — ACP `session/load` transcript replay（2026-12-11）
+
+- 时间：开始2026-12-11 07:53（+0800），结束2026-12-11 12:31（+0800）。
+- 目标：I01a-h，从真实stdio fresh-process load 证实客户端只恢复runtime、未收到已提交user/assistant历史；按协议load回放、resume静默分离。
+- 基线：R27提交 `2c3963f753dca8e346a6376ccfcf7853561037ca`，main单工作树干净；I01a-h完整卡已由R27落在`docs/remediation.md`并映射ROADMAP。
+- 下一步：先真实load帧红门，再完成五仓证据与投影边界，测试驱动生产实现。
+- 恢复阶段（11:41 +0800）：当前未提交仅本轮ROADMAP/progress/check_acp及新单测；单main worktree，R27 SHA已确认。旧summary任务ID拼写无效；当前无本仓遗留build进程。`make check-core` rc0：234项缺0，core29afb源码干净。
+- 红门：既有`r28-load-replay-red2.log`真实CLI11场景通过/1历史缺失；新增单元实际运行21/2/0，load历史帧数1≠3、排队load未拒。`--filter=session/load`因core斜杠分层规则选中0项，不计验证；随后的完整23项真实运行保留红门输出。
+- 设计：五仓定点实读完成，取舍与预算/回放边界单源`docs/ide/ACP.md`历史回放节。实现采用方法决定回放、快照预校验、新owner后发布、现有工具/diff转换复用。
+- 首次接线：`make test-acp`23/0/0；真实CLI11场景通过，load断言脚本对tool content数组调用`.get`报错（测试读取错误），将按实际ACP形状修复。新增边界单元24/2/0：用户图片提示错归assistant、坏工具input未拒；据此修正纯投影校验。预算4096/4MiB门已通过。
+- 单元红门实际输出21/2/0在`--help`运行中由runner按默认全套执行，原`--filter=session/load`因分层匹配得到0/0/0。正式收口将记录完整命令，两个0项输出均不计通过。
+- 新债务实证：纯投影边界修正后25/1/0，正常消息带取消元数据。逐行查`protocol.types.MakeTextMessage`/`TryMakeTextMessage`仍漏Cancelled，R27只覆盖MakeMessage与fold。当前ACP夹具使用MakeMessage完整初始化，protocol文本便捷入口列下一轮独立红门，保留失败输出，不在投影修写持久事实。
+
+- 改动：`acp.replay`有界只读批投影；host.LoadSession预校验后发布并发送；protocol按方法选择回放、忙态准入；toolresult与文本帧转换live/replay共用；真实stdio与ACP26门、依赖登记/CLI契约/ACP主源同步。
+- 验证：`make test-acp`26/0/0；生产禁回放负控25/1/0、真实CLI三断言红；protocol SHA256 9be47728bb0876dc1e70b9b4c14992cba3db6ff6c6dbd6d7dbdd3b8ff3f23ee3前后一致；恢复重建26/0/0及12场景绿，最终加超预算真实门13场景全绿。`make check-modules check-duplication docs-check check-docs-truth check-cli-contract check-cli-docs`rc0（425.35s；图6/0/0、闭包4/0/0、383单元3758边、CLI193、GEN4354）；core29afb干净、234缺0。证据`docs/plans/verify/acp-history.log`；逐行审查代码/测试差异，未新增core能力。
+- 结论：I01a-h协议/host面DONE；保留消息窗、图片提示、传输中断非原子发送、真实Zed跨进程UI未验证为明确边界。无push/新CI/全项目重复验收。
+- 下一步：I01a-i文本便捷构造器MakeTextMessage/TryMakeTextMessage默认值，已有完整卡与真实派生失败；按protocol模块独立红绿推进。

@@ -353,3 +353,12 @@
 - 四门4/0/0；实际异步runtime屏障取消→续答→flush→释放runtime/session→LoadSession，旧半截True/新完整False与消息存在均通过1/0/0。夹具首次WaitAll参数编译错误、后续finally触碰已释放provider导致AV均保留；真实API改WaitAllTimeout、独立Release:IEvent持有至清理后复绿。原生产types/fold负控再现2/2/0，两源hash完全恢复；消费者/真实ACP门收口中。
 - 复用/五仓选择单源protocol CONTRACT §13，零core变化。ACP脚本取消续答读取实际events，继承用户HOME，仅保留应用CODE888_HOME隔离。没有新增CLI/config/wire字段。
 - 派生I01a-h：host.LoadSession只有加载+SetupRuntime，protocol load/resume共用后直接回{}；旧fresh-load门丢弃响应前更新，仅证明runtime恢复，UI历史尚无投影。完整卡含load回放/resume静默分离、原生产红门、只读/权限/执行边界及真实Zed独立验收；ROADMAP同向。
+
+
+## 2026-12-11 R28 / I01a-h ACP 历史回放
+
+- 原真实fresh-process load返回成功且历史帧为空（11场景通过/1失败）；根因是host仅绑定runtime、客户端request丢弃前置通知。load与resume现在由内部只读策略参数分开，目标active/queued拒绝，其他会话可继续。
+- acp.replay只消费SnapshotOf消息窗，两遍校验/投影，4096updates和4MiB源字段/编码对象双预算；文本与工具映射各自单源，typed结果经protocol codec转既有diff呈现，无文件读取/审批/执行/事件追加。
+- 单元26/0/0；禁生产load回放负控25/1/0、真实CLI三断言红，protocol源码SHA9be47728…精确恢复后重建26/0/0及原12场景绿，追加真实超预算load失败门后13场景绿。完整命令与输出见docs/plans/verify/acp-history.log。空历史、失败零帧/未注册runtime、原工具diff、消息id、重复load/events不变/外部编辑不被重做均有断言。
+- 边界：session保留消息窗，不承诺完整长历史分页；图片仅提示、系统消息不回放、不透明metadata不透传；无新Zed跨进程UI证明，旧R24/R25实客户端证据保持原范围。无core改动/推送/新CI。
+- 下一债务I01a-i来自真实边界失败：MakeTextMessage与TryMakeTextMessage坏role出口仍漏Cancelled，R27没有覆盖便捷入口。ACP夹具用MakeMessage确定输入以隔离模块；后续在protocol唯一构造器收敛，禁止投影修写旧事实。五仓/复用选择单源ACP主契约，完整卡见remediation。

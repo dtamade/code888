@@ -4,7 +4,7 @@
 > 真实 Zed 握手/审批/写盘 DONE；I01a-c 切片（resume capability +
 > `tool_call`/`tool_call_update` 事件 + 顺序门）DONE**（2026-12-11）。
 > `session/close` 空闲卸载与磁盘恢复 DONE；已应用文件 diff content 与 Zed 真实写入/删除显示 DONE（R24）；
-> Zed取消后继续 DONE（R25）；`session/delete` 与 Zed 跨进程 UI 恢复仍待后继验收。
+> Zed取消后继续 DONE（R25）；load 历史回放/静默 resume DONE（R28）；`session/delete` 与 Zed 跨进程 UI 恢复仍待后继验收。
 > 主线卡 [`docs/remediation.md`](../remediation.md) I01a。传输：stdio，
 > newline-delimited JSON-RPC（每行一个对象；不是 LSP Content-Length 帧）。
 
@@ -22,9 +22,9 @@ code888 acp
 | `session/prompt` | worker 泵执行 turn；assistant `text_delta` 逐帧发 `session/update{agent_message_chunk}`，终态回 `{stopReason}`（`end_turn`/`cancelled`/`refusal`） |
 | `session/request_permission` | 工具需确认时向客户端发**反向请求**（toolCall + 三选项），等待 `result.outcome`；`allow_once`/`allow_always`/`reject_once`/`cancelled` 映射到 runtime 确认通道；超时 fail-closed |
 | `session/cancel` | notification；标记当时已接收的目标回合，打断在飞 turn/在等权限，后续新prompt独立准入；收尾为 `stopReason:"cancelled"`，无响应帧 |
-| `session/load` | params `sessionId`/`cwd` → `{}`；复用已加载或磁盘会话（跨进程恢复门已覆盖） |
+| `session/load` | params `sessionId`/`cwd` → 响应前按快照顺序发送历史 `session/update`，最后 `{}`；warm/fresh 路径一致；active/queued 为 `-32000`，预算/内容拒绝为 `-32602` 且零历史帧 |
 | `session/close` | `{sessionId}` → `{}`；空闲释放内存并保留磁盘历史，目标 session 活动/排队时 `-32000`；未知/重复幂等，空 id `-32602` |
-| `session/resume` | `sessionCapabilities.resume` 声明的同名方法；与 `session/load` 共用磁盘恢复路径，跨进程 resume 门已覆盖 |
+| `session/resume` | `sessionCapabilities.resume` 声明的同名方法；共用磁盘恢复，静默附着；active/queued 为 `-32000`，随后新 prompt 可执行 |
 | 错误 | 坏 JSON `-32700`、未知方法 `-32601`、缺参 `-32602`、host 失败 `-32603`；未知响应 id 忽略 |
 
 ### 权限线形
@@ -83,15 +83,15 @@ session events + 隔离 settings）。关键坑：Zed `--user-data-dir` 的配�
 - **`session/delete`** 未实现；磁盘删除使用现有 CLI `session delete` 的确认/互斥路径。
 - **诊断/plan 视图** 留后继；文件 diff 已有当次事实投影与真实Zed写删证据。
 - **Zed 跨进程历史恢复** 未验收；取消后同线程继续已有R25真实截图。
-  当前 fresh-process load/resume 证明runtime磁盘恢复与下一轮可运行，
-  `session/load` 尚未向客户端回放历史更新，I01a-h将单独驱动该红门。
+  R28 的真实 fresh-process load 已验证 user/assistant/tool 历史帧与原 diff，
+  resume 静默且下一轮可运行；真实 Zed 跨进程可见恢复独立验收。
 - 会话内并发 `session/prompt` 仍按单 worker 串行（多会话可排队）；stdio 单客户端。
 
 ## 门测（本轮证据）
 
 - `tests/server/test_acp.lpr`：initialize/session-new/prompt/cancel/错误 golden +
   权限 allow/reject/timeout/cancel-during-permission + **他会话 cancel 不影响
-  在等权限**（**14/0/0**；含 close busy、EOF 慢 host 与响应写入保护）。
+  在等权限**；R28 加历史/预算/忙态门后 **26/0/0**，证据见下节。
 - `scripts/check_acp.py` + `make check-acp`：真进程 approve（流式 + 权限 +
   **tool_call pending → permission → tool_call_update completed** 顺序断言 +
   写文件 + load + 二轮 prompt）、reject（不写文件）、延迟 turn 中途 cancel
@@ -103,7 +103,7 @@ session events + 隔离 settings）。关键坑：Zed `--user-data-dir` 的配�
 
 ## 下一步（I01a-c 剩余）
 
-1. I01a-h：真实stdio fresh-load保留响应前更新，先证明历史未回放；随后load回放/resume静默附着分离，补真实Zed跨进程可见恢复。完整卡见remediation。
+1. I01a-i：补齐 protocol 文本便捷构造器的完整默认值，真实 Zed 跨进程可见恢复保持独立验收。完整卡见 remediation。
 2. `session/delete` 复用既有删除/互斥流程。诊断/plan视图保持后继。
 
 ## 会话关闭契约（I01a-c，2026-12-11）
@@ -196,3 +196,40 @@ flush并释放后重载保持旧前缀Cancelled=True、新完整回复False；�
 检查两个正常回复的事件均省略cancelled。原源码两个失败输出残留由红门确认；
 R25 Zed成功回复异常的唯一逐栈来源仍未确定。历史已存消息保持原事实。
 契约与证据主源见 [protocol §13](../protocol/CONTRACT.md#13-消息构造与完整折叠默认值i01a-gr27)。
+
+## 历史回放契约（I01a-h，R28）
+
+`session/load` 在成功响应前按会话快照的消息、part 顺序投影标准更新；
+`session/resume` 静默附着。reader 拒绝目标会话 active/queued 的 load/resume
+（`-32000`），其他空闲会话可独立装载。投影一次完成校验再发送，失败不发送
+部分历史；新装载对象在校验通过后才发布到 host 注册表。
+
+- owner=`acp.replay` 纯投影；host 取得 `TSession.SnapshotOf` 的只读消息窗。
+  复用 `AcpMessageChunkUpdate`、`AcpToolCallUpdate` 和既有工具结果/diff 投影。
+- user/assistant 文本与 assistant thinking 各用标准 chunk，`messageId` 取持久
+  消息 id；取消前缀保留 `_meta.code888.cancelled=true`。系统消息整条跳过，
+  不透明元数据不透传。图片用原角色的显式文字提示，引用地址保持私有。
+- 准入预算：最多 4096 updates、4MiB 源字段合计与 4MiB 已编码 update 对象；
+  先检查源字段再序列化，超帽具名拒绝。完整 JSON-RPC 信封另有固定开销。
+  采用既有 session 有界消息窗，较旧的已裁剪消息与完整历史分页留独立后继。
+- 历史投影零 provider/工具调用、零审批、零事件追加。磁盘恢复仍复用既有
+  session 装载和派生索引维护；只读投影的承诺覆盖 transcript/events 真相。
+
+| 五仓源码（固定检出） | 借鉴与边界 |
+|---|---|
+| codex `b12ac84be9b5`，`app-server/src/request_processors/thread_lifecycle.rs::populate_thread_turns_from_history` | 从持久 history 构造展示 turns，采用真源投影与同一快照边界；其 app-server resume 会带历史，与 ACP 静默 resume 词义不同，wire 同形 N/A。 |
+| opencode `83fffc8b53de`，`packages/cli/src/acp/service.ts::loadSession/resumeSession` | load 调 `ACPReplay.history`，resume 仅 attach；采用方法决定行为，拒绝客户端 meta 改写此策略。 |
+| grok-build `2bdd1d6a6369`，`agent/mvp_agent/session_setup.rs::AttachPolicy` | 性能/UI 维度锚：Load/Resume 单点决定 replay，resume 不恢复代码；采用明确策略，保持本仓纯展示、零 checkout。 |
+| deepseek-harness `fcc0ad462172`，`packages/acp/acp/src/updates.ts` / `index.ts::resumeSession` | 采用 committed message id、thinking/tool 事件投影和 resume 独立准入；该切片无 load history 实现，记 N/A；不复制其 JS 生命周期框架。 |
+| t3code `65accaf23cc5`，`packages/effect-acp/src/_generated/schema-v1.gen.ts::SessionUpdate` | 采用标准 user/agent/thought chunk、messageId 与工具关联；其共享客户端分页属于完整 transcript 后继，当前复用 Pascal session 有界快照。 |
+
+通用 JSON、数组、同步和持久化均复用 core/既有 session；新增能力属于 ACP
+领域映射，无 core 反哺需求。内部 `IAcpHost.LoadSession` 增只读
+`AReplayHistory:Boolean`，server、真实 host 与测试 host 同轮迁移；CLI 参数、
+配置与会话格式保持。真实 Zed 跨进程 UI 恢复继续单列未验收。
+
+R28 验收：`make test-acp` **26/0/0**；真实 stdio **13 场景通过**。生产禁回放
+负控为单元 **25/1/0** 和客户端三条断言红，精确恢复源码后重建复绿；最终
+真实门含超预算装载的零帧、未发布runtime与events不变。系统/图片/取消元数据、
+精确预算、busy/其他session隔离均有门；传输中断可能截断已发送批次，客户端以
+load成功响应作为完成边界。完整输出见 [acp-history.log](../plans/verify/acp-history.log)。

@@ -48,7 +48,9 @@ type
   IAcpHost = interface
     ['{C0DE8880-AC01-4F01-9E11-000000000001}']
     function NewSession(const ACwd: string; out AId, AErr: string): Boolean;
-    function LoadSession(const AId, ACwd: string; out AErr: string): Boolean;
+    { Caller excludes queued/active prompts; load replays before returning. }
+    function LoadSession(const AId, ACwd: string; AReplayHistory: Boolean;
+      out AErr: string): Boolean;
     { Caller guarantees no queued or active prompt for AId. }
     function CloseSession(const AId: string; out AErr: string): Boolean;
     function Prompt(const AId, AText: string; const AEmit: TAcpUpdateSink;
@@ -147,6 +149,8 @@ type
 
 { Advisory display vocabulary shared by permission requests and tool calls. }
 function AcpToolKind(const AToolName: string): string;
+function AcpMessageChunkUpdate(const AKind, AText: string;
+  const AMessageId: string = ''; ACancelled: Boolean = False): string;
 
 implementation
 
@@ -242,26 +246,31 @@ begin
   WriteLine(B.ToString);
 end;
 
-procedure TAcpServer.WriteUpdate(const ASessionId, AText: string);
-var
-  B: IJsonBuilder;
+function AcpMessageChunkUpdate(const AKind, AText, AMessageId: string;
+  ACancelled: Boolean): string;
+var B: IJsonBuilder;
 begin
   B := JsonBuilder(256);
   B.BeginObject;
-  B.Key('jsonrpc'); B.Str('2.0');
-  B.Key('method'); B.Str('session/update');
-  B.Key('params'); B.BeginObject;
-  B.Key('sessionId'); B.Str(ASessionId);
-  B.Key('update'); B.BeginObject;
-  B.Key('sessionUpdate'); B.Str('agent_message_chunk');
+  B.Key('sessionUpdate'); B.Str(AKind);
+  if AMessageId <> '' then begin B.Key('messageId'); B.Str(AMessageId); end;
   B.Key('content'); B.BeginObject;
   B.Key('type'); B.Str('text');
   B.Key('text'); B.Str(AText);
   B.EndObject;
+  if ACancelled then
+  begin
+    B.Key('_meta'); B.BeginObject;
+    B.Key('code888.cancelled'); B.Bool(True);
+    B.EndObject;
+  end;
   B.EndObject;
-  B.EndObject;
-  B.EndObject;
-  WriteLine(B.ToString);
+  Result := B.ToString;
+end;
+
+procedure TAcpServer.WriteUpdate(const ASessionId, AText: string);
+begin
+  EmitRawUpdate(ASessionId, AcpMessageChunkUpdate('agent_message_chunk', AText));
 end;
 
 procedure TAcpServer.EmitUpdate(const AText: string);
@@ -860,7 +869,12 @@ begin
     end;
     if Cwd = '' then
       Cwd := '.';
-    if not FHost.LoadSession(Id, Cwd, Err) then
+    if SessionBusy(Id) then
+    begin
+      WriteError(AIdJson, -32000, 'session is busy; cancel and wait for prompt completion');
+      Exit;
+    end;
+    if not FHost.LoadSession(Id, Cwd, AMethod = 'session/load', Err) then
     begin
       WriteError(AIdJson, -32602, Err);
       Exit;

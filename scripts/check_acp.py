@@ -69,6 +69,21 @@ class Client:
             if doc.get("id") == i:
                 return doc
 
+    def request_with_updates(self, method, params):
+        i = self.next_id
+        self.next_id += 1
+        self.send({"jsonrpc": "2.0", "id": i, "method": method,
+                   "params": params})
+        updates, unexpected = [], []
+        while True:
+            doc = self.read(method)
+            if doc.get("method") == "session/update":
+                updates.append(doc)
+            elif "method" in doc:
+                unexpected.append(doc)
+            elif doc.get("id") == i:
+                return doc, updates, unexpected
+
     def close(self):
         try:
             self.proc.stdin.close()
@@ -540,51 +555,177 @@ def scenario_new_during_prompt():
 
 
 def scenario_load_restore():
-    """Fresh process: session/load must take the on-disk restore path."""
-    home, chome, project = home_dirs()
-    write_config(chome)
-    env = dict(os.environ, CODE888_HOME=chome)
+    """Fresh load replays durable history; resume attaches without replay."""
+    _, chome, project = home_dirs()
+    write_config(chome, 'permission.rules = [\'confirm WriteFile "acp-approved.txt"\']\n')
+    fixture = os.path.join(BASE, 'seq-load-replay.json')
+
+    def set_fixture(responses):
+        with open(fixture, 'w') as f:
+            json.dump({"responses": responses}, f)
+
+    def text_response(text):
+        return [{"kind": "text_delta", "text": text},
+                {"kind": "message_end", "finish_reason": "stop", "done": True}]
+
+    # Seed an actual user/tool/assistant conversation through the shipped host.
+    set_fixture(scenario_seq()["responses"])
+    env = dict(os.environ, CODE888_HOME=chome, CODE888_ACP_PROVIDER='replay',
+               CODE888_REPLAY_FIXTURE=fixture)
     c = Client(env)
+    sid = ''
     try:
         c.request("initialize", {"protocolVersion": 1})
         r = c.request("session/new", {"cwd": project, "mcpServers": []})
         sid = r["result"]["sessionId"]
-        doc, _, _, _ = run_prompt(c, sid, 2, "hello", None)
+        doc, seed_updates, permission, seed_docs = run_prompt(c, sid, 2, "hello", "allow_once")
         if doc.get("result", {}).get("stopReason") != "end_turn":
             fail(f"restore seed prompt: {doc}")
+        if permission is None or seed_updates != ['writing ', 'file', 'done']:
+            fail(f"restore seed tool flow: permission={permission}, updates={seed_updates}")
+        approved = os.path.join(project, 'acp-approved.txt')
+        if not os.path.exists(approved) or open(approved).read() != 'acp-write-ok':
+            fail('restore seed tool did not write expected contents')
         c.close()
     finally:
         if c.proc.poll() is None:
             c.proc.kill()
+
+    event_files = glob.glob(os.path.join(chome, "sessions", "*", sid,
+                                         "events.jsonl"))
+    if len(event_files) != 1:
+        fail(f"fresh-load seed event file count: {event_files}")
+        event_path, before_events = None, None
+    else:
+        event_path = event_files[0]
+        with open(event_path, "rb") as f:
+            before_events = f.read()
+
+    # A historical write must stay a display fact even after the file changes.
+    with open(approved, 'w') as f:
+        f.write('external-edit-must-survive-load')
+    seed_tools = [d['params']['update'] for d in seed_docs
+                  if d.get('method') == 'session/update'
+                  and d['params']['update'].get('sessionUpdate') in ('tool_call', 'tool_call_update')]
+    # A new process restores from disk. The response is held until replay ends.
+    set_fixture([text_response('after load')])
     c2 = Client(env)
     try:
         c2.request("initialize", {"protocolVersion": 1})
-        r = c2.request("session/load", {"sessionId": sid, "cwd": project})
+        r, history, unexpected = c2.request_with_updates(
+            "session/load", {"sessionId": sid, "cwd": project})
         if "result" not in r:
             fail(f"fresh-process load: {r}")
-        doc, _, _, _ = run_prompt(c2, sid, 2, "after load", None)
-        if doc.get("result", {}).get("stopReason") != "end_turn":
-            fail(f"fresh-process post-load prompt: {doc}")
+        projected = [(u.get("params", {}).get("update", {}).get("sessionUpdate"),
+                      (u.get("params", {}).get("update", {}).get("content", {}).get("text")
+                       if isinstance(u.get("params", {}).get("update", {}).get("content"), dict) else None))
+                     for u in history]
+        expected = [("user_message_chunk", "hello"),
+                    ("agent_message_chunk", "writing file"),
+                    ("tool_call", None), ("tool_call_update", None),
+                    ("agent_message_chunk", "done")]
+        if projected != expected:
+            fail(f"fresh-process load history: expected {expected}, got {projected}")
+        if unexpected:
+            fail(f"session/load emitted unexpected non-history requests: {unexpected}")
+        if history and history[-2]["params"]["update"].get("status") != "completed":
+            fail(f"restored tool result not completed: {history[-2]}")
+        restored_tools = [d['params']['update'] for d in history
+                          if d['params']['update'].get('sessionUpdate') in ('tool_call', 'tool_call_update')]
+        if restored_tools != seed_tools:
+            fail(f"restored tools/diff differ from committed live facts: {restored_tools}")
+        if any(d['params']['sessionId'] != sid for d in history):
+            fail('history routed to a different session')
+        message_ids = [d['params']['update'].get('messageId') for d in history
+                       if d['params']['update']['sessionUpdate'].endswith('_chunk')]
+        if any(not i for i in message_ids) or len(set(message_ids)) != 3:
+            fail(f'history lost distinct message identities: {message_ids}')
+        repeated, repeated_history, extra = c2.request_with_updates(
+            'session/load', {'sessionId': sid, 'cwd': project})
+        if repeated.get('result') != {} or repeated_history != history or extra:
+            fail('warm load did not reproduce the same immutable transcript')
+        if event_path is not None:
+            with open(event_path, "rb") as f:
+                if f.read() != before_events:
+                    fail("session/load changed the persisted event stream")
+        approved = os.path.join(project, 'acp-approved.txt')
+        if not os.path.exists(approved) or open(approved).read() != 'external-edit-must-survive-load':
+            fail('session/load repeated the historical write')
+        doc, updates, _, _ = run_prompt(c2, sid, 100, "after load", None)
+        if doc.get("result", {}).get("stopReason") != "end_turn" or updates != ['after load']:
+            fail(f"fresh-process post-load prompt: {doc}, {updates}")
         c2.close()
     finally:
         if c2.proc.poll() is None:
             c2.proc.kill()
+
+    # Resume restores executable context while leaving transcript replay to load.
+    set_fixture([text_response('after resume')])
     c3 = Client(env)
     try:
         r = c3.request("initialize", {"protocolVersion": 1})
         if "resume" not in r["result"]["agentCapabilities"].get(
                 "sessionCapabilities", {}):
             fail("resume: initialize capability missing")
-        r = c3.request("session/resume", {"sessionId": sid, "cwd": project})
+        r, history, unexpected = c3.request_with_updates(
+            "session/resume", {"sessionId": sid, "cwd": project})
         if "result" not in r:
             fail(f"fresh-process resume: {r}")
-        doc, _, _, _ = run_prompt(c3, sid, 2, "after resume", None)
-        if doc.get("result", {}).get("stopReason") != "end_turn":
-            fail(f"fresh-process post-resume prompt: {doc}")
+        if history or unexpected:
+            fail(f"session/resume unexpectedly emitted updates/requests: {history}, {unexpected}")
+        doc, updates, _, _ = run_prompt(c3, sid, 3, "after resume", None)
+        if doc.get("result", {}).get("stopReason") != "end_turn" or updates != ['after resume']:
+            fail(f"fresh-process post-resume prompt: {doc}, {updates}")
         c3.close()
     finally:
         if c3.proc.poll() is None:
             c3.proc.kill()
+
+def scenario_load_rejected_snapshot():
+    """Rejected fresh snapshot emits no history and publishes no runtime."""
+    _, chome, project = home_dirs()
+    write_config(chome)
+    env = dict(os.environ, CODE888_HOME=chome)
+    c = Client(env)
+    try:
+        c.request('initialize', {'protocolVersion': 1})
+        sid = c.request('session/new', {'cwd': project})['result']['sessionId']
+        response, _, _, _ = run_prompt(c, sid, 100, 'seed', None)
+        if response.get('result', {}).get('stopReason') != 'end_turn':
+            raise AssertionError(f'oversize seed failed: {response}')
+        c.close()
+    finally:
+        if c.proc.poll() is None:
+            c.proc.kill()
+    event_path, = glob.glob(os.path.join(chome, 'sessions', '*', sid, 'events.jsonl'))
+    with open(event_path) as f:
+        events = [json.loads(line) for line in f if line.strip()]
+    user = next(e['payload'] for e in events if e.get('kind') == 'message_appended'
+                and e['payload'].get('role') == 'user')
+    user['parts'][0]['text'] = 'x' * (4 * 1024 * 1024)
+    with open(event_path, 'w') as f:
+        for event in events:
+            f.write(json.dumps(event) + '\n')
+    with open(event_path, 'rb') as f:
+        before = f.read()
+    c2 = Client(env)
+    try:
+        c2.request('initialize', {'protocolVersion': 1})
+        r, history, unexpected = c2.request_with_updates(
+            'session/load', {'sessionId': sid, 'cwd': project})
+        if (r.get('error', {}).get('code') != -32602 or history or unexpected
+                or 'limit' not in r['error'].get('message', '')):
+            raise AssertionError(f'oversize snapshot not atomically rejected: {r}')
+        r, _, _, _ = run_prompt(c2, sid, 100, 'must remain unloaded', None)
+        if r.get('error', {}).get('code') != -32603:
+            raise AssertionError(f'failed replay still registered runtime: {r}')
+        with open(event_path, 'rb') as f:
+            if f.read() != before:
+                raise AssertionError('failed replay changed persisted messages')
+        c2.close()
+    finally:
+        if c2.proc.poll() is None:
+            c2.proc.kill()
 
 
 def scenario_close_lifecycle():
@@ -618,9 +759,15 @@ def scenario_close_lifecycle():
                 "params": {"sessionId": queued,
                            "prompt": [{"type": "text", "text": "queued"}]}})
         for target in (sid, queued):
-            r = c.request("session/close", {"sessionId": target})
-            if r.get("error", {}).get("code") != -32000:
-                raise AssertionError(f"active/queued session close was allowed: {r}")
+            for method in ('session/close', 'session/load', 'session/resume'):
+                r, updates, unexpected = c.request_with_updates(
+                    method, {"sessionId": target, "cwd": project})
+                if r.get("error", {}).get("code") != -32000 or updates or unexpected:
+                    raise AssertionError(f"active/queued session {method} was allowed: {r}")
+        r, history, unexpected = c.request_with_updates(
+            'session/load', {'sessionId': idle, 'cwd': project})
+        if r.get('result') != {} or history or unexpected:
+            raise AssertionError('empty unrelated session load failed during active prompt')
         c.send({"jsonrpc": "2.0", "id": pending["id"],
                 "result": {"outcome": {"outcome": "selected", "optionId": "allow_once"}}})
         finished = set()
@@ -728,9 +875,9 @@ def scenario_negative():
         r = c.request("session/prompt", {"sessionId": "x", "prompt": []})
         if r.get("error", {}).get("code") != -32602:
             fail(f"missing prompt: {r}")
-        r = c.request("session/load", {"sessionId": "no-such",
+        r, history, extra = c.request_with_updates("session/load", {"sessionId": "no-such",
                                        "cwd": project})
-        if r.get("error", {}).get("code") != -32602:
+        if r.get("error", {}).get("code") != -32602 or history or extra:
             fail(f"unknown session load: {r}")
         c.close()
     finally:
@@ -754,6 +901,7 @@ def main():
                          ("cancel-stale-text", scenario_cancel_stale_text),
                          ("new-during-prompt", scenario_new_during_prompt),
                          ("load-restore", scenario_load_restore),
+                         ("load-rejected-snapshot", scenario_load_rejected_snapshot),
                          ("close-lifecycle", scenario_close_lifecycle),
                          ("eof-pending", scenario_eof_pending),
                          ("negative", scenario_negative)):
