@@ -857,12 +857,7 @@ end;
 function MakeTextMessage(const AId: string; ARole: TMessageRole;
   const AText: string): TMessage;
 begin
-  Result.Id := AId;
-  Result.Role := ARole;
-  Result.Phase := mpNone;
-  Result.Budget := EmptyBudget;
-  SetLength(Result.Parts, 1);
-  Result.Parts[0] := MakeTextPart(AText);
+  Result := MakeMessage(AId, ARole, [MakeTextPart(AText)]);
 end;
 
 function TryMakeTextMessage(const AId, ARole, AText: string;
@@ -870,13 +865,9 @@ function TryMakeTextMessage(const AId, ARole, AText: string;
 var
   R: TMessageRole;
 begin
+  M := Default(TMessage);
   if not TryStrToRole(ARole, R) then
   begin
-    M.Id := '';
-    M.Role := mrUser;
-    SetLength(M.Parts, 0);
-    M.Budget := EmptyBudget;
-    M.Phase := mpNone;
     Err := UnknownRoleText(ARole);
     Exit(False);
   end;

@@ -8,6 +8,11 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-11 — 文本便捷消息默认值收敛
+
+- `MakeTextMessage` 复用 `MakeMessage`，`TryMakeTextMessage` 在成功与失败入口整体初始化输出；重新构造文本与未知role失败输出都清掉旧取消标记。
+- 三项真实入口门覆盖全部角色、内容、预算与codec省略键；保留错误字面、公开签名和会话wire，旧持久记录保持原事实。此项补齐R27尚未覆盖的文本便捷入口。
+
 ## 2026-12-11 — ACP load 历史回放
 
 - `session/load` 在响应前顺序回放 user/assistant/thinking 与工具/diff 历史；`session/resume` 静默恢复运行上下文。内存重载与新进程磁盘恢复共用纯投影，活动/排队目标返回 busy。

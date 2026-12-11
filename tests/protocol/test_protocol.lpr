@@ -991,6 +991,71 @@ begin
   end;
 end;
 
+procedure SeedCancelledTextMessage(out M: TMessage);
+begin
+  M := MakeMessage('old', mrAssistant, [MakeTextPart('old'), MakeThinkingPart('old thought')]);
+  M.Cancelled := True;
+  M.Phase := mpCommentary;
+  M.Budget.TokensUsed := 99;
+  M.Budget.TokensLimit := 100;
+  M.Budget.ToolsUsed := 7;
+  M.Budget.ToolsLimit := 8;
+end;
+
+procedure CheckFreshTextMessage(const M: TMessage; R: TMessageRole);
+begin
+  CheckFalse(M.Cancelled, 'fresh text clears cancellation');
+  CheckEqual('fresh', M.Id, 'fresh text id');
+  CheckEqual(Ord(R), Ord(M.Role), 'fresh text role');
+  CheckEqual(1, Length(M.Parts), 'fresh text owns exactly one part');
+  CheckEqual(Ord(pkText), Ord(M.Parts[0].Kind), 'fresh text part kind');
+  CheckEqual('new text', M.Parts[0].Text, 'fresh text content');
+  CheckEqual(Ord(mpNone), Ord(M.Phase), 'fresh text phase');
+  CheckEqual(Int64(0), M.Budget.TokensUsed, 'fresh text tokens used');
+  CheckEqual(Int64(0), M.Budget.TokensLimit, 'fresh text tokens limit');
+  CheckEqual(Int64(0), M.Budget.ToolsUsed, 'fresh text tools used');
+  CheckEqual(Int64(0), M.Budget.ToolsLimit, 'fresh text tools limit');
+  CheckEqual(0, Pos('"cancelled"', MessageToJSON(M)), 'fresh text wire omits cancellation');
+end;
+
+procedure TestTextMessageInitializationConstructor;
+var M: TMessage; R: TMessageRole;
+begin
+  for R := Low(TMessageRole) to High(TMessageRole) do
+  begin
+    SeedCancelledTextMessage(M);
+    M := MakeTextMessage('fresh', R, 'new text');
+    CheckFreshTextMessage(M, R);
+  end;
+end;
+
+procedure TestTextMessageInitializationTrySuccess;
+var M: TMessage; R: TMessageRole; Err: string;
+begin
+  for R := Low(TMessageRole) to High(TMessageRole) do
+  begin
+    SeedCancelledTextMessage(M);
+    AssertOk(TryMakeTextMessage('fresh', RoleToStr(R), 'new text', M, Err), Err,
+      'strict text constructor accepts known role');
+    CheckFreshTextMessage(M, R);
+  end;
+end;
+
+procedure TestTextMessageInitializationTryFailure;
+var M: TMessage; Err: string;
+begin
+  SeedCancelledTextMessage(M);
+  CheckFalse(TryMakeTextMessage('ignored', 'unknown', 'new text', M, Err),
+    'unknown role rejected');
+  CheckFalse(M.Cancelled, 'failed text constructor clears cancellation');
+  CheckEqual('', M.Id, 'failed text id');
+  CheckEqual(Ord(mrUser), Ord(M.Role), 'failed text keeps default role');
+  CheckEqual(0, Length(M.Parts), 'failed text clears old parts');
+  CheckEqual(Ord(mpNone), Ord(M.Phase), 'failed text default phase');
+  CheckEqual(Int64(0), M.Budget.TokensUsed, 'failed text zero budget');
+  CheckEqual(UnknownRoleText('unknown'), Err, 'unknown role error stays stable');
+end;
+
 procedure TestMessageInitializationCompleteFold;
 var D: TStreamDelta; Ds: array of TStreamDelta; M, Decoded: TMessage; Err, Json: string;
 begin
@@ -2667,6 +2732,9 @@ begin
   T.Test('FUNC phase default', @TestFuncPhaseDefault);
   T.Test('CODEC message round-trip', @TestCodecMessageRoundTrip);
   T.Test('CODEC cancelled round-trip (R-B82)', @TestCodecCancelledRoundTrip);
+  T.Test('text message initialization constructor', @TestTextMessageInitializationConstructor);
+  T.Test('text message initialization try success', @TestTextMessageInitializationTrySuccess);
+  T.Test('text message initialization try failure', @TestTextMessageInitializationTryFailure);
   T.Test('message initialization constructor', @TestMessageInitializationConstructor);
   T.Test('message initialization complete fold', @TestMessageInitializationCompleteFold);
   T.Test('message initialization failure', @TestMessageInitializationFailure);

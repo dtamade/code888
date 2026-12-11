@@ -393,3 +393,15 @@ old/new 不进入模型 wire。tools/runtime/ACP 定向套件保障结果类型�
 
 构造/成功折叠在原生产源码也通过；红门及负控的确定性证据来自失败输出，
 实客户端旧事件不会被本轮自动改写。完整证据 `docs/plans/verify/message-defaults.log`。
+
+
+## I01a-i 文本便捷入口默认值
+
+- `text message initialization constructor`：取消旧记录后逐 Role 重新构造，
+  Id/Role/单文本Part/Phase/预算四字段/Cancelled 与正常 JSON 一起断言。
+- `text message initialization try success`：strict role 成功入口消费相同断言，
+  保留旧实现本来通过的成功回归。
+- `text message initialization try failure`：未知 role 复用已取消记录，失败输出
+  为空消息且默认取消 False，错误字面保持。
+- 原 production types 负控须1/2/0，源码hash精确恢复后重建；回归范围为
+  protocol及直接provider/runtime/ACP，完整证据 `text-message-defaults.log`。

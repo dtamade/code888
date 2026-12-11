@@ -1,0 +1,142 @@
+R29 / I01a-i — text-message constructor defaults
+Baseline: b7576e22. FPC 3.3.1, Linux x86_64, default Makefile flags (-O1).
+Core: 29afb32fbeee6a8fd7976f49d2c92e199353071f, clean, 234 capabilities / 0 missing.
+Production types SHA256: cee877cd606d061f54b1f68c1a958c8f122221f98ca77930b9b6ad434bdb4bb6
+
+Scope: MakeTextMessage delegates to MakeMessage; TryMakeTextMessage clears its
+whole output before strict role parsing. No signature/config/wire additions.
+Old persisted messages retain their committed facts.
+
+Original-source focused red: 1 passed / 2 failed / 0 skipped.
+Same-production negative: use b7576e22 types with the new tests, compile the
+absolute test_protocol target, then --filter="text message initialization".
+Both cancellation-retention failures recur. Restore production bytes in finally;
+pre/post SHA256 are identical. Negative is expected rc=1, build rc=0.
+
+After restore: make test-protocol test-provider test-runtime test-acp -> rc=0,
+19 suites, 693 passed / 0 failed / 0 skipped; protocol dependency check passed.
+python3 scripts/check_acp.py build/bin/code888 -> rc=0, 13 scenarios passed.
+The terminal output and summary below were recovered from this session's saved
+transcript. Original separate scratch consumer/CLI logs were unavailable at
+recovery; this note preserves the available output and counts without claiming
+that those full scratch logs are still available.
+
+=== saved negative/restore/consumer/CLI terminal output ===
+before_sha256=cee877cd606d061f54b1f68c1a958c8f122221f98ca77930b9b6ad434bdb4bb6
+negative-build make /home/dtamade/projects/code888/build/bin/test_protocol
+negative-build rc= 0
+code888.protocol.codec.pas(1864,4) Warning: Comment level 2 found
+code888.protocol.codec.pas(2076,68) Warning: Comment level 2 found
+code888.protocol.codec.pas(2011,5) Warning: Case statement does not handle all possible cases
+Compiling ./src/code888.protocol.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+test_protocol.lpr(798,55) Warning: Comment level 2 found
+Linking /home/dtamade/projects/code888/build/bin/test_protocol
+8491 lines compiled, 1.4 sec, 3538928 bytes code, 5154920 bytes data
+20 warning(s) issued
+negative /home/dtamade/projects/code888/build/bin/test_protocol --filter=text message initialization
+negative rc= 1
+
+
+> code888.protocol (104 tests)
+  x text message initialization constructor
+    fresh text clears cancellation
+  + text message initialization try success
+  x text message initialization try failure
+    failed text constructor clears cancellation
+  1 passed, 2 failed, 0 skipped
+restored_sha256=cee877cd606d061f54b1f68c1a958c8f122221f98ca77930b9b6ad434bdb4bb6
+consumers make test-protocol test-provider test-runtime test-acp
+consumers rc= 0
+  + cancel during permission (10ms)
+  + cancel other session keeps permission (10ms)
+
+  Slowest tests:
+    153ms  permission timeout
+    51ms  EOF drain waits for response write
+    50ms  EOF drain retains active and skips queued
+    46ms  replay budgets
+    12ms  tool result snapshot budgets
+  26 passed, 0 failed, 0 skipped
+cli python3 scripts/check_acp.py build/bin/code888
+cli rc= 0
+ok: acp cancel-continue
+ok: acp cancel-queued
+ok: acp cancel-stale-text
+ok: acp new-during-prompt
+ok: acp load-restore
+ok: acp load-rejected-snapshot
+ok: acp close-lifecycle
+ok: acp eof-pending
+ok: acp negative
+PASS: check-acp (initialize/new/stream/permission/load/cancel/fresh-load/session-race/close-lifecycle/eof-pending/file-diffs/cancel-continue/queued/stale-text/errors)
+
+=== saved consumer summary ===
+suite_summaries= 19
+totals= (693, 0, 0)
+  104 passed, 0 failed, 0 skipped
+sh tests/protocol/check_dependencies.sh
+  252 passed, 0 failed, 0 skipped
+  5 passed, 0 failed, 0 skipped
+  25 passed, 0 failed, 0 skipped
+  5 passed, 0 failed, 0 skipped
+  42 passed, 0 failed, 0 skipped
+  37 passed, 0 failed, 0 skipped
+  7 passed, 0 failed, 0 skipped
+  22 passed, 0 failed, 0 skipped
+  7 passed, 0 failed, 0 skipped
+  7 passed, 0 failed, 0 skipped
+  11 passed, 0 failed, 0 skipped
+  67 passed, 0 failed, 0 skipped
+  22 passed, 0 failed, 0 skipped
+  5 passed, 0 failed, 0 skipped
+  16 passed, 0 failed, 0 skipped
+  14 passed, 0 failed, 0 skipped
+  19 passed, 0 failed, 0 skipped
+  26 passed, 0 failed, 0 skipped
+
+=== recovery focused check, 2026-12-12 ===
+Command: build/bin/test_protocol --filter="text message initialization"
+3 passed / 0 failed / 0 skipped, rc=0. Production source hash unchanged.
+Command: make check-core
+234 capabilities / 0 missing, rc=0. Core tree clean.
+
+=== documentation gates ===
+First make docs-check check-docs-truth -> rc=2: generated test count 4354 was stale
+after three new tests (expected 4357). check-docs-truth not reached in this run.
+light_targets=29
+light_binaries=130
+ttest_entries=4357
+light_list=test-protocol test-outcome test-acp test-inbox test-usage test-session test-session-gc test-provider test-catalog test-permission test-git test-secrets test-auth test-init test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples 
+FAIL: stale GEN:TEST-COUNT in /home/dtamade/projects/code888/docs/testing.md (got [light_targets=29 light_binaries=130 ttest_entries=4354], want [light_targets=29 light_binaries=130 ttest_entries=4357])
+gen-test-count: FAILED
+PASS: tui-suites-check (75 suites: tui-suites.txt == Makefile test-tui ∪ test-tui-nested; run-tui-shards.sh reads the list)
+check-editor-plan: ledger ids=129 unique=129
+check-editor-plan: cards=63 unique=63
+check-editor-plan: card fields missing=0
+check-editor-plan: §9 ids=129 missing=0 extra=0
+check-editor-plan: tasks in §9 not cards=0
+check-editor-plan: cards not in §7=0
+check-editor-plan: cards not in §10.10=0
+PASS: check-editor-plan
+make: *** [Makefile:139：docs-check] 错误 1
+
+Regenerated only GEN:TEST-COUNT via sh scripts/gen-test-count.sh --emit.
+make docs-check check-docs-truth -> rc=0:
+light_targets=29
+light_binaries=130
+ttest_entries=4357
+light_list=test-protocol test-outcome test-acp test-inbox test-usage test-session test-session-gc test-provider test-catalog test-permission test-git test-secrets test-auth test-init test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples 
+gen-test-count: PASS
+PASS: tui-suites-check (75 suites: tui-suites.txt == Makefile test-tui ∪ test-tui-nested; run-tui-shards.sh reads the list)
+check-editor-plan: ledger ids=129 unique=129
+check-editor-plan: cards=63 unique=63
+check-editor-plan: card fields missing=0
+check-editor-plan: §9 ids=129 missing=0 extra=0
+check-editor-plan: tasks in §9 not cards=0
+check-editor-plan: cards not in §7=0
+check-editor-plan: cards not in §10.10=0
+PASS: check-editor-plan
+docs: all relative links OK
+PASS: check-docs-truth

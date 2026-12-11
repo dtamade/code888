@@ -574,13 +574,15 @@ code888 0.2.0 的强项是**可验证内核**：
 
 - **处置（R28）**：DONE（协议/host面）。原fresh-process历史缺失红门→真实13场景通过；单元26/0/0；生产禁回放负控25/1/0及真实CLI三断言红，源码hash精确恢复后重建复绿。保留消息窗预算/图片提示/系统过滤/零事件副作用/失败不发布owner，契约与五仓取舍单源ACP文档；证据`verify/acp-history.log`。真实Zed跨进程可见恢复与完整长历史分页独立OPEN。下一I01a-i。
 
-### I01a-i 文本便捷消息构造器遗漏取消默认值（R28 边界门派生，OPEN）
+### I01a-i 文本便捷消息构造器遗漏取消默认值（R28 边界门派生，R29 DONE）
 
 - **问题与证据**：R28 `replay message order and cancellation` 使用 `MakeTextMessage` 创建正常末条消息，25/1/0 失败于新消息仍有取消 meta；源码 `protocol.types.MakeTextMessage` 与 `TryMakeTextMessage` 坏 role 出口均未清 `Cancelled`。R27完整初始化只覆盖MakeMessage与fold；此次是独立便捷入口遗漏。
 - **目标与范围**：主攻protocol；MakeTextMessage委托已验证MakeMessage唯一构造器，TryMakeTextMessage失败出口整体Default；不在ACP投影修改既存事实。公开签名/CLI/config/session wire保持。
 - **失败门**：同一已取消TMessage反复MakeTextMessage，各role检查Id/parts/phase/budget/Cancelled；TryMakeTextMessage成功与未知role失败复用均检查完整默认；真实codec省略正常cancelled键。先保留原源码红门，旧实现负控准确红，再跑protocol与直接ACP消费门。
 - **验收与复用**：沿用protocol CONTRACT §13的五仓默认值取舍，复用现有MakeMessage与codec，零新core能力；更新契约/证据/日志/路线图，本地scoped commit，推导下一真实债务。
 - **边界**：R25历史Zed事件的唯一逐栈来源仍待确定；完整长历史分页、Zed跨进程UI恢复与session/delete独立OPEN。
+
+- **处置（R29）**：DONE。原源码与生产负控均1/2/0，最小修复后三门3/0/0；protocol/provider/runtime/ACP直接消费者19套693/0/0，真实ACP13场景通过。源码hash精确恢复；证据`docs/plans/verify/text-message-defaults.log`。下一步核验相邻协议工具构造入口，确认真实失败后立卡。
 
 ### I01a-e ACP EOF 排空与所有者生命周期（R15 复核派生，DONE）
 

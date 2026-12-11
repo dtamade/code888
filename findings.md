@@ -362,3 +362,10 @@
 - 单元26/0/0；禁生产load回放负控25/1/0、真实CLI三断言红，protocol源码SHA9be47728…精确恢复后重建26/0/0及原12场景绿，追加真实超预算load失败门后13场景绿。完整命令与输出见docs/plans/verify/acp-history.log。空历史、失败零帧/未注册runtime、原工具diff、消息id、重复load/events不变/外部编辑不被重做均有断言。
 - 边界：session保留消息窗，不承诺完整长历史分页；图片仅提示、系统消息不回放、不透明metadata不透传；无新Zed跨进程UI证明，旧R24/R25实客户端证据保持原范围。无core改动/推送/新CI。
 - 下一债务I01a-i来自真实边界失败：MakeTextMessage与TryMakeTextMessage坏role出口仍漏Cancelled，R27没有覆盖便捷入口。ACP夹具用MakeMessage确定输入以隔离模块；后续在protocol唯一构造器收敛，禁止投影修写旧事实。五仓/复用选择单源ACP主契约，完整卡见remediation。
+
+
+## 2026-12-12 R29 / I01a-i 文本便捷消息默认值
+
+- MakeTextMessage委托MakeMessage；TryMakeTextMessage入口Default(TMessage)，未知role错误字面保持。全角色门同时检查内容、phase、预算、Cancelled与codec省略键。
+- 原源码红门与生产负控均1/2/0；恢复types源码SHA256 cee877cd…后三门3/0/0。直接消费者19套693/0/0与真实ACP13场景通过；恢复时从会话记录取回负控/结果，原独立scratch日志已不可用，证据文件明确来源与限制：docs/plans/verify/text-message-defaults.log。
+- 无公开签名/配置/wire变化，旧持久记录不改写；复用与五仓取舍单源protocol CONTRACT §13，无core反哺需求。下一步沿相邻工具构造入口取得真实失败证据，尚未宣称存在新缺陷。

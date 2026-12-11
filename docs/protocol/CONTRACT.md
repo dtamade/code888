@@ -806,3 +806,20 @@ provider/runtime/session/ACP 共用；Pascal 原生 Default 可覆盖后继新�
 `Default(TMessage)`。R25 Zed 成功回复的异常标记是派生线索；本轮原生产
 源码确定性复现的是两个失败输出残留，成功构造/折叠用例属于回归保护。
 证据见 [message-defaults.log](../plans/verify/message-defaults.log)。
+
+
+### 13.1 文本便捷入口默认值（I01a-i，R29）
+
+`MakeTextMessage` 委托 `MakeMessage(AId, ARole, [MakeTextPart(AText)])`；
+`TryMakeTextMessage` 入口整体初始化输出，再严格解析 role 并调用相同文本入口。
+未知 role 返回 False、原 `UnknownRoleText` 错误与空消息（默认 mrUser、零预算、
+mpNone、Cancelled=False）。完整构造默认值只由 MakeMessage 拥有。
+
+R28 历史投影测试揭示了两个便捷入口仍沿用旧字段清单。R29 原源码三门
+1/2/0，确定复现直接文本构造和未知 role 失败输出的取消残留；已知 role
+成功路径原本通过，保持为回归门。此项补齐 R27 的接口覆盖，R27 当时的
+失败证据和实际范围保持不变。新记录确定初始化，旧持久消息不自动改写。
+
+复用与五仓选择沿用本节上表：显式缺省、唯一构造器与 committed 消息事实；
+性能/UI 继续锚 grok-build 的完整/取消标志分离。本次无新类型、依赖、配置、
+CLI 或 wire 字段，无 core 反哺需求。证据 [text-message-defaults.log](../plans/verify/text-message-defaults.log)。

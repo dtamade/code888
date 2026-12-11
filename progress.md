@@ -19462,3 +19462,15 @@
 - 验证：`make test-acp`26/0/0；生产禁回放负控25/1/0、真实CLI三断言红；protocol SHA256 9be47728bb0876dc1e70b9b4c14992cba3db6ff6c6dbd6d7dbdd3b8ff3f23ee3前后一致；恢复重建26/0/0及12场景绿，最终加超预算真实门13场景全绿。`make check-modules check-duplication docs-check check-docs-truth check-cli-contract check-cli-docs`rc0（425.35s；图6/0/0、闭包4/0/0、383单元3758边、CLI193、GEN4354）；core29afb干净、234缺0。证据`docs/plans/verify/acp-history.log`；逐行审查代码/测试差异，未新增core能力。
 - 结论：I01a-h协议/host面DONE；保留消息窗、图片提示、传输中断非原子发送、真实Zed跨进程UI未验证为明确边界。无push/新CI/全项目重复验收。
 - 下一步：I01a-i文本便捷构造器MakeTextMessage/TryMakeTextMessage默认值，已有完整卡与真实派生失败；按protocol模块独立红绿推进。
+
+
+## R29 — 文本便捷消息默认值（I01a-i）
+
+- 时间：开始2026-12-11 12:32（+0800），结束2026-12-12 02:56（+0800）。
+- 目标：MakeTextMessage复用唯一完整构造器，TryMakeTextMessage成功/失败输出均确定初始化，不继承旧Cancelled。
+- 基线：R28 `b7576e22`提交后单main工作树干净；core29afb/工具链/配置保持。先新增三条protocol真实入口门，原源码红后修最小实现；沿用CONTRACT §13五仓取舍，不扩ACP或wire。
+- 红门：原生产`make <absolute build/bin/test_protocol> && build/bin/test_protocol --filter='text message initialization'`得到1/2/0；MakeTextMessage新构造与TryMakeTextMessage未知role失败输出稳定残留Cancelled，已知role成功本环境原本绿。最小修复MakeTextMessage委托MakeMessage，Try入口Default(TMessage)并保原错误字面。
+- 改动：protocol.types文本入口两处；protocol单元三门；CONTRACT §13.1、README/focused-gate、CHANGELOG、remediation/ROADMAP、findings与证据同步。
+- 验证：生产负控1/2/0，types源码SHA256 cee877cd…精确恢复；`make test-protocol test-provider test-runtime test-acp`19套693/0/0 rc0；真实ACP脚本13场景rc0；恢复后定向三门3/0/0、check-core234缺0。既有消费者结论对应同一源码/依赖；原独立scratch日志不可用，恢复会话输出与计数入证据。
+- 结论：I01a-i实现与定向回归已完成，旧记录事实/签名/配置/wire保持；文档门首次因新增三测的生成计数未同步而rc2；同步docs/testing.md GEN块后docs-check/check-docs-truth均rc0。无UI改动，无新增core依赖，无推送。
+- 下一步：核验相邻protocol工具构造入口的真实复用与失败输出，取得红门后独立立卡。
