@@ -3,8 +3,8 @@
 > 状态：**stdio v1 引擎 + 真实 runtime + 权限泵 + 流式增量 + load/cancel DONE；
 > 真实 Zed 握手/审批/写盘 DONE；I01a-c 切片（resume capability +
 > `tool_call`/`tool_call_update` 事件 + 顺序门）DONE**（2026-12-11）。
-> `session/close` 空闲卸载与磁盘恢复 DONE；已应用文件 diff content 与 Zed 真实写入/删除显示 DONE（R24）；
-> Zed取消后继续 DONE（R25）；load 历史回放/静默 resume DONE（R28）；Zed 1.32.0 跨进程 `session/load` 可见恢复 DONE（R31：user/assistant 文本、ReadFile 工具调用与展开后的原始输出均显示）；`session/delete` 仍为后继验收。
+> `session/close` 空闲卸载、`session/delete` 显式删除与磁盘恢复 DONE；已应用文件 diff content 与 Zed 真实写入/删除显示 DONE（R24）；
+> Zed 取消后继续 DONE（R25）；load 历史回放/静默 resume DONE（R28）；Zed 1.32.0 跨进程 `session/load` 可见恢复 DONE（R31：user/assistant 文本、ReadFile 工具调用与展开后的原始输出均显示）；`session/delete` 生命周期 DONE（R32）。完整长历史分页仍为后继。
 > 主线卡 [`docs/remediation.md`](../remediation.md) I01a。传输：stdio，
 > newline-delimited JSON-RPC（每行一个对象；不是 LSP Content-Length 帧）。
 
@@ -16,7 +16,7 @@ code888 acp
 
 | 方法 | 行为 |
 |---|---|
-| `initialize` | 返回 `protocolVersion=1`、`agentCapabilities{loadSession:true, sessionCapabilities{resume:{},close:{}}, promptCapabilities{image:false,audio:false,embeddedContext:false}}`、空 `authMethods`、`agentInfo{name:code888,version:0.3.0}` |
+| `initialize` | 返回 `protocolVersion=1`、`agentCapabilities{loadSession:true, sessionCapabilities{resume:{},close:{},delete:{}}, promptCapabilities{image:false,audio:false,embeddedContext:false}}`、空 `authMethods`、`agentInfo{name:code888,version:0.3.0}` |
 | `tool_call` / `tool_call_update` | runtime `message_appended` 的 `tool_use`/`tool_result` parts 经 `TSession.EventObserver` 单源映射为会话更新：pending → permission → completed/failed；`toolCallId` 与 runtime call id 一致，`rawInput`/`rawOutput` 透传；当次文件事实投影标准 `content` diff，未知/超帽降级文本 |
 | `session/new` | params `cwd`/`mcpServers` → `{sessionId}`；host 创建真实 `TSession` + `TRuntime`，装配 phase3 工具表（与 TUI 同一 `EnablePhase3Tools` 入口） |
 | `session/prompt` | worker 泵执行 turn；assistant `text_delta` 逐帧发 `session/update{agent_message_chunk}`，终态回 `{stopReason}`（`end_turn`/`cancelled`/`refusal`） |
@@ -24,6 +24,7 @@ code888 acp
 | `session/cancel` | notification；标记当时已接收的目标回合，打断在飞 turn/在等权限，后续新prompt独立准入；收尾为 `stopReason:"cancelled"`，无响应帧 |
 | `session/load` | params `sessionId`/`cwd` → 响应前按快照顺序发送历史 `session/update`，最后 `{}`；warm/fresh 路径一致；active/queued 为 `-32000`，预算/内容拒绝为 `-32602` 且零历史帧 |
 | `session/close` | `{sessionId}` → `{}`；空闲释放内存并保留磁盘历史，目标 session 活动/排队时 `-32000`；未知/重复幂等，空 id `-32602` |
+| `session/delete` | initialize 声明 `sessionCapabilities.delete`；显式请求成功 `{}`，未知/重复幂等；非法 id `-32602`，active/queued 或外部租约 `-32000`，存储失败 `-32603`；通知不执行，显式 `id:null` 为 `-32600`；删除关闭 ACP owner 后复用 session facade 删除磁盘目录、索引并写审计 |
 | `session/resume` | `sessionCapabilities.resume` 声明的同名方法；共用磁盘恢复，静默附着；active/queued 为 `-32000`，随后新 prompt 可执行 |
 | 错误 | 坏 JSON `-32700`、未知方法 `-32601`、缺参 `-32602`、host 失败 `-32603`；未知响应 id 忽略 |
 
@@ -80,28 +81,21 @@ session events + 隔离 settings）。关键坑：Zed `--user-data-dir` 的配�
 
 ## 当前边界
 
-- **Zed 跨进程历史恢复** 已通过 R31 真实客户端验收：同一隔离 user-data 完全退出并重启后，Zed 对既有会话调用 `session/load`；文本与 ReadFile 工具更新在 ACP 响应前回放，UI 重现 user/assistant 消息与工具行，展开后可见原始输入/输出。恢复后 text prompt 在同一线程继续成功。证据见[`../plans/verify/zed-acp-history-20261212/README.md`](../plans/verify/zed-acp-history-20261212/README.md)。本轮没有发现跨进程恢复缺陷；长历史分页仍未覆盖。
-- **`session/delete`** 未实现；磁盘删除继续复用现有 CLI `session delete` 的显式确认、活动租约拒绝、删除与审计语义，ACP 接线为下一项独立任务。
+- **Zed 跨进程历史恢复** 已通过 R31 真实客户端验收：同一隔离 user-data 完全退出并重启后，Zed 对既有会话调用 `session/load`；文本与 ReadFile 工具更新在 ACP 响应前回放，UI 重现 user/assistant 消息与工具行，展开后可见原始输入/输出。恢复后 text prompt 在同一线程继续成功。证据见 [`../plans/verify/zed-acp-history-20261212/README.md`](../plans/verify/zed-acp-history-20261212/README.md)。
+- **会话删除** 已通过 R32 ACP 单元与真实 stdio 生命周期验收：成功后目录/检查点/索引条目消失并写入 0600 审计；active/queued 先于 host 调用拒绝，不取消提示；外部共享租约拒绝后 owner 已卸载、历史文件字节不变，可显式 resume 后重试；未装载的唯一 workspace 可直接删除，跨 workspace 同 ID 拒绝歧义，已装载 owner 可消歧；存储失败返回内部错误，权限拒绝夹具下文件字节不变且修复权限后可重试。现有递归删除不是事务操作，发生中途 I/O 错误时不保证回滚已删除条目。未知/重复删除幂等，删除后不能 load/resume/prompt，旁会话继续可用。证据见 [`../plans/verify/acp-delete.log`](../plans/verify/acp-delete.log)。
+- **长历史分页** 仍未覆盖。R28 的历史投影受每次 load 的 update/字节预算约束，并读取 session 保留消息窗；R31 真实 Zed 验收覆盖短 transcript 和单个 ReadFile 工具历史。超出可回放范围的旧历史没有 ACP cursor/继续读取协议，本项为下一条独立技术债。
 - 会话内并发 `session/prompt` 仍按单 worker 串行（多会话可排队）；stdio 单客户端。
 
 ## 门测（本轮证据）
 
-- `tests/server/test_acp.lpr`：initialize/session-new/prompt/cancel/错误 golden +
-  权限 allow/reject/timeout/cancel-during-permission + **他会话 cancel 不影响
-  在等权限**；R28 加历史/预算/忙态门后 **26/0/0**，证据见下节。
-- `scripts/check_acp.py` + `make check-acp`：真进程 approve（流式 + 权限 +
-  **tool_call pending → permission → tool_call_update completed** 顺序断言 +
-  写文件 + load + 二轮 prompt）、reject（不写文件）、延迟 turn 中途 cancel
-  （`stopReason:"cancelled"`）、**prompt 期间 session/new**、**跨进程 load**、
-  **跨进程 session/resume**、**close-lifecycle**（活动/排队 busy、其他空闲 session 可关闭、磁盘轨不变、关闭后 prompt 拒绝再 load/resume）、**eof-pending**（在等权限取消、排队 turn 无 host 调用且每个 prompt 有 cancelled 响应）、协议负控（`-32700/-32601/-32602`）。
-- 本轮 red→green：新增 close 用例在旧实现为 **10/2/0**（未知方法
-  `-32601`），实现后 **12/0/0**；旧 CLI 的 close-lifecycle 因缺少 capability
-  失败，重编后七场景通过。证据：[`iacp-close.log`](../plans/verify/iacp-close.log)。
+- `tests/server/test_acp.lpr`：initialize/session-new/prompt/cancel/错误 golden + 权限 allow/reject/timeout/cancel-during-permission + **他会话 cancel 不影响在等权限**；R28 加历史/预算/忙态门后 R32 `test_acp` **28/0/0**，含 delete capability/错误映射与 active/queued 不触 host 门。
+- `scripts/check_acp.py` + `make check-acp`：真实 stdio 共 **17/17 场景通过**，包括 approve/reject、流式/取消、load/resume、close、R32 删除生命周期/外部共享锁/未加载歧义/存储失败，以及 EOF 与协议负控。删除用例覆盖目录/检查点/索引/0600审计、删后 load/resume/prompt 失败及旁会话继续。
+- R32 红绿：原实现 protocol `0/1/0` 且真实请求为 `-32601 method not found`；外部租约失败门先抓到 clean meta 时间戳变化，使用 facade 的条件确认后全目录快照不变。最终门与静态结果见 [`../plans/verify/acp-delete.log`](../plans/verify/acp-delete.log)。
 
-## 下一步（ACP 生命周期）
+## 下一步（ACP 历史）
 
-1. I01a-k：实现 ACP session/delete 的缺失处理，复用既有 CLI 删除、活跃租约保护与审计；实现前完成五仓对照并定义 ACP runtime owner 与显式删除请求的收口顺序。验收与边界见 remediation。
-2. 完整长历史分页与诊断/plan 视图保持独立后继。
+1. I01a-l：完整长历史分页。先由 `session` 模块核验 WAL 真源及既有 cursor/page API，以超窗 red 门确认缺口后补最小只读分页；模块验收后，独立接入 ACP `session/load`。页面顺序、cursor、预算和恢复协议在五仓对照与客户端能力验证后定案，详见 remediation。
+2. 诊断与 plan 视图保持单独后继，不与 transcript 分页合并。
 
 ## 会话关闭契约（I01a-c，2026-12-11）
 
@@ -230,3 +224,26 @@ R28 验收：`make test-acp` **26/0/0**；真实 stdio **13 场景通过**。生
 真实门含超预算装载的零帧、未发布runtime与events不变。系统/图片/取消元数据、
 精确预算、busy/其他session隔离均有门；传输中断可能截断已发送批次，客户端以
 load成功响应作为完成边界。完整输出见 [acp-history.log](../plans/verify/acp-history.log)。
+
+
+## 显式删除契约（I01a-k，R32 DONE）
+
+`session/delete` 是显式破坏性请求，调用方负责用户确认。请求需提供非空 `sessionId`，成功返回 `{}`，`initialize.agentCapabilities.sessionCapabilities.delete={}` 声明能力。未知和重复删除幂等。非法 ID 返回 `-32602`；active/queued 或外部活跃租约返回 `-32000`；存储失败返回 `-32603`。缺少 JSON-RPC `id` 的 notification 按通用路由忽略；显式 `id:null` 返回 `-32600`；两者均不执行删除。CLI `--yes` 行为保持不变。
+
+协议层复用 `SessionBusy` 检查，拒绝忙态且不取消工作。对已加载的空闲目标，host 先用 `SessionAwaitAckMode` 经 session facade 确认脏写，再 close 并释放内存 owner/租约，然后经既有 facade 删除。对未加载目标，`session.gc.FindSessionWorkspaces` 要求 ID 唯一；无匹配时幂等成功，跨 workspace 重名拒绝；已加载 owner 以其 workspace 消歧。物理删除、活动锁检查、索引清理均复用 session 真源。审计大小/原因复用 `SessionBytesAt` 与 `AppendSessionGcAudit`，采用已有 `active`/`explicit` reason 和 best-effort 审计失败语义。
+
+如果外部租约阻止删除，ACP owner 保持卸载，磁盘历史保留；客户端可显式 load/resume 后重试。权限拒绝场景经门测确认目录字节不变并可修复后重试。底层递归删除遇到中途 I/O 错误时可能已移除部分条目，不提供事务回滚保证。busy 准入在释放 owner 前拒绝，活动/排队 prompt 与权限等待保持原状。`session/close`、EOF 和断连继续保留磁盘历史。删除成功后旧 ID 不能 load/resume/prompt，其他会话继续工作。自动化场景使用隔离临时 home。
+
+### 五仓对照与选择
+
+| 参照（只读 HEAD） | 已打开源码 | 选择与理由 |
+|---|---|---|
+| codex `b12ac84be` | `codex-rs/app-server/src/request_processors/thread_delete.rs`、`thread-store/src/local/delete_thread.rs` | 借鉴先准备 owner 再调用存储真源、删除成功后才报告；本轮无子树级联/DB，保持单 session 范围。 |
+| opencode `83fffc8b53` | `packages/cli-rs/crates/acp/src/agent.rs`、`service.rs::delete_session/initialize` | 采用标准 method、delete capability、缺席幂等和 detach；保持本仓 busy 拒绝，自动 cancel 属独立行为变更。 |
+| grok-build `2bdd1d6a` | `crates/codegen/xai-grok-shell/src/agent/mvp_agent/session_lifecycle.rs::teardown_live_session_before_delete`、`session/persistence.rs::delete_session_history` | 采用销毁 owner 后删除磁盘/清索引，close 与 delete 分离；其产品专属 RPC、远程副本和子代理硬停不在本轮范围。 |
+| deepseek-harness `fcc0ad46` | `packages/session/session-persistence-jsonl/src/lease.ts`、`packages/session-query/session-query-sqlite/src/index.ts::_deleteSession` | 借鉴租约随 owner 关闭释放、索引跟随存储事实；无对应 ACP delete handler，方法映射记 N/A，本仓使用既有 flock/索引 facade。 |
+| t3code `65accaf23c` | `apps/server/src/ws.ts::deleteAcpRegistrySession`、`provider/AcpRegistryProbe.test.ts`、`packages/effect-acp/src/compat.ts` | 采用 capability 探测与会话变更串行化，借鉴外部 owner 约束；不新增第二套 owner 表。 |
+
+复用归属：`acp.protocol` 管理 wire/准入/错误映射；`acp.host` 管理 ACP owner 生命周期；session facade/gc 管理磁盘、租约、索引及审计。`SessionAwaitAckMode` 将 core 的确认模式封装在 app session facade 内，host 不直接依赖 core session unit。无新增通用算法、底层能力或 core 反哺需求。
+
+R32 验收：旧协议真实 stdio `-32601` 红门；外部租约场景抓到首次实现刷新 clean `meta.updated_at` 的文件变化，改为条件确认后复验历史文件逐字节不变。`test_acp` **28/0/0**，`make check-acp` 的真实 stdio **17/17 场景通过**，`check-core` **234 checked / 0 missing**；其他边界与命令见 [`../plans/verify/acp-delete.log`](../plans/verify/acp-delete.log)。

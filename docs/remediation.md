@@ -594,14 +594,22 @@ code888 0.2.0 的强项是**可验证内核**：
 
 - **处置（R30）**：DONE。真实入口原源码0/1/0，删去唯一`InputError := ''`赋值的分组三门生产负控2/1/0（新构造门失败）；单行恢复后protocol/provider/runtime 18个测试套件669/0/0。新增调用清理与invalid/incomplete/length三种明确错误codec门均绿；源SHA256精确恢复。证据`docs/plans/verify/tool-call-defaults.log`。R31随后完成独立客户端验收：真实Zed冷启动使用`session/load`并恢复可见文本和工具历史，详见`docs/plans/verify/zed-acp-history-20261212/README.md`；没有据此虚构应用或客户端缺陷。
 
-### I01a-k ACP session/delete 生命周期接线（R31后继债务）
+### I01a-k ACP session/delete 生命周期接线（R32 DONE）
 
-- **问题与证据**：ACP handler 尚未实现 `session/delete`；客户端请求落入未知方法路径。CLI 已有 `session delete <id> --yes`，执行显式确认、校验 session id、活跃 `.session.lock` 拒绝、删除会话目录/索引并写审计。当前 `session/close` 只卸载内存 runtime 并保留磁盘历史，两者生命周期用途不同。
-- **目标**：为明确的 ACP 删除请求复用唯一的 session 删除/活跃锁/索引/审计真源；关闭或释放 ACP 内存 owner 与物理删除顺序一致，删除后的会话不可再 load/resume/prompt；不得因 close、客户端断连或空会话自动删除历史。
-- **范围**：ACP protocol/host、`code888.session` 删除桥接、ACP 单元与真实 stdio 门、ACP/CLI 文档；测试仅操作隔离临时 HOME。不得在 ACP 层另写目录删、索引删、锁协议或审计实现。
-- **前置设计**：实现前完成 codex、opencode、grok-build、deepseek-harness、t3code 五仓定点对照，记录 ACP 资源生命周期、删除确认、owner 关闭/忙态和存储语义；再决定协议请求映射、未知/重复 id 结果及 owner 清理顺序。未完成对照前不冻结 API/错误映射。
-- **验收**：旧未知方法路径红门；删除成功后盘上会话与索引不再可恢复、审计完整；活动/排队或 `.session.lock` 被持有时 fail-closed 且文件零改动；未知/重复 id 与运行时对象释放行为有确定断言；其他会话不受影响；恢复后运行ACP单元和真实stdio生命周期门。
-- **边界**：不包含全量长历史分页，不改变 `session/close` 空闲卸载语义，不改 CLI 的 `--yes`/活跃拒绝契约；跨进程恢复已由 R31 实测通过。
+- **起点与证据**：ACP handler 原来没有 `session/delete`；新增真实 stdio 场景在旧二进制精确收到 `-32601 method not found`，协议单元 golden 同步红（0/1）。CLI `session delete <id> --yes` 已有显式确认、session ID 校验、活跃 `.session.lock` 拒绝、目录/索引删除与审计真源。
+- **实现边界**：`acp.protocol` 声明 delete capability、参数/notification/null-id 规则和错误映射；active/queued 在调用 host 前以 `-32000` 拒绝，不取消任务。`acp.host` 对空闲 loaded owner 先以 session facade 的 await-ack 模式刷新脏状态，再 close 释放 owner/租约并调用既有删除 facade；unloaded 目标用 `FindSessionWorkspaces` 唯一解析。未知/重复幂等，多 workspace 同 ID 拒绝，loaded owner 可消歧。物理删除、锁校验、索引和 audit 均复用既有 session 真源，无应用侧目录删除/锁/审计副本。
+- **失败语义**：发现外部共享租约红门，首版无条件 FlushPersist 更新干净历史的 `meta.updated_at`；改用 `FlushAndAck(SessionAwaitAckMode)` 后干净轨零 IO，测试固定历史时间戳逐字节比较全部会话文件。外部租约拒绝时 owner 保持卸载、历史完整可显式 resume 后重试；存储失败为 `-32603`。权限拒绝夹具验证无条目删除且权限修复后可重试。物理删除复用既有递归 `RemoveAll`，中途 I/O 错误可能已删除部分条目，不提供事务回滚。notification 不执行，显式 `id:null` 为 `-32600`。
+- **五仓与复用**：codex 先准备 owner 再调用存储真源；opencode capability/标准方法与幂等缺席；grok-build 先 teardown 再删历史/索引；deepseek-harness 租约归内核、索引随存储事实；t3code capability 探测与 owner 串行化。拒绝 ACP 自动取消、第二套 owner 表和应用层删目录。完整源码对照、选择与理由单源 [`ide/ACP.md`](ide/ACP.md)「显式删除设计」。
+- **验证**：旧生产 protocol 为 `0/1/0`，真实 stdio `session/delete` 收到 `-32601`；首次外部租约用例抓到 clean meta 时间戳被刷新（0/1），定点修复后通过。最终 `make check-acp`：`check-core` 234 checked/0 missing；ACP protocol `28/0/0`；真实 stdio 17 场景全部通过，涵盖 capability、参数、notification/null id、active/queued、loaded/unloaded/重复/未知、跨 workspace 歧义、外部共享锁、存储失败、索引/0600审计、删除后拒绝和旁会话。完整命令/日志见 [`plans/verify/acp-delete.log`](plans/verify/acp-delete.log)。
+- **处置**：R32 DONE；同步 ACP/CLI 文档、测试计数与进度，未改 core/配置/CLI 删除契约，无真实 Zed 删除 UI 验收或新 CI 声明。
+
+### I01a-l ACP 长历史分页（R32 边界证据派生，OPEN）
+
+- **问题与证据**：R28 `session/load` 投影读取 `TSession.SnapshotOf` 保留消息窗，并有 4096 updates 与 4 MiB 源字段/编码对象预算；R31 真实 Zed 冷启动只验证短文本 transcript 与单个 ReadFile 工具历史。超过单次 load 窗口的更早历史目前没有 ACP cursor/续读协议，不能宣称完整 transcript 可恢复。边界与既有验收见 [`ide/ACP.md`](ide/ACP.md) 当前边界及 [`plans/verify/acp-history.log`](plans/verify/acp-history.log)、[`plans/verify/zed-acp-history-20261212/README.md`](plans/verify/zed-acp-history-20261212/README.md)。
+- **目标**：让受预算限制的长会话历史可逐页恢复，页间无遗漏/重复，保留消息与工具更新顺序及身份；每页读取有界，失败不造成后续 cursor 跳跃，`session/resume` 仍保持静默附着。
+- **模块顺序**：先以 `session` 为唯一主攻模块，核对 WAL 真源、已存在的 cursor/export/event-page API 与快照窗口，写失败门及模块契约；只在证据显示无可复用完整能力时新增最小只读页 API。该模块验收后，再由独立 ACP 切片消费页面并维护 `load` 的响应完成边界。禁止同时摊开 session 与 ACP 半成品，禁止复制 JSONL/分页/持久化实现。
+- **前置设计**：开工先读 `docs/session/CONTRACT.md`、`docs/ide/ACP.md`、`docs/nextpas-core-bridge.md`，再按五仓固定对照审查 transcript 真源、cursor 稳定性、慢页/取消/损坏语义和客户端恢复体验；记录借鉴、拒绝、N/A 与理由。产品/API 形状由实证与客户端协议能力决定，本卡不预定 cursor 格式。
+- **验收**：确定性超窗历史 red→green；覆盖空页、精确页界、超页、工具调用/结果关联、重复/断页、损坏尾部、预算、resume 静默、失败零误报和每次 response 的完整顺序；真实 stdio 多页恢复与至少一个 ACP 客户端冷启动验证；源码/文档/证据/路线图同轮更新并本地提交。详细实现形状待本轮设计冻结。
 
 ### I01a-e ACP EOF 排空与所有者生命周期（R15 复核派生，DONE）
 

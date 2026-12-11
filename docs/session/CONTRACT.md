@@ -437,6 +437,7 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 - 确认模式 `TAckMode = (amFireAndForget, amAwaitAck)`：`amFireAndForget` = 批量刷盘（`FlushPendingOutside(False)`，Sync 按批攒）；`amAwaitAck` = 本次必达盘（`FlushPendingOutside(True)`）。纯判定 `AckNeedsSync(AMode)`（AwaitAck 即 True）。
 - 屏障为脏文件谓词（pure）：`BarrierNeedsSync(APendingLines, AMetaDirty, AForceSync)` = `(APendingLines > 0) or AMetaDirty or AForceSync`；仅脏时 Sync（干净 + 非强制即零 IO）。组合查询 `AckQuery(AMode, APendingLines, AMetaDirty, AForceSync)` = `AckNeedsSync and BarrierNeedsSync`。
 - 确认路径 `TSession.FlushAndAck(AMode)`（thin）：`AckQuery` 真即 `FlushPersist`（强制 Sync）并返 True，否则零 IO 返 False；失败语义与 `FlushPersist` 一致（`ESessionOpFailed` + 恢复建议）。`session.presence.PresenceBarrierNeedsSync(AHasPending, AForceSync)` 为同语义薄别名（presence 无 meta 脏位）。
+- ACP 侧不得直接依赖 `nextpas.core.session.core.TAckMode`：`code888.session` facade 提供 `TAckMode` 类型与 `SessionAwaitAckMode` 命名构造器，host 用其调用 `TSession.FlushAndAck`，使确认语义沿唯一 session facade 暴露。
 - 目录 OwnerOnly 为纯检查（pure，无 IO）：`IsOwnerOnlyMode(AModeBits)` = 低 6 位（group/other，掩码 `$03F` 即八进制 `077`）零位。执行侧仍经既有 `MkdirAll` + 落盘权限，纯检查只作门测与调用前断言，不替代 umask/acl。
 - Fork 许可谓词（pure 委托 phase，不改复制路径）：`IsForkAdmittedKind(AKind)` = `ClassifySessionEventPhase(AKind) <> sphUnknown`（相位映射为单源，未知 kind 返 False；wire 兼容未来 kind 但 fork 不默许携带；真源 `events.jsonl` 复制逻辑不动，谓词仅作调用前/门测断言）。
 - W2 内建裁决：`System.Length/High/SetLength/Copy/Delete/Pos/Chr/Ord/IntToStr` 等 FPC 语言内禀 + `LowerCase/Trim` 字符串内禀为惯例豁免（`uses` 合规已满足 core-only；`Classes/SysUtils` 显式引用仍零容忍，由 `scripts/check-modules.sh` 锁定）。core 出词法/路径 facade 后再委托替换。

@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "build/bin/code888")
+BIN = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "build/bin/code888")
 BASE = tempfile.mkdtemp(prefix="code888-acp-", dir=os.path.join(ROOT, "build"))
 fails = []
 WORK = {"proc": None}
@@ -754,16 +754,24 @@ def scenario_close_lifecycle():
         idle = c.request("session/new", {"cwd": project, "mcpServers": []})["result"]["sessionId"]
         if c.request("session/close", {"sessionId": idle}).get("result") != {}:
             raise AssertionError("idle session did not close during another turn")
+        deletable = c.request("session/new", {"cwd": project, "mcpServers": []})["result"]["sessionId"]
+        delete_dir = persisted_session_dir(chome, deletable)
+        if c.request("session/delete", {"sessionId": deletable}).get("result") != {} or os.path.exists(delete_dir):
+            raise AssertionError("idle session did not delete during another permission wait")
         queued = c.request("session/new", {"cwd": project, "mcpServers": []})["result"]["sessionId"]
         c.send({"jsonrpc": "2.0", "id": 701, "method": "session/prompt",
                 "params": {"sessionId": queued,
                            "prompt": [{"type": "text", "text": "queued"}]}})
+        guarded = {target: snapshot_files(persisted_session_dir(chome, target))
+                   for target in (sid, queued)}
         for target in (sid, queued):
-            for method in ('session/close', 'session/load', 'session/resume'):
+            for method in ('session/close', 'session/delete', 'session/load', 'session/resume'):
                 r, updates, unexpected = c.request_with_updates(
                     method, {"sessionId": target, "cwd": project})
                 if r.get("error", {}).get("code") != -32000 or updates or unexpected:
                     raise AssertionError(f"active/queued session {method} was allowed: {r}")
+            if snapshot_files(persisted_session_dir(chome, target)) != guarded[target]:
+                raise AssertionError("busy lifecycle rejection changed session files")
         r, history, unexpected = c.request_with_updates(
             'session/load', {'sessionId': idle, 'cwd': project})
         if r.get('result') != {} or history or unexpected:
@@ -805,6 +813,232 @@ def scenario_close_lifecycle():
                 raise AssertionError("restored session did not close")
         c.close()
     finally:
+        if c.proc.poll() is None:
+            c.proc.kill()
+            c.proc.wait(timeout=10)
+
+
+def persisted_session_dir(chome, sid):
+    paths = glob.glob(os.path.join(chome, "sessions", "*", sid))
+    if len(paths) != 1:
+        raise AssertionError(f"expected one persisted session for {sid}: {paths}")
+    return paths[0]
+
+
+def snapshot_files(directory):
+    files = {}
+    for root, _, names in os.walk(directory):
+        for name in names:
+            path = os.path.join(root, name)
+            with open(path, "rb") as f:
+                files[os.path.relpath(path, directory)] = f.read()
+    return files
+
+
+def assert_delete_audit(chome, sid, reason, ok):
+    path = os.path.join(chome, "sessions", "gc-audit.jsonl")
+    with open(path) as f:
+        rows = [json.loads(line) for line in f if line.strip()]
+    if not any(row.get("action") == "delete" and row.get("session") == sid
+               and row.get("reason") == reason and row.get("ok") is ok for row in rows):
+        raise AssertionError(f"missing delete audit: {sid}, {reason}, {ok}")
+    if os.stat(path).st_mode & 0o777 != 0o600:
+        raise AssertionError("delete audit permissions differ from 0600")
+
+
+def scenario_delete_lifecycle():
+    home, chome, project = home_dirs()
+    write_config(chome)
+    env = dict(os.environ, CODE888_HOME=chome, CODE888_ACP_PROVIDER="fake")
+    c = Client(env)
+    deleted_dirs = []
+    try:
+        caps = c.request("initialize", {"protocolVersion": 1})["result"]["agentCapabilities"]
+        if caps.get("sessionCapabilities", {}).get("delete") != {}:
+            raise AssertionError("delete capability missing")
+        sid = c.request("session/new", {"cwd": project, "mcpServers": []})["result"]["sessionId"]
+        keep = c.request("session/new", {"cwd": project, "mcpServers": []})["result"]["sessionId"]
+        doc, _, _, _ = run_prompt(c, sid, 800, "record history before delete", None)
+        if doc.get("result", {}).get("stopReason") != "end_turn":
+            raise AssertionError(f"delete seed prompt failed: {doc}")
+        directory = persisted_session_dir(chome, sid)
+        keep_dir = persisted_session_dir(chome, keep)
+        keep_before = snapshot_files(keep_dir)
+        before = snapshot_files(directory)
+        # Notifications are ignored; explicit null ids are invalid requests.
+        c.send({"jsonrpc": "2.0", "method": "session/delete", "params": {"sessionId": sid}})
+        if c.request("session/load", {"sessionId": sid, "cwd": project}).get("result") != {}:
+            raise AssertionError("notification delete disturbed persisted history")
+        c.send({"jsonrpc": "2.0", "id": None, "method": "session/delete",
+                "params": {"sessionId": sid}})
+        null_id = c.read("null id delete rejection")
+        if null_id.get("error", {}).get("code") != -32600:
+            raise AssertionError(f"null request id delete was accepted: {null_id}")
+        for params in ({}, {"sessionId": None}, {"sessionId": 42},
+                       {"sessionId": ""}, {"sessionId": "../escape"}):
+            response = c.request("session/delete", params)
+            if response.get("error", {}).get("code") != -32602:
+                raise AssertionError(f"invalid delete params: {response}")
+        if snapshot_files(directory) != before:
+            raise AssertionError("invalid delete mutated target history")
+        # Populate the real cached index before deleting an owned session.
+        listing = subprocess.run([BIN, "session", "list", "--format", "json"],
+                                 cwd=project, env=env, text=True, capture_output=True, timeout=30)
+        if listing.returncode != 0 or sid not in listing.stdout:
+            raise AssertionError(f"index seed failed: {listing.returncode}: {listing.stdout} {listing.stderr}")
+        checkpoint = os.path.join(directory, "checkpoints")
+        os.makedirs(checkpoint)
+        with open(os.path.join(checkpoint, "fixture.json"), "w") as f:
+            f.write("{}")
+        if c.request("session/delete", {"sessionId": sid}).get("result") != {}:
+            raise AssertionError("owned idle session delete failed")
+        if os.path.exists(directory):
+            raise AssertionError("delete retained session/checkpoints")
+        deleted_dirs.append(directory)
+        assert_delete_audit(chome, sid, "explicit", True)
+        for root, _, names in os.walk(os.path.join(chome, "sessions")):
+            for name in names:
+                if name.startswith("index.json"):
+                    with open(os.path.join(root, name)) as f:
+                        if sid in f.read():
+                            raise AssertionError("deleted id survived cached index cleanup")
+        for target in (sid, sid, "acp-unknown-id"):
+            if c.request("session/delete", {"sessionId": target}).get("result") != {}:
+                raise AssertionError("repeated/unknown delete is not idempotent")
+        for method in ("session/load", "session/resume"):
+            if c.request(method, {"sessionId": sid, "cwd": project}).get("error", {}).get("code") != -32602:
+                raise AssertionError(f"deleted session still {method}s")
+        doc, _, _, _ = run_prompt(c, sid, 801, "deleted session", None)
+        if doc.get("error", {}).get("code") != -32603:
+            raise AssertionError("deleted runtime still accepts prompts")
+        if snapshot_files(keep_dir) != keep_before:
+            raise AssertionError("delete mutated unrelated session")
+        doc, _, _, _ = run_prompt(c, keep, 802, "unrelated session continues", None)
+        if doc.get("result", {}).get("stopReason") != "end_turn":
+            raise AssertionError("delete disturbed unrelated prompt")
+        c.close()
+        if any(os.path.exists(path) for path in deleted_dirs):
+            raise AssertionError("EOF resurrected deleted history")
+    finally:
+        if c.proc.poll() is None:
+            c.proc.kill()
+            c.proc.wait(timeout=10)
+
+
+def scenario_delete_external_lease():
+    import fcntl
+    home, chome, project = home_dirs()
+    write_config(chome)
+    env = dict(os.environ, CODE888_HOME=chome, CODE888_ACP_PROVIDER="fake")
+    c = Client(env)
+    try:
+        sid = c.request("session/new", {"cwd": project, "mcpServers": []})["result"]["sessionId"]
+        doc, _, _, _ = run_prompt(c, sid, 809, "persist before external lease", None)
+        if doc.get("result", {}).get("stopReason") != "end_turn":
+            raise AssertionError(f"external lease seed prompt failed: {doc}")
+        directory = persisted_session_dir(chome, sid)
+        if c.request("session/close", {"sessionId": sid}).get("result") != {}:
+            raise AssertionError("could not settle external lease fixture")
+        # A fixed historical timestamp catches accidental refreshes within one second.
+        meta_path = os.path.join(directory, "meta.json")
+        with open(meta_path) as f:
+            meta = json.load(f)
+        meta["updated_at"] = "2000-01-01T00:00:00"
+        with open(meta_path, "w") as f:
+            json.dump(meta, f, separators=(",", ":"))
+        if c.request("session/resume", {"sessionId": sid, "cwd": project}).get("result") != {}:
+            raise AssertionError("could not resume external lease fixture")
+        before = snapshot_files(directory)
+        if json.loads(before["meta.json"])["updated_at"] != meta["updated_at"]:
+            raise AssertionError("resume refreshed historical timestamp")
+        with open(os.path.join(directory, ".session.lock"), "a+") as lease:
+            fcntl.flock(lease, fcntl.LOCK_SH)
+            response = c.request("session/delete", {"sessionId": sid})
+            if response.get("error", {}).get("code") != -32000:
+                raise AssertionError(f"external lease did not refuse delete: {response}")
+            if snapshot_files(directory) != before:
+                raise AssertionError("external lease refusal changed session files")
+            assert_delete_audit(chome, sid, "active", False)
+            doc, _, _, _ = run_prompt(c, sid, 810, "detached after refused delete", None)
+            if doc.get("error", {}).get("code") != -32603:
+                raise AssertionError("failed physical delete retained stale ACP owner")
+            # Refusal preserves recoverable history; load remains an explicit action.
+            if c.request("session/resume", {"sessionId": sid, "cwd": project}).get("result") != {}:
+                raise AssertionError("external lease refusal lost recoverable history")
+        if c.request("session/delete", {"sessionId": sid}).get("result") != {} or os.path.exists(directory):
+            raise AssertionError("delete retry failed after external lease released")
+        c.close()
+    finally:
+        if c.proc.poll() is None:
+            c.proc.kill()
+            c.proc.wait(timeout=10)
+
+
+def scenario_delete_unloaded():
+    home, chome, project = home_dirs()
+    write_config(chome)
+    env = dict(os.environ, CODE888_HOME=chome, CODE888_ACP_PROVIDER="fake")
+    c = Client(env)
+    try:
+        sid = c.request("session/new", {"cwd": project, "mcpServers": []})["result"]["sessionId"]
+        directory = persisted_session_dir(chome, sid)
+        before = snapshot_files(directory)
+        if c.request("session/close", {"sessionId": sid}).get("result") != {}:
+            raise AssertionError("close before delete failed")
+        if snapshot_files(directory) != before:
+            raise AssertionError("close changed persisted history")
+        c.close()
+        c = Client(env)
+        duplicate = os.path.join(chome, "sessions", "ambiguous-workspace", sid)
+        shutil.copytree(directory, duplicate)
+        response = c.request("session/delete", {"sessionId": sid})
+        if response.get("error", {}).get("code") != -32602:
+            raise AssertionError(f"ambiguous disk-only id was deleted: {response}")
+        if snapshot_files(directory) != before or snapshot_files(duplicate) != before:
+            raise AssertionError("ambiguous delete changed either workspace")
+        # Reattach the exact workspace: its owner disambiguates the target.
+        if c.request("session/resume", {"sessionId": sid, "cwd": project}).get("result") != {}:
+            raise AssertionError("could not reattach known workspace")
+        if c.request("session/delete", {"sessionId": sid}).get("result") != {}:
+            raise AssertionError("owner did not disambiguate delete")
+        if os.path.exists(directory) or snapshot_files(duplicate) != before:
+            raise AssertionError("owned delete crossed workspace boundary")
+        # Now unique, the other workspace can be deleted without loading it.
+        if c.request("session/delete", {"sessionId": sid}).get("result") != {} or os.path.exists(duplicate):
+            raise AssertionError("disk-only unique delete failed")
+        c.close()
+    finally:
+        if c.proc.poll() is None:
+            c.proc.kill()
+            c.proc.wait(timeout=10)
+
+
+def scenario_delete_storage_failure():
+    home, chome, project = home_dirs()
+    write_config(chome)
+    env = dict(os.environ, CODE888_HOME=chome, CODE888_ACP_PROVIDER="fake")
+    c = Client(env)
+    directory = None
+    try:
+        sid = c.request("session/new", {"cwd": project, "mcpServers": []})["result"]["sessionId"]
+        directory = persisted_session_dir(chome, sid)
+        if c.request("session/close", {"sessionId": sid}).get("result") != {}:
+            raise AssertionError("could not close storage failure fixture")
+        before = snapshot_files(directory)
+        os.chmod(directory, 0o500)
+        response = c.request("session/delete", {"sessionId": sid})
+        if response.get("error", {}).get("code") != -32603:
+            raise AssertionError(f"storage failure did not return internal error: {response}")
+        if snapshot_files(directory) != before:
+            raise AssertionError("unwritable directory failure changed session files")
+        assert_delete_audit(chome, sid, "explicit", False)
+        os.chmod(directory, 0o700)
+        if c.request("session/delete", {"sessionId": sid}).get("result") != {} or os.path.exists(directory):
+            raise AssertionError("delete retry failed after permissions repaired")
+        c.close()
+    finally:
+        if directory and os.path.isdir(directory):
+            os.chmod(directory, 0o700)
         if c.proc.poll() is None:
             c.proc.kill()
             c.proc.wait(timeout=10)
@@ -903,6 +1137,10 @@ def main():
                          ("load-restore", scenario_load_restore),
                          ("load-rejected-snapshot", scenario_load_rejected_snapshot),
                          ("close-lifecycle", scenario_close_lifecycle),
+                         ("delete-lifecycle", scenario_delete_lifecycle),
+                         ("delete-external-lease", scenario_delete_external_lease),
+                         ("delete-unloaded", scenario_delete_unloaded),
+                         ("delete-storage-failure", scenario_delete_storage_failure),
                          ("eof-pending", scenario_eof_pending),
                          ("negative", scenario_negative)):
             signal.alarm(120)
@@ -924,7 +1162,8 @@ def main():
         print(f"{len(fails)} gate(s) failed")
         sys.exit(1)
     print("PASS: check-acp (initialize/new/stream/permission/load/cancel/"
-          "fresh-load/session-race/close-lifecycle/eof-pending/file-diffs/cancel-continue/queued/stale-text/errors)")
+          "fresh-load/session-race/close-lifecycle/delete-lifecycle/external-lease/"
+          "delete-unloaded/storage-failure/eof-pending/file-diffs/cancel-continue/queued/stale-text/errors)")
 
 
 if __name__ == "__main__":

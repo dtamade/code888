@@ -29,6 +29,7 @@ uses
 // —— 类型透传（core）——
 type
   TSessionLife = code888.session.core.TSessionLife;
+  TAckMode = code888.session.core.TAckMode;
   ESessionError = code888.session.core.ESessionError;
   EBudgetExhausted = code888.session.core.EBudgetExhausted;
   ESessionOpFailed = code888.session.core.ESessionOpFailed;
@@ -96,6 +97,9 @@ const
   smoMoved: TSessionMoveOutcome = code888.session.migration.smoMoved;
   smoMovedSourceDirty: TSessionMoveOutcome = code888.session.migration.smoMovedSourceDirty;
   smoFailed: TSessionMoveOutcome = code888.session.migration.smoFailed;
+
+// —— core 确认模式透传：调用方经 session facade 使用唯一耐久语义 ——
+function SessionAwaitAckMode: TAckMode; inline;
 
 // —— core 门面 ——
 function Code888Home: string; inline;
@@ -235,6 +239,11 @@ end;
 function SessionLifeToStr(L: TSessionLife): string; inline;
 begin
   Result := code888.session.core.SessionLifeToStr(L);
+end;
+
+function SessionAwaitAckMode: TAckMode; inline;
+begin
+  Result := code888.session.core.amAwaitAck;
 end;
 
 function IsValidSessionId(const AId: string): Boolean; inline;

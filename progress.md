@@ -19498,3 +19498,15 @@
 - 结论：R31通过，没有客户端或应用缺陷证据，本轮无代码修复。`session/delete`是已记录的下一缺口：ACP缺handler，CLI已有确认/活跃锁/删除/索引/审计；下一轮立I01a-k，实施前五仓对照；长历史分页独立OPEN。
 - 验证：真实Zed用户路径覆盖冷启动/load/文本续答/ReadFile工具更新恢复（两条用户路径通过，失败0，跳过0）；协议端R28 13场景沿用。`make docs-check check-docs-truth check-cli-docs check-cli-contract` rc0：文档四目标通过，CLI契约193项一致，测试计数4359、TUI 75套与编辑器129 IDs/63卡同步，core234项缺0且源码干净。复用同一代码/依赖状态的已完成结果，未重复构建。
 - 下一步：I01a-k ACP `session/delete`；不与长历史分页合并。
+
+
+## R32 — ACP 显式会话删除（I01a-k）
+
+- 时间：开始2026-12-12 04:05（+0800），结束2026-12-12 05:24（+0800）。
+- 目标：ACP `session/delete` 复用唯一 session 删除/租约/索引/审计路径，并按 active/queued 保护 owner 生命周期。
+- 改动：`src/code888.acp.protocol.pas` 增 capability、请求/错误映射与 host 状态；`src/code888.acp.host.pas` 实现 loaded/unloaded 删除路径；`src/code888.session.pas` 透传确认模式 facade；`tests/server/test_acp.lpr` 新增协议与忙态单元门；`scripts/check_acp.py` 增四个真实 stdio 删除场景。同步 `docs/ide/ACP.md`、`docs/cli/{CONTRACT,README}.md`、`docs/session/CONTRACT.md`、`docs/remediation.md`、`docs/plans/ROADMAP.md`、`docs/plans/verify/acp-delete.log`、`docs/testing.md`、`scripts/module-allowlist.txt`、`CHANGELOG.md`、`findings.md` 和本记录。
+- 根因修正：首版 clean loaded owner 无条件 FlushPersist，外部租约拒绝时刷新 `meta.updated_at`。改为 `FlushAndAck(SessionAwaitAckMode)`，只在存在待确认脏状态时写盘；固定历史时间戳和全文件快照证明拒绝不改历史。完整红绿详见 `docs/plans/verify/acp-delete.log`。
+- 验证：原协议单元`0/1/0`、真实stdio旧路径返回`-32601`；外部租约首轮`0/1/0`精确抓到clean meta变化，修复后拒绝路径全目录字节快照不变。`python3 -m py_compile scripts/check_acp.py && make check-acp` RC=0：core234 checked/0 missing；ACP protocol28/0/0；stdio17/17场景通过。存储失败门注入删除前的权限拒绝，证明无写入时字节不变且恢复权限后可重试；既有递归删除遇中途 I/O 错误不提供回滚。首次静态批次准确发现 docs/testing.md计数4359→4361漂移和一条新依赖allowlist缺项，按生成脚本更新后最终`make docs-check && make check-docs-truth && make check-cli-contract && make check-cli-docs && make check-modules && git diff --check` RC=0（CLI contract193一致、module383 units/3759 edges、allowlist新鲜、测试计数4361）。证据`docs/plans/verify/acp-delete.log`记录红/绿、边界和命令。无core修改/远程CI/UI验收。
+- 设计：五仓对照及取舍落 `docs/ide/ACP.md`；busy 在 protocol 层先拒绝，host 负责 owner close/租约释放与 facade 删除，unloaded ID 唯一 workspace 解析，审计与索引复用现有 session 真源。无新通用算法或 core 反哺。
+- 结论：R32 DONE，产品/测试/文档已本地提交，提交后工作区干净。R28 的保留消息窗/单次 load 预算与 R31 短 transcript 实客户端验收共同派生下一项 I01a-l：完整长历史分页。下一轮先主攻 `session` 模块核对 WAL/cursor/page 现货并建立超窗失败门，完成模块验收后再独立接 ACP；cursor 形状留待五仓与客户端协议核实。诊断/plan 视图独立。
+- 下一步：结束 R32。下一轮从 ROADMAP 的 I01a-l 启动前置核验。

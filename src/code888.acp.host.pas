@@ -36,6 +36,7 @@ uses
   code888.acp.replay,
   code888.acp.toolresult,
   code888.session,
+  code888.session.gc,
   code888.runtime,
   code888.provider,
   code888.provider.assemble,
@@ -85,6 +86,7 @@ type
     function NewSession(const ACwd: string; out AId, AErr: string): Boolean;
     function LoadSession(const AId, ACwd: string; AReplayHistory: Boolean;
       out AErr: string): Boolean;
+    function DeleteSession(const AId: string; out AErr: string): TAcpDeleteStatus;
     function CloseSession(const AId: string; out AErr: string): Boolean;
     function Prompt(const AId, AText: string; const AEmit: TAcpUpdateSink;
       const ACancel: IEvent; out AStopReason, AErr: string): Boolean;
@@ -494,6 +496,65 @@ begin
   finally
     Rt.Free;
     Sess.Free;
+  end;
+end;
+
+function TAcpRuntimeHost.DeleteSession(const AId: string;
+  out AErr: string): TAcpDeleteStatus;
+var
+  Owner: TAcpSession;
+  Workspaces: TStringArray;
+  Workspace: string;
+  Bytes: Int64;
+  Ok: Boolean;
+begin
+  Result := adsFailed;
+  AErr := '';
+  if not IsValidSessionId(AId) then
+  begin
+    AErr := 'invalid session id: ' + AId;
+    Exit(adsInvalid);
+  end;
+  try
+    Owner := Find(AId);
+    if Owner <> nil then
+    begin
+      Workspace := Owner.Sess.WorkspaceKey;
+      { Dirty writes fail before detachment; clean history keeps its timestamp. }
+      Owner.Sess.FlushAndAck(SessionAwaitAckMode);
+      if not CloseSession(AId, AErr) then Exit;
+    end
+    else
+    begin
+      Workspaces := FindSessionWorkspaces(FHome, AId);
+      if Length(Workspaces) = 0 then Exit(adsDeleted);
+      if Length(Workspaces) <> 1 then
+      begin
+        AErr := 'session id exists in multiple workspaces: ' + AId;
+        Exit(adsInvalid);
+      end;
+      Workspace := Workspaces[0];
+    end;
+    { Closing releases our shared lease. Any remaining holder stays protected
+      by the same domain check used by CLI deletion and GC. }
+    if SessionIsActive(FHome, Workspace, AId) then
+    begin
+      AppendSessionGcAudit(FHome, 'delete', Workspace, AId, 0, 'active', False);
+      AErr := 'session is active: ' + AId;
+      Exit(adsBusy);
+    end;
+    Bytes := SessionBytesAt(FHome, Workspace, AId);
+    Ok := code888.session.DeleteSession(FHome, Workspace, AId);
+    AppendSessionGcAudit(FHome, 'delete', Workspace, AId, Bytes, 'explicit', Ok);
+    if not Ok then
+    begin
+      AErr := 'session delete failed: ' + AId;
+      Exit;
+    end;
+    Result := adsDeleted;
+  except
+    on E: TObject do
+      AErr := 'session delete failed: ' + CurrentExceptionMessage;
   end;
 end;
 

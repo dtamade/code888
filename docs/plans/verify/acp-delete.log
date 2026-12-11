@@ -1,0 +1,29 @@
+# R32 ACP session/delete — verification evidence
+
+Baseline: `22dcf27d` (R31, 2026-12-12); application source changes are limited to ACP protocol/host, the session facade, and their tests. Core source was not modified; validation used core checkout `29afb32fbeee6a8fd7976f49d2c92e199353071f`.
+
+## Red evidence
+
+- `make test-acp` with the new golden test against the old implementation: `0 passed, 1 failed, 0 skipped`; exact failure: `delete returns object`.
+- Real stdio `session/delete` against the old binary: request returned JSON-RPC `-32601 method not found: session/delete`.
+- First external shared-lease scenario: `0 passed, 1 failed, 0 skipped`; exact assertion: `external lease refusal changed session files`. Diagnosis isolated an unnecessary clean-session `meta.json.updated_at` refresh before the lease refusal.
+- After changing the host to use `FlushAndAck(SessionAwaitAckMode)`, the same lease scenario passed and the complete session directory snapshot stayed byte-for-byte unchanged. A fixed historical timestamp makes this assertion independent of one-second clock resolution.
+- One full stdio attempt failed because the scenario changed subprocess `cwd` while the binary path was relative (`build/bin/code888`). The test runner now resolves `BIN` to an absolute path; all four new scenarios and the full ACP gate then passed.
+
+## Final ACP gate
+
+Command: `python3 -m py_compile scripts/check_acp.py && make check-acp`
+
+Result: exit 0. `check-core` checked 234 capabilities, 0 missing, core source clean. `test_acp`: 28 passed, 0 failed, 0 skipped. `scripts/check_acp.py` passed all 17 scenarios: file diffs, approve, reject, cancel, cancel-continue, cancel-queued, cancel-stale-text, new-during-prompt, load-restore, load-rejected-snapshot, close-lifecycle, delete-lifecycle, delete-external-lease, delete-unloaded, delete-storage-failure, eof-pending, negative.
+
+Delete coverage includes capability and request mapping, invalid IDs, notification and `id:null` non-execution, active/queued refusal without cancelling work, loaded and unloaded targets, workspace ambiguity and owner disambiguation, duplicate/unknown idempotence, external shared lease refusal, permission-denied storage failure and retry, directory/checkpoint/index removal, 0600 audit, post-delete load/resume/prompt rejection, and an unaffected neighboring session. The injected storage failure occurs before any entry can be removed, and the snapshot remains byte-for-byte identical. Existing recursive removal is not transactional; a mid-tree I/O failure can leave partial deletion, with no rollback guarantee.
+
+## Documentation and static gates
+
+The first `make docs-check` reported three expected closeout issues: the referenced evidence file had not yet been written, `docs/testing.md` still recorded 4359 generated test entries after the new two protocol tests, and the generated module allowlist lacked the new `code888.acp.host → code888.session.gc` edge. The evidence file, generated test count (`4359 → 4361`), and allowlist were then synchronized.
+
+Final command: `make docs-check && make check-docs-truth && make check-cli-contract && make check-cli-docs && make check-modules && git diff --check`
+
+Result: exit 0. Documentation links and test count pass; docs truth passes; CLI contract reports 193 items consistent; CLI docs reports zero drift and its two negative controls red; module graph passes for 383 units and 3759 edges with a fresh allowlist; `git diff --check` passes.
+
+No core worktree, browser/UI test, remote CI, push, or merge was used for this server-side ACP lifecycle change. R31's separate real Zed history-restoration evidence remains at `zed-acp-history-20261212/`.

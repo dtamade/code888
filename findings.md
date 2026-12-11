@@ -384,3 +384,11 @@
 - 独立 ReadFile 对话的真实新进程 `session/load` 回放 user、`tool_call`、`tool_call_update(completed, rawOutput)` 和 assistant。Zed UI 显示工具行，展开后显示 `README.md` 参数和输出。
 - 没有发现历史恢复端缺陷，不改产品代码。证据为 `docs/plans/verify/zed-acp-history-20261212/` 的完整stdio帧与截图；仅覆盖文本和单个ReadFile工具，不据此宣称全部客户端/长历史均验收。
 - 下一项：I01a-k ACP `session/delete` 缺失处理器；复用现有 CLI 删除、活跃锁、索引及审计真源，实施前完成五仓对照和ACP owner/确认语义设计。长历史分页独立OPEN。
+
+## 2026-12-12 R32 / I01a-k ACP session/delete
+
+- 原始协议单元门在旧实现 `0/1/0`，真实stdio请求准确返回 `-32601 method not found: session/delete`。实现了 capability、请求路由/错误映射与 host 生命周期接线，session facade 透传确认模式；磁盘删除、租约、索引和审计继续复用已有唯一真源。
+- 外部共享租约场景首轮红于 `external lease refusal changed session files`。根因是 clean loaded owner 删除前无条件刷新 meta 时间戳；修成 `FlushAndAck(SessionAwaitAckMode)` 后，固定旧时间戳并对 session 目录全文件快照逐字节断言。拒绝时 owner 卸载但历史保留，释放外部租约后可重新删除。
+- 真实stdio覆盖 active/queued、通知/null id、加载/未加载、workspace 重名/owner消歧、未知/重复、外部租约、存储失败重试、索引/audit、删除后恢复/提示失败及旁会话。存储失败夹具在删除开始前拒绝写入，目录字节未变且权限修复后重试成功；既有递归删除若中途 I/O 失败不保证事务回滚。最终 `make check-acp`：test_acp 28/0/0，stdio 17/17，通过；check-core 234项、缺0。证据 `docs/plans/verify/acp-delete.log`；测试计数4359→4361。
+- 五仓取舍与 owner 生命周期落 ACP 主文档；session facade 的内部确认模式桥接明确记录。无 core/CLI/config/wire 其他改动、无远程CI/推送。
+- 新下一刀 I01a-l 有实证：R28 受保留消息窗和4096 updates/4MiB预算约束；R31 Zed 真实路径只验短 transcript/一个工具历史。先主攻 session 模块检查 WAL/cursor/page 现货并写超窗门；若缺口成立，再单独接 ACP load 多页和真实客户端验收。诊断/plan 视图独立。

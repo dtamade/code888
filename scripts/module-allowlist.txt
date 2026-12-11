@@ -68,6 +68,7 @@ code888.acp.host	code888.provider.assemble	baseline	-
 code888.acp.host	code888.runtime	baseline	-
 code888.acp.host	code888.runtime.env	baseline	-
 code888.acp.host	code888.session	baseline	-
+code888.acp.host	code888.session.gc	baseline	-
 code888.acp.host	code888.tools.base	baseline	-
 code888.acp.host	code888.workspace.permission	baseline	-
 code888.acp.host	nextpas.core.base	baseline	-

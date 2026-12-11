@@ -45,12 +45,17 @@ type
       out AApproved, AAlways: Boolean; out AFeedback, AErr: string): Boolean;
   end;
 
+  TAcpDeleteStatus = (adsDeleted, adsInvalid, adsBusy, adsFailed);
+
   IAcpHost = interface
     ['{C0DE8880-AC01-4F01-9E11-000000000001}']
     function NewSession(const ACwd: string; out AId, AErr: string): Boolean;
     { Caller excludes queued/active prompts; load replays before returning. }
     function LoadSession(const AId, ACwd: string; AReplayHistory: Boolean;
       out AErr: string): Boolean;
+    { Caller excludes queued/active prompts; the host closes and deletes the
+      persisted session through the existing session lifecycle APIs. }
+    function DeleteSession(const AId: string; out AErr: string): TAcpDeleteStatus;
     { Caller guarantees no queued or active prompt for AId. }
     function CloseSession(const AId: string; out AErr: string): Boolean;
     function Prompt(const AId, AText: string; const AEmit: TAcpUpdateSink;
@@ -823,6 +828,7 @@ begin
     B.Key('sessionCapabilities'); B.BeginObject;
     B.Key('resume'); B.BeginObject; B.EndObject;
     B.Key('close'); B.BeginObject; B.EndObject;
+    B.Key('delete'); B.BeginObject; B.EndObject;
     B.EndObject;
     B.Key('promptCapabilities'); B.BeginObject;
     B.Key('image'); B.Bool(False);
@@ -880,6 +886,25 @@ begin
       Exit;
     end;
     WriteResult(AIdJson, '{}');
+    Exit;
+  end;
+
+  if AMethod = 'session/delete' then
+  begin
+    Id := ParamsString(ADoc, 'sessionId');
+    if AIdJson = 'null' then
+      WriteError(AIdJson, -32600, 'session/delete requires a request id')
+    else if Id = '' then
+      WriteError(AIdJson, -32602, 'sessionId is required')
+    else if SessionBusy(Id) then
+      WriteError(AIdJson, -32000, 'session is busy; cancel and wait for prompt completion')
+    else
+      case FHost.DeleteSession(Id, Err) of
+        adsDeleted: WriteResult(AIdJson, '{}');
+        adsInvalid: WriteError(AIdJson, -32602, Err);
+        adsBusy: WriteError(AIdJson, -32000, Err);
+        adsFailed: WriteError(AIdJson, -32603, Err);
+      end;
     Exit;
   end;
 

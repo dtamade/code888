@@ -8,10 +8,16 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-12 — ACP 显式会话删除
+
+- ACP 声明 `sessionCapabilities.delete` 并接入 `session/delete`：忙态拒绝不取消工作，空闲 owner 释放后复用 session 删除、租约、索引与审计真源；未知/重复幂等，存储失败显式返回错误。
+- protocol 28/0/0、真实 stdio 17 场景通过，覆盖外部租约、重名 workspace、未加载目标与失败重试。修复首次实现对干净会话无谓刷新时间戳的问题。详细证据见 [`docs/plans/verify/acp-delete.log`](docs/plans/verify/acp-delete.log)。
+- 下一项 I01a-l：长历史分页。先验证 session 模块已有 WAL/cursor 能力及超窗行为，再独立接入 ACP load；诊断/plan 视图保持单独后继。
+
 ## 2026-12-12 — ACP 跨进程历史客户端验收
 
 - 使用隔离 user-data 的真实 Zed 1.32 完成冷启动恢复：`session/load` 重放后的 user/assistant 文本、ReadFile 工具调用及完成结果可见，展开工具行能查看原始输入/输出；恢复后同线程续答成功。
-- 本轮为真实客户端验收与证据归档，没有产品代码修复。`session/delete` 和完整长历史分页保持独立后继。
+- 本轮为真实客户端验收与证据归档，没有产品代码修复。长历史分页保持独立后继。
 
 ## 2026-12-12 — 工具调用错误元数据默认值
 

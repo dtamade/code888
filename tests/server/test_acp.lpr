@@ -27,7 +27,7 @@ type
   TFakeHost = class(TInterfacedObject, IAcpHost)
   private
     FCancelled: string;
-    FClosed: string;
+    FClosed, FDeleted: string;
     FBroker: IAcpPermissionBroker;
     FUpdateSink: TAcpUpdateProc;
     FCancelEvent: IEvent;
@@ -44,6 +44,7 @@ type
     function Prompt(const AId, AText: string; const AEmit: TAcpUpdateSink;
       const ACancel: IEvent; out AStopReason, AErr: string): Boolean;
     procedure Cancel(const AId: string);
+    function DeleteSession(const AId: string; out AErr: string): TAcpDeleteStatus;
     function CloseSession(const AId: string; out AErr: string): Boolean;
     procedure SetPermissionBroker(const ABroker: IAcpPermissionBroker);
     procedure SetUpdateSink(const ASink: TAcpUpdateProc);
@@ -52,6 +53,7 @@ type
     property PromptCalls: Integer read FPromptCalls;
     property PostStopAskRejected: Boolean read FPostStopAskRejected;
     property Cancelled: string read FCancelled;
+    property Deleted: string read FDeleted;
     property Closed: string read FClosed;
     property CancelEvent: IEvent read FCancelEvent;
   end;
@@ -237,6 +239,17 @@ begin
   FCancelled := AId;
   if AId = FActivePromptId then
     FCancelEvent.SetEvent;
+end;
+
+function TFakeHost.DeleteSession(const AId: string; out AErr: string): TAcpDeleteStatus;
+begin
+  FDeleted := AId;
+  AErr := 'delete fixture failure';
+  if AId = 'invalid' then Exit(adsInvalid);
+  if AId = 'busy' then Exit(adsBusy);
+  if AId = 'failed' then Exit(adsFailed);
+  AErr := '';
+  Result := adsDeleted;
 end;
 
 function TFakeHost.CloseSession(const AId: string; out AErr: string): Boolean;
@@ -821,6 +834,72 @@ begin
   end;
 end;
 
+procedure TestDeleteSessionGolden;
+var
+  H: TFakeHost;
+  S: TAcpServer;
+  Doc: IJsonDocument;
+begin
+  ResetCapture;
+  H := TFakeHost.Create;
+  S := TAcpServer.Create(H, @CaptureLine);
+  try
+    S.HandleLine('{"jsonrpc":"2.0","id":50,"method":"session/delete","params":{"sessionId":"sess-1"}}');
+    Doc := LastJson;
+    CheckTrue(Doc.Root.ObjectGet('result').IsObject, 'delete returns object');
+    CheckEqual('sess-1', H.Deleted, 'delete dispatched to host');
+    S.HandleLine('{"jsonrpc":"2.0","id":51,"method":"initialize","params":{"protocolVersion":1}}');
+    Doc := LastJson;
+    CheckTrue(Doc.Root.ObjectGet('result').ObjectGet('agentCapabilities').
+      ObjectGet('sessionCapabilities').ObjectGet('delete').IsObject,
+      'delete capability');
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestDeleteSessionErrors;
+var
+  H: TFakeHost;
+  S: TAcpServer;
+  Doc: IJsonDocument;
+  I: Integer;
+const
+  Params: array[0..3] of string = ('{}', '{"sessionId":null}',
+    '{"sessionId":42}', '{"sessionId":""}');
+  Ids: array[0..2] of string = ('invalid', 'busy', 'failed');
+  Codes: array[0..2] of Int64 = (-32602, -32000, -32603);
+begin
+  ResetCapture;
+  H := TFakeHost.Create;
+  S := TAcpServer.Create(H, @CaptureLine);
+  try
+    for I := 0 to High(Params) do
+    begin
+      S.HandleLine('{"jsonrpc":"2.0","id":52,"method":"session/delete","params":' + Params[I] + '}');
+      Doc := LastJson;
+      CheckEqual(Int64(-32602), Doc.Root.ObjectGet('error').ObjectGet('code').AsInt,
+        'delete requires string session id');
+      CheckEqual('', H.Deleted, 'invalid params do not reach host');
+    end;
+    S.HandleLine('{"jsonrpc":"2.0","method":"session/delete","params":{"sessionId":"sess-1"}}');
+    CheckEqual('', H.Deleted, 'notification never deletes');
+    S.HandleLine('{"jsonrpc":"2.0","id":null,"method":"session/delete","params":{"sessionId":"sess-1"}}');
+    CheckEqual('', H.Deleted, 'null request id never deletes');
+    for I := 0 to High(Ids) do
+    begin
+      S.HandleLine('{"jsonrpc":"2.0","id":53,"method":"session/delete","params":{"sessionId":"' + Ids[I] + '"}}');
+      Doc := LastJson;
+      CheckEqual(Codes[I], Doc.Root.ObjectGet('error').ObjectGet('code').AsInt,
+        'typed host delete status maps to wire error');
+      CheckEqual('delete fixture failure', Doc.Root.ObjectGet('error').ObjectGet('message').AsStr.ToString,
+        'host delete diagnostic retained');
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
 procedure TestCloseSessionGolden;
 var
   H: TFakeHost;
@@ -881,6 +960,15 @@ begin
     Doc := LastJson;
     CheckEqual(Int64(-32000), Doc.Root.ObjectGet('error').ObjectGet('code').AsInt,
       'queued session close is busy');
+    S.HandleLine('{"jsonrpc":"2.0","id":45,"method":"session/delete","params":{"sessionId":"sess-1"}}');
+    Doc := LastJson;
+    CheckEqual(Int64(-32000), Doc.Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'active session delete is busy');
+    S.HandleLine('{"jsonrpc":"2.0","id":46,"method":"session/delete","params":{"sessionId":"sess-2"}}');
+    Doc := LastJson;
+    CheckEqual(Int64(-32000), Doc.Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'queued session delete is busy');
+    CheckEqual('', H.Deleted, 'busy sessions never deleted');
     CheckEqual('', H.Closed, 'busy sessions never detached');
     S.HandleLine('{"jsonrpc":"2.0","id":' + IdJson +
       ',"result":{"outcome":{"outcome":"selected","optionId":"allow_once"}}}');
@@ -1219,8 +1307,10 @@ begin
   T.Test('initialize golden', @TestInitializeGolden);
   T.Test('EOF drain retains active and skips queued', @TestDrainRetainsActiveAndSkipsQueued);
   T.Test('EOF drain waits for response write', @TestDrainWaitsForResponseWrite);
+  T.Test('session delete golden', @TestDeleteSessionGolden);
+  T.Test('session delete errors', @TestDeleteSessionErrors);
   T.Test('session close golden', @TestCloseSessionGolden);
-  T.Test('session close active and queued guard', @TestClosePendingSession);
+  T.Test('session close/delete active and queued guard', @TestClosePendingSession);
   T.Test('session/new golden', @TestSessionNewGolden);
   T.Test('replay message order and cancellation', @TestReplayMessageOrder);
   T.Test('replay empty and invalid history', @TestReplayEmptyAndInvalid);
