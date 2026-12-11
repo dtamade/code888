@@ -377,3 +377,10 @@
 - 最小修复在MakeToolCall显式清空InputError；保留空输入归一`{}`及Id/Name/Status。显式invalid/incomplete/length三类解析错误经Part codec保真；protocol/provider/runtime直接消费者18套669/0/0。
 - 五仓默认值/已提交事实的架构取舍沿用protocol CONTRACT §13；无wire/API/config/core变化。完整红/绿/负控和消费者输出见`docs/plans/verify/tool-call-defaults.log`。
 - 下一项选择已有明确未验收边界：R28 ACP load协议端验证绿，但真实Zed跨进程UI历史可见性未验证；下一轮先跑客户端验收，不推断应用端或客户端故障。
+
+## 2026-12-12 R31 / 真实 Zed 跨进程 session/load 验收
+
+- 使用 Zed 1.32.0、私有 Xvfb、隔离 user-data 与 stdio tee 录制器，完整退出后同目录重启。实际请求为 `session/load`；ACP 在返回 `{}` 前回放 user/assistant 文本更新，UI 恢复显示，随后 `session/prompt` 在同线程成功。
+- 独立 ReadFile 对话的真实新进程 `session/load` 回放 user、`tool_call`、`tool_call_update(completed, rawOutput)` 和 assistant。Zed UI 显示工具行，展开后显示 `README.md` 参数和输出。
+- 没有发现历史恢复端缺陷，不改产品代码。证据为 `docs/plans/verify/zed-acp-history-20261212/` 的完整stdio帧与截图；仅覆盖文本和单个ReadFile工具，不据此宣称全部客户端/长历史均验收。
+- 下一项：I01a-k ACP `session/delete` 缺失处理器；复用现有 CLI 删除、活跃锁、索引及审计真源，实施前完成五仓对照和ACP owner/确认语义设计。长历史分页独立OPEN。

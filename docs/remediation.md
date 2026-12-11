@@ -592,7 +592,16 @@ code888 0.2.0 的强项是**可验证内核**：
 - **验证**：先保留原入口0/1/0；全status、空输入、正常wire省略与显式错误codec往返/既有fold错误门；旧构造器负控红并hash恢复。protocol及直接provider/runtime消费者定向验证，记录三数与命令。
 - **完成标准**：新调用不继承旧错误、显式真实错误仍往返并保留拒绝含义，文档/日志/证据同轮提交。下一项债务从实际边界失败推导。
 
-- **处置（R30）**：DONE。真实入口原源码0/1/0，删去唯一`InputError := ''`赋值的分组三门生产负控2/1/0（新构造门失败）；单行恢复后protocol/provider/runtime 18个测试套件669/0/0。新增调用清理与invalid/incomplete/length三种明确错误codec门均绿；源SHA256精确恢复。证据`docs/plans/verify/tool-call-defaults.log`。I01a-h留下的真实Zed跨进程UI历史可见性仍为未验证边界；另含长历史分页与session-delete后续。
+- **处置（R30）**：DONE。真实入口原源码0/1/0，删去唯一`InputError := ''`赋值的分组三门生产负控2/1/0（新构造门失败）；单行恢复后protocol/provider/runtime 18个测试套件669/0/0。新增调用清理与invalid/incomplete/length三种明确错误codec门均绿；源SHA256精确恢复。证据`docs/plans/verify/tool-call-defaults.log`。R31随后完成独立客户端验收：真实Zed冷启动使用`session/load`并恢复可见文本和工具历史，详见`docs/plans/verify/zed-acp-history-20261212/README.md`；没有据此虚构应用或客户端缺陷。
+
+### I01a-k ACP session/delete 生命周期接线（R31后继债务）
+
+- **问题与证据**：ACP handler 尚未实现 `session/delete`；客户端请求落入未知方法路径。CLI 已有 `session delete <id> --yes`，执行显式确认、校验 session id、活跃 `.session.lock` 拒绝、删除会话目录/索引并写审计。当前 `session/close` 只卸载内存 runtime 并保留磁盘历史，两者生命周期用途不同。
+- **目标**：为明确的 ACP 删除请求复用唯一的 session 删除/活跃锁/索引/审计真源；关闭或释放 ACP 内存 owner 与物理删除顺序一致，删除后的会话不可再 load/resume/prompt；不得因 close、客户端断连或空会话自动删除历史。
+- **范围**：ACP protocol/host、`code888.session` 删除桥接、ACP 单元与真实 stdio 门、ACP/CLI 文档；测试仅操作隔离临时 HOME。不得在 ACP 层另写目录删、索引删、锁协议或审计实现。
+- **前置设计**：实现前完成 codex、opencode、grok-build、deepseek-harness、t3code 五仓定点对照，记录 ACP 资源生命周期、删除确认、owner 关闭/忙态和存储语义；再决定协议请求映射、未知/重复 id 结果及 owner 清理顺序。未完成对照前不冻结 API/错误映射。
+- **验收**：旧未知方法路径红门；删除成功后盘上会话与索引不再可恢复、审计完整；活动/排队或 `.session.lock` 被持有时 fail-closed 且文件零改动；未知/重复 id 与运行时对象释放行为有确定断言；其他会话不受影响；恢复后运行ACP单元和真实stdio生命周期门。
+- **边界**：不包含全量长历史分页，不改变 `session/close` 空闲卸载语义，不改 CLI 的 `--yes`/活跃拒绝契约；跨进程恢复已由 R31 实测通过。
 
 ### I01a-e ACP EOF 排空与所有者生命周期（R15 复核派生，DONE）
 

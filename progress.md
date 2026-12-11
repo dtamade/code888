@@ -19487,3 +19487,14 @@
 - 验证：`make test-protocol test-provider test-runtime` rc0，18套件669/0/0；`make docs-check check-docs-truth`rc0，测试计数4359同步。归档helper首次f-string解析失败造成证据缺链/计数旧值红门，修正helper落盘后文档门通过。无UI/core/API/schema行为扩展。
 - 结论：R30根因为MakeToolCall字段清单遗漏新增InputError；构造层修正，没有改fold生成的已提交失败事实。
 - 下一步：I01a-h留下的真实Zed跨进程session/load历史UI可见性尚未验证；以实际客户端验收，不预设客户端缺陷。长历史分页/session-delete另列。
+
+
+## R31 — Zed 跨进程历史恢复验收
+
+- 时间：开始2026-12-12 03:13，结束2026-12-12 03:53（+0800）。
+- 目标：真实Zed 1.32.0退出并重启同一隔离user-data，确认ACP `session/load`历史文本/工具显示及恢复后续答。
+- 基线：cec30ec2；单main工作树，无core改动。`make code888`已在本轮先行更新测试二进制；复用R28 ACP 13场景结论，未重复跑协议门。
+- 客户端证据：独立录制stdio。初始文本线程冷启动后Zed调用`session/load`，ACP响应前回放user/assistant更新；UI恢复两条消息，恢复后`session/prompt`续答成功并显示。另建ReadFile工具线程后冷启动，load响应前回放user、`tool_call`、`tool_call_update(completed, rawOutput)`和assistant；UI显示恢复的工具行，展开后README输入/输出可见。证据与原帧、截图归档于`docs/plans/verify/zed-acp-history-20261212/`。
+- 结论：R31通过，没有客户端或应用缺陷证据，本轮无代码修复。`session/delete`是已记录的下一缺口：ACP缺handler，CLI已有确认/活跃锁/删除/索引/审计；下一轮立I01a-k，实施前五仓对照；长历史分页独立OPEN。
+- 验证：真实Zed用户路径覆盖冷启动/load/文本续答/ReadFile工具更新恢复（两条用户路径通过，失败0，跳过0）；协议端R28 13场景沿用。`make docs-check check-docs-truth check-cli-docs check-cli-contract` rc0：文档四目标通过，CLI契约193项一致，测试计数4359、TUI 75套与编辑器129 IDs/63卡同步，core234项缺0且源码干净。复用同一代码/依赖状态的已完成结果，未重复构建。
+- 下一步：I01a-k ACP `session/delete`；不与长历史分页合并。

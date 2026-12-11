@@ -1,0 +1,6 @@
+{"jsonrpc":"2.0","id":"f8c4706e-6641-4a65-bda5-e461221c3347","result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{},"close":{}},"promptCapabilities":{"image":false,"audio":false,"embeddedContext":false}},"authMethods":[],"agentInfo":{"name":"code888","version":"0.3.0"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-01a266947df57f0381c2cc5b80346e17","update":{"sessionUpdate":"user_message_chunk","messageId":"msg-acp-01a266947df57f0381c2cc5b80346e17-3","content":{"type":"text","text":"R31 seed transcript"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-01a266947df57f0381c2cc5b80346e17","update":{"sessionUpdate":"agent_message_chunk","messageId":"msg-acp-01a266947df57f0381c2cc5b80346e17-9","content":{"type":"text","text":"before restart"}}}}
+{"jsonrpc":"2.0","id":"01dd986a-262b-46f6-bcbe-75e71e00de50","result":{}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-01a266947df57f0381c2cc5b80346e17","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"before restart"}}}}
+{"jsonrpc":"2.0","id":"8815638a-ffec-496f-8325-8a472579033f","result":{"stopReason":"end_turn"}}

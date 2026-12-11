@@ -4,7 +4,7 @@
 > 真实 Zed 握手/审批/写盘 DONE；I01a-c 切片（resume capability +
 > `tool_call`/`tool_call_update` 事件 + 顺序门）DONE**（2026-12-11）。
 > `session/close` 空闲卸载与磁盘恢复 DONE；已应用文件 diff content 与 Zed 真实写入/删除显示 DONE（R24）；
-> Zed取消后继续 DONE（R25）；load 历史回放/静默 resume DONE（R28）；`session/delete` 与 Zed 跨进程 UI 恢复仍待后继验收。
+> Zed取消后继续 DONE（R25）；load 历史回放/静默 resume DONE（R28）；Zed 1.32.0 跨进程 `session/load` 可见恢复 DONE（R31：user/assistant 文本、ReadFile 工具调用与展开后的原始输出均显示）；`session/delete` 仍为后继验收。
 > 主线卡 [`docs/remediation.md`](../remediation.md) I01a。传输：stdio，
 > newline-delimited JSON-RPC（每行一个对象；不是 LSP Content-Length 帧）。
 
@@ -80,11 +80,8 @@ session events + 隔离 settings）。关键坑：Zed `--user-data-dir` 的配�
 
 ## 当前边界
 
-- **`session/delete`** 未实现；磁盘删除使用现有 CLI `session delete` 的确认/互斥路径。
-- **诊断/plan 视图** 留后继；文件 diff 已有当次事实投影与真实Zed写删证据。
-- **Zed 跨进程历史恢复** 未验收；取消后同线程继续已有R25真实截图。
-  R28 的真实 fresh-process load 已验证 user/assistant/tool 历史帧与原 diff，
-  resume 静默且下一轮可运行；真实 Zed 跨进程可见恢复独立验收。
+- **Zed 跨进程历史恢复** 已通过 R31 真实客户端验收：同一隔离 user-data 完全退出并重启后，Zed 对既有会话调用 `session/load`；文本与 ReadFile 工具更新在 ACP 响应前回放，UI 重现 user/assistant 消息与工具行，展开后可见原始输入/输出。恢复后 text prompt 在同一线程继续成功。证据见[`../plans/verify/zed-acp-history-20261212/README.md`](../plans/verify/zed-acp-history-20261212/README.md)。本轮没有发现跨进程恢复缺陷；长历史分页仍未覆盖。
+- **`session/delete`** 未实现；磁盘删除继续复用现有 CLI `session delete` 的显式确认、活动租约拒绝、删除与审计语义，ACP 接线为下一项独立任务。
 - 会话内并发 `session/prompt` 仍按单 worker 串行（多会话可排队）；stdio 单客户端。
 
 ## 门测（本轮证据）
@@ -101,10 +98,10 @@ session events + 隔离 settings）。关键坑：Zed `--user-data-dir` 的配�
   `-32601`），实现后 **12/0/0**；旧 CLI 的 close-lifecycle 因缺少 capability
   失败，重编后七场景通过。证据：[`iacp-close.log`](../plans/verify/iacp-close.log)。
 
-## 下一步（I01a-c 剩余）
+## 下一步（ACP 生命周期）
 
-1. I01a-i：补齐 protocol 文本便捷构造器的完整默认值，真实 Zed 跨进程可见恢复保持独立验收。完整卡见 remediation。
-2. `session/delete` 复用既有删除/互斥流程。诊断/plan视图保持后继。
+1. I01a-k：实现 ACP session/delete 的缺失处理，复用既有 CLI 删除、活跃租约保护与审计；实现前完成五仓对照并定义 ACP runtime owner 与显式删除请求的收口顺序。验收与边界见 remediation。
+2. 完整长历史分页与诊断/plan 视图保持独立后继。
 
 ## 会话关闭契约（I01a-c，2026-12-11）
 
