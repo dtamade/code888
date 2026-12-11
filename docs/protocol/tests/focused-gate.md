@@ -405,3 +405,12 @@ old/new 不进入模型 wire。tools/runtime/ACP 定向套件保障结果类型�
   为空消息且默认取消 False，错误字面保持。
 - 原 production types 负控须1/2/0，源码hash精确恢复后重建；回归范围为
   protocol及直接provider/runtime/ACP，完整证据 `text-message-defaults.log`。
+
+
+## I01a-j 工具调用错误默认值
+
+- `tool call initialization`：复用带无效/不完整参数错误的旧调用，为每个状态
+  构造新合法调用；检查错误为空、标识/参数/状态正确、校验通过且 wire 省略错误；
+  空输入仍为 `{}`。
+- `tool call explicit error round-trip`：无效 JSON、不完整调用、长度限制三种
+  Fold 失败事实经 Part codec 保持原因与调用标识。旧构造入口负控须复现错误残留。

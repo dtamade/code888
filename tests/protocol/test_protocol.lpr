@@ -172,6 +172,46 @@ begin
   CheckEqual('completed', ToolStatusToStr(C.Status), 'status str');
 end;
 
+procedure TestToolCallInitialization;
+var C: TToolCall; S: TToolStatus; Err, Json: string;
+begin
+  for S := Low(TToolStatus) to High(TToolStatus) do
+  begin
+    C := MakeToolCall('old', 'OldTool', '{}', tsCompleted);
+    C.InputError := TOOL_INPUT_INVALID_JSON_REASON;
+    C := MakeToolCall('fresh', 'Read', '{"path":"a.txt"}', S);
+    CheckEqual('', C.InputError, 'fresh call clears old input error');
+    CheckEqual('fresh', C.Id, 'fresh call id');
+    CheckEqual('Read', C.Name, 'fresh call name');
+    CheckEqual('{"path":"a.txt"}', string(C.Input), 'fresh call input');
+    CheckEqual(Ord(S), Ord(C.Status), 'fresh call status');
+    AssertOk(ValidateToolCall(C, Err), Err, 'fresh call shape');
+    Json := PartToJSON(MakeToolUsePart(C));
+    CheckEqual(0, Pos('"input_error"', Json), 'fresh call wire omits input error');
+    C.InputError := TOOL_INPUT_INCOMPLETE_REASON;
+    C := MakeToolCall('empty', 'Read', '', S);
+    CheckEqual('', C.InputError, 'empty input clears old error');
+    CheckEqual('{}', string(C.Input), 'empty input remains an object');
+  end;
+end;
+
+procedure TestToolCallExplicitErrorRoundTrip;
+const Reasons: array[0..2] of string = (TOOL_INPUT_INVALID_JSON_REASON,
+  TOOL_INPUT_INCOMPLETE_REASON, TOOL_INPUT_LENGTH_REASON);
+var C: TToolCall; P: TPart; Err, Json: string; I: Integer;
+begin
+  for I := Low(Reasons) to High(Reasons) do
+  begin
+    C := MakeToolCall('bad', 'Read', '{}', tsPending);
+    C.InputError := Reasons[I];
+    Json := PartToJSON(MakeToolUsePart(C));
+    AssertOk(TryPartFromJSON(Json, P, Err), Err, 'explicit input error decodes');
+    CheckEqual(Reasons[I], P.ToolUse.InputError, 'explicit error survives codec');
+    CheckEqual('{}', string(P.ToolUse.Input), 'error retains normalized input');
+    CheckEqual('bad', P.ToolUse.Id, 'error keeps call identity');
+  end;
+end;
+
 procedure TestFuncToolResult;
 var
   R: TToolResult;
@@ -2723,6 +2763,8 @@ begin
   T.Test('FUNC parallel hint D6', @TestFuncParallelHint);
   T.Test('FUNC tool spec', @TestFuncToolSpec);
   T.Test('FUNC tool call status', @TestFuncToolCallStatus);
+  T.Test('tool call initialization', @TestToolCallInitialization);
+  T.Test('tool call explicit error round-trip', @TestToolCallExplicitErrorRoundTrip);
   T.Test('FUNC tool result', @TestFuncToolResult);
   T.Test('FUNC types clear single source', @TestTypesClearSingleSource);
   T.Test('FUNC budget mount', @TestFuncBudget);

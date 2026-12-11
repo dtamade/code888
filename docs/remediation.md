@@ -584,6 +584,16 @@ code888 0.2.0 的强项是**可验证内核**：
 
 - **处置（R29）**：DONE。原源码与生产负控均1/2/0，最小修复后三门3/0/0；protocol/provider/runtime/ACP直接消费者19套693/0/0，真实ACP13场景通过。源码hash精确恢复；证据`docs/plans/verify/text-message-defaults.log`。下一步核验相邻协议工具构造入口，确认真实失败后立卡。
 
+### I01a-j 新工具调用继承旧参数错误（R29相邻入口核验派生，R30 DONE）
+
+- **问题与证据**：`MakeToolCall`漏赋`InputError`，新测试复用旧坏参数调用后创建合法调用，原源码0/1/0，实际仍为`arguments are not valid JSON`。runtime.turn/subagent在审批前读取此字段，codec会把残留写入`input_error`。
+- **目标与范围**：只主攻protocol；在唯一MakeToolCall入口确定清空新调用的InputError，保留Id/Name/Input/Status与空串→`{}`行为。fold/codec显式错误事实和runtime拒绝路径保持；新构造与历史载入分清。
+- **方案取舍**：沿用CONTRACT §13五仓的显式缺省/唯一入口/已提交事实边界；本轮只需补齐遗漏字段，避免改动其他构造器、入参校验和错误分类。无core或公开API新增。
+- **验证**：先保留原入口0/1/0；全status、空输入、正常wire省略与显式错误codec往返/既有fold错误门；旧构造器负控红并hash恢复。protocol及直接provider/runtime消费者定向验证，记录三数与命令。
+- **完成标准**：新调用不继承旧错误、显式真实错误仍往返并保留拒绝含义，文档/日志/证据同轮提交。下一项债务从实际边界失败推导。
+
+- **处置（R30）**：DONE。真实入口原源码0/1/0，删去唯一`InputError := ''`赋值的分组三门生产负控2/1/0（新构造门失败）；单行恢复后protocol/provider/runtime 18个测试套件669/0/0。新增调用清理与invalid/incomplete/length三种明确错误codec门均绿；源SHA256精确恢复。证据`docs/plans/verify/tool-call-defaults.log`。I01a-h留下的真实Zed跨进程UI历史可见性仍为未验证边界；另含长历史分页与session-delete后续。
+
 ### I01a-e ACP EOF 排空与所有者生命周期（R15 复核派生，DONE）
 
 - **问题与证据**：`src/code888.cli.acpops.pas::CliAcp` 在 `DrainPromptJobs` 两次等待返回 false 后仍无条件 `Srv.Free`；worker 的闭包继续调用 server 的方法，broker/observer 仍可能引用它。源码声称保留 pool/host，实际只保留了 pool，存在释放后访问风险。

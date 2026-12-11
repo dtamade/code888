@@ -19474,3 +19474,16 @@
 - 验证：生产负控1/2/0，types源码SHA256 cee877cd…精确恢复；`make test-protocol test-provider test-runtime test-acp`19套693/0/0 rc0；真实ACP脚本13场景rc0；恢复后定向三门3/0/0、check-core234缺0。既有消费者结论对应同一源码/依赖；原独立scratch日志不可用，恢复会话输出与计数入证据。
 - 结论：I01a-i实现与定向回归已完成，旧记录事实/签名/配置/wire保持；文档门首次因新增三测的生成计数未同步而rc2；同步docs/testing.md GEN块后docs-check/check-docs-truth均rc0。无UI改动，无新增core依赖，无推送。
 - 下一步：核验相邻protocol工具构造入口的真实复用与失败输出，取得红门后独立立卡。
+
+
+## R30 — 协议工具构造元数据核验
+
+- 时间：开始2026-12-12 02:58（+0800），结束2026-12-12 03:06（+0800）。
+- 目标：沿R29下一刀检查MakeToolCall的InputError是否由旧记录继承；真实入口先验证，成立后只修protocol并记录影响。
+- 基线：36654562，单main工作树干净，core29afb/默认FPC3.3.1与配置保持。
+- 假设：MakeToolCall只赋Id/Name/Input/Status，未赋InputError；若FPC结果复用保留该托管字段，新合法调用会被runtime.turn/subagent在审批前拒绝。将用旧错误调用→新调用和codec输出验证，失败才进入修复。
+- 红门：原生产测试`tool call initialization`0/1/0；恢复后唯一生产赋值删除的分组负控2/1/0（构造门失败），实际残留`arguments are not valid JSON`，types源码SHA256前后完全一致。最小修复显式清空InputError；三项工具调用测试3/0/0。
+- 改动：`src/code888.protocol.types.pas`唯一构造器；protocol测试覆盖所有状态、新调用字段、空输入/wire省略与三类Fold错误codec往返；CONTRACT §13.2、README/focused-gate、CHANGELOG、ROADMAP/remediation/findings/证据同步。
+- 验证：`make test-protocol test-provider test-runtime` rc0，18套件669/0/0；`make docs-check check-docs-truth`rc0，测试计数4359同步。归档helper首次f-string解析失败造成证据缺链/计数旧值红门，修正helper落盘后文档门通过。无UI/core/API/schema行为扩展。
+- 结论：R30根因为MakeToolCall字段清单遗漏新增InputError；构造层修正，没有改fold生成的已提交失败事实。
+- 下一步：I01a-h留下的真实Zed跨进程session/load历史UI可见性尚未验证；以实际客户端验收，不预设客户端缺陷。长历史分页/session-delete另列。

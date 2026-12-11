@@ -915,6 +915,7 @@ begin
   Result.Id := AId;
   Result.Name := AName;
   Result.Input := JsonObjOrEmpty(AInput);
+  Result.InputError := '';
   Result.Status := AStatus;
 end;
 

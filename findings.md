@@ -369,3 +369,11 @@
 - MakeTextMessage委托MakeMessage；TryMakeTextMessage入口Default(TMessage)，未知role错误字面保持。全角色门同时检查内容、phase、预算、Cancelled与codec省略键。
 - 原源码红门与生产负控均1/2/0；恢复types源码SHA256 cee877cd…后三门3/0/0。直接消费者19套693/0/0与真实ACP13场景通过；恢复时从会话记录取回负控/结果，原独立scratch日志已不可用，证据文件明确来源与限制：docs/plans/verify/text-message-defaults.log。
 - 无公开签名/配置/wire变化，旧持久记录不改写；复用与五仓取舍单源protocol CONTRACT §13，无core反哺需求。下一步沿相邻工具构造入口取得真实失败证据，尚未宣称存在新缺陷。
+
+
+## 2026-12-12 R30 / I01a-j 工具调用错误元数据默认值
+
+- 原源码复用带坏参数`InputError`的旧TToolCall后调用MakeToolCall创建合法新调用，真实protocol测试0/1/0，残留文案为`arguments are not valid JSON`。R30负控删除唯一清空赋值后三门2/1/0，新构造门准确失败；恢复types SHA256 `b67af66c…`。
+- 最小修复在MakeToolCall显式清空InputError；保留空输入归一`{}`及Id/Name/Status。显式invalid/incomplete/length三类解析错误经Part codec保真；protocol/provider/runtime直接消费者18套669/0/0。
+- 五仓默认值/已提交事实的架构取舍沿用protocol CONTRACT §13；无wire/API/config/core变化。完整红/绿/负控和消费者输出见`docs/plans/verify/tool-call-defaults.log`。
+- 下一项选择已有明确未验收边界：R28 ACP load协议端验证绿，但真实Zed跨进程UI历史可见性未验证；下一轮先跑客户端验收，不推断应用端或客户端故障。

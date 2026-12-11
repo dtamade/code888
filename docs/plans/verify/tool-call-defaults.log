@@ -1,0 +1,146 @@
+R30 / I01a-j — tool call input-error defaults
+Baseline commit: 36654562. FPC 3.3.1, Linux x86_64, Makefile default flags.
+Core: 29afb32fbeee6a8fd7976f49d2c92e199353071f, clean, 234 capabilities / 0 missing.
+Production types source SHA256 before/after negative: b67af66c4b5f287cee0d236f93ceee3b6098d8769cc7183954c549ead51a0156
+
+RED — add one real MakeToolCall reuse test, compile absolute protocol target:
+Build capture SHA256=ef8e642e8685efca3fc6f5dc89a977b996f9206598273297427bd5cd656b04ee
+sh scripts/compile-pas.sh test_protocol /home/dtamade/projects/code888/build/bin/test_protocol /home/dtamade/projects/code888/tests/protocol/test_protocol.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/lib -FE/home/dtamade/projects/code888/build/bin -Fu/home/dtamade/projects/code888/src -Fu/home/dtamade/projects/nextPas/core/src -dCODE888_USE_GENERATED_BUILDINFO -Fi/home/dtamade/projects/code888/build/generated -Fi/home/dtamade/projects/code888/src -Fi/home/dtamade/projects/nextPas/core/src -- src/code888.protocol.codec.pas src/code888.protocol.filechanges.pas src/code888.protocol.fold.pas src/code888.protocol.pas src/code888.protocol.types.pas src/code888.protocol.validate.pas tests/protocol/test_protocol.lpr
+Free Pascal Compiler version 3.3.1-19195-gebfc7485b1-dirty [2026/01/07] for x86_64
+Copyright (c) 1993-2025 by Florian Klaempfl and others
+Target OS: Linux for x86-64
+Compiling /home/dtamade/projects/code888/tests/protocol/test_protocol.lpr
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+test_protocol.lpr(821,55) Warning: Comment level 2 found
+Linking /home/dtamade/projects/code888/build/bin/test_protocol
+3020 lines compiled, 3.2 sec, 3539648 bytes code, 5155472 bytes data
+3 warning(s) issued
+
+
+> code888.protocol (105 tests)
+  x tool call initialization
+    fresh call clears old input error: Strings differ at position 1:
+  expected: ""
+    actual: "arguments are not valid JSON"
+            ^
+  0 passed, 1 failed, 0 skipped
+
+It fails at the actual stale InputError ('arguments are not valid JSON').
+
+GREEN — MakeToolCall now explicitly clears InputError. The same focused filter
+includes existing status and new construction / explicit-error codec tests:
+Build capture SHA256=5ee463c5da3a88a62d0deeb430b54b489eebcd6d28b0039cd42688be019062ee
+code888.protocol.codec.pas(1244,5) Warning: Case statement does not handle all possible cases
+code888.protocol.codec.pas(1607,5) Warning: Case statement does not handle all possible cases
+code888.protocol.codec.pas(1864,4) Warning: Comment level 2 found
+code888.protocol.codec.pas(2076,68) Warning: Comment level 2 found
+code888.protocol.codec.pas(2011,5) Warning: Case statement does not handle all possible cases
+Compiling ./src/code888.protocol.pas
+nextpas.core.settings.inc(9,3) Warning: Comment level 2 found
+nextpas.core.settings.inc(16,15) Warning: Comment level 2 found
+test_protocol.lpr(838,55) Warning: Comment level 2 found
+Linking /home/dtamade/projects/code888/build/bin/test_protocol
+8525 lines compiled, 1.3 sec, 3540336 bytes code, 5156120 bytes data
+20 warning(s) issued
+
+
+> code888.protocol (106 tests)
+  + FUNC tool call status
+  + tool call initialization
+  + tool call explicit error round-trip
+  3 passed, 0 failed, 0 skipped
+
+3 passed / 0 failed / 0 skipped.
+
+NEGATIVE — remove only the production InputError := '' line, rebuild, rerun the
+same focused real-entry filter, and restore source bytes in finally:
+Expected negative rc=1; source hash before/after is identical.
+
+
+> code888.protocol (106 tests)
+  + FUNC tool call status
+  x tool call initialization
+    fresh call clears old input error: Strings differ at position 1:
+  expected: ""
+    actual: "arguments are not valid JSON"
+            ^
+  + tool call explicit error round-trip
+  2 passed, 1 failed, 0 skipped
+
+
+DIRECT CONSUMERS — after restoration:
+Command: make test-protocol test-provider test-runtime
+rc=0; 18 suites, 669 passed / 0 failed / 0 skipped.
+Consumer raw capture SHA256=89ce853fb037245c7dc96b3c6d9140712161e005ad68fbaf9f0d10abb796685b
+> code888.protocol (106 tests)
+  106 passed, 0 failed, 0 skipped
+PASS: protocol dependency matrix (49 cases; reverse/outer/unregistered edges denied)
+> code888.provider (252 tests)
+  252 passed, 0 failed, 0 skipped
+> mapper-extend (5 tests)
+  5 passed, 0 failed, 0 skipped
+> steer (25 tests)
+  25 passed, 0 failed, 0 skipped
+> runtime activity (MC3) (5 tests)
+  5 passed, 0 failed, 0 skipped
+> team (42 tests)
+  42 passed, 0 failed, 0 skipped
+> jobs (37 tests)
+  37 passed, 0 failed, 0 skipped
+> interject (7 tests)
+  7 passed, 0 failed, 0 skipped
+> compact (22 tests)
+  22 passed, 0 failed, 0 skipped
+> checkpoint-wire (7 tests)
+  7 passed, 0 failed, 0 skipped
+> code888 runtime plan (wave4 knife14) (7 tests)
+  7 passed, 0 failed, 0 skipped
+> retry (11 tests)
+  11 passed, 0 failed, 0 skipped
+> sched (67 tests)
+  67 passed, 0 failed, 0 skipped
+> runtime workflow K11 (22 tests)
+  22 passed, 0 failed, 0 skipped
+> coord (5 tests)
+  5 passed, 0 failed, 0 skipped
+> parallel (16 tests)
+  16 passed, 0 failed, 0 skipped
+> context-prompt (14 tests)
+  14 passed, 0 failed, 0 skipped
+> runtime-journal (19 tests)
+  19 passed, 0 failed, 0 skipped
+
+
+Behavior boundary: default/empty input remains {}; id/name/status preserved;
+new calls omit input_error; Fold's invalid JSON, incomplete-call and length
+reasons remain explicit and codec-round-trip. No signature/config/wire/core changes.
+Five-codebase defaults/committed-fact policy is reused from protocol CONTRACT §13;
+this narrow constructor correction adds no new cross-project architecture decision.
+
+=== documentation gates ===
+First archive helper failed to parse a Python f-string; no files were written.
+The immediately following docs-check therefore reported a missing evidence link
+and stale generated count (4357 -> 4359), rc=2. Corrected the archive helper,
+created evidence and regenerated counts.
+make docs-check check-docs-truth -> rc=0:
+light_targets=29
+light_binaries=130
+ttest_entries=4359
+light_list=test-protocol test-outcome test-acp test-inbox test-usage test-session test-session-gc test-provider test-catalog test-permission test-git test-secrets test-auth test-init test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples 
+gen-test-count: PASS
+PASS: tui-suites-check (75 suites: tui-suites.txt == Makefile test-tui ∪ test-tui-nested; run-tui-shards.sh reads the list)
+check-editor-plan: ledger ids=129 unique=129
+check-editor-plan: cards=63 unique=63
+check-editor-plan: card fields missing=0
+check-editor-plan: §9 ids=129 missing=0 extra=0
+check-editor-plan: tasks in §9 not cards=0
+check-editor-plan: cards not in §7=0
+check-editor-plan: cards not in §10.10=0
+PASS: check-editor-plan
+docs: all relative links OK
+PASS: check-docs-truth
+
+Compiler warnings shown above predate this change. Evidence retains failures,
+focused outputs and suite totals; routine build chatter was summarized. Temporary
+raw captures are removed after archival; their SHA256 values identify the inputs.

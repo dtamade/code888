@@ -823,3 +823,20 @@ R28 历史投影测试揭示了两个便捷入口仍沿用旧字段清单。R29 
 复用与五仓选择沿用本节上表：显式缺省、唯一构造器与 committed 消息事实；
 性能/UI 继续锚 grok-build 的完整/取消标志分离。本次无新类型、依赖、配置、
 CLI 或 wire 字段，无 core 反哺需求。证据 [text-message-defaults.log](../plans/verify/text-message-defaults.log)。
+
+
+### 13.2 新工具调用错误元数据默认值（R30）
+
+`MakeToolCall` 对每个新调用显式将 `InputError` 置空。该构造器允许复用
+调用方存储，因此不得将旧调用的坏参数原因带入新的合法调用；缺省输入
+仍规范化为 `{}`，Id/Name/Status 保持传入值。
+
+Fold 发现无效/截断/长度超限参数后，仍通过 `InputError` 保存具名失败事实；
+codec 非空时继续编码并往返。runtime 在执行和权限门前检查它，行为不变。
+R30 的原生产复用红门为 0/1/0；修复后新值和三种显式原因 codec 门均通过。
+此项只清理新构造，不重写已提交调用。
+
+复用归属：protocol.types 是 `TToolCall` 新值的唯一构造入口；fold 负责
+生成解析失败事实，codec/session 保真，runtime 消费失败原因。零新 API、
+配置、wire 字段或 core 能力；五仓默认值与事实所有权取舍沿用 §13 表。
+证据见 [tool-call-defaults.log](../plans/verify/tool-call-defaults.log)。
