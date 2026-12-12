@@ -465,3 +465,11 @@
 - `/4` 在含空格字符串样本估算不足并多走几何扩容；纯按需增长使1.2M节点的旧/新块搬迁峰值达到125,830,144 B。选 `/2`，保留最小capacity32与现有AddNode增长语义。CPU2固定亲和、三轮交错的核心 bench 中位数区间重叠，无延迟提升或回归的确定性结论。
 - 先红后绿：新增稀疏结构空白容量和字符串空白保真门，旧实现失败于capacity（expected32/got16384）；清理fixture后无heap leak。最终parser42/0/0、builder38/0/0、robustness21/0/0，均`[HEAPTRC] OK`。JSON文档坐标checker 7处引用/2份文档通过，`make hygiene`和`git diff --check`通过。未跑全JSON族/整仓测试、RSS或非Linux运行时。
 - core本地提交 `5b99074688`（`fix(json): estimate node capacity without whitespace`），worktree `task/json-node-estimate-20261213` 保留；core main仍`ddc5fe71cc`，未landing/推送。ACP尚未消费该变化；必须等core进入`origin/main`并完成required-symbol登记后再改app。详细测量与限制见 `docs/plans/verify/core-json-node-estimate-r41.log`。
+
+## 2026-12-13 R42 / core JSON parser landing 候选准备
+
+- 从 R41 `5b99074688` 建立独立候选 `landing/json-node-estimate-20261213-r41`，提交 `eac0fbed7b` 以 core 本地 main `ddc5fe71cc` 为唯一父提交；候选 clean、相对本地 main ahead 1 / behind 0。`origin/main=70a0d258b3`；本地 main 另有 1 个 origin 未包含的既有提交 `ddc5fe71cc feat(http): expose peer-disconnect abort token for suspended responses`，故候选相对 origin/main 含 2 个提交。
+- `make landing-check` 的 hygiene 与候选检查通过；parser 42/0/0、HEAPTRC OK。path-limited diff 只有预设的五个 JSON owner 路径，`git diff --check` 通过。
+- code888 记录 worktree 的 `make docs-check check-docs-truth` 2/2 Make 目标通过、0失败、0跳过（29 light targets、130 light binaries、4390测试注册、相对链接与文档truth通过）；`git diff --check` 通过。该轮只改文档，未重跑产品套件。
+- 对 core 50 个已登记 worktree 的路径审计结果：R41 目标路径冲突 0；1 个已有 unavailable external worktree，未触碰。其他 AI 的工作、未跟踪内容、worktree 与分支均保留。
+- 本轮仅完成候选和 gate；core main 仍 `ddc5fe71cc`，`origin/main` 仍 `70a0d258b3`，没有合并、推送或删除。候选继承本地 main 的未发布提交，面向 origin landing 前须先确认该既有提交的处理方式；推送需单独授权。code888 继续等待 core 能力进入 `origin/main` 及 required-symbol 登记后再消费。详细命令、五路径清单与状态见 `docs/plans/verify/core-json-node-estimate-r41.log` 的 R42 记录。
