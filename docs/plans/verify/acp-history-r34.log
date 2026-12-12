@@ -75,3 +75,16 @@ Final static closeout accepted (exit 0):
 - git diff --check: exit 0.
 
 Final documentation-only evidence/count/status updates preserve the verified source fingerprints, link topology, API and test registrations. No full-project test or release gate is claimed for this affected-module delivery. Owned temporary Zed data and negative-build artifacts were removed after archive byte checks; branches and worktrees remain intact.
+
+## Post-commit final-state acceptance (2026-12-12, requested closeout)
+
+- Implementation commit: 4c3962be89369ac74be1b69cb3acd5ea9176e580.
+- Start: 2026-12-12 17:59 +0800. Main, R33, R34 and core worktrees were clean before this documentation-only closeout.
+- All seven source/test SHA256 entries above match the committed files. Core remains 70a0d258b32172aa0bcb6aa0ec63a5ec655e7a0c, clean; compiler/build configuration unchanged.
+- Purpose: complete whole-ACP evidence at the final test-assertion state, including the tool-call/result page-boundary additions. Earlier whole-suite evidence predates those test-only additions, followed by successful focused tests.
+- Command: `make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core check-core "$PWD/build/bin/test_acp" && timeout 60 build/bin/test_acp`.
+- Result: exit 0; absolute test target already up to date; core 235 checked / 0 missing; full ACP suite 33 passed / 0 failed / 0 skipped.
+- No product, test, interface, config, storage or client-flow changes in this closeout. Existing session, stdio, Zed and module/static results remain applicable. Full-project and release gates were not rerun.
+- Synced docs: ACP evidence/summary, ROADMAP implementation commit and final acceptance state, findings and the R34 progress entry. Existing CHANGELOG, session/CLI contracts and examples remain accurate because this follow-up changes only verification provenance.
+- Documentation gate: `make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core docs-check check-docs-truth && git diff --check`, exit 0. Relative links valid, generated count 4368, TUI suites/editor ledger consistent, check-docs-truth PASS.
+- End: 2026-12-12 18:08 +0800. Scope remains five documentation files; staging review confirms no product/test changes. Local documentation commit preserves this evidence; branch/worktree retained, no merge or push.

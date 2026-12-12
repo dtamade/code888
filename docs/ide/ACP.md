@@ -88,7 +88,7 @@ session events + 隔离 settings）。关键坑：Zed `--user-data-dir` 的配�
 
 ## 门测（本轮证据）
 
-- `tests/server/test_acp.lpr`：initialize/session-new/prompt/cancel/错误 golden + 权限 allow/reject/timeout/cancel-during-permission + **他会话 cancel 不影响在等权限**；R34 `test_acp` **33/0/0**，含 delete capability/错误映射、active/queued 不触 host、2105 消息逐条连续性、跨页 source/encoded/update 预算、页边 toolCallId 关联和后页坏 payload 原子失败门。
+- `tests/server/test_acp.lpr`：initialize/session-new/prompt/cancel/错误 golden + 权限 allow/reject/timeout/cancel-during-permission + **他会话 cancel 不影响在等权限**；R34 实现提交 `4c3962be` 的最终 `test_acp` 全套 **33/0/0**（提交后验收，包含最后的页边工具关联断言），含 delete capability/错误映射、active/queued 不触 host、2105 消息逐条连续性、跨页 source/encoded/update 预算、页边 toolCallId 关联和后页坏 payload 原子失败门。
 - `scripts/check_acp.py` + `make check-acp`：真实 stdio 共 **18/18 场景通过**，包括 approve/reject、流式/取消、load/resume、close、R32 删除生命周期/外部共享锁/未加载歧义/存储失败，以及 EOF 与协议负控。删除用例覆盖目录/检查点/索引/0600审计、删后 load/resume/prompt 失败及旁会话继续。R34 长历史用例核对 2105 与 2305 条消息的完整身份/角色/文本顺序、成功响应前的完整批次、WAL/meta 不变与恢复后 prompt；另覆盖四类跨页/内容失败的零更新、fresh owner 未注册和 WAL 不变。
 - R32 红绿：原实现 protocol `0/1/0` 且真实请求为 `-32601 method not found`；外部租约失败门先抓到 clean meta 时间戳变化，使用 facade 的条件确认后全目录快照不变。最终门与静态结果见 [`../plans/verify/acp-delete.log`](../plans/verify/acp-delete.log)。
 

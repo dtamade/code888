@@ -407,3 +407,5 @@
 - **有效负控**：2105 条在内存 2000+256 slack 内，无法独立证明旧截窗路径错误。补 2305 条夹具，旧 Snapshot host 精确只回 2000 条，最终生产 host 完整回放并续答。负控独立构建，无生产源码替换。真实 stdio 保留 2105 并加 2305，另有四类原子拒绝门。
 - **验收**：ACP 全套 33/0/0、session 聚焦 2/0/0；真实 stdio 18 场景及最后扩展历史组通过；test-only 页边工具身份断言最终1/0/0、窗外坏后页真实host拒绝通过。文档/CLI193/模块383/单源静态门RC=0，计数4368。真实 Zed 1.32.0 冷启动原帧 2105 updates → load `{}`，同线程续答 end_turn/UI 可见；UI核对历史尾部，全部身份/角色/顺序由原帧逐条验证。夹具从真实 seed 离线扩展，未宣称 2105 次实交互或长历史工具客户端全覆盖。证据 `docs/plans/verify/acp-history-r34.log` 和 `docs/plans/verify/zed-acp-long-history-20261212/README.md`。
 - **后继 I01a-m**：4097 updates 或 >4 MiB transcript 仍整体拒绝；ACP v1 load response 无 cursor，当前 Zed 使用完整 load 成功边界。后续需能力协商、固定快照生命周期、完成/重试/去重与旧客户端降级设计；本轮仅登记，尚无实现或客户端支持承诺。诊断/plan 视图独立。
+
+- **提交后最终态核验**：实现提交 `4c3962be` 与7个源码/测试指纹完全一致，core仍为干净的 `70a0d258b32172aa0bcb6aa0ec63a5ec655e7a0c`。补跑最终测试断言状态的 ACP 全套33/0/0、core235/0；此前最后test-only扩展只聚焦复验的记录已由本次全套补齐。后续改动仅限收尾文档，沿用session/stdio/Zed与模块静态门结论。
