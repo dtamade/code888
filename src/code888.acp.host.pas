@@ -445,7 +445,8 @@ var
   Existing: TAcpSession;
   Updates: TAcpReplayUpdateArray;
   HistoryReader: TSessionHistoryReader;
-  I: Integer;
+  I, Batch: Integer;
+  ReplayPlan: TAcpHistoryReplayPlan;
 begin
   Result := False;
   AErr := '';
@@ -453,6 +454,7 @@ begin
   Sess := nil;
   Rt := nil;
   HistoryReader := nil;
+  ReplayPlan := nil;
   try
     if Existing <> nil then
     begin
@@ -495,8 +497,8 @@ begin
         end;
       end;
     end;
-    if AReplayHistory and not AcpReplayHistoryReader(HistoryReader,
-      Root, Updates, AErr) then Exit;
+    if AReplayHistory and not AcpPrepareHistoryReplay(HistoryReader,
+      Root, ReplayPlan, AErr) then Exit;
     if Sess <> nil then
     begin
       if not AddSession(Sess, Rt, LId) then
@@ -510,9 +512,15 @@ begin
     { The reader serializes load/close/admission. A busy session was rejected
       before snapshotting; unrelated prompt callbacks use their own session id. }
     if AReplayHistory and Assigned(FUpdateSink) then
-      for I := 0 to High(Updates) do FUpdateSink(AId, Updates[I]);
+      for Batch := 0 to ReplayPlan.BatchCount - 1 do
+      begin
+        if not ReplayPlan.ReadBatch(Batch, Updates, AErr) then
+          raise Exception.Create(AErr);
+        for I := 0 to High(Updates) do FUpdateSink(AId, Updates[I]);
+      end;
     Result := True;
   finally
+    ReplayPlan.Free;
     HistoryReader.Free;
     Rt.Free;
     Sess.Free;

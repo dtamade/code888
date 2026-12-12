@@ -11,9 +11,42 @@ uses
 const
   kAcpReplayMaxUpdates = 4096;
   kAcpReplayMaxBytes = 4 * 1024 * 1024;
+  kAcpReplayMaxTotalUpdates = 65536;
+  kAcpReplayMaxTotalBytes = 64 * 1024 * 1024;
+  kAcpReplayMaxBatches = 4096;
 
 type
   TAcpReplayUpdateArray = array of string;
+
+  TAcpReplayBatch = record
+    Cursor, NextCursor: string;
+    MaxMessages, Updates: Integer;
+    SourceBytes, EncodedBytes: Int64;
+  end;
+
+  { Borrows one immutable reader through its lifetime. Preflight retains only
+    batch descriptors; ReadBatch rematerializes one validated batch at a time. }
+  TAcpHistoryReplayPlan = class
+  private
+    FReader: TSessionHistoryReader;
+    FRoot: string;
+    FBatches: array of TAcpReplayBatch;
+    FUpdateCount: Integer;
+    FSourceBytes, FEncodedBytes: Int64;
+    function GetBatchCount: Integer;
+  public
+    function ReadBatch(AIndex: Integer; out AUpdates: TAcpReplayUpdateArray;
+      out AErr: string): Boolean;
+    property BatchCount: Integer read GetBatchCount;
+    property UpdateCount: Integer read FUpdateCount;
+    property SourceBytes: Int64 read FSourceBytes;
+    property EncodedBytes: Int64 read FEncodedBytes;
+  end;
+
+{ Failure publishes no plan. The caller keeps AReader alive until Plan.Free. }
+function AcpPrepareHistoryReplay(const AReader: TSessionHistoryReader;
+  const ALogicalRoot: string; out APlan: TAcpHistoryReplayPlan;
+  out AErr: string): Boolean;
 
 { Pure projection of a validated message sequence. Failure leaves no updates. }
 function AcpReplayMessages(const AMessages: array of TMessage;
@@ -222,6 +255,145 @@ begin
 
   AUpdates := AllUpdates;
   Result := True;
+end;
+
+function TAcpHistoryReplayPlan.GetBatchCount: Integer;
+begin
+  Result := Length(FBatches);
+end;
+
+function TAcpHistoryReplayPlan.ReadBatch(AIndex: Integer;
+  out AUpdates: TAcpReplayUpdateArray; out AErr: string): Boolean;
+var
+  Messages: TSessionHistoryMessageList;
+  NextCursor: string;
+  More: Boolean;
+  Count: Integer;
+  BatchSourceBytes, BatchEncodedBytes: Int64;
+begin
+  Result := False;
+  AUpdates := nil;
+  AErr := '';
+  if (AIndex < 0) or (AIndex >= Length(FBatches)) then
+  begin
+    AErr := 'session history replay: invalid batch index';
+    Exit;
+  end;
+  if not FReader.ReadPage(FBatches[AIndex].Cursor,
+    FBatches[AIndex].MaxMessages, kSessionHistoryMaxPageBytes,
+    Messages, NextCursor, More, AErr) then Exit;
+  if NextCursor <> FBatches[AIndex].NextCursor then
+  begin
+    AErr := 'session history replay: immutable batch cursor changed';
+    Exit;
+  end;
+  Count := 0;
+  BatchSourceBytes := 0;
+  BatchEncodedBytes := 0;
+  if not ProjectMessages(Messages, FRoot, Count, BatchSourceBytes, BatchEncodedBytes,
+    AUpdates, AErr) then Exit;
+  if (Count <> FBatches[AIndex].Updates) or
+    (BatchSourceBytes <> FBatches[AIndex].SourceBytes) or
+    (BatchEncodedBytes <> FBatches[AIndex].EncodedBytes) then
+  begin
+    AUpdates := nil;
+    AErr := 'session history replay: immutable batch projection changed';
+    Exit;
+  end;
+  Result := True;
+end;
+
+function AcpPrepareHistoryReplay(const AReader: TSessionHistoryReader;
+  const ALogicalRoot: string; out APlan: TAcpHistoryReplayPlan;
+  out AErr: string): Boolean;
+var
+  Plan: TAcpHistoryReplayPlan;
+  Cursor, NextCursor: string;
+  Messages: TSessionHistoryMessageList;
+  Updates: TAcpReplayUpdateArray;
+  Limit, Count, N: Integer;
+  SourceBytes, EncodedBytes: Int64;
+  More: Boolean;
+begin
+  Result := False;
+  APlan := nil;
+  AErr := '';
+  if AReader = nil then
+  begin
+    AErr := 'session history replay has no reader';
+    Exit;
+  end;
+  Plan := TAcpHistoryReplayPlan.Create;
+  try
+    Plan.FReader := AReader;
+    Plan.FRoot := ALogicalRoot;
+    Cursor := '';
+    repeat
+      Limit := kSessionHistoryMaxPageMessages;
+      repeat
+        if not AReader.ReadPage(Cursor, Limit, kSessionHistoryMaxPageBytes,
+          Messages, NextCursor, More, AErr) then Exit;
+        Count := 0;
+        SourceBytes := 0;
+        EncodedBytes := 0;
+        if ProjectMessages(Messages, ALogicalRoot, Count, SourceBytes,
+          EncodedBytes, Updates, AErr) then Break;
+        if Length(Messages) <= 1 then Exit;
+        { Source pages and encoded updates have different costs. Shrink on a
+          whole-message boundary; content errors still fail during preflight. }
+        Limit := Length(Messages) div 2;
+      until False;
+      if Length(Messages) = 0 then
+      begin
+        if not More then Break;
+        AErr := 'session history replay page cursor did not advance';
+        Exit;
+      end;
+      if NextCursor = Cursor then
+      begin
+        AErr := 'session history replay page cursor did not advance';
+        Exit;
+      end;
+      Inc(Plan.FUpdateCount, Count);
+      Inc(Plan.FSourceBytes, SourceBytes);
+      Inc(Plan.FEncodedBytes, EncodedBytes);
+      if Plan.FUpdateCount > kAcpReplayMaxTotalUpdates then
+      begin
+        AErr := 'session history replay exceeds total update limit';
+        Exit;
+      end;
+      if Plan.FSourceBytes > kAcpReplayMaxTotalBytes then
+      begin
+        AErr := 'session history replay exceeds total source byte limit';
+        Exit;
+      end;
+      if Plan.FEncodedBytes > kAcpReplayMaxTotalBytes then
+      begin
+        AErr := 'session history replay exceeds total encoded byte limit';
+        Exit;
+      end;
+      N := Length(Plan.FBatches);
+      if N >= kAcpReplayMaxBatches then
+      begin
+        AErr := 'session history replay exceeds batch count limit';
+        Exit;
+      end;
+      SetLength(Plan.FBatches, N + 1);
+      Plan.FBatches[N].Cursor := Cursor;
+      Plan.FBatches[N].NextCursor := NextCursor;
+      Plan.FBatches[N].MaxMessages := Limit;
+      Plan.FBatches[N].Updates := Count;
+      Plan.FBatches[N].SourceBytes := SourceBytes;
+      Plan.FBatches[N].EncodedBytes := EncodedBytes;
+      Updates := nil;
+      Cursor := NextCursor;
+    until not More;
+    APlan := Plan;
+    Plan := nil;
+    Result := True;
+  finally
+    Plan.Free;
+  end;
 end;
 
 end.

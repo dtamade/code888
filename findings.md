@@ -416,3 +416,12 @@
 - **实际客户端**：本仓归档Zed1.32.0连接为v1、没有自定义history capability；只据该连接限定结论，其他版本/配置未验证。五仓的专用API页、内部页、重连cursor和schema兼容层均不能证明本扩展已有可见消费入口。
 - **取舍**：推荐专用协商历史页扩展与一个明确受控客户端成对实施，标准v1完整load/静默resume及原全局预算继续保持；客户端页暂存/重试去重/终页可见提交、快照变化与最终runtime准入需要一并设计。客户端范围保持时I01a-m继续OPEN，v2迁移另立项。三路线和所有源码/官方链接主源 `docs/ide/ACP.md`「超预算历史接续能力核验」。
 - **证据与交付范围**：四组只读断言4/0/0，7个R34源/测试指纹与五仓HEAD核对通过，产品/build差异为空；本轮只改ACP设计、remediation、ROADMAP和项目日志，不新增API/config/CLI/产品界面，不改core或对照仓。`make check-core docs-check check-docs-truth`与`git diff --check`通过（core235/0、生成计数4368、相对链接有效）。无需功能CHANGELOG/示例迁移条目。R34已有门测和实际客户端结论按未变范围沿用，新扩展仍未实现/验收。
+
+## R36 — I01a-m 标准v1两遍有界回放（2026-12-12）
+
+- **关键选择**：标准v1完整load可流式发送，不需要外部客户端页协议。把完整工作量与当前缓冲分层，第一遍固定快照完整校验/投影并仅存描述，第二遍按同快照/逻辑根重物化发送；R35独立扩展优先建议据此修订。现有Zed1.32.0直接消费4105更新后同线程续答成功。
+- **不变量与预算**：单批4096 updates/4 MiB源与编码；整段65536/64 MiB源与编码/4096批次，固定WAL64 MiB。消息不可切断，超批次页沿完整消息减半，单消息超限/总预算/坏后页都不发布计划。host完整预检后注册fresh owner；Plan借用reader，先销毁plan再reader。旧数组/聚合API保持旧预算，所有入口共用ProjectMessages，无重复parser/fold或core反哺。
+- **验证**：旧R34真实4097条红门为update limit；新plan4/0/0，补空历史/不可分割后ACP全38/0/0，最后test-only跨batch工具身份focused1/0/0。生产stdio18场景通过：旧上限以上更新数/source/encoded成功；新总65537/编码>64MiB/窗外后页坏payload零更新、未注册owner、WAL不变。真实Zed冷启动4105原帧全序→{}，WAL/meta不变、尾部UI/续答可见，1条用户路径1/0/0。证据主源 `docs/plans/verify/acp-bounded-replay-r36.log` 与 `zed-acp-bounded-replay-20261212/README.md`。
+- **限制与后继**：固定WAL/语义views仍驻留，批次只是附加投影缓冲受限，未宣称RSS/交互时延硬限。load两遍仍同步占stdio读循环，prompt取消无法中断load；I01a-n先建立确定性屏障门和请求/worker/owner/EOF契约再实施。v2、主动按需翻页和诊断/plan独立。配置/CLI/存储无需迁移，预算行为变化已写README/ACP/CHANGELOG。
+
+- **收尾证据**：文档/状态/CLI契约/依赖图/差异门全部RC=0，CLI193一致、module383/edges3761、测试计数4373、core235/0。当前code888/core/其他worktree保持可说明状态，交付仅本地提交、不合并/推送/删除。

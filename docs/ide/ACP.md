@@ -4,7 +4,7 @@
 > 真实 Zed 握手/审批/写盘 DONE；I01a-c 切片（resume capability +
 > `tool_call`/`tool_call_update` 事件 + 顺序门）DONE**（2026-12-11）。
 > `session/close` 空闲卸载、`session/delete` 显式删除与磁盘恢复 DONE；已应用文件 diff content 与 Zed 真实写入/删除显示 DONE（R24）；
-> Zed 取消后继续 DONE（R25）；load 历史回放/静默 resume DONE（R28）；Zed 1.32.0 跨进程 `session/load` 可见恢复 DONE（R31：user/assistant 文本、ReadFile 工具调用与展开后的原始输出均显示）；`session/delete` 生命周期 DONE（R32）；预算内完整长历史 load 与 Zed 冷启动 DONE（R34：2105 条连续消息）。超过全局 replay 上限的接续协商另列后继。
+> Zed 取消后继续 DONE（R25）；load 历史回放/静默 resume DONE（R28）；Zed 1.32.0 跨进程 `session/load` 可见恢复 DONE（R31：user/assistant 文本、ReadFile 工具调用与展开后的原始输出均显示）；`session/delete` 生命周期 DONE（R32）；预算内完整长历史 load 与 Zed 冷启动 DONE（R34：2105 条连续消息）。R36 已交付标准 v1 两遍有界回放：Zed 4105 条冷启动/续答通过，整段配额与批次缓冲分层。
 > 主线卡 [`docs/remediation.md`](../remediation.md) I01a。传输：stdio，
 > newline-delimited JSON-RPC（每行一个对象；不是 LSP Content-Length 帧）。
 
@@ -83,25 +83,42 @@ session events + 隔离 settings）。关键坑：Zed `--user-data-dir` 的配�
 
 - **Zed 跨进程历史恢复** 已通过 R31 真实客户端验收：同一隔离 user-data 完全退出并重启后，Zed 对既有会话调用 `session/load`；文本与 ReadFile 工具更新在 ACP 响应前回放，UI 重现 user/assistant 消息与工具行，展开后可见原始输入/输出。恢复后 text prompt 在同一线程继续成功。证据见 [`../plans/verify/zed-acp-history-20261212/README.md`](../plans/verify/zed-acp-history-20261212/README.md)。
 - **会话删除** 已通过 R32 ACP 单元与真实 stdio 生命周期验收：成功后目录/检查点/索引条目消失并写入 0600 审计；active/queued 先于 host 调用拒绝，不取消提示；外部共享租约拒绝后 owner 已卸载、历史文件字节不变，可显式 resume 后重试；未装载的唯一 workspace 可直接删除，跨 workspace 同 ID 拒绝歧义，已装载 owner 可消歧；存储失败返回内部错误，权限拒绝夹具下文件字节不变且修复权限后可重试。现有递归删除不是事务操作，发生中途 I/O 错误时不保证回滚已删除条目。未知/重复删除幂等，删除后不能 load/resume/prompt，旁会话继续可用。证据见 [`../plans/verify/acp-delete.log`](../plans/verify/acp-delete.log)。
-- **完整长历史 load**：R34 已消费 R33 reader，越过内存消息窗恢复完整语义 transcript。内部每页最多 256 消息/4 MiB payload；所有页面共享 4096 updates、4 MiB 源字段和 4 MiB 编码对象上限。全部页预检完成才发送第一帧，后页损坏或超预算整体失败、零历史帧，fresh owner 不注册。真实 stdio 与 Zed 1.32.0 冷启动均覆盖 2105 条连续消息，Zed 历史尾部与恢复后续答可见。原帧逐条核对身份/顺序，UI 仅核对可见区域；历史由真实 seed 后离线扩展 WAL 构造。证据见 [`../plans/verify/acp-history-r34.log`](../plans/verify/acp-history-r34.log) 和 [`../plans/verify/zed-acp-long-history-20261212/README.md`](../plans/verify/zed-acp-long-history-20261212/README.md)。
+- **完整长历史 load**：R36 使用 R33 固定语义快照，第一遍校验全部历史并只保存批次描述，第二遍逐批重物化发送；全部预检成功才注册 fresh owner 和发送第一帧。单批最多 4096 updates / 4 MiB 源字段 / 4 MiB 编码对象；整段最多 65536 updates / 64 MiB 源字段 / 64 MiB 编码对象 / 4096 批次，reader WAL 前缀仍最多 64 MiB。原子拒绝覆盖单消息超限、整段超限及坏后页；传输失败按未完成 load 处理。真实 stdio 覆盖旧上限以上的更新数/source/encoded；Zed 1.32.0 原帧核对全部 4105 条历史和响应顺序，UI 历史尾部/续答可见。证据见 [`../plans/verify/acp-bounded-replay-r36.log`](../plans/verify/acp-bounded-replay-r36.log) 和 [`../plans/verify/zed-acp-bounded-replay-20261212/README.md`](../plans/verify/zed-acp-bounded-replay-20261212/README.md)。
 - 会话内并发 `session/prompt` 仍按单 worker 串行（多会话可排队）；stdio 单客户端。
 
 ## 门测（本轮证据）
 
-- `tests/server/test_acp.lpr`：initialize/session-new/prompt/cancel/错误 golden + 权限 allow/reject/timeout/cancel-during-permission + **他会话 cancel 不影响在等权限**；R34 实现提交 `4c3962be` 的最终 `test_acp` 全套 **33/0/0**（提交后验收，包含最后的页边工具关联断言），含 delete capability/错误映射、active/queued 不触 host、2105 消息逐条连续性、跨页 source/encoded/update 预算、页边 toolCallId 关联和后页坏 payload 原子失败门。
-- `scripts/check_acp.py` + `make check-acp`：真实 stdio 共 **18/18 场景通过**，包括 approve/reject、流式/取消、load/resume、close、R32 删除生命周期/外部共享锁/未加载歧义/存储失败，以及 EOF 与协议负控。删除用例覆盖目录/检查点/索引/0600审计、删后 load/resume/prompt 失败及旁会话继续。R34 长历史用例核对 2105 与 2305 条消息的完整身份/角色/文本顺序、成功响应前的完整批次、WAL/meta 不变与恢复后 prompt；另覆盖四类跨页/内容失败的零更新、fresh owner 未注册和 WAL 不变。
+- `tests/server/test_acp.lpr`：R36 全套 **38/0/0**，最后 test-only 页边工具断言定向复验通过；覆盖协议/权限/取消/删除、旧聚合 helper 的精确预算、语义顺序、新计划空历史/非法批次/不可分割消息/编码膨胀分批/幂等重读/追加隔离、65536 精确总数与溢出、坏后页及跨批 toolCallId。
+- `scripts/check_acp.py` + `make check-acp`：真实 stdio **18/18 场景通过**。长历史组覆盖 2105/4105 连续消息与恢复后 prompt，4097 updates、累计源字段/编码超过旧 4 MiB 成功且 resume 静默；65537 updates、编码 >64 MiB、损坏在第4097条的6505消息夹具均整体失败、零历史帧、fresh owner不注册、WAL不变。其他权限/流式/取消/close/delete/EOF 场景保持。
 - R32 红绿：原实现 protocol `0/1/0` 且真实请求为 `-32601 method not found`；外部租约失败门先抓到 clean meta 时间戳变化，使用 facade 的条件确认后全目录快照不变。最终门与静态结果见 [`../plans/verify/acp-delete.log`](../plans/verify/acp-delete.log)。
 
 ## 下一步（ACP 历史）
 
-1. I01a-m 超预算历史接续协商：R35 已完成五仓与官方协议能力核验，下一项准入条件是确认一个实际消费历史页的客户端及维护范围。推荐专用协商扩展与客户端成对实施，候选与边界见下节；当前 v1 全量 load/静默 resume 和全局配额保持。I01a-m 实现与客户端验收仍 OPEN。
-2. 诊断与 plan 视图保持单独后继，不与 transcript 分页合并。
+I01a-m 已完成预算分层后的完整标准 v1 load。下一项 **I01a-n：长历史 load 的协作取消与读循环响应性**；当前两遍读取/发送仍同步占用 stdio 读循环，本轮未新增 load 取消协议或时延承诺。先建立 load 期间 cancel/EOF/其他会话请求的确定性屏障门，再冻结 worker、owner与完成边界。v2迁移、客户端主动按需翻页、诊断/plan视图独立。
+
+## 标准 v1 两遍有界回放（I01a-m，R36 DONE）
+
+实际客户端采用已支持标准 v1 的 Zed 1.32.0。第一遍消费全部语义历史并执行消息校验、投影和预算准入，仅保存 reader-local cursor、该批读取消息数及统计；成功后第二遍同源读取/投影并顺序发送，最后才返回 `{}`。全部预检前零历史更新、fresh owner不注册；`session/resume`继续静默。
+
+| 层级 | 硬上限与所有者 |
+|---|---|
+| 固定 source | session reader 打开时最多 64 MiB WAL，保留字节前缀与同源 marker 语义视图；后续追加不进入已打开快照 |
+| source页 | 256 消息、4 MiB payload；单条超页预算拒绝 |
+| 成功批次 | 4096 updates、4 MiB 源字段、4 MiB 已编码 update对象；投影膨胀时沿完整消息边界减半重试；单消息无法容纳则拒绝 |
+| 整段load | 65536 updates、64 MiB 源字段、64 MiB 编码update对象、4096批次；全部累计成功才发布计划 |
+| 内存工作集 | 固定WAL/语义views、受限批次描述、当前解码页和当前投影缓冲；不持有完整编码transcript。序列化临时值/JSON-RPC信封/客户端存储另有开销；未给出RSS硬上限承诺 |
+
+`acp.replay` 是唯一投影/预算 owner：`AcpPrepareHistoryReplay` 成功返回 `TAcpHistoryReplayPlan`，失败保持 nil。调用方借用 reader，在 `Plan.Free` 后再释放 reader；`ReadBatch(index)` 可重复调用且无共享推进状态，非法index返回错误和空输出。第二遍复核next cursor、更新数及字节统计；同快照/逻辑根的投影内容纯确定。不可重物化属于内部不变量故障，host停止该请求，绝不补写成功响应。
+
+host在完整预检后按原唯一注册表发布fresh owner，再逐批消费计划；load返回后协议响应 `{}`。批次仅存在于agent内部，不增加wire cursor、扩展方法、v2事件、CLI参数或配置。历史回放不执行provider/工具/审批、不追加WAL；已有session加载的派生索引流程保持。传输断开/写入失败可能截断已发批次；客户端以成功load响应识别完整回放，重新load从新快照起点恢复。
+
+**预算迁移**：R34整段4096/4 MiB限制显式改为实际host的单批限制，整段受上述新硬上限保护。原数组入口 `AcpReplayMessages` 和聚合入口 `AcpReplayHistoryReader` 保留4096/4 MiB全局契约；需要完整大型历史的调用方使用计划入口。CLI/config/存储格式与ACP v1 framing无迁移操作，客户端无需改造。
 
 ## 超预算历史接续能力核验（I01a-m，R35）
 
-**状态：能力核验完成，客户端目标待确认；本节记录候选方案，尚未批准或实现扩展。**
+**R35能力核验保留为设计依据；R36选择标准v1两遍回放，取代独立扩展优先建议。**
 
-R34 的 4097 updates / 跨页源字段或编码对象 >4 MiB 夹具证明：完整语义 reader 可继续读，标准 ACP load 因全局配额整体拒绝。需要解决的是客户端如何获取并提交后续历史，同时继续遵守当前 v1 完整 load 的成功边界。增加服务端 cursor 只有在客户端有消费入口时才有交付价值。
+R34 的4097 updates及跨4 MiB夹具确认旧聚合缓冲配额限制。R36进一步区分了「完整请求工作量」与「当前批次驻留量」：标准v1流式通知配合两遍同快照投影即可满足现有客户端的完整恢复；客户端按需翻页仍属独立需求。
 
 ### 官方能力与已验收客户端
 
@@ -128,32 +145,12 @@ R34 的 4097 updates / 跨页源字段或编码对象 >4 MiB 夹具证明：完�
 | deepseek-harness `fcc0ad46` | `packages/api/session-controller/src/history.ts:132` 消息对齐倒页；`types.ts:473` `throughSeq/beforeSeq/maxMessages`；`index.ts:525` 统一 history controller；`packages/acp/acp/README.md` 明示 load 不支持 | 采用固定切点、消息对齐、地址/预算校验及取消入口；ACP load/续读 wire 为 N/A，不能由通用 API 推断 ACP 客户端支持。性能预算维度采用硬限额原则，现有阈值继续由本仓契约决定 |
 | t3code `65accaf23c` | `packages/effect-acp/src/client.ts:94,1154` 依据协商版本把 load 转为 v2 resume(start)；`_generated/schema-v1.gen.ts:7063` load response 无 cursor；`_generated/schema.gen.ts:1727` 标准 ReplayFrom 只有 start，另容纳 custom/future；`agent.ts:329` 按 start 选择 load handler | 采用按连接选择版本、保持兼容层单源；schema 接受未知类型/提供 raw request 仅证明传输缝，尚无本扩展的实际页面消费与可见提交证据 |
 
-### 三种路线
+### 选择与否决
 
-| 路线 | 用户价值与成本 | 本轮建议 |
-|---|---|---|
-| A. 专用协商历史页扩展 + 一个受控客户端 | 双方支持时可保留 v1，并提供明确页响应、快照/重试/完成语义；需要同时维护客户端暂存、去重、失败和可见提交 | **推荐**。先确认实际客户端/适配入口及维护权限，再冻结扩展 schema 和实施分层；保持 R34 标准路径 |
-| B. v1/v2 双版本迁移 | 可消费 v2 的新生命周期与重放规范；需 prompt/state/capability/权限/更新整体迁移，仍须定义有界历史页和客户端支持 | 独立后继；本卡不会通过新增一个完成事件宣称 v2 或分页已交付 |
-| C. 保持当前已验收客户端与预算 | v1 预算内完整恢复继续可用，超限整体拒绝；无新增客户端或协议维护成本 | 若客户端范围暂不扩大，I01a-m 保留 OPEN，并记录外部消费入口条件；本路线不宣称消除超预算缺口 |
-
-### 路线 A 的候选边界（待确认）
-
-这些是后续 schema 设计的准入要求；本轮没有新增方法、capability、配置或预算默认值。
-
-- **协商与兼容**：双方明确声明支持相同扩展版本；专用请求/响应与标准 `session/load` 分离。未协商的 v1 客户端继续得到 R34 全量成功或原子拒绝；标准 `session/resume` 继续静默。最终扩展名称以双方确认的命名空间为准。
-- **快照与 owner**：只读快照复用 `OpenSessionHistoryReader` 的固定 ≤64 MiB WAL 前缀，绑定连接、workspace、session、逻辑根及投影版本。快照 handle 只拥有读取状态，ACP runtime owner 继续由现有 host 唯一管理。初始页读取不隐式激活 fresh runtime。
-- **页面与预算**：session 每页 ≤256 消息/4 MiB payload 继续有效；扩展每次响应必须受更新数、源字段、编码对象和完整响应体的硬上限约束。页只在完整消息边界切分；单条无法放进一个响应时具名拒绝。每页配额与跨页总预算的区分需要新契约明确批准，R34 标准 load 的全局 4096/4 MiB 限制继续原样执行。
-- **重试与身份**：token 对客户端不透明，绑定原快照；同输入页重试返回相同身份/内容/next token。客户端以快照和页 token 管理暂存，完整消息/part 身份与 toolCallId 继续来自既有投影；重复页不再次追加 chunk。非法、过期、跨连接/会话 token 显式失败；重新打开读取是新的全量事务。
-- **完成与发布**：页面放在专用响应中，客户端收到并校验成功响应后才接受该页；事务终页与后续 owner 准入分开处理。所有页未完成时允许显示明确的加载进度，完整 transcript 保持暂存；页失败/取消/断连清掉本次暂存，保留原可见 transcript。全部校验、旧/新历史与新鲜状态衔接完成后再可见提交/开放提示。真实消费界面的可见提交与续答另设验收；本地协议客户端用于确定性门测。最终准入握手还须定义响应丢失后的幂等重试与 idle owner 清理；服务端准入和客户端可见提交分属两个进程，各自按成功事实推进。
-- **一致性与资源**：同会话暂存事务期间，受控客户端停止新 prompt；服务端仍需核对 active/queued 及事务期间的写入/compact/rollback/删除，变化后重开快照，防止陈旧 transcript 被标成当前完成状态。实现前给出 handle 数量、寿命、快照总字节、客户端暂存总字节与主动释放的明确预算；EOF/关闭/取消释放路径必须可测。历史读取保持零 provider/工具/审批/写入。
-
-### 实施准入与验收
-
-先确认 **实际客户端和维护范围**，并确认是采用路线 A 还是暂时保持 C；路线 B 另立迁移计划。随后在本主文档冻结协商 schema、全部资源预算与状态机，按 session 能力补齐（仅证据证明缺面时）→ ACP 实现 → 客户端集成逐模块交付。当前无需修改 session/core/CLI，也不需要新 WAL parser、旁车或 fold。
-
-新实现的失败优先门需覆盖：4097 updates 与源字段/编码超限 transcript；多 part/跨页工具关联；精确边界/单条超限；重试不重复、foreign/expired token；坏后页、取消/断连和快照变更；资源回收与未协商客户端回归。终验要求真实 stdio 和一个实际客户端完成超预算冷启动、页间重试/失败恢复、完整 transcript 可见与续答。到这一步才可将 I01a-m 标记为 DONE。
-
-本轮为只读协议/源码/既有原帧核验及文档交付，产品代码和配置保持，R34 33/0/0、18 stdio 与 Zed 验收证据继续有效；尚未验证任何新扩展或 v2 客户端路径。
+- **选定：标准v1两遍固定快照回放**。opencode提供内部分页/完整load边界，grok-build提供replay gate，deepseek提供固定切点，codex提供源/页/消费分层，t3code提供版本隔离。本仓保持全量预检后发送并增加独立整段硬配额，现有Zed可直接消费。
+- **专用协商扩展+受控客户端**保留给主动按需翻页；当前完整冷启动目标可通过标准wire达成，新增客户端/事务协议的维护成本缺少本轮必要性。
+- **v1/v2双版本迁移**独立排期。v2的prompt/state/patch/capability整体契约继续按官方来源审查，R36不声明v2支持。
+- **保持旧整段配额**已由4097红门和实际Zed4105绿门取代。R36保留单批缓冲上限，新增整段限额并保持预算失败原子性。
 
 ## 会话关闭契约（I01a-c，2026-12-11）
 
@@ -246,19 +243,19 @@ flush并释放后重载保持旧前缀Cancelled=True、新完整回复False；�
 R25 Zed成功回复异常的唯一逐栈来源仍未确定。历史已存消息保持原事实。
 契约与证据主源见 [protocol §13](../protocol/CONTRACT.md#13-消息构造与完整折叠默认值i01a-gr27)。
 
-## 历史回放契约（I01a-h R28 / I01a-l R34）
+## 历史回放契约（I01a-h R28 / I01a-l R34 / I01a-m R36）
 
 `session/load` 在成功响应前按会话快照的消息、part 顺序投影标准更新；
 `session/resume` 静默附着。reader 拒绝目标会话 active/queued 的 load/resume
 （`-32000`），其他空闲会话可独立装载。投影一次完成校验再发送，失败不发送
 部分历史；新装载对象在校验通过后才发布到 host 注册表。
 
-- owner=`acp.replay`：数组入口与 reader 入口共用唯一消息投影和预算检查；host 经 session facade 打开固定 WAL 前缀的语义 reader。reader-local cursor 仅用于内部读页，ACP v1 wire 无 cursor，也不发送 v2 `replay_complete`。所有页全部校验后公开 updates，host 才注册 fresh owner 并发送批次，最后 protocol 返回 `{}`。
+- owner=`acp.replay`：数组入口与 reader 入口共用唯一消息投影和预算检查；host 经 session facade 打开固定 WAL 前缀的语义 reader。reader-local cursor 仅用于内部读页，ACP v1 wire 无 cursor，也不发送 v2 `replay_complete`。所有页全部校验后公开预检计划，host 才注册 fresh owner，第二遍逐批重物化/发送，最后 protocol 返回 `{}`。
   复用 `AcpMessageChunkUpdate`、`AcpToolCallUpdate` 和既有工具结果/diff 投影。
 - user/assistant 文本与 assistant thinking 各用标准 chunk，`messageId` 取持久
   消息 id；取消前缀保留 `_meta.code888.cancelled=true`。系统消息整条跳过，
   不透明元数据不透传。图片用原角色的显式文字提示，引用地址保持私有。
-- 全局准入预算：跨全部页累计最多 4096 updates、4 MiB 源字段合计与 4 MiB 已编码 update 对象；先检查源字段再序列化，后页任一预算/内容失败都丢弃预检结果，返回 `-32602`。单页读取上限 256 消息/4 MiB payload，打开的 WAL 前缀最多 64 MiB。完整 JSON-RPC 信封另有固定开销。系统消息跳过；其他消息 id 即使无 parts 也计入源字段。
+- 分层准入预算：实际host的整段/单批上限由上节「标准v1两遍有界回放」表定义。先检查源字段再序列化；单消息不可分割，后页任一内容/预算失败都丢弃计划并返回 `-32602`。系统消息跳过；其他消息id即使无parts也计入源字段。数组/聚合helper保留旧单数组全局预算。
 - 历史投影零 provider/工具调用、零审批、零事件追加。磁盘恢复仍复用既有
   session 装载和派生索引维护；只读投影的承诺覆盖 transcript/events 真相。
 
@@ -273,7 +270,7 @@ R25 Zed成功回复异常的唯一逐栈来源仍未确定。历史已存消息�
 通用 JSON、数组、同步和持久化均复用 core/既有 session；新增能力属于 ACP
 领域映射，无 core 反哺需求。内部 `IAcpHost.LoadSession` 增只读
 `AReplayHistory:Boolean`，server、真实 host 与测试 host 同轮迁移；CLI 参数、
-配置与会话格式保持；R34 facade 仅导出既有 reader 页类型/常量。真实 Zed 短历史由 R31 验收，2105 条长历史由 R34 验收。迁移：无需更改配置或存储格式；超过 replay 全局上限继续整体拒绝。
+配置与会话格式保持；R34 facade 仅导出既有 reader 页类型/常量。真实 Zed 短历史由 R31 验收，2105 条长历史由 R34 验收，R36 的4105条标准v1冷启动/续答有新证据。迁移：无需更改配置或存储格式；预算分层的行为变化见R36表，超过新整段或单消息上限继续整体拒绝。
 
 R28 验收：`make test-acp` **26/0/0**；真实 stdio **13 场景通过**。生产禁回放
 负控为单元 **25/1/0** 和客户端三条断言红，精确恢复源码后重建复绿；最终

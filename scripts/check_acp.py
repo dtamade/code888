@@ -788,13 +788,15 @@ def scenario_load_long_history(target_messages=2105, verify_rejections=True):
     if not verify_rejections:
         return
 
-    # Exercise failures beyond a successful first reader page in a fresh host.
+    # Exercise multi-batch success and whole-request rejection in fresh hosts.
     for kind, count, text, metadata, error in (
-            ('updates', 4097, 'x', None, 'update limit'),
+            ('updates', 4097, 'x', None, None),
+            ('total-updates', 65537, 'x', None, 'total update limit'),
+            ('total-encoded', 170, 'x', None, 'total encoded byte limit'),
             ('source', 3, 'x', 'm' * ((4 * 1024 * 1024 // 3) + 100),
-             'source byte limit'),
-            ('encoded', 2, '"' * 1100000, None, 'encoded byte limit'),
-            ('payload', 2305, 'x', None, 'message payload')):
+             None),
+            ('encoded', 2, '"' * 1100000, None, None),
+            ('payload', 6505, 'x', None, 'message payload')):
         rejected = []
         for index in range(count):
             event = json.loads(json.dumps(template))
@@ -803,7 +805,11 @@ def scenario_load_long_history(target_messages=2105, verify_rejections=True):
             event['payload']['parts'][0]['text'] = text
             if metadata is not None:
                 event['payload']['parts'][0]['metadata'] = {'blob': metadata}
-            if kind == 'payload' and index == 256:
+            if kind == 'total-encoded':
+                event['payload']['id'] = 'i' * 2048 + str(index)
+                part = event['payload']['parts'][0]
+                event['payload']['parts'] = [dict(part) for _ in range(200)]
+            if kind == 'payload' and index == 4096:
                 event['payload']['role'] = 'wizard'
             rejected.append(event)
         with open(event_path, 'w') as f:
@@ -820,15 +826,29 @@ def scenario_load_long_history(target_messages=2105, verify_rejections=True):
             c3.request('initialize', {'protocolVersion': 1})
             response, history, unexpected = c3.request_with_updates(
                 'session/load', {'sessionId': sid, 'cwd': project})
-            if (response.get('error', {}).get('code') != -32602 or history
-                    or unexpected or error not in response['error'].get('message', '')):
-                raise AssertionError(f'{kind} history was not atomically rejected: {response}')
-            response, _, _, _ = run_prompt(c3, sid, 100, 'must remain unloaded', None)
-            if response.get('error', {}).get('code') != -32603:
-                raise AssertionError(f'{kind} failed load registered an owner: {response}')
+            if error is None:
+                if response.get('result') != {} or unexpected or len(history) != count:
+                    raise AssertionError(f'{kind} multi-batch history failed: {response}, {len(history)}')
+                for index, frame in enumerate(history):
+                    update = frame['params']['update']
+                    if (frame['params']['sessionId'] != sid
+                            or update.get('messageId') != f'r34-{kind}-message-{index}'
+                            or update.get('content', {}).get('text') != text):
+                        raise AssertionError(f'{kind} ordered replay mismatch at {index}')
+                resume, silent, other = c3.request_with_updates(
+                    'session/resume', {'sessionId': sid, 'cwd': project})
+                if resume.get('result') != {} or silent or other:
+                    raise AssertionError(f'{kind} resume was not silent')
+            else:
+                if (response.get('error', {}).get('code') != -32602 or history
+                        or unexpected or error not in response['error'].get('message', '')):
+                    raise AssertionError(f'{kind} history was not atomically rejected: {response}')
+                response, _, _, _ = run_prompt(c3, sid, 100, 'must remain unloaded', None)
+                if response.get('error', {}).get('code') != -32603:
+                    raise AssertionError(f'{kind} failed load registered an owner: {response}')
             with open(event_path, 'rb') as f:
                 if f.read() != rejected_before:
-                    raise AssertionError(f'{kind} failed load changed WAL')
+                    raise AssertionError(f'{kind} history load changed WAL')
             c3.close()
         finally:
             if c3.proc.poll() is None:
@@ -1291,7 +1311,7 @@ def main():
                          ("load-restore", scenario_load_restore),
                          ("load-long-history", lambda: (
                              scenario_load_long_history(),
-                             scenario_load_long_history(2305, verify_rejections=False))),
+                             scenario_load_long_history(4105, verify_rejections=False))),
                          ("load-rejected-snapshot", scenario_load_rejected_snapshot),
                          ("close-lifecycle", scenario_close_lifecycle),
                          ("delete-lifecycle", scenario_delete_lifecycle),

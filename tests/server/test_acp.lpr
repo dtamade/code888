@@ -740,6 +740,252 @@ begin
   end;
 end;
 
+procedure TestReplayPlanEmptyAndIndivisible;
+var
+  Home, Root, WKey, Err: string;
+  Sess: TSession;
+  Reader: TSessionHistoryReader;
+  Plan: TAcpHistoryReplayPlan;
+  Updates: TAcpReplayUpdateArray;
+begin
+  Plan := nil;
+  CheckFalse(AcpPrepareHistoryReplay(nil, '/ws/empty', Plan, Err), 'nil reader rejects');
+  CheckTrue(Plan = nil, 'nil reader publishes no plan');
+  Home := TestTempHome('acp-plan-empty');
+  Root := '/ws/empty-plan';
+  WKey := EncodeWorkspaceKey(Root);
+  Reader := nil;
+  Sess := CreatePersistedSession(Home, Root, 'r36emptyplan');
+  try
+    Reader := OpenSessionHistoryReader(Home, WKey, 'r36emptyplan', Err);
+    CheckTrue(AcpPrepareHistoryReplay(Reader, Root, Plan, Err), 'empty preflight: ' + Err);
+    CheckEqual(0, Plan.BatchCount, 'empty transcript needs no batch');
+    CheckEqual(0, Plan.UpdateCount, 'empty transcript has no updates');
+    CheckFalse(Plan.ReadBatch(0, Updates, Err), 'empty plan rejects batch access');
+    CheckEqual(0, Length(Updates), 'invalid read returns no output');
+    Plan.Free;
+    Plan := nil;
+    Reader.Free;
+    Reader := nil;
+    Sess.RecordMessage(MakeMessage(StringOfChar('i', 2200000), mrUser,
+      [MakeTextPart('first'), MakeTextPart('second')]), 'r36-test');
+    Sess.FlushPersist;
+    Reader := OpenSessionHistoryReader(Home, WKey, 'r36emptyplan', Err);
+    CheckFalse(AcpPrepareHistoryReplay(Reader, Root, Plan, Err),
+      'one message cannot be split across batches');
+    CheckTrue(Plan = nil, 'indivisible failure publishes no plan');
+    CheckTrue(Pos('encoded byte limit', Err) > 0, 'single-message encoding cap distinguished');
+  finally
+    Plan.Free;
+    Reader.Free;
+    Sess.Free;
+    TestTempRelease(Home);
+  end;
+end;
+
+procedure TestReplayPlanLargeSnapshot;
+var
+  Home, Root, WKey, Err: string;
+  Sess: TSession;
+  Reader: TSessionHistoryReader;
+  Plan: TAcpHistoryReplayPlan;
+  Updates, Again: TAcpReplayUpdateArray;
+  I, J, Seen: Integer;
+  Doc: IJsonDocument;
+begin
+  Home := TestTempHome('acp-replay-plan-large');
+  Root := '/ws/replay-plan';
+  WKey := EncodeWorkspaceKey(Root);
+  Reader := nil;
+  Plan := nil;
+  Sess := TSession.Create('r36large', Root);
+  try
+    Sess.EnablePersist(Home, WKey);
+    for I := 1 to 4105 do
+      if I = 256 then
+        Sess.RecordMessage(MakeMessage('plan-use', mrAssistant,
+          [MakeToolUsePart(MakeToolCall('plan-call', 'ReadFile', '{}', tsCompleted))]), 'r36-test')
+      else if I = 257 then
+        Sess.RecordMessage(MakeMessage('plan-result', mrTool,
+          [MakeToolResultPart(MakeToolResultOkText('plan-call', 'result'))]), 'r36-test')
+      else
+        Sess.RecordMessage(MakeTextMessage('plan-' + IntToStr(I), mrUser,
+          'text-' + IntToStr(I)), 'r36-test');
+    Sess.FlushPersist;
+    Reader := OpenSessionHistoryReader(Home, WKey, 'r36large', Err);
+    CheckTrue(AcpPrepareHistoryReplay(Reader, Root, Plan, Err),
+      'large history prepares: ' + Err);
+    CheckTrue(Plan <> nil, 'successful preflight publishes a plan');
+    CheckEqual(4105, Plan.UpdateCount, 'global count exceeds old limit');
+    CheckTrue(Plan.BatchCount > 1, 'plan keeps bounded batches');
+    CheckTrue(Plan.ReadBatch(0, Updates, Err), 'first batch materializes');
+    CheckTrue(Plan.ReadBatch(0, Again, Err), 'batch retry materializes');
+    CheckEqual(Updates[0], Again[0], 'same batch is byte-identical');
+    CheckFalse(Plan.ReadBatch(-1, Again, Err), 'negative batch rejects');
+    CheckEqual(0, Length(Again), 'invalid batch returns no updates');
+    Sess.RecordMessage(MakeTextMessage('after-snapshot', mrUser, 'new'), 'r36-test');
+    Sess.FlushPersist;
+    Seen := 0;
+    for I := 0 to Plan.BatchCount - 1 do
+    begin
+      CheckTrue(Plan.ReadBatch(I, Updates, Err), 'prepared batch: ' + Err);
+      for J := 0 to High(Updates) do
+      begin
+        Inc(Seen);
+        Doc := JsonParse(Updates[J]);
+        if (Seen = 256) or (Seen = 257) then
+        begin
+          if Seen = 256 then
+            CheckEqual('tool_call', Doc.Root.ObjectGet('sessionUpdate').AsStr.ToString,
+              'call at first-batch boundary')
+          else
+            CheckEqual('tool_call_update', Doc.Root.ObjectGet('sessionUpdate').AsStr.ToString,
+              'result at second-batch boundary');
+          CheckEqual('plan-call', Doc.Root.ObjectGet('toolCallId').AsStr.ToString,
+            'tool identity spans replay batches');
+        end
+        else
+          CheckEqual('plan-' + IntToStr(Seen),
+            Doc.Root.ObjectGet('messageId').AsStr.ToString, 'complete ordered identity');
+      end;
+    end;
+    CheckEqual(4105, Seen, 'reader excludes later WAL append');
+  finally
+    Plan.Free;
+    Reader.Free;
+    Sess.Free;
+    TestTempRelease(Home);
+  end;
+end;
+
+procedure TestReplayPlanBatchSplit;
+var
+  Home, Root, WKey, Err: string;
+  Sess: TSession;
+  Reader: TSessionHistoryReader;
+  Plan: TAcpHistoryReplayPlan;
+  Msg: TMessage;
+  Parts: array of TPart;
+  Updates: TAcpReplayUpdateArray;
+  I, J, N: Integer;
+  Bytes: Int64;
+begin
+  Home := TestTempHome('acp-replay-plan-split');
+  Root := '/ws/replay-plan-split';
+  WKey := EncodeWorkspaceKey(Root);
+  Reader := nil;
+  Plan := nil;
+  Sess := TSession.Create('r36split', Root);
+  try
+    Sess.EnablePersist(Home, WKey);
+    SetLength(Parts, 200);
+    for I := 0 to High(Parts) do Parts[I] := MakeTextPart('x');
+    for I := 1 to 12 do
+    begin
+      Msg := MakeMessage(StringOfChar('i', 2048) + IntToStr(I), mrUser, Parts);
+      Sess.RecordMessage(Msg, 'r36-test');
+    end;
+    Sess.FlushPersist;
+    Reader := OpenSessionHistoryReader(Home, WKey, 'r36split', Err);
+    CheckTrue(AcpPrepareHistoryReplay(Reader, Root, Plan, Err),
+      'encoding-amplified history prepares: ' + Err);
+    CheckTrue(Plan.EncodedBytes > kAcpReplayMaxBytes, 'total encoding exceeds old cap');
+    CheckTrue(Plan.BatchCount > 1, 'encoding expands one source page into batches');
+    N := 0;
+    for I := 0 to Plan.BatchCount - 1 do
+    begin
+      CheckTrue(Plan.ReadBatch(I, Updates, Err), 'split batch');
+      CheckTrue(Length(Updates) <= kAcpReplayMaxUpdates, 'batch update cap');
+      Bytes := 0;
+      for J := 0 to High(Updates) do Inc(Bytes, Length(Updates[J]));
+      CheckTrue(Bytes <= kAcpReplayMaxBytes, 'batch encoded cap');
+      Inc(N, Length(Updates));
+    end;
+    CheckEqual(2400, N, 'no part drops when shrinking batches');
+  finally
+    Plan.Free;
+    Reader.Free;
+    Sess.Free;
+    TestTempRelease(Home);
+  end;
+end;
+
+procedure TestReplayPlanGlobalLimit;
+var
+  Home, Root, WKey, Err: string;
+  Sess: TSession;
+  Reader: TSessionHistoryReader;
+  Plan: TAcpHistoryReplayPlan;
+  Parts: array of TPart;
+  I: Integer;
+begin
+  Home := TestTempHome('acp-replay-plan-limit');
+  Root := '/ws/replay-plan-limit';
+  WKey := EncodeWorkspaceKey(Root);
+  Reader := nil;
+  Plan := nil;
+  Sess := TSession.Create('r36limit', Root);
+  try
+    Sess.EnablePersist(Home, WKey);
+    SetLength(Parts, 1024);
+    for I := 0 to High(Parts) do Parts[I] := MakeTextPart('x');
+    for I := 1 to 64 do
+      Sess.RecordMessage(MakeMessage('limit-' + IntToStr(I), mrUser, Parts), 'r36-test');
+    Sess.FlushPersist;
+    Reader := OpenSessionHistoryReader(Home, WKey, 'r36limit', Err);
+    CheckTrue(AcpPrepareHistoryReplay(Reader, Root, Plan, Err), 'exact total cap: ' + Err);
+    CheckEqual(kAcpReplayMaxTotalUpdates, Plan.UpdateCount, 'exact global cap accepted');
+    Plan.Free;
+    Plan := nil;
+    Reader.Free;
+    Reader := nil;
+    Sess.RecordMessage(MakeTextMessage('over', mrUser, 'x'), 'r36-test');
+    Sess.FlushPersist;
+    Reader := OpenSessionHistoryReader(Home, WKey, 'r36limit', Err);
+    CheckFalse(AcpPrepareHistoryReplay(Reader, Root, Plan, Err), 'global overflow rejects');
+    CheckTrue(Plan = nil, 'global rejection publishes no plan');
+    CheckTrue(Pos('total update limit', Err) > 0, 'global failure distinguished');
+  finally
+    Plan.Free;
+    Reader.Free;
+    Sess.Free;
+    TestTempRelease(Home);
+  end;
+end;
+
+procedure TestReplayPlanLateFailure;
+var
+  Home, Root, WKey, Err: string;
+  Sess: TSession;
+  Reader: TSessionHistoryReader;
+  Plan: TAcpHistoryReplayPlan;
+  I: Integer;
+begin
+  Home := TestTempHome('acp-replay-plan-late');
+  Root := '/ws/replay-plan-late';
+  WKey := EncodeWorkspaceKey(Root);
+  Reader := nil;
+  Plan := nil;
+  Sess := TSession.Create('r36late', Root);
+  try
+    Sess.EnablePersist(Home, WKey);
+    for I := 1 to 4105 do
+      Sess.RecordMessage(MakeTextMessage('valid-' + IntToStr(I), mrUser, 'x'), 'r36-test');
+    Sess.AppendEvent(MakeEvent('bad-late', '2026-12-12T00:00:00Z', 'r36-test',
+      EK_MESSAGE_APPENDED, '{"id":"bad","role":"wizard","parts":[]}'));
+    Sess.FlushPersist;
+    Reader := OpenSessionHistoryReader(Home, WKey, 'r36late', Err);
+    CheckFalse(AcpPrepareHistoryReplay(Reader, Root, Plan, Err), 'bad later page rejects');
+    CheckTrue(Plan = nil, 'no partially prepared plan');
+    CheckTrue(Pos('bad message payload', Err) > 0, 'later payload failure retained');
+  finally
+    Plan.Free;
+    Reader.Free;
+    Sess.Free;
+    TestTempRelease(Home);
+  end;
+end;
+
 procedure TestLoadBusyGuard;
 var H: TFakeHost; S: TAcpServer; Manual: TManualExecutor;
   Executor: IAcpExecutor; Doc: IJsonDocument;
@@ -1587,6 +1833,11 @@ begin
   T.Test('replay history encoded budget across pages', @TestReplayHistoryEncodedBudgetAcrossPages);
   T.Test('replay history update budget across pages', @TestReplayHistoryUpdateBudgetAcrossPages);
   T.Test('replay history later page failure is atomic', @TestReplayHistoryLaterPageFailure);
+  T.Test('replay plan empty and indivisible limits', @TestReplayPlanEmptyAndIndivisible);
+  T.Test('replay plan large fixed snapshot', @TestReplayPlanLargeSnapshot);
+  T.Test('replay plan bounded encoding split', @TestReplayPlanBatchSplit);
+  T.Test('replay plan exact global update limit', @TestReplayPlanGlobalLimit);
+  T.Test('replay plan late failure atomic', @TestReplayPlanLateFailure);
   T.Test('session/load busy guard', @TestLoadBusyGuard);
   T.Test('session/load replays and resume stays silent', @TestLoadReplaysButResumeSilent);
   T.Test('prompt golden', @TestPromptGolden);

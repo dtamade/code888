@@ -1,0 +1,77 @@
+# R36 / I01a-m — standard ACP v1 two-pass bounded replay
+
+## Baseline and design choice
+
+- Worktree: /home/dtamade/projects/code888/.worktrees/r36-acp-bounded-replay-20261212
+- Branch: task/r36-acp-bounded-replay-20261212, created 2026-12-12 18:55:57 +0800 from R35 54e11031e107be2234c5dad6d254bd65ad24ba18.
+- Main 70cde0a9, R33 43bcf2e9, R34 4604fd57 and R35 54e11031 remain read-only; no merge, push or worktree deletion.
+- Compiler: FPC 3.3.1-19195-gebfc7485b1-dirty, x86_64 Linux, -MObjFPC -Sh -O1 -gl -Sg. Core: /home/dtamade/projects/nextPas/core at 70a0d258b32172aa0bcb6aa0ec63a5ec655e7a0c, main clean, origin/main ahead/behind 0/0. check-core: 235 checked / 0 missing. Advisory recorded core revision remains unchanged; no core-record or core source changes.
+
+R35 proposed a paired client extension to expose transcript pages. The user's request to choose the best complete implementation led to a simpler route for full restoration: keep the already verified Zed v1 client and standard session/load; separate the full-request work budget from the current batch buffer. The first pass validates and projects the entire fixed semantic snapshot while retaining only batch descriptors. The second pass uses the same immutable reader and pure projection to materialize/send one bounded batch at a time; the protocol returns {} only after all batches are sent. No client change, custom cursor, second process/proxy, capability, v2 marker, CLI flag, configuration or storage migration.
+
+The source/alternatives decision is maintained in docs/ide/ACP.md. It compares all five fixed reference repositories: codex b12ac84be (source/page/client layers), opencode 83fffc8b53 (internal message pagination and complete load boundary), grok-build 2bdd1d6a (replay/live gate; performance/UI anchor), deepseek-harness fcc0ad46 (fixed history cut and page budgets), t3code 65accaf23c (per-connection v1/v2 separation). The implementation stays on nextpas.core and existing code888 semantics.
+
+## API, budgets and lifetime
+
+- New acp.replay factory AcpPrepareHistoryReplay returns TAcpHistoryReplayPlan only after every page passes. Failure returns nil, before updates or fresh owner registration.
+- Plan borrows the session reader and logical root. Caller frees Plan before Reader. ReadBatch(index) is replayable, does not advance shared state, and returns an empty output on invalid index/failure. Second pass checks next cursor, update count, source and encoded sizes against the recorded descriptor.
+- One source page: up to 256 messages / 4 MiB raw payload. WAL prefix: up to 64 MiB, including nonprojected source.
+- Each successful projection batch: up to 4096 updates / 4 MiB source fields / 4 MiB encoded update objects. Encoding amplification or part count can shrink a source page by halving the complete message count. An indivisible message that exceeds the batch cap fails the entire preflight.
+- Full load: up to 65536 updates / 64 MiB source fields / 64 MiB encoded objects / 4096 descriptors. Source bytes and encoded bytes are independently accumulated using Int64. System messages retain the existing skip policy.
+- Existing AcpReplayMessages and AcpReplayHistoryReader aggregation helpers retain their original 4096/4 MiB contract. Host uses the new plan, with one existing owner registry and shared projection, not an unbounded array.
+- The full fixed WAL and semantic views still occupy memory. The additional replay state is bounded descriptors, a decoded source page and a projection batch. Serializer temporaries, JSON-RPC envelope overhead, runtime state and client storage are separate costs; no measured RSS bound or O(page) total process-memory claim.
+- Content/budget failures occur before the first history frame. Unexpected rematerialization invariant failure aborts the request without success; transport/write loss can truncate sent history, and clients use successful load response as completion. Resume remains silent and busy admission stays unchanged.
+
+## Failure-first and corrective evidence
+
+Before implementation, the existing deterministic stdio fixture was invoked against the delivered R34 binary:
+
+`python3 - /home/dtamade/projects/code888/.worktrees/r34-acp-history-20261212/build/bin/code888` with runpy('scripts/check_acp.py') and scenario_load_long_history(4097, verify_rejections=False).
+
+Expected red observed: `long-history session/load response: {'jsonrpc': '2.0', 'id': 2, 'error': {'code': -32602, 'message': 'session history replay exceeds update limit'}}`. The wrapper explicitly asserted this error. The old binary and sources were never replaced. Accepted new production stdio and real Zed paths below exceed this old limit.
+
+Four new plan tests were written before production implementation. The first compile failed on local SourceBytes/EncodedBytes colliding with class properties (2 compiler errors). Rename to BatchSourceBytes/BatchEncodedBytes; the first new-plan run passed 4/0/0. This compile failure is recorded as a corrective build issue, not a behavioral red test. A fifth test then covered nil/empty plans, invalid index and an indivisible encoding-amplified message. No warning suppression or unrelated repairs.
+
+## Accepted verification
+
+All commands ran in the R36 worktree, W=$PWD, NEXTPAS_CORE=/home/dtamade/projects/nextPas/core. Absolute make binary targets prevent old relative-target reuse. Unchanged dependency build/lib artifacts were copied from the verified R34 worktree to seed the local cache; modified units compiled from the R36 source tree. Production log explicitly selected ./src/code888.acp.host.pas; no cross-worktree binary served the green/client acceptance.
+
+1. `make NEXTPAS_CORE=... "$W/build/bin/test_acp" && timeout 120 build/bin/test_acp --filter='replay plan'`: initial 4 passed / 0 failed / 0 skipped. Covers 4105 ordered messages, replayable batches and post-open WAL append isolation; source-page encoding amplification requiring bounded splitting; exact 65536 accepted then 65537 rejected with nil plan; bad payload after 4105 valid messages returns nil plan.
+2. `timeout 120 build/bin/test_acp && make NEXTPAS_CORE=... check-acp`: exit 0, initial full ACP 37/0/0 plus all 18 production stdio scenarios passed / 0 failed / 0 skipped. check-acp builds the real CLI and runs Python stdio; it is separate from the unit suite command.
+3. Final fifth-test state: `make NEXTPAS_CORE=... "$W/build/bin/test_acp" && timeout 120 build/bin/test_acp`: exit 0, 38 passed / 0 failed / 0 skipped. Adds nil reader, truly empty no-WAL persisted session, zero batches, invalid index/empty output, and a single message whose repeated long id produces >4 MiB encoding; rejection remains nil plan.
+4. Last test-only enhancement: replace messages 256/257 in the plan's 4105-message fixture with tool_use/tool_result and verify the same toolCallId at the adjacent replay batches. Rebuild plus `build/bin/test_acp --filter='replay plan large fixed snapshot'`: exit 0, 1/0/0. Production source remained unchanged after the 38-test run. Other full-suite results remain applicable.
+5. stdio load-long-history group: complete ordered 2105 and 4105 message identity/role/text sequences before {}, byte-identical WAL/meta, and same-session continued prompt. Fresh-load variants accept 4097 updates, 3 messages whose source metadata exceeds 4 MiB cumulatively, and 2 messages whose quote escaping exceeds 4 MiB encoded cumulatively; all remain correctly routed and resume without history.
+6. stdio atomic failures: 65537 updates; 170 messages with 200 parts and 2048-byte repeated ids producing >64 MiB encoding from a small WAL; and 6505 messages with malformed payload at position 4097, outside the retained in-memory tail. Each asserts -32602 with the named error, zero history updates, no unexpected reverse request, prompt fails -32603 because fresh owner was not registered, and unchanged WAL. Existing oversized single-message, permission, cancel, close/delete, EOF, error and sibling-session tests also pass. Final script-only follow-up changes comment/error-report wording; no fixture/assertion behavior changed after the accepted 18-scenario run.
+7. Python syntax: `python3 -m py_compile scripts/check_acp.py`, exit 0.
+8. Real Zed 1.32.0: one cold-start/load/continue path passed / 0 failed / 0 skipped, on the final production binary. Raw frames contain exactly 4105 ordered same-session history updates before matching {}, then continued prompt/end_turn/reply. WAL/meta SHA256 matched before the continuation. UI restored tail and continued reply visible. Provenance, raw JSONL and screenshots: zed-acp-bounded-replay-20261212/README.md. Historical fixture starts with a real Zed seed and deterministic offline WAL extension; no claim of 4105 human conversations, all-history UI scrolling, or long mixed-tool client coverage.
+
+Compiler builds complete without errors after the local-name correction. Existing core nested-comment warnings and existing dependent-unit diagnostics remain visible. No remote CI, public model calls, complete project suite or release gate claimed; session reader code is unchanged and its R33/R34 accepted gates are reused.
+
+## Scope and successor
+
+Product changes are limited to acp.replay and acp.host, corresponding ACP unit tests and the production stdio gate. Documents synchronize ACP/session consumer lifetime, CLI usage, README, CHANGELOG, generated test entries (4368 -> 4373), remediation, authoritative ROADMAP, findings/progress and evidence. No new generic algorithm or core facade is needed: cursor persistence belongs to the existing session reader; the new orchestration is ACP-specific. Array and plan paths share one message projection and budget implementation.
+
+I01a-m's complete restoration goal is delivered within the new explicit full-load caps. Active client-driven lazy pagination and v2 migration remain separate features. Next I01a-n is derived from source: CliAcp synchronously calls Srv.HandleLine, whose load branch calls host LoadSession on the read loop; both passes and sends run there, and session/cancel targets prompt jobs only. This task has no bound on response time to load-time cancel/EOF/sibling requests. This is source evidence, not a measured hang or latency claim. The successor must first add deterministic barriers and define cancellation/request/worker/owner/EOF semantics before implementation.
+
+## Static closeout
+
+Document, CLI and module gates are recorded below after the accepted run. Module dependency edges and allowlist have no changes because imports are unchanged. A global duplication sweep is unnecessary for this narrow new ACP policy; the change explicitly reuses ProjectMessages, with no duplicated projection/WAL/fold.
+
+Accepted final source/test fingerprints (SHA256):
+08ce59130e8e3209930498df61ba08d1c6ce623d617ecf5399b92a4934459b73  src/code888.acp.host.pas
+2c24e60bff6ac502123ac8ddc02f89d818c54fc5a8195116440e02a91a8b5fa0  src/code888.acp.replay.pas
+2fc7d461721564f66af9992f5eb6ee9e82e0c7e503626bf54c214f82226cb5e4  tests/server/test_acp.lpr
+7c3e692bc4e58f48ab0684971e88c84e017ea265b7e7f23ba3aa33f63444101b  scripts/check_acp.py
+Production CLI SHA256: 269482af1822743d5cf3a05f4a3c9cd16488b49ed6c14c85d34f55e87b4bc59f
+
+Final static acceptance: exit 0
+`make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core docs-check check-docs-truth check-cli-contract check-cli-docs check-modules && git diff --check`
+
+- docs-check and check-docs-truth: PASS, relative links valid, generated entries 4373; TUI75 suites, editor129 ledger IDs/63 cards consistent.
+- check-cli-contract: 193 items consistent, PASS. check-cli-docs: zero drift plus 2 expected negative controls red, PASS.
+- check-core (direct prerequisite): 235 checked / 0 missing; source clean at the recorded checkout.
+- check-modules: 383 units, correct dependency direction and clean RTL/core facade boundaries; unchanged allowlist freshness 3761 edges / 3756 rows / 12 semantic exceptions, PASS. The included 6 graph tests and 4 closure-admission tests pass. Printed absent-unit/injected-generation errors belong to expected negative fixtures.
+- git diff --check: exit 0.
+- Production incremental build: fingerprint match, SKIP; the accepted real-Zed/stdio binary remains unchanged.
+
+Final source/test fingerprints above still match; remaining edits only add accepted evidence and completion times. All raw client archives match the selected owned scratch files byte-for-byte. Owned temporary fixture/log/commit files are cleaned at closeout; all branches and worktrees are retained. No shared repository edits or automatic integration.

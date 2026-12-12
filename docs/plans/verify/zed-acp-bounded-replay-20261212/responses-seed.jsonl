@@ -1,0 +1,4 @@
+{"jsonrpc":"2.0","id":"9716d34e-1bd1-4468-a1e4-3768d798b3e4","result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{},"close":{},"delete":{}},"promptCapabilities":{"image":false,"audio":false,"embeddedContext":false}},"authMethods":[],"agentInfo":{"name":"code888","version":"0.3.0"}}}
+{"jsonrpc":"2.0","id":"bb7a5149-13e9-46f2-9af0-379a010c9950","result":{"sessionId":"acp-01a269f374657bbba5e30765253bc4b5"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-01a269f374657bbba5e30765253bc4b5","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"R36 Zed seed reply"}}}}
+{"jsonrpc":"2.0","id":"3552907c-9517-471d-a38e-26f52d0814a6","result":{"stopReason":"end_turn"}}

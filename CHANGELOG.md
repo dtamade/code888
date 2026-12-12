@@ -8,6 +8,12 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-12 — ACP 两遍有界完整回放（R36）
+
+- 标准v1 `session/load` 在固定语义快照上全量预检，成功后逐批重物化/发送并返回 `{}`。单批4096 updates / 4 MiB源字段及编码；整段65536 updates / 64 MiB源字段及编码 / 4096批次，WAL前缀64 MiB保持。
+- 旧整段4096/4 MiB改为host单批上限，预算内大型历史自动可用；原数组/聚合helper限制保持。单消息超限、整段超限与坏后页继续零帧拒绝，fresh owner不注册，resume静默。CLI/config/存储/标准wire无需迁移，客户端无需扩展。
+- 真实stdio18场景与Zed1.32.0的4105条冷启动/续答通过；证据见 [`docs/plans/verify/acp-bounded-replay-r36.log`](docs/plans/verify/acp-bounded-replay-r36.log)。I01a-m完整恢复DONE；I01a-n协作取消/读循环响应性另行推进。
+
 ## 2026-12-12 — ACP 完整长历史 load（R34）
 
 - `session/load` 消费全部 session 语义历史页，跨页累计校验 4096 updates、4 MiB 源字段和 4 MiB 编码对象后才发送历史 updates，最后返回 `{}`；`session/resume` 保持静默。后页失败零历史帧，fresh owner 不注册。ACP v1 wire 保持，无公开 cursor 或 v2 完成事件。
