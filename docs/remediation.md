@@ -611,11 +611,14 @@ code888 0.2.0 的强项是**可验证内核**：
 - **验收**：ACP 单元 33/0/0、session 两项聚焦 2/0/0；真实 stdio 18 场景覆盖 2105/2305 消息顺序、恢复后 prompt、跨页三预算/坏 payload、拒绝零帧/fresh owner 未注册/WAL 不变。真实 Zed 1.32.0 冷启动录制 2105 条完整历史更新先于 load `{}`，UI 历史尾部和同线程续答可见。初始 2105 条负控仍在内存裁剪余量内，因此补 2305 条抓真实截窗。红绿与客户端证据见 [`plans/verify/acp-history-r34.log`](plans/verify/acp-history-r34.log) 和 [`plans/verify/zed-acp-long-history-20261212/README.md`](plans/verify/zed-acp-long-history-20261212/README.md)。
 - **处置**：I01a-l 预算内完整 load DONE；超预算接续由 I01a-m 承接。R34 本地提交，保留 worktree，不合并/推送/删除。
 
-### I01a-m ACP 超预算历史接续协商（R34 边界派生，OPEN）
+### I01a-m ACP 超预算历史接续协商（R34 边界派生，R35 能力核验完成 / 待客户端范围确认）
 
 - **证据与影响**：R34 真实 stdio 的 4097 updates、跨页 source/encoded >4 MiB 夹具均返回 `-32602`、零历史帧且 fresh owner 未注册。语义 reader 能继续读取，ACP 单次 load 全局配额阻止此类 transcript 恢复；ACP v1 `LoadSessionResponse` 没有 cursor，当前 Zed 1.32 以 load 成功响应作为完整恢复边界。
 - **下一阶段**：先主攻 ACP 协议设计，完成五仓和客户端能力核对，决定可协商接续入口/能力探测、v1 兼容降级、每批完成边界、固定快照生命周期、重试与 message/tool 身份去重；明确源 WAL 上限与输出上限的分工。方案确认后单独实现，保持已有预算和完整 load 的原子失败语义。
 - **验收条件**：超当前预算 transcript 在支持协商的客户端上连续恢复，重试无重复/遗漏，坏后页/取消/断连/旧客户端路径行为明确，真实 stdio 与一个实际客户端端到端通过。复用 session reader/fold 与 ACP 投影；诊断/plan 视图独立。本轮只登记边界，尚无实现或客户端支持承诺。
+
+- **R35 核验结论（2026-12-12）**：官方 v1 load 的成功响应覆盖完整重放；v2 Preview 的 resume(start)/replay_complete 仍需自定义有界分页与重试契约。Zed1.32.0已验收连接协商v1、未声明本扩展；五仓现货分别为专用turns页、内部全量replay、私有eventId重连切点、通用固定切点消息页、v1/v2整段重放兼容，均无法证明本扩展已有实际消费入口。来源/取舍/三路线主源见 [`ide/ACP.md`](ide/ACP.md)「超预算历史接续能力核验」。
+- **准入条件**：推荐专用协商扩展与一个明确受控客户端成对交付；先由用户确认客户端及维护范围，再冻结schema、资源预算和最终准入/可见提交语义。当前仅完成能力核验与候选设计，I01a-m实现保持OPEN；v1全局限额、静默resume与R34原子拒绝继续有效。v2整体迁移独立排期，诊断/plan不在本轮范围。配置、API与CLI使用方式无需迁移。
 
 ### I01a-e ACP EOF 排空与所有者生命周期（R15 复核派生，DONE）
 

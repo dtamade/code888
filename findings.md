@@ -409,3 +409,10 @@
 - **后继 I01a-m**：4097 updates 或 >4 MiB transcript 仍整体拒绝；ACP v1 load response 无 cursor，当前 Zed 使用完整 load 成功边界。后续需能力协商、固定快照生命周期、完成/重试/去重与旧客户端降级设计；本轮仅登记，尚无实现或客户端支持承诺。诊断/plan 视图独立。
 
 - **提交后最终态核验**：实现提交 `4c3962be` 与7个源码/测试指纹完全一致，core仍为干净的 `70a0d258b32172aa0bcb6aa0ec63a5ec655e7a0c`。补跑最终测试断言状态的 ACP 全套33/0/0、core235/0；此前最后test-only扩展只聚焦复验的记录已由本次全套补齐。后续改动仅限收尾文档，沿用session/stdio/Zed与模块静态门结论。
+
+## R35 — I01a-m 能力核验（2026-12-12）
+
+- **可验证协议边界**：官方v1 load成功代表完整历史重放，session/list的nextCursor用于会话列表；v2整体Preview，resume(start)与replay_complete提供整段重放及完成信号，custom/future cursor的schema容纳能力没有同时定义有界页大小/next token/重试协议。v2还整体改变prompt完成、patch/upsert与capability，独立迁移可保持语义完整。
+- **实际客户端**：本仓归档Zed1.32.0连接为v1、没有自定义history capability；只据该连接限定结论，其他版本/配置未验证。五仓的专用API页、内部页、重连cursor和schema兼容层均不能证明本扩展已有可见消费入口。
+- **取舍**：推荐专用协商历史页扩展与一个明确受控客户端成对实施，标准v1完整load/静默resume及原全局预算继续保持；客户端页暂存/重试去重/终页可见提交、快照变化与最终runtime准入需要一并设计。客户端范围保持时I01a-m继续OPEN，v2迁移另立项。三路线和所有源码/官方链接主源 `docs/ide/ACP.md`「超预算历史接续能力核验」。
+- **证据与交付范围**：四组只读断言4/0/0，7个R34源/测试指纹与五仓HEAD核对通过，产品/build差异为空；本轮只改ACP设计、remediation、ROADMAP和项目日志，不新增API/config/CLI/产品界面，不改core或对照仓。`make check-core docs-check check-docs-truth`与`git diff --check`通过（core235/0、生成计数4368、相对链接有效）。无需功能CHANGELOG/示例迁移条目。R34已有门测和实际客户端结论按未变范围沿用，新扩展仍未实现/验收。

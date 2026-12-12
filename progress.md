@@ -19538,3 +19538,15 @@
 - 下一步：I01a-m 超预算历史接续协商（设计先行），由真实 4097/4 MiB 拒绝证据派生；先定客户端协商、完成/重试/去重和 v1 兼容，再独立实现。当前仅本地提交，不合并、不推送；保留 worktree 与分支。
 
 - 提交后收尾（2026-12-12 17:59 开始，2026-12-12 18:08 结束（+0800））：实现提交 `4c3962be89369ac74be1b69cb3acd5ea9176e580`、main/R33/core 工作树干净；7 个已归档源码/测试 SHA256 全部匹配。`make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core check-core "$PWD/build/bin/test_acp" && timeout 60 build/bin/test_acp` RC=0，最终 ACP 全套33通过/0失败/0跳过，包含最后工具页边断言；core235 checked/0 missing。其余稳定session/stdio/Zed/模块验证沿用既有证据。本次只回填验收记录和实现提交号，产品代码/API/配置/测试均无变化；`make docs-check check-docs-truth && git diff --check` RC=0，链接/状态一致、生成计数4368。本轮收尾记录随本地文档提交保存；worktree/分支保留，不合并、不推送。
+
+## R35 — I01a-m 超预算历史接续能力核验
+
+- 时间：开始 2026-12-12 18:37（+0800），结束 2026-12-12 18:49（+0800）。
+- 目标：核实实际可协商的超预算历史接续能力，完成五仓对照与路线取舍，给出实施前需要确认的客户端范围；本轮交付为能力核验和候选设计。
+- 基线：承接 `4604fd57`（R34实现 `4c3962be`），main `70cde0a9` 为其祖先；独立 worktree `.worktrees/r35-acp-continuation-design-20261212` / `task/r35-acp-continuation-design-20261212`。main/R33/R34 工作树均干净，只读；新工作树初始干净，产品代码/配置/依赖保持R34验收状态。未合并/推送/删除任何工作树或分支。
+- 改动：`docs/ide/ACP.md` 增「超预算历史接续能力核验」作为本主题唯一设计主源，含官方v1/v2来源、五仓固定版本/源码/取舍、A专用协商扩展与客户端配套/B双版本迁移/C维持当前已验收范围三路线、候选快照/预算/幂等/暂存提交/owner准入/资源清理边界及实施验收条件；同步 `docs/remediation.md` I01a-m、`docs/plans/ROADMAP.md` 当前站位/下一步、`findings.md` 和本记录。API/CLI/config/持久格式与对外功能保持，CHANGELOG/使用示例无需新增功能条目；未新建重复设计或计划文件。
+- 证据：官方 `https://agentclientprotocol.com/protocol/{session-setup,extensibility}` 与 `/protocol/v2/{session-setup,migration}` 于本轮读取。v1 load要求完整重放后成功响应；扩展需 `_`方法与 capability `_meta`。v2整体Preview，标准replayFrom仅start，容纳custom/future类型；replay_complete标记重放结束，未直接给出 bounded page/next cursor协议。Zed1.32已验收原帧明确v1且无本扩展capability，其他版本/配置未验证。
+- 五仓：codex `b12ac84be` thread turns页/initial page；opencode `83fffc8b53` 内部200消息页且load等完整replay；grok-build `2bdd1d6a` exclusive eventId重连切点与live/replay gate，未知cursor回全轨；deepseek-harness `fcc0ad46` throughSeq/beforeSeq固定切点消息页，ACP load为N/A；t3code `65accaf23c` v1/v2整段load→resume(start)兼容。采用固定语义快照、独立页响应、明确完成、单源投影/预算及输出隔离；拒绝以会话列表cursor冒充transcript页、静默cursor回退、仅移植v2事件/降低原子边界。完整路径/理由保留ACP主源。
+- 验证：内联Python只读四组断言4通过/0失败/0跳过：①7个R34源/测试SHA256匹配且`git diff 4604fd57 -- src tests scripts programs Makefile NEXTPAS_CORE.rev`为空；②五仓HEAD匹配引用版本；③真实Zed原帧initialize(v1)→load→prompt且无history扩展声明；④本地v1 LoadSessionResponse无cursor、v2 ReplayFrom为start/custom而非有界页。`git diff --check`通过。产品/客户端无变化，不重跑稳定的R34测试，不宣称新扩展或v2客户端验收；`make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core check-core docs-check check-docs-truth && git diff --check` RC=0：core235 checked/0 missing（`70a0d258b32172aa0bcb6aa0ec63a5ec655e7a0c`、src干净、origin/main 0/0）、相对链接有效、生成计数4368、TUI75套/编辑器129 IDs与63卡一致。文档门通过，无失败/跳过；不计为新产品测试。
+- 结论：能力核验完成；推荐专用协商扩展与一个实际受控客户端成对交付，客户端目标/维护范围须先确认。I01a-m实现保持OPEN，R34全局预算/静默resume/原子拒绝保持。v2迁移和诊断/plan独立排期，无core反哺。
+- 下一步：核验与候选方案已验收，随本次本地文档提交保存，保留工作树；向用户确认是否纳入客户端改造及具体客户端，确认后才冻结schema、明确资源预算并进入模块实现。当前阶段不擅自改对照仓或创建新的产品界面。
