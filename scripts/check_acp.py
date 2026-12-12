@@ -681,6 +681,160 @@ def scenario_load_restore():
         if c3.proc.poll() is None:
             c3.proc.kill()
 
+def scenario_load_long_history(target_messages=2105, verify_rejections=True):
+    """Fresh stdio load replays the entire semantic transcript across pages."""
+    _, chome, project = home_dirs()
+    write_config(chome)
+    fixture = os.path.join(BASE, 'seq-load-long-history.json')
+
+    def set_fixture(text):
+        with open(fixture, 'w') as f:
+            json.dump({"responses": [[
+                {"kind": "text_delta", "text": text},
+                {"kind": "message_end", "finish_reason": "stop", "done": True},
+            ]]}, f)
+
+    env = dict(os.environ, CODE888_HOME=chome, CODE888_ACP_PROVIDER='replay',
+               CODE888_REPLAY_FIXTURE=fixture)
+    set_fixture('seed')
+    c = Client(env)
+    try:
+        c.request('initialize', {'protocolVersion': 1})
+        sid = c.request('session/new', {'cwd': project})['result']['sessionId']
+        response, _, _, _ = run_prompt(c, sid, 2, 'seed user', None)
+        if response.get('result', {}).get('stopReason') != 'end_turn':
+            raise AssertionError(f'long-history seed prompt failed: {response}')
+        c.close()
+    finally:
+        if c.proc.poll() is None:
+            c.proc.kill()
+
+    event_path, = glob.glob(os.path.join(chome, 'sessions', '*', sid,
+                                         'events.jsonl'))
+    with open(event_path) as f:
+        events = [json.loads(line) for line in f if line.strip()]
+    messages = [e for e in events if e.get('kind') == 'message_appended']
+    seed_user = next(e for e in messages if e['payload'].get('role') == 'user')
+    template = json.loads(json.dumps(seed_user))
+    expected = [(e['payload']['id'], e['payload']['role'],
+                 e['payload']['parts'][0].get('text', '')) for e in messages]
+    while len(expected) < target_messages:
+        index = len(expected) + 1
+        event = json.loads(json.dumps(template))
+        event['id'] = f'r34-long-event-{index}'
+        event['ts'] = f'2026-12-12T00:00:{index % 60:02d}Z'
+        event['source'] = 'r34-test'
+        event['payload']['id'] = f'r34-long-message-{index}'
+        event['payload']['parts'] = [dict(event['payload']['parts'][0],
+                                           text=f'history-{index}')]
+        events.append(event)
+        expected.append((event['payload']['id'], 'user', f'history-{index}'))
+    with open(event_path, 'w') as f:
+        for event in events:
+            f.write(json.dumps(event, separators=(',', ':')) + '\n')
+    meta_path = os.path.join(os.path.dirname(event_path), 'meta.json')
+    with open(meta_path) as f:
+        meta = json.load(f)
+    meta['event_count'] = len(events)
+    meta['message_count'] = target_messages
+    with open(meta_path, 'w') as f:
+        json.dump(meta, f, separators=(',', ':'))
+    with open(event_path, 'rb') as f:
+        before_events = f.read()
+    with open(meta_path, 'rb') as f:
+        before_meta = f.read()
+
+    set_fixture('after long load')
+    c2 = Client(env)
+    try:
+        c2.request('initialize', {'protocolVersion': 1})
+        response, history, unexpected = c2.request_with_updates(
+            'session/load', {'sessionId': sid, 'cwd': project})
+        if response.get('result') != {}:
+            raise AssertionError(f'long-history session/load response: {response}')
+        if unexpected:
+            raise AssertionError(f'long-history load emitted other requests: {unexpected}')
+        projected = []
+        for frame in history:
+            update = frame.get('params', {}).get('update', {})
+            kind = update.get('sessionUpdate')
+            role = 'user' if kind == 'user_message_chunk' else (
+                'assistant' if kind == 'agent_message_chunk' else None)
+            content = update.get('content', {})
+            projected.append((update.get('messageId'), role, content.get('text')))
+            if frame.get('params', {}).get('sessionId') != sid:
+                raise AssertionError('long-history update routed to another session')
+        if projected != expected:
+            first_diff = next((i for i, pair in enumerate(zip(projected, expected))
+                               if pair[0] != pair[1]), min(len(projected), len(expected)))
+            raise AssertionError(
+                f'long-history replay mismatch at {first_diff}: '
+                f'expected {len(expected)} updates, got {len(projected)}')
+        with open(event_path, 'rb') as f:
+            if f.read() != before_events:
+                raise AssertionError('long-history load changed the event stream')
+        with open(meta_path, 'rb') as f:
+            if f.read() != before_meta:
+                raise AssertionError('long-history load changed session metadata')
+        response, updates, _, _ = run_prompt(c2, sid, 100, 'after long load', None)
+        if (response.get('result', {}).get('stopReason') != 'end_turn'
+                or updates != ['after long load']):
+            raise AssertionError(f'post-load prompt failed: {response}, {updates}')
+        c2.close()
+    finally:
+        if c2.proc.poll() is None:
+            c2.proc.kill()
+
+    if not verify_rejections:
+        return
+
+    # Exercise failures beyond a successful first reader page in a fresh host.
+    for kind, count, text, metadata, error in (
+            ('updates', 4097, 'x', None, 'update limit'),
+            ('source', 3, 'x', 'm' * ((4 * 1024 * 1024 // 3) + 100),
+             'source byte limit'),
+            ('encoded', 2, '"' * 1100000, None, 'encoded byte limit'),
+            ('payload', 2305, 'x', None, 'message payload')):
+        rejected = []
+        for index in range(count):
+            event = json.loads(json.dumps(template))
+            event['id'] = f'r34-{kind}-event-{index}'
+            event['payload']['id'] = f'r34-{kind}-message-{index}'
+            event['payload']['parts'][0]['text'] = text
+            if metadata is not None:
+                event['payload']['parts'][0]['metadata'] = {'blob': metadata}
+            if kind == 'payload' and index == 256:
+                event['payload']['role'] = 'wizard'
+            rejected.append(event)
+        with open(event_path, 'w') as f:
+            for event in rejected:
+                f.write(json.dumps(event, separators=(',', ':')) + '\n')
+        meta['event_count'] = len(rejected)
+        meta['message_count'] = count
+        with open(meta_path, 'w') as f:
+            json.dump(meta, f, separators=(',', ':'))
+        with open(event_path, 'rb') as f:
+            rejected_before = f.read()
+        c3 = Client(env)
+        try:
+            c3.request('initialize', {'protocolVersion': 1})
+            response, history, unexpected = c3.request_with_updates(
+                'session/load', {'sessionId': sid, 'cwd': project})
+            if (response.get('error', {}).get('code') != -32602 or history
+                    or unexpected or error not in response['error'].get('message', '')):
+                raise AssertionError(f'{kind} history was not atomically rejected: {response}')
+            response, _, _, _ = run_prompt(c3, sid, 100, 'must remain unloaded', None)
+            if response.get('error', {}).get('code') != -32603:
+                raise AssertionError(f'{kind} failed load registered an owner: {response}')
+            with open(event_path, 'rb') as f:
+                if f.read() != rejected_before:
+                    raise AssertionError(f'{kind} failed load changed WAL')
+            c3.close()
+        finally:
+            if c3.proc.poll() is None:
+                c3.proc.kill()
+
+
 def scenario_load_rejected_snapshot():
     """Rejected fresh snapshot emits no history and publishes no runtime."""
     _, chome, project = home_dirs()
@@ -714,7 +868,7 @@ def scenario_load_rejected_snapshot():
         r, history, unexpected = c2.request_with_updates(
             'session/load', {'sessionId': sid, 'cwd': project})
         if (r.get('error', {}).get('code') != -32602 or history or unexpected
-                or 'limit' not in r['error'].get('message', '')):
+                or 'budget' not in r['error'].get('message', '')):
             raise AssertionError(f'oversize snapshot not atomically rejected: {r}')
         r, _, _, _ = run_prompt(c2, sid, 100, 'must remain unloaded', None)
         if r.get('error', {}).get('code') != -32603:
@@ -1135,6 +1289,9 @@ def main():
                          ("cancel-stale-text", scenario_cancel_stale_text),
                          ("new-during-prompt", scenario_new_during_prompt),
                          ("load-restore", scenario_load_restore),
+                         ("load-long-history", lambda: (
+                             scenario_load_long_history(),
+                             scenario_load_long_history(2305, verify_rejections=False))),
                          ("load-rejected-snapshot", scenario_load_rejected_snapshot),
                          ("close-lifecycle", scenario_close_lifecycle),
                          ("delete-lifecycle", scenario_delete_lifecycle),

@@ -8,6 +8,12 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-12 — ACP 完整长历史 load（R34）
+
+- `session/load` 消费全部 session 语义历史页，跨页累计校验 4096 updates、4 MiB 源字段和 4 MiB 编码对象后才发送历史 updates，最后返回 `{}`；`session/resume` 保持静默。后页失败零历史帧，fresh owner 不注册。ACP v1 wire 保持，无公开 cursor 或 v2 完成事件。
+- 补齐无 WAL 的已知空会话读取，显式整数计数均为 0 才允许空历史；非空/未知/损坏元数据失败。CLI、配置与持久格式无需迁移。
+- 2105 消息连续性、跨页预算/损坏门、真实 stdio 与 Zed 1.32.0 冷启动/续答验收通过；完整证据见 [`docs/plans/verify/acp-history-r34.log`](docs/plans/verify/acp-history-r34.log)。超全局预算历史接续协商列 I01a-m 独立后继。
+
 ## 2026-12-12 — session 长历史语义分页前置能力
 
 - session 新增只读 `TSessionHistoryReader`：打开时固定 `events.jsonl` 字节快照并限制 64 MiB 源文件，复用唯一 compact/rollback fold，按最多 256 条/4 MiB payload 预算分页物化消息。

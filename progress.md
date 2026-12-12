@@ -19524,3 +19524,15 @@
 - 结论：session 前置阶段 DONE；I01a-l 整体仍 OPEN。ACP `session/load` 的多页通知顺序、续读协议、ACP 预算协调与 Zed 长历史冷启动尚未实现/验证；不得宣称端到端长历史完成。无 core/CLI/config/wire 迁移、无远程 CI。
 - 下一步：独立 ACP 切片先核对客户端可用的 continuation 机制，再消费此 reader 实施 load 多页协调，补真实 stdio 长 transcript 与 Zed 冷启动验收；不与诊断/plan 视图混做。
 - 工作树交接：本地提交后保留 worktree 与分支；不自动合入 main 或删除 worktree，等待用户决定。
+
+## R34 — ACP 完整长历史 load（I01a-l DONE）
+
+- 时间：开始 2026-12-12 15:31（+0800，worktree reflog），结束 2026-12-12 17:48（+0800）。
+- 目标：消费 R33 reader 完成 ACP v1 完整语义历史 load；跨全部页预检通过才发送 updates 与 `{}`，resume 静默，后页失败零部分更新、fresh owner 不注册。
+- 基线：`43bcf2e9`；worktree `.worktrees/r34-acp-history-20261212` / `task/r34-acp-history-20261212`。main 与 R33 worktree 干净，只在本任务 worktree 写入；core `70a0d258b32172aa0bcb6aa0ec63a5ec655e7a0c` 干净，未修改 core。
+- 改动：`src/code888.acp.{host,replay}.pas` 接全部语义页与共享投影/累计预算；`src/code888.session{,.core}.pas` 导出既有页类型/常量并补已知空会话无 WAL 读取；有效 meta 的显式整数 event/message count 必须均为 0。`tests/server/test_acp.lpr`、`tests/session/test_session.lpr` 和 `scripts/check_acp.py` 增连续性/跨页预算/坏后页/缺失 WAL 门。同步 ACP/session/CLI 契约与 README、CHANGELOG、权威 ROADMAP、remediation I01a-l/m、生成测试计数和 module allowlist；归档 `docs/plans/verify/acp-history-r34.log` 与 `zed-acp-long-history-20261212/` 原帧/截图。
+- 红绿：缺失计数先 0/1/0（legacy meta 默认 0 导致误收），严格 JSON 整数检查后 1/0/0。最初 2105 条负控仍在窗口 slack 内，补 2305 条后旧 Snapshot host 精确失败 `expected 2305 updates, got 2000`，相同夹具最终 host 全序通过；生产源码未替换，负控单独构建。保留原有 encoded 精确上限和 one-byte-over 门，并补无 parts 的超长 id 源字段预算。最后 test-only 扩展页边工具关联：初始 mrTool 混入 text 夹具被正确拒绝，修成独立 tool-only 消息；坏后页 stdio 夹具增至2305条，使损坏位于内存保留窗之外。
+- 验证：最终绝对目标构建成功；ACP 全套 33/0/0，session R34 无 WAL 与 R33 语义页两项 2/0/0。`python3 -m py_compile scripts/check_acp.py && make NEXTPAS_CORE=… check-acp` RC=0，18 stdio 场景通过/失败0/跳过0；最终长历史组单独通过 2105 + 2305 连续消息、恢复后 prompt 和四类拒绝（更新数/source/encoded/payload）的零帧、owner未注册、WAL不变。check-core 235 checked/0 missing。最终 `make docs-check check-docs-truth check-cli-contract check-cli-docs check-modules check-duplication && git diff --check` RC=0：CLI193一致、module383/edges3761/rows3756/semantic12、生成计数4368、所有文档与单源门通过。全套结果在最后 test-only 断言扩展前，扩展的工具页边聚焦门随后1/0/0与坏后页stdio通过，产品代码未变化。
+- 客户端：真实 Zed 1.32.0 隔离 HOME/user-data、Xvfb :149，冷启动实际请求 session/load；原帧逐条验证 2105 更新先于 `{}`，UI 历史尾部与同线程续答可见，1条用户路径通过/失败0/跳过0。历史由真实 seed 后离线扩展 WAL 构造；未逐条滚动验证全部 UI，也不宣称长历史混合工具覆盖。最终无 WAL guard 不影响已有 WAL 夹具，UI 结论按影响范围复用。自建客户端/ACP/Xvfb 均正常退出。
+- 结论：预算内完整 load 行为 DONE；保留全局 4096 updates、4 MiB 源字段、4 MiB 编码对象与 64 MiB WAL 前缀上限。ACP v1 wire 无 cursor/v2 replay_complete，CLI/config/持久格式无需迁移，无新增通用算法/core反哺。文档/静态门全部通过，源码与证据同次本地提交保存；临时夹具/负控构建清理，分支与worktree保留。
+- 下一步：I01a-m 超预算历史接续协商（设计先行），由真实 4097/4 MiB 拒绝证据派生；先定客户端协商、完成/重试/去重和 v1 兼容，再独立实现。当前仅本地提交，不合并、不推送；保留 worktree 与分支。

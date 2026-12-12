@@ -5,7 +5,8 @@ unit code888.acp.replay;
 interface
 
 uses
-  code888.protocol.types;
+  code888.protocol.types,
+  code888.session;
 
 const
   kAcpReplayMaxUpdates = 4096;
@@ -14,9 +15,13 @@ const
 type
   TAcpReplayUpdateArray = array of string;
 
-{ Pure projection of the session's retained message window. Failure leaves no
-  updates; the caller sends the validated batch before the load response. }
+{ Pure projection of a validated message sequence. Failure leaves no updates. }
 function AcpReplayMessages(const AMessages: array of TMessage;
+  const ALogicalRoot: string; out AUpdates: TAcpReplayUpdateArray;
+  out AErr: string): Boolean;
+{ Reads the complete immutable session transcript through bounded pages. The
+  result is published only when every page passes the global ACP replay budget. }
+function AcpReplayHistoryReader(const AReader: TSessionHistoryReader;
   const ALogicalRoot: string; out AUpdates: TAcpReplayUpdateArray;
   out AErr: string): Boolean;
 
@@ -36,13 +41,18 @@ begin
     Length(P.ToolResult.Output) + Length(P.ToolResult.FileChanges);
 end;
 
-function CheckHistory(const AMessages: array of TMessage; out ACount: Integer;
+function CheckHistory(const AMessages: array of TMessage;
+  AInitialUpdates: Integer; AInitialSourceBytes: Int64;
+  out AUpdateCount: Integer; out ASourceBytes: Int64;
   out AErr: string): Boolean;
-var I, J: Integer; Bytes: Int64; M: TMessage;
+var
+  I, J: Integer;
+  M: TMessage;
+  Bytes: Int64;
 begin
-  ACount := 0;
+  AUpdateCount := AInitialUpdates;
+  ASourceBytes := AInitialSourceBytes;
   AErr := '';
-  Bytes := 0;
   for I := 0 to High(AMessages) do
   begin
     M := AMessages[I];
@@ -52,17 +62,23 @@ begin
       AErr := 'session history replay has unsupported message role';
       Exit(False);
     end;
-    Inc(Bytes, Length(M.Id));
+    Inc(ASourceBytes, Length(M.Id));
+    if ASourceBytes > kAcpReplayMaxBytes then
+    begin
+      AErr := 'session history replay exceeds source byte limit';
+      Exit(False);
+    end;
     for J := 0 to High(M.Parts) do
     begin
-      Inc(ACount);
-      if ACount > kAcpReplayMaxUpdates then
+      Inc(AUpdateCount);
+      if AUpdateCount > kAcpReplayMaxUpdates then
       begin
         AErr := 'session history replay exceeds update limit';
         Exit(False);
       end;
-      Inc(Bytes, PartBytes(M.Parts[J]));
-      if Bytes > kAcpReplayMaxBytes then
+      Bytes := PartBytes(M.Parts[J]);
+      Inc(ASourceBytes, Bytes);
+      if ASourceBytes > kAcpReplayMaxBytes then
       begin
         AErr := 'session history replay exceeds source byte limit';
         Exit(False);
@@ -85,22 +101,26 @@ begin
   Result := True;
 end;
 
-function AcpReplayMessages(const AMessages: array of TMessage;
-  const ALogicalRoot: string; out AUpdates: TAcpReplayUpdateArray;
-  out AErr: string): Boolean;
+function ProjectMessages(const AMessages: array of TMessage;
+  const ALogicalRoot: string; var ACumulativeUpdates: Integer;
+  var ACumulativeSourceBytes, ACumulativeEncodedBytes: Int64;
+  out AUpdates: TAcpReplayUpdateArray; out AErr: string): Boolean;
 var
-  I, J, N: Integer;
-  Bytes: Int64;
+  I, J, N, NewUpdateCount: Integer;
+  NewSourceBytes, NewEncodedBytes: Int64;
   M: TMessage;
   P: TPart;
   U, Kind: string;
   Updates: TAcpReplayUpdateArray;
 begin
+  Result := False;
   AUpdates := nil;
-  if not CheckHistory(AMessages, N, AErr) then Exit(False);
-  SetLength(Updates, N);
+  if not CheckHistory(AMessages, ACumulativeUpdates,
+    ACumulativeSourceBytes, NewUpdateCount, NewSourceBytes, AErr) then Exit;
+
+  SetLength(Updates, NewUpdateCount - ACumulativeUpdates);
   N := 0;
-  Bytes := 0;
+  NewEncodedBytes := ACumulativeEncodedBytes;
   for I := 0 to High(AMessages) do
   begin
     M := AMessages[I];
@@ -122,23 +142,85 @@ begin
         pkImage:
           U := AcpMessageChunkUpdate(Kind,
             '[image content omitted during session replay]', M.Id, M.Cancelled);
-      else
-        begin
-          AErr := 'session history replay has unsupported part';
-          Exit(False);
-        end;
       end;
-      Inc(Bytes, Length(U));
-      if Bytes > kAcpReplayMaxBytes then
+      Inc(NewEncodedBytes, Length(U));
+      if NewEncodedBytes > kAcpReplayMaxBytes then
       begin
         AErr := 'session history replay exceeds encoded byte limit';
-        Exit(False);
+        Exit;
       end;
       Updates[N] := U;
       Inc(N);
     end;
   end;
+
+  ACumulativeUpdates := NewUpdateCount;
+  ACumulativeSourceBytes := NewSourceBytes;
+  ACumulativeEncodedBytes := NewEncodedBytes;
   AUpdates := Updates;
+  Result := True;
+end;
+
+function AcpReplayMessages(const AMessages: array of TMessage;
+  const ALogicalRoot: string; out AUpdates: TAcpReplayUpdateArray;
+  out AErr: string): Boolean;
+var
+  UpdateCount: Integer;
+  SourceBytes, EncodedBytes: Int64;
+begin
+  AUpdates := nil;
+  UpdateCount := 0;
+  SourceBytes := 0;
+  EncodedBytes := 0;
+  Result := ProjectMessages(AMessages, ALogicalRoot, UpdateCount, SourceBytes,
+    EncodedBytes, AUpdates, AErr);
+end;
+
+function AcpReplayHistoryReader(const AReader: TSessionHistoryReader;
+  const ALogicalRoot: string; out AUpdates: TAcpReplayUpdateArray;
+  out AErr: string): Boolean;
+var
+  Cursor, NextCursor: string;
+  Messages: TSessionHistoryMessageList;
+  PageUpdates, AllUpdates: TAcpReplayUpdateArray;
+  UpdateCount, I, N: Integer;
+  SourceBytes, EncodedBytes: Int64;
+  More: Boolean;
+begin
+  Result := False;
+  AUpdates := nil;
+  AErr := '';
+  if AReader = nil then
+  begin
+    AErr := 'session history replay has no reader';
+    Exit;
+  end;
+
+  Cursor := '';
+  AllUpdates := nil;
+  UpdateCount := 0;
+  SourceBytes := 0;
+  EncodedBytes := 0;
+  repeat
+    if not AReader.ReadPage(Cursor, kSessionHistoryMaxPageMessages,
+      kSessionHistoryMaxPageBytes, Messages, NextCursor, More, AErr) then
+      Exit;
+    if More and ((Length(Messages) = 0) or (NextCursor = Cursor)) then
+    begin
+      AErr := 'session history replay page cursor did not advance';
+      Exit;
+    end;
+    if not ProjectMessages(Messages, ALogicalRoot, UpdateCount, SourceBytes,
+      EncodedBytes, PageUpdates, AErr) then
+      Exit;
+    N := Length(AllUpdates);
+    SetLength(AllUpdates, N + Length(PageUpdates));
+    for I := 0 to High(PageUpdates) do
+      AllUpdates[N + I] := PageUpdates[I];
+    Cursor := NextCursor;
+  until not More;
+
+  AUpdates := AllUpdates;
   Result := True;
 end;
 

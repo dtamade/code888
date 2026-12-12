@@ -441,10 +441,10 @@ function TAcpRuntimeHost.LoadSession(const AId, ACwd: string;
 var
   Sess: TSession;
   Rt: TRuntime;
-  Root, LId: string;
+  Root, LId, HistoryErr: string;
   Existing: TAcpSession;
   Updates: TAcpReplayUpdateArray;
-  Snap: TSessionSnapshot;
+  HistoryReader: TSessionHistoryReader;
   I: Integer;
 begin
   Result := False;
@@ -452,11 +452,21 @@ begin
   Existing := Find(AId);
   Sess := nil;
   Rt := nil;
+  HistoryReader := nil;
   try
     if Existing <> nil then
     begin
-      Snap := Existing.Sess.SnapshotOf('');
       Root := Existing.Rt.Assembly.ToolLogicalRoot;
+      if AReplayHistory then
+      begin
+        HistoryReader := OpenSessionHistoryReader(FHome,
+          Existing.Sess.WorkspaceKey, AId, HistoryErr);
+        if HistoryReader = nil then
+        begin
+          AErr := 'session load failed: ' + HistoryErr;
+          Exit;
+        end;
+      end;
     end
     else
     begin
@@ -464,7 +474,16 @@ begin
       if Root = '' then Root := '.';
       try
         Sess := LoadSessionByIdInWorkspace(FHome, EncodeWorkspaceKey(Root), AId);
-        Snap := Sess.SnapshotOf('');
+        if AReplayHistory then
+        begin
+          HistoryReader := OpenSessionHistoryReader(FHome, Sess.WorkspaceKey,
+            AId, HistoryErr);
+          if HistoryReader = nil then
+          begin
+            AErr := 'session load failed: ' + HistoryErr;
+            Exit;
+          end;
+        end;
         Rt := TRuntime.Create;
         SetupRuntime(Rt, Sess, Root);
         Root := Rt.Assembly.ToolLogicalRoot;
@@ -476,8 +495,8 @@ begin
         end;
       end;
     end;
-    if AReplayHistory and
-      not AcpReplayMessages(Snap.Messages, Root, Updates, AErr) then Exit;
+    if AReplayHistory and not AcpReplayHistoryReader(HistoryReader,
+      Root, Updates, AErr) then Exit;
     if Sess <> nil then
     begin
       if not AddSession(Sess, Rt, LId) then
@@ -494,6 +513,7 @@ begin
       for I := 0 to High(Updates) do FUpdateSink(AId, Updates[I]);
     Result := True;
   finally
+    HistoryReader.Free;
     Rt.Free;
     Sess.Free;
   end;

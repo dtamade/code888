@@ -399,3 +399,11 @@
 - **设计取舍**：借五仓持久语义投影、load 与 resume 分离、单点 attach policy、明确页预算、cursor 竞态门测；拒绝 raw-WAL 行分页、照搬外仓 wire、引入第二旁车/marker reducer/跨仓依赖。打开时固定 ≤64 MiB WAL 前缀；reader 持有 source views；页边按 ≤256 个消息与 ≤4 MiB payload 源字节解码；cursor 绑定 reader token，成功可重放，失败不推进。
 - **验证和限制**：compact 900 + 后续 append 1300 + rollback drop 100 得到 2100 条（m1401..m3500）；21 个 100-message 页身份连续，无重复/遗漏。测试覆盖打开后的追加隔离、foreign cursor、精确终页、oversized payload、预算上限与坏 message payload 延迟 fail-closed；reader 不改 meta、不建 events.idx。`make test-session` 在最终纯逻辑精简前 262/0/0 + 13/13 shard；最后修改只去掉无消费者的 source ordinal 存储，最终重建的 focused 门 1/0/0，包含新增 payload 腿。core hard gate 235 checked/0 missing；module graph 383 units，edges=3760。
 - **仍 OPEN**：该交付只是 session 前置 API，不承诺 ACP 端到端。ACP cursor 续读触发、每次 response 的 update completion、4096/4 MiB ACP 输出配额、Zed 长历史恢复尚未实现或验收。下一轮单独推进 ACP，不扩展到 diagnostics/plan。
+
+## R34 — ACP 完整长历史 load（2026-12-12）
+
+- **真源与原子性**：ACP `session/load` 通过 R33 reader 获取固定 WAL 前缀的完整语义 transcript，数组与 reader 入口共用投影；跨页累计 4096 updates / 4 MiB source / 4 MiB encoded，全部预检后公开结果并注册 fresh owner。后页失败零历史帧，resume 静默。复用说明与五仓取舍单源 `docs/ide/ACP.md`，无新 WAL/parser/fold 或 core 反哺。
+- **新增边界修正**：空持久会话尚无 WAL；有效 meta 显式提供两个整数零计数才允许空 reader。legacy meta 解析的默认零值不足以证明空历史，先有 0/1/0 红门再修复；非空/未知/缺字段/错类型均失败，读取不写 meta/WAL。facade 只透出既有页类型/预算，无迁移。
+- **有效负控**：2105 条在内存 2000+256 slack 内，无法独立证明旧截窗路径错误。补 2305 条夹具，旧 Snapshot host 精确只回 2000 条，最终生产 host 完整回放并续答。负控独立构建，无生产源码替换。真实 stdio 保留 2105 并加 2305，另有四类原子拒绝门。
+- **验收**：ACP 全套 33/0/0、session 聚焦 2/0/0；真实 stdio 18 场景及最后扩展历史组通过；test-only 页边工具身份断言最终1/0/0、窗外坏后页真实host拒绝通过。文档/CLI193/模块383/单源静态门RC=0，计数4368。真实 Zed 1.32.0 冷启动原帧 2105 updates → load `{}`，同线程续答 end_turn/UI 可见；UI核对历史尾部，全部身份/角色/顺序由原帧逐条验证。夹具从真实 seed 离线扩展，未宣称 2105 次实交互或长历史工具客户端全覆盖。证据 `docs/plans/verify/acp-history-r34.log` 和 `docs/plans/verify/zed-acp-long-history-20261212/README.md`。
+- **后继 I01a-m**：4097 updates 或 >4 MiB transcript 仍整体拒绝；ACP v1 load response 无 cursor，当前 Zed 使用完整 load 成功边界。后续需能力协商、固定快照生命周期、完成/重试/去重与旧客户端降级设计；本轮仅登记，尚无实现或客户端支持承诺。诊断/plan 视图独立。

@@ -9574,6 +9574,87 @@ begin
   end;
 end;
 
+procedure TestR34HistoryWithoutWal;
+var
+  Home, WKey, Dir, MetaBefore, Err, Cursor: string;
+  Sess: TSession;
+  Reader: TSessionHistoryReader;
+  Page: TMessageList;
+  More: Boolean;
+begin
+  Home := TempHome('code888-r34-empty-history-' + TempHomeSuffix());
+  WKey := EncodeWorkspaceKey('/ws/t13');
+  try
+    Sess := CreatePersistedSession(Home, '/ws/t13', 'r34empty');
+    Dir := Sess.PersistDir;
+    Sess.Free;
+    CheckFalse(Exists(PathJoin2(Dir, 'events.jsonl')),
+      'new empty session has no WAL yet');
+    MetaBefore := ReadFileText(PathJoin2(Dir, 'meta.json'));
+    Reader := OpenSessionHistoryReader(Home, WKey, 'r34empty', Err);
+    CheckTrue(Reader <> nil, 'known empty session opens without WAL: ' + Err);
+    try
+      if Reader <> nil then
+      begin
+        CheckTrue(Reader.ReadPage('', 256, 4 * 1024 * 1024,
+          Page, Cursor, More, Err), 'empty page succeeds: ' + Err);
+        CheckEqual(Int64(0), Int64(Length(Page)), 'empty session has no messages');
+        CheckFalse(More, 'empty session is terminal');
+      end;
+    finally
+      Reader.Free;
+    end;
+    CheckEqual(MetaBefore, ReadFileText(PathJoin2(Dir, 'meta.json')),
+      'empty history does not rewrite metadata');
+    CheckFalse(Exists(PathJoin2(Dir, 'events.jsonl')),
+      'empty history does not create WAL');
+
+    Sess := LoadSession(Home, WKey, 'r34empty');
+    try
+      Sess.RecordMessage(MakeTextMessage('must-exist', mrUser, 'persisted'),
+        'r34-test');
+      Sess.FlushPersist;
+    finally
+      Sess.Free;
+    end;
+    CheckTrue(DeleteFile(PathJoin2(Dir, 'events.jsonl')),
+      'fixture removes the nonempty WAL');
+    Reader := OpenSessionHistoryReader(Home, WKey, 'r34empty', Err);
+    try
+      CheckTrue(Reader = nil, 'nonempty session with missing WAL fails closed');
+      CheckTrue(Pos('missing WAL', Err) > 0, 'missing history is distinguished');
+    finally
+      Reader.Free;
+    end;
+    Reader := OpenSessionHistoryReader(Home, WKey, 'r34unknown', Err);
+    try
+      CheckTrue(Reader = nil, 'unknown session is not an empty transcript');
+    finally
+      Reader.Free;
+    end;
+    WriteFileText(PathJoin2(Dir, 'meta.json'), '{}');
+    Reader := OpenSessionHistoryReader(Home, WKey, 'r34empty', Err);
+    try
+      CheckTrue(Reader = nil, 'missing counts cannot prove empty history');
+    finally
+      Reader.Free;
+    end;
+    WriteFileText(PathJoin2(Dir, 'meta.json'),
+      '{"event_count":"0","message_count":0}');
+    Reader := OpenSessionHistoryReader(Home, WKey, 'r34empty', Err);
+    try
+      CheckTrue(Reader = nil, 'noninteger counts cannot prove empty history');
+    finally
+      Reader.Free;
+    end;
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 { marker 交错：compact 留后缀 / rollback 留前缀可把最终窗口移到视图窗
   任意位置（含早已滑出「尾 2256」的头段），窗口化必须仍与全量折叠同解。 }
 procedure TestT13WindowMarkerEquivalence;
@@ -11119,6 +11200,7 @@ begin
   T.Test('T-11 fold valid envelope bad msg line no', @TestT11FoldValidEnvelopeBadMsgLineNo);
   T.Test('T-13 window boundary matrix', @TestT13WindowBoundaryMatrix);
   T.Test('R33 semantic history pages', @TestR33SemanticHistoryPages);
+  T.Test('R34 history without WAL', @TestR34HistoryWithoutWal);
   T.Test('T-13 window marker equivalence', @TestT13WindowMarkerEquivalence);
   T.Test('T-13 window bad payload boundary', @TestT13WindowBadPayloadBoundary);
   T.Test('T-12 replay index fast open', @TestT12ReplayIndexFastOpen);

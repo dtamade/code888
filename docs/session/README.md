@@ -143,7 +143,9 @@ end;
 
 ### 3.4 完整历史页（R33 前置能力）
 
-`OpenSessionHistoryReader` 面向需要超过内存 2000 条消息窗的只读调用方。reader 打开时固定 `events.jsonl` 的字节前缀，按同一 compact/rollback reducer 生成完整存活 transcript；`ReadPage` 再按消息数和 payload 源字节预算解码。每页上限为 256 条和 4 MiB，cursor 只属于对应 reader，失败不会推进 cursor。此接口为 ACP `session/load` 多页接入的 session 层基础，ACP 编排另行验收。
+`OpenSessionHistoryReader` 面向需要超过内存 2000 条消息窗的只读调用方。reader 打开时固定 `events.jsonl` 的字节前缀，按同一 compact/rollback reducer 生成完整存活 transcript；`ReadPage` 再按消息数和 payload 源字节预算解码。每页上限为 256 条和 4 MiB，cursor 只属于对应 reader，失败不会推进 cursor。ACP `session/load` 已在 R34 使用该 reader 完整预检全部页面；全局 replay 预算与响应边界见 [`../ide/ACP.md`](../ide/ACP.md)。新建空会话尚无 WAL 时，meta 中两个显式整数计数均为 0 才能读出空页；缺失/损坏 meta 或非空会话丢失 WAL 会失败。读取保持零写盘，既有配置和存储格式可直接使用。
+
+复用归属：session facade 导出 `TSessionHistoryMessageList`、`kSessionHistoryMaxPageMessages` 和 `kSessionHistoryMaxPageBytes`；调用方使用这些同源页类型/常量，并持有 reader 至全部页面消费完成。新增显示端可复用此入口，ACP 的全量预检和 wire 投影归 ACP 模块。
 
 ## 4. 典型用法
 

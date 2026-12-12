@@ -92,6 +92,7 @@ code888.acp.replay	code888.acp.protocol	baseline	-
 code888.acp.replay	code888.acp.toolresult	baseline	-
 code888.acp.replay	code888.protocol.types	baseline	-
 code888.acp.replay	code888.protocol.validate	baseline	-
+code888.acp.replay	code888.session	baseline	-
 code888.acp.toolresult	code888.acp.protocol	baseline	-
 code888.acp.toolresult	code888.protocol.codec	baseline	-
 code888.acp.toolresult	code888.protocol.filechanges	baseline	-

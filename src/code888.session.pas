@@ -43,6 +43,11 @@ type
   TSessionLoadStats = code888.session.core.TSessionLoadStats;
   TSession = code888.session.core.TSession;
   TSessionHistoryReader = code888.session.core.TSessionHistoryReader;
+  TSessionHistoryMessageList = code888.session.core.TSessionHistoryMessageList;
+
+const
+  kSessionHistoryMaxPageMessages = code888.session.core.kSessionHistoryMaxPageMessages;
+  kSessionHistoryMaxPageBytes = code888.session.core.kSessionHistoryMaxPageBytes;
 
 // —— 三字段投影（P2 presence窄化：server.presence唯一入口，经门面取id/title/updated）——
 type

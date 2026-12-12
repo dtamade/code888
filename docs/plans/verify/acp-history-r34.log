@@ -1,0 +1,77 @@
+# R34 / I01a-l — ACP complete semantic-history load
+
+## Baseline, environment, ownership
+
+- Baseline HEAD: 43bcf2e9 (R33 session reader), based on main 70cde0a9.
+- Worktree: /home/dtamade/projects/code888/.worktrees/r34-acp-history-20261212
+- Branch: task/r34-acp-history-20261212, created 2026-12-12 15:31:25 +0800.
+- Compiler: Free Pascal 3.3.1-19195-gebfc7485b1-dirty, x86_64 Linux; flags -MObjFPC -Sh -O1 -gl -Sg.
+- Core: /home/dtamade/projects/nextPas/core at 70a0d258b32172aa0bcb6aa0ec63a5ec655e7a0c, main clean, ahead/behind origin/main 0/0. check-core: 235 checked (119 units + 116 symbols), missing 0. Advisory recorded revision remains 29afb32fbeee6a8fd7976f49d2c92e199353071f; core-record was not run.
+- Main and R33 worktrees were read-only and clean at inspection. All source and document edits belong to this R34 worktree. No core changes, network model calls, merge, push, or worktree removal.
+
+## Delivered behavior
+
+The host opens R33's fixed semantic-history reader, reuses the existing message/tool/diff projection, and accumulates all pages locally. Page caps remain 256 messages / 4 MiB payload. Global caps remain 4096 updates / 4 MiB source fields / 4 MiB encoded update objects. Only complete success publishes the update array, admits a fresh owner, sends history updates, and returns the original ACP v1 result {}. Any later-page error rejects the entire load before its first historical update. Resume attaches silently and does not open a replay reader.
+
+The session facade exports the existing page type and constants. New persisted empty sessions have metadata without a WAL: the reader accepts this only when valid metadata explicitly contains integer event_count=0 and message_count=0. Missing, malformed, absent-count, wrong-type-count, or nonzero-count metadata cannot establish empty history. The existing-WAL snapshot path remains unchanged. No storage/config/CLI/wire migration.
+
+## Failure-first and corrective evidence
+
+1. Early replay run: 6 passed / 2 failed / 0 skipped. A message id without parts bypassed source budgeting; the source-budget fixture also used invalid raw JSON metadata. Check the id immediately, and generate valid metadata. Subsequent replay filter: 9/0/0.
+2. First production stdio run: two failures. Oversized message now fails earlier in the reader with `session history: message exceeds page byte budget`, so the old test's `limit` substring was updated to `budget`. An empty closed/reloaded session has no events.jsonl, exposing the empty-reader prerequisite. Corrected production stdio run: 18 scenarios passed / 0 failed / 0 skipped.
+3. Final missing-WAL review found legacy meta parsing defaults absent counts to zero. Added assertions before the fix: `R34 history without WAL` 0 passed / 1 failed / 0 skipped, exact failure `missing counts cannot prove empty history`. The final factory inspects both raw JSON integer values explicitly. Same test after correction: 1/0/0, including valid empty metadata, no writes/WAL creation, nonempty missing WAL, unknown session, absent counts, and noninteger counts. R33 semantic-history regression: 1/0/0.
+4. Negative control uses HEAD's old acp.host source in build/r34-negative/src with separate lib/bin output directories; production source was never replaced. The compile log explicitly selected build/r34-negative/src/code888.acp.host.pas. Initial 2105-message success did not distinguish the old path because the window trims only beyond its slack threshold; its 4097-update refusal then failed because the old host accepted the truncated window. The first wrapper expected an earlier mismatch and exited 1, revealing a test-size gap.
+5. Corrected same-input negative/positive control (2305 messages): old host reports `long-history replay mismatch at 0: expected 2305 updates, got 2000`; final production host preserves every id/role/text and accepts the post-load prompt. Wrapper exit 0. The committed stdio history group now covers both 2105 and 2305 messages.
+
+Old host SHA256: d77c6ad11364f0d9e4a8bf267811efe4296fcca9bfe97b0c6439528643712901
+Production host SHA256 throughout control: 763568cc0ac3502424810730b0abf69656a52d143249d6e29f6318bc1c43daf7
+
+## Commands and accepted results
+
+Run from the R34 worktree with W=$PWD and NEXTPAS_CORE=/home/dtamade/projects/nextPas/core. Absolute binary targets are required; an early relative make target reused an old binary and is excluded from accepted evidence.
+
+- `make NEXTPAS_CORE=... "$W/build/bin/test_session"` and `build/bin/test_session --filter='R34 history without WAL'`: build exit 0, 1 passed / 0 failed / 0 skipped after the strict metadata fix.
+- `build/bin/test_session --filter='R33 semantic history pages'`: 1 passed / 0 failed / 0 skipped at the same final session source state. R33's earlier full 262-test suite remains historical prerequisite evidence; this task uses affected-scope validation and does not claim a fresh full session run.
+- `make NEXTPAS_CORE=... "$W/build/bin/test_acp" && build/bin/test_acp`: full ACP suite 33 passed / 0 failed / 0 skipped. Includes all five reader tests: ordered 2105 messages, cross-page source budget, cross-page encoded budget, exact 4096 updates accepted and 4097 rejected, and a malformed payload after 256 valid messages returning zero output. Existing exact encoded limit and one-byte-over assertions remain covered, as does oversized id/no parts source budgeting.
+- `python3 -m py_compile scripts/check_acp.py && make NEXTPAS_CORE=... check-acp`: exit 0; actual production CLI rebuilt, check-core 235/0, all 18 stdio scenarios passed / 0 failed / 0 skipped after the strict missing-WAL fix. check-acp runs production stdio tests; the full ACP unit suite above is a separate command.
+- Final affected history-group invocation through Python runpy: 2105 + 2305 message identity/role/text continuity, success-response ordering, unchanged WAL/meta, post-load prompt, and all four refusal variants passed. Refusal variants cover 4097 updates, cross-page source >4 MiB, encoded escaping >4 MiB, and malformed payload; each asserts -32602, zero updates, no unexpected request, unregistered fresh runtime on prompt (-32603), and unchanged WAL. Other unchanged stdio scenarios reuse the successful 18-scenario run.
+- Negative control runpy invocation calls `scenario_load_long_history(2305, verify_rejections=False)` against the separately compiled old host and final production binary. Observed old-path failure and final-path success as above, exit 0.
+- Real Zed 1.32.0: one cold-start/load/continue flow passed / 0 failed / 0 skipped. Raw frames contain all 2105 ordered same-session history updates before load {}, then a same-session prompt/end_turn/reply. UI displays the restored tail and continued reply. Full provenance, hashes, procedure and limitations: zed-acp-long-history-20261212/README.md. The final no-WAL guard affects a separate branch from this existing-WAL client fixture; no redundant client rerun was needed.
+
+Compiler diagnostics include existing core nested-comment warnings, private reader constructor warning inherited from R33, deprecated environment symbols, and existing session warnings/notes; accepted builds have no errors. No suppressions added.
+
+## Design, scope and successor
+
+Five-repository comparison and accepted/rejected designs are maintained in docs/ide/ACP.md. ACP v1 LoadSessionResponse has no continuation cursor. The chosen boundary is internal pagination followed by the existing ordered updates and {} response. No v2 replay_complete, raw-WAL parser, second fold, extra sidecar, or external-repository dependency.
+
+No new generic algorithm warrants a core module: the change is ACP policy/projection orchestration over the existing session reader. Array and reader projection share one implementation; the session facade owns the reusable page aliases and caps.
+
+I01a-l completes budget-bounded full load. I01a-m records the remaining measured boundary: 4097 updates or >4 MiB transcript still rejects as a whole. Negotiated continuation, old-client compatibility, snapshot lifetime, retries and deduplication require a separate design before implementation. Long mixed-tool client histories, above-budget real-client recovery, explicit 64 MiB/writer-contention fixtures and all-client coverage are not claimed. Transport loss can still truncate transmission after successful preflight; clients use the successful load response as completion.
+
+## Static closeout
+
+Final document/dependency/count gates and source fingerprints are appended after their accepted run. Generated count: 4368 entries (previous 4362 + five ACP tests + one session test). Module allowlist: 383 units, 3761 edges, 3756 rows, 12 semantic entries.
+
+Final test-only review extended the existing reader continuity test with a tool call at message 256 and its result at message 257, retaining all 2105 text assertions. The first fixture combined a text part with mrTool, which ACP correctly rejected (0/1/0); the fixture was corrected to a separate tool-only message. The stdio malformed-payload fixture now contains 2305 messages with corruption at message 257, outside the retained tail. This makes the actual host reach reader page 2 before rejecting; no production changes were required. A final focused rerun passed (1/0/0) and the actual stdio history group passed with the outside-window malformed payload; earlier full-suite/other-scenario results remain valid for unchanged production paths.
+
+Final source/test SHA256:
+763568cc0ac3502424810730b0abf69656a52d143249d6e29f6318bc1c43daf7  src/code888.acp.host.pas
+d04f0f37f1391d33b2a9097bb42c2f3f6452b71320fa6d8357ed617495ffadca  src/code888.acp.replay.pas
+cf093c33f45b3dd225fc1d9265e7f4fcccb5b8c96c3f32473b76a79a8d11c2ee  src/code888.session.core.pas
+d646f5688df1a3a298d496adba3470d883a946d813c4a72c4d87644a586acfff  src/code888.session.pas
+ca39a97143f226601b5d48cc0af24fa7fd3a7914ca01b59e7059c5d61830ba31  tests/server/test_acp.lpr
+d902b4546a810712dc0f1f46c2a671a902931e7d3cfc8ed28991c7d57090050a  tests/session/test_session.lpr
+d062805432a6f6694e2bfe584ee74a9683dc88057f039eafbc2b2377386f0ebf  scripts/check_acp.py
+Final production binary SHA256: c89dbf952a2f47669c41618c0ad6394dc7fe40e201290b8ff25fcf635c11bef8
+
+Final static closeout accepted (exit 0):
+`make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core docs-check check-docs-truth check-cli-contract check-cli-docs check-modules check-duplication && git diff --check`
+- docs-check: relative links valid; generated entries 4368; TUI 75 suites and editor 129 ids/63 cards consistent.
+- check-docs-truth: PASS.
+- check-cli-contract: 193 items consistent, PASS; existing production binary fingerprint matched and compilation was skipped correctly.
+- check-cli-docs: zero drift and two expected negative controls red, PASS.
+- check-modules: 383 units, clean app RTL/TC-DEP directions; allowlist freshness 3761 edges / 3756 rows / 12 semantic exceptions, PASS. Its six graph tests and four closure-admission tests passed; printed absent-unit/injected-generation errors are expected negative fixtures.
+- check-duplication: single-source checks PASS.
+- git diff --check: exit 0.
+
+Final documentation-only evidence/count/status updates preserve the verified source fingerprints, link topology, API and test registrations. No full-project test or release gate is claimed for this affected-module delivery. Owned temporary Zed data and negative-build artifacts were removed after archive byte checks; branches and worktrees remain intact.

@@ -18,6 +18,8 @@ uses
   code888.protocol.filechanges,
   code888.acp.toolresult,
   code888.acp.replay,
+  code888.session,
+  test_daemon_fixture,
   code888.acp.protocol;
 
 var
@@ -471,6 +473,271 @@ begin
   M[0].Parts[0].Text := M[0].Parts[0].Text + 'x';
   CheckFalse(AcpReplayMessages(M, '/work', U, Err), 'one byte over encoded limit');
   CheckEqual(0, Length(U), 'encoded overflow atomically clears replay');
+  M[0] := MakeMessage(StringOfChar('i', kAcpReplayMaxBytes + 1), mrUser, []);
+  CheckFalse(AcpReplayMessages(M, '/work', U, Err),
+    'message identity bytes count toward the source limit even without parts');
+  CheckEqual(0, Length(U), 'identity-byte rejection exposes no updates');
+  CheckTrue(Pos('source byte limit', Err) > 0,
+    'identity-byte rejection reports the source budget');
+end;
+
+procedure TestReplayHistoryPages;
+const
+  MessageTotal = 2105;
+var
+  Home, Root, WKey, Err: string;
+  Sess: TSession;
+  Reader: TSessionHistoryReader;
+  Msg: TMessage;
+  Updates: TAcpReplayUpdateArray;
+  Doc: IJsonDocument;
+  I, N: Integer;
+begin
+  Home := TestTempHome('acp-history-pages');
+  Root := '/ws/acp-history-pages';
+  WKey := EncodeWorkspaceKey(Root);
+  Sess := TSession.Create('r34historypages', Root);
+  try
+    Sess.EnablePersist(Home, WKey);
+    for I := 1 to MessageTotal do
+    begin
+      if I = kSessionHistoryMaxPageMessages then
+      begin
+        Sess.RecordMessage(MakeMessage('r34-page-use', mrAssistant,
+          [MakeToolUsePart(MakeToolCall('r34-page-call', 'ReadFile',
+            '{"path":"README.md"}', tsCompleted))]), 'r34-test');
+        Sess.RecordMessage(MakeMessage('r34-page-result', mrTool,
+          [MakeToolResultPart(MakeToolResultOkText('r34-page-call',
+            'page-boundary-result'))]), 'r34-test');
+      end;
+      Msg := MakeTextMessage('history-' + IntToStr(I), mrUser,
+        'message-' + IntToStr(I));
+      Sess.RecordMessage(Msg, 'r34-test');
+    end;
+    Sess.FlushPersist;
+  finally
+    Sess.Free;
+  end;
+
+  Reader := OpenSessionHistoryReader(Home, WKey, 'r34historypages', Err);
+  CheckTrue(Reader <> nil, 'long history reader opens: ' + Err);
+  try
+    CheckTrue(AcpReplayHistoryReader(Reader, Root, Updates, Err),
+      'long transcript replays across pages: ' + Err);
+    CheckEqual(MessageTotal + 2, Length(Updates),
+      'all messages beyond the retained window are projected');
+    CheckTrue(Length(Updates) > kSessionHistoryMaxPageMessages,
+      'replay exceeds one bounded page');
+    if Length(Updates) = MessageTotal + 2 then
+      for I := 0 to MessageTotal - 1 do
+      begin
+        N := I;
+        if I >= kSessionHistoryMaxPageMessages - 1 then Inc(N, 2);
+        Doc := JsonParse(Updates[N]);
+        CheckEqual('history-' + IntToStr(I + 1),
+          Doc.Root.ObjectGet('messageId').AsStr.ToString,
+          'message identity remains continuous across page boundaries');
+        CheckEqual('message-' + IntToStr(I + 1),
+          Doc.Root.ObjectGet('content').ObjectGet('text').AsStr.ToString,
+          'message text remains ordered across page boundaries');
+      end;
+    Doc := JsonParse(Updates[kSessionHistoryMaxPageMessages - 1]);
+    CheckEqual('tool_call', Doc.Root.ObjectGet('sessionUpdate').AsStr.ToString,
+      'last message of first page preserves tool call');
+    CheckEqual('r34-page-call', Doc.Root.ObjectGet('toolCallId').AsStr.ToString,
+      'tool call has committed identity');
+    Doc := JsonParse(Updates[kSessionHistoryMaxPageMessages]);
+    CheckEqual('tool_call_update', Doc.Root.ObjectGet('sessionUpdate').AsStr.ToString,
+      'first message of next page preserves tool result');
+    CheckEqual('r34-page-call', Doc.Root.ObjectGet('toolCallId').AsStr.ToString,
+      'cross-page tool result remains associated');
+    CheckEqual('completed', Doc.Root.ObjectGet('status').AsStr.ToString,
+      'cross-page tool result preserves completion');
+  finally
+    Reader.Free;
+    TestTempRelease(Home);
+  end;
+end;
+
+procedure TestReplayHistorySourceBudgetAcrossPages;
+var
+  Home, Root, WKey, Err: string;
+  Sess: TSession;
+  Reader: TSessionHistoryReader;
+  Msg: TMessage;
+  Updates: TAcpReplayUpdateArray;
+  I: Integer;
+begin
+  Home := TestTempHome('acp-history-source-budget');
+  Root := '/ws/acp-history-source-budget';
+  WKey := EncodeWorkspaceKey(Root);
+  Sess := TSession.Create('r34sourcebudget', Root);
+  try
+    Sess.EnablePersist(Home, WKey);
+    for I := 1 to 3 do
+    begin
+      Msg := MakeTextMessage('source-' + IntToStr(I), mrUser, 'text');
+      Msg.Parts[0].Metadata := '{"blob":"' + StringOfChar('m',
+        (kAcpReplayMaxBytes div 3) + 100) + '"}';
+      Sess.RecordMessage(Msg, 'r34-test');
+    end;
+    Sess.FlushPersist;
+  finally
+    Sess.Free;
+  end;
+
+  Reader := OpenSessionHistoryReader(Home, WKey, 'r34sourcebudget', Err);
+  CheckTrue(Reader <> nil, 'source budget history reader opens: ' + Err);
+  try
+    CheckFalse(AcpReplayHistoryReader(Reader, Root, Updates, Err),
+      'source field limit applies cumulatively across reader pages');
+    CheckEqual(0, Length(Updates), 'source budget failure returns no partial replay');
+    CheckTrue(Pos('source byte limit', Err) > 0,
+      'source budget failure is distinguished');
+  finally
+    Reader.Free;
+    TestTempRelease(Home);
+  end;
+end;
+
+procedure TestReplayHistoryEncodedBudgetAcrossPages;
+var
+  Home, Root, WKey, Err: string;
+  Sess: TSession;
+  Reader: TSessionHistoryReader;
+  Msg: TMessage;
+  Updates: TAcpReplayUpdateArray;
+  I: Integer;
+begin
+  Home := TestTempHome('acp-history-encoded-budget');
+  Root := '/ws/acp-history-encoded-budget';
+  WKey := EncodeWorkspaceKey(Root);
+  Sess := TSession.Create('r34encodedbudget', Root);
+  try
+    Sess.EnablePersist(Home, WKey);
+    for I := 1 to 2 do
+    begin
+      Msg := MakeTextMessage('encoded-' + IntToStr(I), mrUser,
+        StringOfChar('"', 1100000));
+      Sess.RecordMessage(Msg, 'r34-test');
+    end;
+    Sess.FlushPersist;
+  finally
+    Sess.Free;
+  end;
+
+  Reader := OpenSessionHistoryReader(Home, WKey, 'r34encodedbudget', Err);
+  CheckTrue(Reader <> nil, 'encoded budget history reader opens: ' + Err);
+  try
+    CheckFalse(AcpReplayHistoryReader(Reader, Root, Updates, Err),
+      'encoded update limit applies cumulatively across reader pages');
+    CheckEqual(0, Length(Updates), 'encoded budget failure returns no partial replay');
+    CheckTrue(Pos('encoded byte limit', Err) > 0,
+      'encoded budget failure is distinguished');
+  finally
+    Reader.Free;
+    TestTempRelease(Home);
+  end;
+end;
+
+procedure TestReplayHistoryUpdateBudgetAcrossPages;
+const
+  MaxUpdates = kAcpReplayMaxUpdates;
+var
+  Home, Root, WKey, Err: string;
+  Sess: TSession;
+  Reader: TSessionHistoryReader;
+  Msg: TMessage;
+  Updates: TAcpReplayUpdateArray;
+  I: Integer;
+begin
+  Home := TestTempHome('acp-history-update-budget');
+  Root := '/ws/acp-history-update-budget';
+  WKey := EncodeWorkspaceKey(Root);
+  Sess := TSession.Create('r34updatebudget', Root);
+  try
+    Sess.EnablePersist(Home, WKey);
+    for I := 1 to MaxUpdates do
+    begin
+      Msg := MakeTextMessage('update-' + IntToStr(I), mrUser, 'x');
+      Sess.RecordMessage(Msg, 'r34-test');
+    end;
+    Sess.FlushPersist;
+
+    Reader := OpenSessionHistoryReader(Home, WKey, 'r34updatebudget', Err);
+    CheckTrue(Reader <> nil, 'exact update budget reader opens: ' + Err);
+    try
+      CheckTrue(AcpReplayHistoryReader(Reader, Root, Updates, Err),
+        'exact global update budget accepted across pages: ' + Err);
+      CheckEqual(MaxUpdates, Length(Updates),
+        'all exact-limit updates are preserved');
+    finally
+      Reader.Free;
+    end;
+
+    Msg := MakeTextMessage('update-overflow', mrUser, 'x');
+    Sess.RecordMessage(Msg, 'r34-test');
+    Sess.FlushPersist;
+    Reader := OpenSessionHistoryReader(Home, WKey, 'r34updatebudget', Err);
+    CheckTrue(Reader <> nil, 'overflow update budget reader opens: ' + Err);
+    try
+      CheckFalse(AcpReplayHistoryReader(Reader, Root, Updates, Err),
+        'global update limit applies cumulatively across pages');
+      CheckEqual(0, Length(Updates),
+        'update budget failure returns no partial replay');
+      CheckTrue(Pos('update limit', Err) > 0,
+        'update budget failure is distinguished');
+    finally
+      Reader.Free;
+    end;
+  finally
+    Sess.Free;
+    TestTempRelease(Home);
+  end;
+end;
+
+procedure TestReplayHistoryLaterPageFailure;
+const
+  ValidMessages = 256;
+var
+  Home, Root, WKey, Err: string;
+  Sess: TSession;
+  Reader: TSessionHistoryReader;
+  Msg: TMessage;
+  Updates: TAcpReplayUpdateArray;
+  I: Integer;
+begin
+  Home := TestTempHome('acp-history-late-page');
+  Root := '/ws/acp-history-late-page';
+  WKey := EncodeWorkspaceKey(Root);
+  Sess := TSession.Create('r34latepage', Root);
+  try
+    Sess.EnablePersist(Home, WKey);
+    for I := 1 to ValidMessages do
+    begin
+      Msg := MakeTextMessage('valid-' + IntToStr(I), mrUser, 'valid');
+      Sess.RecordMessage(Msg, 'r34-test');
+    end;
+    Sess.AppendEvent(MakeEvent('r34-bad-page', '2026-12-12T00:00:00Z',
+      'r34-test', EK_MESSAGE_APPENDED,
+      '{"id":"bad-page","role":"wizard","parts":[{"kind":"text","text":"bad"}]}'));
+    Sess.FlushPersist;
+  finally
+    Sess.Free;
+  end;
+
+  Reader := OpenSessionHistoryReader(Home, WKey, 'r34latepage', Err);
+  CheckTrue(Reader <> nil, 'later-page fixture reader opens: ' + Err);
+  try
+    CheckFalse(AcpReplayHistoryReader(Reader, Root, Updates, Err),
+      'a corrupt later page rejects the complete replay');
+    CheckEqual(0, Length(Updates), 'later-page failure exposes no earlier updates');
+    CheckTrue(Pos('bad message payload', Err) > 0,
+      'later-page failure preserves the page decode error');
+  finally
+    Reader.Free;
+    TestTempRelease(Home);
+  end;
 end;
 
 procedure TestLoadBusyGuard;
@@ -1315,6 +1582,11 @@ begin
   T.Test('replay message order and cancellation', @TestReplayMessageOrder);
   T.Test('replay empty and invalid history', @TestReplayEmptyAndInvalid);
   T.Test('replay budgets', @TestReplayBudget);
+  T.Test('replay semantic history pages', @TestReplayHistoryPages);
+  T.Test('replay history source budget across pages', @TestReplayHistorySourceBudgetAcrossPages);
+  T.Test('replay history encoded budget across pages', @TestReplayHistoryEncodedBudgetAcrossPages);
+  T.Test('replay history update budget across pages', @TestReplayHistoryUpdateBudgetAcrossPages);
+  T.Test('replay history later page failure is atomic', @TestReplayHistoryLaterPageFailure);
   T.Test('session/load busy guard', @TestLoadBusyGuard);
   T.Test('session/load replays and resume stays silent', @TestLoadReplaysButResumeSilent);
   T.Test('prompt golden', @TestPromptGolden);
@@ -1326,5 +1598,9 @@ begin
   T.Test('cancel during permission', @TestCancelDuringPermission);
   T.Test('cancel other session keeps permission', @TestCancelOtherSessionPermission);
   if not T.Run then
+  begin
+    TestTempCleanup;
     Halt(1);
+  end;
+  TestTempCleanup;
 end.

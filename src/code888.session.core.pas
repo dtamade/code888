@@ -79,6 +79,8 @@ const
   kSessionHistoryMaxPageBytes = 4 * 1024 * 1024;
 
 type
+  TSessionHistoryMessageList = code888.session.pure.TMessageList;
+
   { Owns one immutable WAL prefix. Payload views stay valid until Free;
     returned messages own their data and page cursors are reader-local. }
   TSessionHistoryReader = class
@@ -90,7 +92,7 @@ type
     constructor CreateSnapshot(const APath: string);
   public
     function ReadPage(const ACursor: string; AMaxMessages, AMaxPayloadBytes: Integer;
-      out AMessages: TMessageList; out ANextCursor: string;
+      out AMessages: TSessionHistoryMessageList; out ANextCursor: string;
       out AMore: Boolean; out AErr: string): Boolean;
   end;
 
@@ -692,6 +694,13 @@ var
   Outcome: TSessionFoldOutcome;
 begin
   inherited Create;
+  if APath = '' then
+  begin
+    FText := '';
+    FToken := UuidV7MonotonicRaw.ToStringNoDash;
+    FHistory := nil;
+    Exit;
+  end;
   { Cooperate with the existing WAL writer without creating any lock file.
     The captured initial size excludes later append-only writes. }
   if FileExists(APath + '.lock') then
@@ -738,6 +747,11 @@ end;
 
 function OpenSessionHistoryReader(const AHome, AWorkspaceKey, ASessionId: string;
   out AErr: string): TSessionHistoryReader;
+var
+  EventsPath, MetaText: string;
+  Meta: TSessionMeta;
+  Doc: IJsonDocument;
+  Root, EventsValue, MessagesValue: TJsonValue;
 begin
   Result := nil;
   AErr := '';
@@ -748,15 +762,32 @@ begin
     Exit;
   end;
   try
-    Result := TSessionHistoryReader.CreateSnapshot(PathJoin2(
-      SessionPersistPath(AHome, AWorkspaceKey, ASessionId), 'events.jsonl'));
+    EventsPath := PathJoin2(SessionPersistPath(AHome, AWorkspaceKey,
+      ASessionId), 'events.jsonl');
+    if Exists(EventsPath) then
+      Result := TSessionHistoryReader.CreateSnapshot(EventsPath)
+    else
+    begin
+      MetaText := ReadFileText(PathJoin2(SessionPersistPath(AHome,
+        AWorkspaceKey, ASessionId), 'meta.json'));
+      if not TryMetaFromJSON(MetaText, Meta, AErr) then Exit;
+      Doc := JsonParse(MetaText);
+      Root := Doc.Root;
+      EventsValue := Root.ObjectGet('event_count');
+      MessagesValue := Root.ObjectGet('message_count');
+      if (EventsValue.Kind = jnkInt) and (EventsValue.AsInt = 0) and
+        (MessagesValue.Kind = jnkInt) and (MessagesValue.AsInt = 0) then
+        Result := TSessionHistoryReader.CreateSnapshot('')
+      else
+        AErr := 'session history: missing WAL for nonempty or unknown session';
+    end;
   except
     on E: Exception do AErr := E.Message;
   end;
 end;
 
 function TSessionHistoryReader.ReadPage(const ACursor: string;
-  AMaxMessages, AMaxPayloadBytes: Integer; out AMessages: TMessageList;
+  AMaxMessages, AMaxPayloadBytes: Integer; out AMessages: TSessionHistoryMessageList;
   out ANextCursor: string; out AMore: Boolean; out AErr: string): Boolean;
 var
   Prefix, PosText, DecodeErr: string;

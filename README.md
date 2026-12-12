@@ -17,6 +17,8 @@ nextpas.core.* = 唯一底层能力
 3. 关键设计对照 **codex · opencode · grok-build · deepseek-harness · t3code** 择优  
 4. **按模块开发**（一模块一边界一门测；Phase 只是验收打包）
 
+**编辑器接入**：`code888 acp` 支持 ACP v1 完整历史恢复；内部语义分页与全量预检保持消息顺序，Zed 1.32.0 已验证 2105 条历史冷启动及续答。单次 load 共享 4096 updates / 4 MiB 源字段与编码对象上限；具体边界见 [ACP 契约](docs/ide/ACP.md)。
+
 ## Quickstart（0.3.0）
 
 **Linux x86_64 一条命令**（引导层做平台检测、下载、SHA256+minisign 验签、安装到 `~/.local`；只打印 PATH 提示）：
