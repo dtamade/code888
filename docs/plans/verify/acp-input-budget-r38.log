@@ -1,0 +1,62 @@
+# R38 — ACP input frame and pending-byte budget
+
+## Baseline and frozen contract
+
+- Worktree: `.worktrees/r38-acp-input-budget-20261213`, branch `task/r38-acp-input-budget-20261213`, baseline `9661329c27e771f70b524e8222a5a7624ff820b6`.
+- Core checkout: `/home/dtamade/projects/nextPas/core` at `ddc5fe71ccbbdeeb43f153202085241e9d907d7f`, source clean; `origin/main` contains `platform_console_read`, `nextpas.core.bytes.TBytesBuilder`, and `BytesToString`.
+- Frozen design: 4 MiB raw frame cap (exclude LF, include CR in CRLF); 16 MiB sum of accepted prompt/load/resume raw frame bytes until terminal response write completes; preserve R37's 128-job cap. A frame over 4 MiB produces stderr diagnostic and process exit 2. Aggregate admission overflow returns `-32000` before job/session/executor admission. Full design and five-repository comparison: `docs/ide/ACP.md`, “ACP 输入帧与请求载荷字节预算”.
+
+## Design-stage checks
+
+Command: `make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core check-core docs-check && git diff --check`
+
+Result: exit 0. `check-core` checked 239 capabilities, 0 missing; `docs-check` generated test count 4383 and reported all relative links valid; `git diff --check` clean at that stage.
+
+## RED — old protocol implementation
+
+Command:
+
+```sh
+make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core \
+  /home/dtamade/projects/code888/.worktrees/r38-acp-input-budget-20261213/build/bin/test_acp
+timeout 180 /home/dtamade/projects/code888/.worktrees/r38-acp-input-budget-20261213/build/bin/test_acp
+```
+
+The initial direct target compile needed `make dirs` to create the worktree-local `build/lib`; after that, compilation succeeded. The test process returned 1 as expected: **48 passed / 2 failed / 0 skipped**. Both failures point at the missing budgets:
+
+- `R38 input frame byte cap`: the direct `HandleLine` path accepted a frame of 4 MiB + 1.
+- `R38 pending request byte cap`: four 3.5 MiB requests plus a 2 MiB request were all admitted (expected 4 queued, actual 5); the final request exceeded 16 MiB by one byte.
+
+The pending-byte test also checks cancellation followed by reuse of the full 16 MiB budget; this path remains red until the byte ledger exists.
+
+## RED — old production stdio reader
+
+`make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core code888` succeeded. `scripts/check_acp.py::scenario_input_frame_budget` was called against that built CLI through `runpy`; Python syntax was checked with `ast.parse`.
+
+Result: **expected red**. Exact 4 MiB LF and CRLF frames, coalesced short frames, and a valid EOF-terminated frame passed their assertions. Both over-limit cases were accepted by the old `ReadLn` reader and returned an initialize response: complete LF frame, `rc=0`, 297 stdout bytes, empty stderr; EOF without LF, `rc=0`, 297 stdout bytes, empty stderr. Expected behavior is `rc=2`, empty stdout, and a frame diagnostic.
+
+## Final implementation and verification
+
+### Implementation
+
+- `src/code888.cli.acpops.pas` replaces `ReadLn` with a private 4 KiB chunk reader backed by core `platform_console_read`, `TBytesBuilder`, and `BytesToString`. It retains unread suffix bytes, counts raw frame bytes before LF (including CR in CRLF), enforces the limit before append, accepts a valid EOF-terminated final frame, and preserves fatal stderr/exit-2 behavior for over-limit input.
+- `src/code888.acp.protocol.pas` charges prompt/load/resume jobs against a shared 16 MiB ledger under the jobs mutex. Jobs own their payload and closures capture only the job. `EndJob` clears payload and refunds bytes after the terminal response path, including response-write failure. `HandleLine` rejects an explicit `AFrameBytes` value below `Length(ALine)` before whitespace scanning or parsing.
+- Final boundary review found Windows `ReadFile` reports a closed stdin pipe as `ERROR_BROKEN_PIPE`, mapped by core to `PLATFORM_ERR_PIPE`. The reader now captures the portable/raw error through `nextpas.core.platform.error` and treats this mapped pipe error as EOF; other read errors remain fatal. The unit and symbols are registered in `scripts/core-required-symbols.txt`, and the dependency in `scripts/module-allowlist.txt`. No core source changed.
+
+### Final verification
+
+- `make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core code888`: exit 0; FPC compiled the production CLI. The build reported existing `nextpas.core.settings.inc` nested-comment warnings and the existing deprecated `TToolContext` warning.
+- `PYTHONUNBUFFERED=1 make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core check-acp`: exit 0; all **20/20** real-stdio scenarios passed, including exact 4 MiB LF/CRLF, coalesced frames, legal EOF frame, LF/CRLF/EOF over-limit frames, and an over-limit no-LF frame while stdin remained open.
+- `make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core "$PWD/build/bin/test_acp" && timeout 300 "$PWD/build/bin/test_acp"`: exit 0; **53 passed / 0 failed / 0 skipped**, including the `AFrameBytes` under-report rejection.
+- A fresh `make code888` dependency gate checked **242 core capabilities / 0 missing** against `/home/dtamade/projects/nextPas/core` at `ddc5fe71ccbbdeeb43f153202085241e9d907d7f`; source remained clean. The three additional registered requirements are the `nextpas.core.platform.error` unit, `platform_error_capture_last`, and `PLATFORM_ERR_PIPE`.
+- Test registration generator reports `light_targets=29 light_binaries=130 ttest_entries=4388`; `docs/testing.md` is synchronized to 4388.
+- Final scoped static run `make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core check-core docs-check check-docs-truth check-cli-contract check-cli-docs check-modules && git diff --check`: exit 0; core **242 checked / 0 missing**, CLI contract **193 consistent**, module graph **383 units / 3766 edges / 3761 rows / 12 semantic edges**, generated test registration **4388**, relative links and documentation truth passed.
+- `check-duplication` also passed in the R38 combined static run; that run completed in 429 seconds. The subsequent targeted static run above refreshed core/docs/CLI/module results after the final error-facade dependency registration.
+- Final documentation-only tail check `make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core docs-check check-docs-truth && git diff --check`: exit 0; generated registration remained **4388**, links and state checks passed.
+- Windows runtime execution is unavailable in this Linux environment; the Windows EOF branch is source-verified and compiled only for the current Linux target.
+
+## Follow-up candidate: ACP JSON parser node-allocation budget
+
+R38 bounds an ACP raw frame to 4 MiB. Core `nextpas.core.json.parser.TJsonDocument.Parse` computes `LEstimate := UInt32(AInput.Len div 4)` and allocates `LEstimate * SizeOf(TJsonNode)` for its node array. `SizeOf(TJsonNode)` is **40 bytes** in the current FPC build, so a sparse 4 MiB frame can request an initial node array of about **40 MiB**. Core also has a 512 nesting-depth limit and a 16 MiB input limit; neither bounds this sparse-frame node-array estimate below the ACP frame maximum. This is a source-derived allocation request, not a measured process-RSS peak.
+
+The next candidate is I01a-p: measure parser allocation with the core allocator, decide a node/byte budget and failure contract, then perform the required five-repository comparison. Any core implementation requires an independent core worktree and must land on `origin/main` before code888 consumes it. The candidate remains unfrozen; this round made no core change.

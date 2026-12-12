@@ -98,7 +98,7 @@ var
   GCaptured: TStringArray;
   GCaptureMu: INativeMutex;
   GDrainDone, GDrainWarning, GWriteEntered, GWriteRelease: IEvent;
-  GBlockedWriteId: Integer;
+  GBlockedWriteId, GFailWriteId: Integer;
 
 procedure CaptureLine(const ALine: string);
 begin
@@ -115,6 +115,9 @@ begin
     GWriteEntered.SetEvent;
     GWriteRelease.Wait;
   end;
+  if (GFailWriteId <> 0) and
+    (Pos('"id":' + IntToStr(GFailWriteId) + ',', ALine) > 0) then
+    raise ECore.Create('ACP test writer failure');
 end;
 
 procedure CaptureDrainWarning(const ALine: string);
@@ -2179,6 +2182,314 @@ begin
   CheckEqual(Int64(0), Int64(Doc.Root.ObjectGet('content').ArrayLen), 'zero applications zero content');
 end;
 
+const
+  kTestAcpFrameBytes = 4 * 1024 * 1024;
+  kTestAcpPendingBytes = 16 * 1024 * 1024;
+
+function PadAcpFrame(const AJson: string; const ASize: SizeInt): string;
+begin
+  CheckTrue(ASize >= Length(AJson), 'padded ACP frame size covers JSON');
+  SetLength(Result, ASize);
+  Move(AJson[1], Result[1], Length(AJson));
+  if ASize > Length(AJson) then
+    FillChar(Result[Length(AJson) + 1], ASize - Length(AJson), Ord(' '));
+end;
+
+function PromptFrame(const AId: Integer): string;
+begin
+  Result := '{"jsonrpc":"2.0","id":' + IntToStr(AId) +
+    ',"method":"session/prompt","params":{"sessionId":"sess-1",' +
+    '"prompt":[{"type":"text","text":"x"}]}}';
+end;
+
+procedure TestInputFrameByteLimit;
+var H: TFakeHost; S: TAcpServer; Line: string; Raised: Boolean;
+  Before: Integer;
+begin
+  ResetCapture;
+  H := TFakeHost.Create;
+  S := TAcpServer.Create(H, @CaptureLine);
+  try
+    Line := PadAcpFrame('{"jsonrpc":"2.0","id":801,"method":"initialize",' +
+      '"params":{"protocolVersion":1}}', kTestAcpFrameBytes);
+    CheckEqual(kTestAcpFrameBytes, Length(Line), 'exact frame size');
+    S.HandleLine(Line);
+    CheckEqual(1, CapturedCount, 'frame at byte cap is accepted');
+
+    Line := PadAcpFrame('{"jsonrpc":"2.0","id":802,"method":"initialize",' +
+      '"params":{"protocolVersion":1}}', kTestAcpFrameBytes + 1);
+    Before := CapturedCount;
+    Raised := False;
+    try
+      S.HandleLine(Line);
+    except
+      on E: TObject do Raised := True;
+    end;
+    CheckTrue(Raised, 'one-byte-over frame is rejected before JSON response');
+    CheckEqual(Before, CapturedCount, 'oversized frame emits no JSON-RPC response');
+
+    Line := '{"jsonrpc":"2.0","id":803,"method":"initialize",' +
+      '"params":{"protocolVersion":1}}';
+    Before := CapturedCount;
+    Raised := False;
+    try
+      S.HandleLine(Line, 1);
+    except
+      on E: TObject do Raised := True;
+    end;
+    CheckTrue(Raised, 'reported frame byte count cannot be smaller than the line');
+    CheckEqual(Before, CapturedCount, 'under-reported frame emits no JSON-RPC response');
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestPendingRequestByteBudget;
+var H: TFakeHost; S: TAcpServer; Manual: TManualExecutor;
+  Executor: IAcpExecutor; Line: string;
+  procedure RunCase(const AFinalBytes: SizeInt; const AAccept: Boolean);
+  var J: Integer; D: IJsonDocument;
+  begin
+    ResetCapture;
+    H := TFakeHost.Create;
+    Manual := TManualExecutor.Create;
+    Executor := Manual;
+    S := TAcpServer.Create(H, @CaptureLine, Executor);
+    try
+      for J := 0 to 3 do
+      begin
+        Line := PadAcpFrame(PromptFrame(810 + J), 7 * 1024 * 1024 div 2);
+        S.HandleLine(Line);
+        Line := '';
+      end;
+      Line := PadAcpFrame(PromptFrame(814), AFinalBytes);
+      S.HandleLine(Line);
+      Line := '';
+      if AAccept then
+      begin
+        CheckEqual(5, Manual.PendingCount,
+          'exact total request-byte budget is admitted');
+        CheckEqual(kTestAcpPendingBytes, 4 * (7 * 1024 * 1024 div 2) + AFinalBytes,
+          'exact total request-byte calculation');
+      end
+      else
+      begin
+        CheckEqual(4, Manual.PendingCount,
+          'one-byte-over total request-byte budget reserves no job');
+        D := LastJson;
+        CheckEqual(Int64(-32000), D.Root.ObjectGet('error').ObjectGet('code').AsInt,
+          'one-byte-over total request-byte budget returns busy');
+      end;
+      if not AAccept then
+        S.CancelActive;
+      while Manual.PendingCount > 0 do Manual.RunNext;
+      CheckTrue(S.WaitIdle(0), 'pending byte-budget jobs settle cleanly');
+
+      for J := 0 to 3 do
+      begin
+        Line := PadAcpFrame(PromptFrame(820 + J), kTestAcpFrameBytes);
+        S.HandleLine(Line);
+        Line := '';
+        CheckEqual(J + 1, Manual.PendingCount,
+          'released byte budget admits exact-cap frames after cancellation');
+      end;
+      Line := PadAcpFrame(PromptFrame(824), 128);
+      S.HandleLine(Line);
+      Line := '';
+      CheckEqual(4, Manual.PendingCount,
+        'exact-cap queued bytes reject the next request without reserving it');
+      D := LastJson;
+      CheckEqual(Int64(-32000), D.Root.ObjectGet('error').ObjectGet('code').AsInt,
+        'exact-cap retry queue rejects additional bytes');
+      S.CancelActive;
+      while Manual.PendingCount > 0 do Manual.RunNext;
+      CheckTrue(S.WaitIdle(0), 'released-cap retry jobs settle cleanly');
+    finally
+      while Manual.PendingCount > 0 do Manual.RunNext;
+      S.Free;
+      Executor := nil;
+    end;
+  end;
+begin
+  RunCase(2 * 1024 * 1024, True);
+  RunCase(2 * 1024 * 1024 + 1, False);
+end;
+
+procedure TestRequestByteBudgetFailureCleanup;
+var
+  H: TFakeHost;
+  S: TAcpServer;
+  Executor: IAcpExecutor;
+  Line: string;
+  I: Integer;
+  D: IJsonDocument;
+begin
+  ResetCapture;
+  H := TFakeHost.Create;
+  Executor := TRejectExecutor.Create;
+  S := TAcpServer.Create(H, @CaptureLine, Executor);
+  try
+    for I := 0 to 4 do
+    begin
+      Line := '{"jsonrpc":"2.0","id":' + IntToStr(840 + I) +
+        ',"method":"session/load","params":{"sessionId":"sess-1"}}';
+      S.HandleLine(Line, kTestAcpFrameBytes);
+      D := LastJson;
+      CheckEqual(Int64(-32603), D.Root.ObjectGet('error').ObjectGet('code').AsInt,
+        'submit failure settles after reserving full frame charge');
+      CheckTrue(S.WaitIdle(0), 'submit failure releases its byte charge');
+    end;
+  finally
+    S.Free;
+    Executor := nil;
+  end;
+
+  ResetCapture;
+  H := TFakeHost.Create;
+  S := TAcpServer.Create(H, @CaptureLine);
+  try
+    for I := 0 to 4 do
+    begin
+      Line := '{"jsonrpc":"2.0","id":' + IntToStr(850 + I) +
+        ',"method":"session/load","params":{"sessionId":"sess-1",' +
+        '"cwd":"throw"}}';
+      S.HandleLine(Line, kTestAcpFrameBytes);
+      D := LastJson;
+      CheckEqual(Int64(-32603), D.Root.ObjectGet('error').ObjectGet('code').AsInt,
+        'host failure settles after reserving full frame charge');
+      CheckTrue(S.WaitIdle(0), 'host failure releases its byte charge');
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TestPendingRequestBudgetResponseBarrier;
+var
+  H: TFakeHost;
+  S: TAcpServer;
+  Pool, Runner: IThreadPool;
+  Executor: IAcpExecutor;
+  Line, ResponseLine: string;
+  Submitted: IEvent;
+  I: Integer;
+  D: IJsonDocument;
+begin
+  ResetCapture;
+  GWriteEntered := Event(True);
+  GWriteRelease := Event(True);
+  GBlockedWriteId := 830;
+  Pool := ThreadPool(1);
+  Runner := ThreadPool(1);
+  Submitted := Event(True);
+  Executor := TPoolExecutor.Create(Pool);
+  H := TFakeHost.Create;
+  S := TAcpServer.Create(H, @CaptureLine, Executor);
+  try
+    Line := PadAcpFrame(PromptFrame(830), kTestAcpFrameBytes);
+    S.HandleLine(Line, kTestAcpFrameBytes);
+    Line := '';
+    CheckTrue(GWriteEntered.WaitTimeout(5000000000),
+      'first terminal response reaches blocked writer');
+
+    for I := 831 to 833 do
+    begin
+      Line := PadAcpFrame(PromptFrame(I), kTestAcpFrameBytes);
+      S.HandleLine(Line, kTestAcpFrameBytes);
+      Line := '';
+    end;
+    Line := PadAcpFrame(PromptFrame(834), 128);
+    Runner.Submit(procedure
+      begin
+        S.HandleLine(Line, 128);
+        Submitted.SetEvent;
+      end);
+    CheckFalse(Submitted.WaitTimeout(100000000),
+      'byte-budget rejection waits only for terminal response writer');
+
+    GWriteRelease.SetEvent;
+    CheckTrue(Submitted.WaitTimeout(5000000000),
+      'rejected request response finishes after writer release');
+    ResponseLine := '';
+    CheckTrue(WaitForResult(834, 0, 5000, ResponseLine),
+      'busy response is written for byte-budget rejection');
+    D := JsonParse(ResponseLine);
+    CheckEqual(Int64(-32000), D.Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'response barrier retains full request byte charge');
+
+    CheckTrue(S.WaitIdle(10000), 'all queued charged jobs complete after writer release');
+    Line := PadAcpFrame(PromptFrame(835), kTestAcpFrameBytes);
+    S.HandleLine(Line, kTestAcpFrameBytes);
+    Line := '';
+    CheckTrue(S.WaitIdle(10000), 'released response budget admits a full-cap retry');
+  finally
+    GWriteRelease.SetEvent;
+    Runner.Shutdown;
+    if S <> nil then
+      S.Drain(0, 0);
+    Pool.Shutdown;
+    S.Free;
+    GBlockedWriteId := 0;
+    Executor := nil;
+  end;
+end;
+
+procedure TestPendingRequestBudgetWriteFailure;
+var
+  H: TFakeHost;
+  S: TAcpServer;
+  Manual: TManualExecutor;
+  Executor: IAcpExecutor;
+  Line: string;
+  I: Integer;
+  Raised: Boolean;
+  D: IJsonDocument;
+begin
+  ResetCapture;
+  GFailWriteId := 860;
+  H := TFakeHost.Create;
+  Manual := TManualExecutor.Create;
+  Executor := Manual;
+  S := TAcpServer.Create(H, @CaptureLine, Executor);
+  try
+    Line := PadAcpFrame(PromptFrame(860), kTestAcpFrameBytes);
+    S.HandleLine(Line, kTestAcpFrameBytes);
+    Line := '';
+    Raised := False;
+    try
+      Manual.RunNext;
+    except
+      on E: TObject do Raised := True;
+    end;
+    CheckTrue(Raised, 'terminal response writer failure propagates');
+    CheckTrue(S.WaitIdle(0), 'response writer failure settles the job');
+    GFailWriteId := 0;
+
+    for I := 0 to 3 do
+    begin
+      Line := PadAcpFrame(PromptFrame(861 + I), kTestAcpFrameBytes);
+      S.HandleLine(Line, kTestAcpFrameBytes);
+      Line := '';
+    end;
+    CheckEqual(4, Manual.PendingCount,
+      'response writer failure returns its full byte charge');
+    Line := PadAcpFrame(PromptFrame(865), 128);
+    S.HandleLine(Line, 128);
+    Line := '';
+    D := LastJson;
+    CheckEqual(Int64(-32000), D.Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'returned writer-failure charge restores exact queue capacity');
+    S.CancelActive;
+    while Manual.PendingCount > 0 do Manual.RunNext;
+    CheckTrue(S.WaitIdle(0), 'retry queue settles after write failure');
+  finally
+    GFailWriteId := 0;
+    while Manual.PendingCount > 0 do Manual.RunNext;
+    S.Free;
+    Executor := nil;
+  end;
+end;
+
 procedure TestToolResultBudget;
 var Doc: IJsonDocument; Facts, RawItem, Many: string; I: Integer;
 begin
@@ -2222,6 +2533,11 @@ begin
   T.Test('tool result incomplete facts', @TestToolResultIncomplete);
   T.Test('tool result workspace boundary', @TestToolResultPathBoundary);
   T.Test('tool result invalid facts', @TestToolResultInvalidFacts);
+  T.Test('R38 input frame byte cap', @TestInputFrameByteLimit);
+  T.Test('R38 pending request byte cap', @TestPendingRequestByteBudget);
+  T.Test('R38 submit and host failure release byte charge', @TestRequestByteBudgetFailureCleanup);
+  T.Test('R38 response write retains byte charge', @TestPendingRequestBudgetResponseBarrier);
+  T.Test('R38 response write failure releases byte charge', @TestPendingRequestBudgetWriteFailure);
   T.Test('tool result snapshot budgets', @TestToolResultBudget);
   T.Test('queued cancellation owns accepted jobs only', @TestQueuedCancelOwnership);
   T.Test('initialize golden', @TestInitializeGolden);

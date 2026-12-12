@@ -435,3 +435,11 @@
 - **后继I01a-o**：源码CliAcp的ReadLn整行、HandleLine全串JsonParse、闭包保留prompt/load参数缺输入/累计排队字节帽；128任务数仍无法推出内存字节上限。记录源码风险，未宣称实测OOM。下一轮五仓/core现货及同读取入口超长/未换行/累计队列失败门先行，预算/回收语义确定后再实现；v2、主动翻页、diagnostics/plan独立。
 
 - **最终收口**：EOF同锁后ACP48/0/0及stdio两组2/0/0；此前完整18场景和Zed正常恢复沿稳定范围复用。docs/truth/CLI193/modules383与3763边、图门6/0/0+闭包4/0/0均RC0，生成4383。源码、测试、证据、文档同次本地提交；worktree与分支保留，无合并/推送。
+
+## 2026-12-13 R38 / I01a-o ACP 输入帧与未完成请求字节预算（DONE）
+
+- **冻结契约**：单帧 4 MiB 原始字节（LF 不计，CRLF 的 CR 计入）；EOF 前无 LF 的完整末帧合法。超帽在 stdio 读取时 fatal，stderr 诊断、退出码 2，不解析截断帧、不重同步。prompt/load/resume 共用 16 MiB 未完成请求额度，和 128 job 帽独立；同一 jobs 锁内准入，超额返回 `-32000`。job 持有 prompt/cwd，`EndJob` 在终响应成功或失败后清载荷并恰好还账。此额度不等于进程 RSS 硬帽。
+- **实现与复用**：ACP私有4KiB读取器复用 core `platform_console_read`、`TBytesBuilder`、`BytesToString`，保留 chunk 后缀并在追加前检查帧帽；Windows closed-pipe 的 `PLATFORM_ERR_PIPE` 经 `platform_error_capture_last` 识别为 EOF。core 能力与 app 依赖已登记，core main 未修改。显式 `HandleLine(AFrameBytes)` 不得低报实际行长度。
+- **五仓选择**：codex 的业务累计拒绝、opencode 的解析前检查、grok-build/t3code 的分块后缀各按真实入口借鉴；拒绝将通知淘汰语义用于已接收请求；deepseek-harness SDK 内部帧帽未核实，保持 N/A。完整检出版本、源码事实与理由以 `docs/ide/ACP.md` 为唯一主源。
+- **证据**：初版旧实现 ACP 48/2/0、真实 stdio 超帧 rc=0；低报回归先红52/1/0。最终 `test_acp` **53/0/0**，真实 `make check-acp` **20/20**，包括保持 stdin 打开的无 LF 超限即时退出；core **242 checked / 0 missing**，CLI契约193一致，模块图383/3766/3761/12，生成计数4388。最终文档/link门和 `git diff --check` 通过。Windows runtime 未实测。细节见 `docs/plans/verify/acp-input-budget-r38.log`。
+- **后继候选 I01a-p**：core `TJsonDocument.Parse` 按 `AInput.Len div 4` 预分配 `TJsonNode` 数组；当前 `SizeOf(TJsonNode)=40`，稀疏4MiB ACP帧可请求约40MiB节点数组。已有512深度与16MiB输入帽未将该估算限制到 ACP 最大帧内。该数组申请量由源码和 `SizeOf` 得出，进程RSS峰值尚未测。下一轮先使用 core allocator 量化稀疏/密集输入，再做五仓对照和预算API设计；如需修改 core，必须在独立 worktree 完成、通过自测并先落 `origin/main`。当前只登记候选，不冻结设计或实现。

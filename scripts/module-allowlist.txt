@@ -167,9 +167,12 @@ code888.cli.acpops	code888.acp.protocol	baseline	-
 code888.cli.acpops	code888.config	baseline	-
 code888.cli.acpops	code888.runtime.pool	baseline	-
 code888.cli.acpops	nextpas.core.base	baseline	-
+code888.cli.acpops	nextpas.core.bytes	baseline	-
 code888.cli.acpops	nextpas.core.exception	baseline	-
 code888.cli.acpops	nextpas.core.json	baseline	-
 code888.cli.acpops	nextpas.core.json.value	baseline	-
+code888.cli.acpops	nextpas.core.platform.console	baseline	-
+code888.cli.acpops	nextpas.core.platform.error	baseline	-
 code888.cli.acpops	nextpas.core.thread.intf	baseline	-
 code888.cli.analyze	code888.cli.base	baseline	-
 code888.cli.analyze	code888.cli.format	baseline	-

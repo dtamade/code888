@@ -82,6 +82,8 @@ type
   public
     SessionId, RequestIdJson, RequestKey: string;
     Kind: TAcpJobKind;
+    FrameBytes: SizeUInt;
+    PayloadText, PayloadCwd: string;
     HostReleased: Boolean;
     Control: IAcpRequestControl;
     function CancelEvent: IEvent;
@@ -107,12 +109,14 @@ type
     FActivePromptJob: TAcpRequestJob;
     FPermissionTimeoutMs: Int64;
     FJobsActive: Integer;
+    FJobsBytes: SizeUInt;
     FStopping: Boolean;
     FJobs: array of TAcpRequestJob;
     FIdleEvent: IEvent;
     procedure WriteLine(const ALine: string);
     function BeginJob(const ASessionId, AReqIdJson: string; AKind: TAcpJobKind;
-      out AJob: TAcpRequestJob; out ACode: Integer; out AErr: string): Boolean;
+      const AFrameBytes: SizeUInt; out AJob: TAcpRequestJob;
+      out ACode: Integer; out AErr: string): Boolean;
     procedure BeginShutdown;
     function ReleaseSession(AJob: TAcpRequestJob): Boolean;
     procedure CancelJobsLocked(const ASessionId: string);
@@ -120,18 +124,19 @@ type
     procedure EndJob(AJob: TAcpRequestJob);
     function RequestPending(const AKey: string): Boolean;
     function SessionBusy(const ASessionId: string): Boolean;
-    procedure RunPromptJob(AJob: TAcpRequestJob; const AText, AReqIdJson: string);
-    procedure SubmitPromptJob(const ASessionId, AText, AReqIdJson: string);
+    procedure RunPromptJob(AJob: TAcpRequestJob);
+    procedure SubmitPromptJob(const ASessionId, AText, AReqIdJson: string;
+      const AFrameBytes: SizeUInt);
     procedure SubmitLoadJob(const ASessionId, ACwd, AReqIdJson: string;
-      AReplay: Boolean);
-    procedure RunLoadJob(AJob: TAcpRequestJob; const ACwd: string);
+      const AFrameBytes: SizeUInt; AReplay: Boolean);
+    procedure RunLoadJob(AJob: TAcpRequestJob);
     procedure CancelRequest(const AKey: string);
     procedure HandleClientResponse(const ADoc: IJsonDocument);
     procedure WritePermissionRequest(const AReqId: Int64;
       const ASessionId, AToolName, AReason: string);
     procedure EmitUpdate(const AText: string);
     function HandleRequest(const ADoc: IJsonDocument; const AIdJson: string;
-      const AMethod: string): Boolean;
+      const AMethod: string; const AFrameBytes: SizeUInt): Boolean;
     procedure WriteResult(const AIdJson, AResultJson: string);
     procedure WriteError(const AIdJson: string; ACode: Integer;
       const AMessage: string);
@@ -142,8 +147,12 @@ type
     constructor Create(const AHost: IAcpHost; const AWrite: TAcpWriteProc;
       const AExecutor: IAcpExecutor = nil);
     destructor Destroy; override;
-    { Feed one JSON line. Returns False only when the line is empty/EOF. }
-    function HandleLine(const ALine: string): Boolean;
+    { Feed one LF-delimited JSON frame. AFrameBytes counts bytes before LF
+      (including CR in CRLF); zero derives the line byte count. A nonzero
+      count cannot under-report ALine. Oversized or inconsistent input raises.
+      Returns False only for empty input. }
+    function HandleLine(const ALine: string;
+      const AFrameBytes: SizeUInt = 0): Boolean;
     { Bounded observation of all queued requests and response writes. }
     function WaitIdle(const ATimeoutMs: Int64): Boolean;
     { EOF closes admission after a grace period, then joins all jobs. The
@@ -176,6 +185,8 @@ function NewAcpRequestControl: IAcpRequestControl;
 
 const
   kAcpMaxPendingJobs = 128;
+  kAcpMaxFrameBytes = 4 * 1024 * 1024;
+  kAcpMaxPendingRequestBytes = 16 * 1024 * 1024;
 
 { Advisory display vocabulary shared by permission requests and tool calls. }
 function AcpToolKind(const AToolName: string): string;
@@ -393,8 +404,8 @@ begin
 end;
 
 function TAcpServer.BeginJob(const ASessionId, AReqIdJson: string;
-  AKind: TAcpJobKind; out AJob: TAcpRequestJob;
-  out ACode: Integer; out AErr: string): Boolean;
+  AKind: TAcpJobKind; const AFrameBytes: SizeUInt;
+  out AJob: TAcpRequestJob; out ACode: Integer; out AErr: string): Boolean;
 var
   I: Integer;
   Key: string;
@@ -412,7 +423,9 @@ begin
       AErr := 'request id must be a string or integer';
     end
     else if FJobsActive >= kAcpMaxPendingJobs then
-      AErr := 'request queue limit reached';
+      AErr := 'request queue limit reached'
+    else if AFrameBytes > kAcpMaxPendingRequestBytes - FJobsBytes then
+      AErr := 'request queue byte limit reached';
     if AErr <> '' then Exit(False);
     for I := 0 to High(FJobs) do
     begin
@@ -435,6 +448,7 @@ begin
       AJob.RequestIdJson := AReqIdJson;
       AJob.RequestKey := Key;
       AJob.Kind := AKind;
+      AJob.FrameBytes := AFrameBytes;
       AJob.Control := NewAcpRequestControl;
       SetLength(FJobs, Length(FJobs) + 1);
     except
@@ -444,6 +458,7 @@ begin
     end;
     FJobs[High(FJobs)] := AJob;
     Inc(FJobsActive);
+    Inc(FJobsBytes, AFrameBytes);
     FIdleEvent.Reset;
     Result := True;
   finally
@@ -465,20 +480,29 @@ begin
 end;
 
 procedure TAcpServer.EndJob(AJob: TAcpRequestJob);
-var I, J: Integer;
+var I, J: Integer; Found: Boolean;
 begin
   FJobsMu.Acquire;
   try
+    Found := False;
     for I := 0 to High(FJobs) do
       if FJobs[I] = AJob then
       begin
         for J := I to High(FJobs) - 1 do FJobs[J] := FJobs[J + 1];
         SetLength(FJobs, Length(FJobs) - 1);
+        Found := True;
         Break;
       end;
-    AJob.Free;
-    Dec(FJobsActive);
-    if FJobsActive = 0 then FIdleEvent.SetEvent;
+    if Found then
+    begin
+      Dec(FJobsBytes, AJob.FrameBytes);
+      AJob.FrameBytes := 0;
+      AJob.PayloadText := '';
+      AJob.PayloadCwd := '';
+      AJob.Free;
+      Dec(FJobsActive);
+      if FJobsActive = 0 then FIdleEvent.SetEvent;
+    end;
   finally
     FJobsMu.Release;
   end;
@@ -841,8 +865,7 @@ begin
   end;
 end;
 
-procedure TAcpServer.RunPromptJob(AJob: TAcpRequestJob;
-  const AText, AReqIdJson: string);
+procedure TAcpServer.RunPromptJob(AJob: TAcpRequestJob);
 var
   Stop, Err: string;
   Ok, Stopped: Boolean;
@@ -866,7 +889,8 @@ begin
         Stop := 'cancelled';
       end
       else
-        Ok := FHost.Prompt(AJob.SessionId, AText, @EmitUpdate, AJob.CancelEvent, Stop, Err);
+        Ok := FHost.Prompt(AJob.SessionId, AJob.PayloadText, @EmitUpdate,
+          AJob.CancelEvent, Stop, Err);
     finally
       FUpdateSessionId := '';
       if ReleaseSession(AJob) and Ok then
@@ -881,10 +905,10 @@ begin
       B.BeginObject;
       B.Key('stopReason'); B.Str(Stop);
       B.EndObject;
-      WriteResult(AReqIdJson, B.ToString);
+      WriteResult(AJob.RequestIdJson, B.ToString);
     end
     else
-      WriteError(AReqIdJson, -32603, Err);
+      WriteError(AJob.RequestIdJson, -32603, Err);
   finally
     { EOF drain includes writing the response, so the server stays alive. }
     EndJob(AJob);
@@ -892,26 +916,28 @@ begin
 end;
 
 procedure TAcpServer.SubmitPromptJob(const ASessionId, AText,
-  AReqIdJson: string);
+  AReqIdJson: string; const AFrameBytes: SizeUInt);
 var
   Job: TAcpJobProc;
   PromptJob: TAcpRequestJob;
   Code: Integer;
   Err: string;
 begin
-  if not BeginJob(ASessionId, AReqIdJson, ajPrompt, PromptJob, Code, Err) then
+  if not BeginJob(ASessionId, AReqIdJson, ajPrompt, AFrameBytes,
+    PromptJob, Code, Err) then
   begin
     WriteError(AReqIdJson, Code, Err);
     Exit;
   end;
+  PromptJob.PayloadText := AText;
   if FExecutor = nil then
   begin
-    RunPromptJob(PromptJob, AText, AReqIdJson);
+    RunPromptJob(PromptJob);
     Exit;
   end;
   Job := procedure
     begin
-      RunPromptJob(PromptJob, AText, AReqIdJson);
+      RunPromptJob(PromptJob);
     end;
   try
     FExecutor.Submit(Job);
@@ -922,7 +948,7 @@ begin
   end;
 end;
 
-procedure TAcpServer.RunLoadJob(AJob: TAcpRequestJob; const ACwd: string);
+procedure TAcpServer.RunLoadJob(AJob: TAcpRequestJob);
 var
   Ok: Boolean;
   Err: string;
@@ -935,8 +961,8 @@ begin
     try
       try
         if not AJob.CancelEvent.IsSet then
-          Ok := FHost.LoadSession(AJob.SessionId, ACwd, AJob.Kind = ajLoad,
-            AJob.Control, Err);
+          Ok := FHost.LoadSession(AJob.SessionId, AJob.PayloadCwd,
+            AJob.Kind = ajLoad, AJob.Control, Err);
       except
         on E: TObject do
         begin
@@ -959,7 +985,7 @@ begin
 end;
 
 procedure TAcpServer.SubmitLoadJob(const ASessionId, ACwd, AReqIdJson: string;
-  AReplay: Boolean);
+  const AFrameBytes: SizeUInt; AReplay: Boolean);
 var
   Job: TAcpRequestJob;
   Proc: TAcpJobProc;
@@ -968,19 +994,21 @@ var
   Err: string;
 begin
   if AReplay then Kind := ajLoad else Kind := ajResume;
-  if not BeginJob(ASessionId, AReqIdJson, Kind, Job, Code, Err) then
+  if not BeginJob(ASessionId, AReqIdJson, Kind, AFrameBytes,
+    Job, Code, Err) then
   begin
     WriteError(AReqIdJson, Code, Err);
     Exit;
   end;
+  Job.PayloadCwd := ACwd;
   if FExecutor = nil then
   begin
-    RunLoadJob(Job, ACwd);
+    RunLoadJob(Job);
     Exit;
   end;
   Proc := procedure
     begin
-      RunLoadJob(Job, ACwd);
+      RunLoadJob(Job);
     end;
   try
     FExecutor.Submit(Proc);
@@ -1053,7 +1081,8 @@ begin
 end;
 
 function TAcpServer.HandleRequest(const ADoc: IJsonDocument;
-  const AIdJson: string; const AMethod: string): Boolean;
+  const AIdJson: string; const AMethod: string;
+  const AFrameBytes: SizeUInt): Boolean;
 var
   Id, Cwd, Text, Err: string;
   B: IJsonBuilder;
@@ -1123,7 +1152,8 @@ begin
       WriteError(AIdJson, -32000, 'session is busy; wait for the pending request');
       Exit;
     end;
-    SubmitLoadJob(Id, Cwd, AIdJson, AMethod = 'session/load');
+    SubmitLoadJob(Id, Cwd, AIdJson, AFrameBytes,
+      AMethod = 'session/load');
     Exit;
   end;
 
@@ -1174,7 +1204,7 @@ begin
       WriteError(AIdJson, -32602, 'prompt text is required');
       Exit;
     end;
-    SubmitPromptJob(Id, Text, AIdJson);
+    SubmitPromptJob(Id, Text, AIdJson, AFrameBytes);
     Exit;
   end;
 
@@ -1197,13 +1227,22 @@ begin
   WriteError(AIdJson, -32601, 'method not found: ' + AMethod);
 end;
 
-function TAcpServer.HandleLine(const ALine: string): Boolean;
+function TAcpServer.HandleLine(const ALine: string;
+  const AFrameBytes: SizeUInt): Boolean;
 var
   Doc: IJsonDocument;
   Root, IdV, MethodV: TJsonValue;
   IdJson, Method: string;
+  FrameBytes: SizeUInt;
 begin
   Result := False;
+  FrameBytes := AFrameBytes;
+  if FrameBytes = 0 then
+    FrameBytes := SizeUInt(Length(ALine))
+  else if FrameBytes < SizeUInt(Length(ALine)) then
+    raise ECore.Create('ACP input frame byte count is smaller than line');
+  if FrameBytes > kAcpMaxFrameBytes then
+    raise ECore.Create('ACP input frame exceeds 4 MiB limit');
   if Trim(ALine) = '' then
     Exit;
   Result := True;
@@ -1253,7 +1292,7 @@ begin
   if RequestPending(AcpRequestKey(IdV)) then
     WriteError(IdJson, -32600, 'request id is already pending')
   else
-    HandleRequest(Doc, IdJson, Method);
+    HandleRequest(Doc, IdJson, Method, FrameBytes);
 end;
 
 end.

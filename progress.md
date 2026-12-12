@@ -19576,3 +19576,15 @@
 - 客户端：真实Zed1.32.0/私有Xvfb:153/隔离HOME与user-data，UI seed后离线扩为4105消息/4112事件；冷恢复实际load，原帧全量messageId/角色/文本/顺序→{}，续答前WAL/metaSHA256不变，UI尾部及同session续答R37 continued after async history load/end_turn可见，1/0/0。8文件字节归档`docs/plans/verify/zed-acp-load-cancel-20261212/`，自建客户端/ACP/Xvfb正常退出RC0。Zed本轮未操作load取消UI，取消由unit/stdio验证；长工具混合UI范围保持。
 - 结论：I01a-n DONE，功能/受影响路径/静态已验收，源码/测试/文档/证据同次本地提交保存。无硬实时/RSS/强制退出承诺，session打开/fold、单次投影/序列化与stdout阻塞保留协作边界；无全项目/release/公网模型/远程CI宣称。所有worktree/分支保留。
 - 下一步：I01a-o输入帧/排队载荷字节预算：ReadLn整行、JsonParse及闭包保留文本缺字节门，128任务上限不能限定字节。先五仓/core现货和同生产读取入口红门，再冻结分层预算及取消/异常/EOF恰一次回收。v2/主动翻页/诊断plan独立。本轮交付边界到此，后继已登记；所有分支/worktree保留，不合并/推送。
+
+## R38 — I01a-o ACP 输入帧与待执行载荷字节预算（DONE）
+
+- 时间：开始 2026-12-13 01:25（+0800），结束 2026-12-13 03:20（+0800）。
+- 执行者：本轮执行代理。
+- 目标：限制 ACP stdio 单帧与未完成 prompt/load/resume 载荷的字节占用，并保证终响应完成后统一回收。
+- 基线：worktree `.worktrees/r38-acp-input-budget-20261213`，分支 `task/r38-acp-input-budget-20261213`，基线 `9661329c27e771f70b524e8222a5a7624ff820b6`。主树 HEAD `70cde0a9`；其他 R33–R37 worktree 保持原样。core `/home/dtamade/projects/nextPas/core` 为 `ddc5fe71ccbbdeeb43f153202085241e9d907d7f`，source clean；本轮未改 core。
+- 改动：`src/code888.cli.acpops.pas` 用 core 分块读/bytes facade 替换整行 `ReadLn`，保留同一读块剩余帧；4 MiB 帧帽按原始字节执行，LF 不计、CRLF 的 CR 计入，EOF 合法末帧保留。Windows broken-pipe EOF 通过 core error facade 分类。`src/code888.acp.protocol.pas` 在 job 锁内实施 16 MiB 请求累计额度、job 自持 prompt/cwd，`EndJob` 在终响应完成或失败后清载荷并还账；`HandleLine` 拒绝 `AFrameBytes` 小于实际行长度。测试补低报、响应失败和开放 stdin 无 LF 超限门。更新 ACP/CLI 契约、CHANGELOG、ROADMAP、remediation、测试计数及日志；登记 core 能力和模块依赖。
+- 设计与复用：单帧 4 MiB、未完成请求共用 16 MiB、任务数量沿用 128；总额超限在 job/session/executor 准入前返回 `-32000`。五仓源码事实和借鉴/拒绝理由记录于 `docs/ide/ACP.md`。复用的 console/bytes/error facade 符号均在 core `origin/main` 存在；不新增 core 通用 reader 或 JSON parser，不给进程 RSS 作硬帽承诺。
+- 验证：低报门先红 **52 passed / 1 failed / 0 skipped**，准确失败为 `AFrameBytes` 低报；修复后 `test_acp` **53/0/0**。旧协议两门曾为48/2/0；真实旧 stdio 4 MiB+1 曾 rc=0。最终 `PYTHONUNBUFFERED=1 make NEXTPAS_CORE=… check-acp` **20/20 场景通过**，覆盖精确LF/CRLF、同流多帧、合法EOF、LF/CRLF/EOF超限和 stdin 保持打开时无LF超限。最终协议套件 **53/0/0**；生产CLI编译通过。静态门最终 core **242/0**、CLI **193一致**、模块图 **383单元/3766边/3761行/12语义边**、测试注册 **4388**；`docs-check`、`check-docs-truth`、`check-cli-docs`、`check-modules`、`check-duplication` 与 `git diff --check` 通过。日志见 `docs/plans/verify/acp-input-budget-r38.log`。
+- 结论：I01a-o DONE。Linux 实测覆盖生产 stdio；Windows broken-pipe 分支依据 core 映射并编译检查，本机无 Windows runtime，未声称 Windows 实机验收。无 UI/wire/配置/存储迁移；真实 Zed 不需重测。全部实现与文档将在本轮本地提交保存，不合并、推送或删除 worktree/分支。
+- 下一步：登记 I01a-p ACP JSON parser 节点分配预算候选。core parser 对输入长度按四分之一预分配节点；FPC 实测 `SizeOf(TJsonNode)=40`，4 MiB 稀疏帧可请求约40 MiB节点数组。该数值是数组请求量，不是实测RSS。下一轮先通过 core allocator 量化，再五仓对照及设计；需要 core 改动时按独立 worktree 和 `origin/main` 消费时序执行。

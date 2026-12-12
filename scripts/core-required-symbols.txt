@@ -136,6 +136,13 @@ unit nextpas.core.atomic;	-	原子操作
 unit nextpas.core.os.env;	-	环境变量
 unit nextpas.core.platform.env;	-	平台环境
 unit nextpas.core.platform.console;	-	控制台
+platform_console_read	-	ACP有界stdio分块读取
+unit nextpas.core.platform.error;	-	平台错误码捕获与映射（ACP broken-pipe EOF）
+platform_error_capture_last	-	同次读取 portable/raw OS 错误，识别 ACP stdin EOF
+PLATFORM_ERR_PIPE	-	ACP stdin broken-pipe EOF 判定
+unit nextpas.core.bytes;	-	字节构建与转换facade
+TBytesBuilder	-	ACP有界帧字节累积
+BytesToString	-	ACP原始帧转JSON文本
 unit nextpas.core.platform.io;	-	平台 IO
 unit nextpas.core.platform.sync;	-	平台同步
 unit nextpas.core.platform.thread;	-	平台线程

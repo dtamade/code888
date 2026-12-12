@@ -1392,6 +1392,97 @@ def scenario_eof_pending():
             c.proc.wait(timeout=10)
 
 
+def run_raw_acp(env, payload):
+    proc = subprocess.Popen(
+        [BIN, "acp"], cwd=ROOT, env=env,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    WORK["proc"] = proc
+    try:
+        out, err = proc.communicate(payload, timeout=30)
+        return proc.returncode, out, err
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10)
+        WORK["proc"] = None
+
+
+def run_open_stdin_overflow(env, payload):
+    proc = subprocess.Popen(
+        [BIN, "acp"], cwd=ROOT, env=env,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    WORK["proc"] = proc
+    try:
+        try:
+            proc.stdin.write(payload)
+            proc.stdin.flush()
+        except BrokenPipeError:
+            pass
+        rc = proc.wait(timeout=10)
+        out = proc.stdout.read()
+        err = proc.stderr.read()
+        return rc, out, err
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10)
+        WORK["proc"] = None
+
+
+def initialize_frame(frame_bytes, request_id, ending=b"\n"):
+    doc = {"jsonrpc": "2.0", "id": request_id, "method": "initialize",
+           "params": {"protocolVersion": 1}}
+    body = json.dumps(doc, separators=(",", ":")).encode("utf-8")
+    raw_size = frame_bytes - (1 if ending == b"\r\n" else 0)
+    if len(body) > raw_size:
+        raise AssertionError("initialize fixture exceeds target frame size")
+    return body + b" " * (raw_size - len(body)) + ending
+
+
+def scenario_input_frame_budget():
+    """Exercise byte caps, CRLF accounting, chunk boundaries and EOF framing."""
+    home, chome, project = home_dirs()
+    write_config(chome)
+    env = dict(os.environ, CODE888_HOME=chome)
+
+    small_one = json.dumps({"jsonrpc": "2.0", "id": 3, "method": "initialize",
+                            "params": {"protocolVersion": 1}}, separators=(",", ":")).encode()
+    small_two = json.dumps({"jsonrpc": "2.0", "id": 4, "method": "initialize",
+                            "params": {"protocolVersion": 1}}, separators=(",", ":")).encode()
+    eof_frame = json.dumps({"jsonrpc": "2.0", "id": 5, "method": "initialize",
+                            "params": {"protocolVersion": 1}}, separators=(",", ":")).encode()
+    accepted = (initialize_frame(4 * 1024 * 1024, 1)
+                + initialize_frame(4 * 1024 * 1024, 2, b"\r\n")
+                + small_one + b"\n" + small_two + b"\n" + eof_frame)
+    rc, out, err = run_raw_acp(env, accepted)
+    if rc != 0:
+        raise AssertionError(f"exact LF/CRLF/EOF frames exited {rc}: {err[-300:]!r}")
+    docs = [json.loads(line) for line in out.splitlines()]
+    if [doc.get("id") for doc in docs] != [1, 2, 3, 4, 5]:
+        raise AssertionError(f"exact and coalesced frames were lost/reordered: {docs}")
+    if any(doc.get("result", {}).get("protocolVersion") != 1 for doc in docs):
+        raise AssertionError("valid boundary frames did not reach initialize")
+
+    over_errors = []
+    for label, ending in (("complete LF", b"\n"),
+                          ("complete CRLF", b"\r\n"),
+                          ("EOF without LF", b"")):
+        over = initialize_frame(4 * 1024 * 1024 + 1, 6, ending)
+        rc, out, err = run_raw_acp(env, over)
+        if rc != 2 or out or b"frame" not in err.lower():
+            over_errors.append(
+                f"{label}: rc={rc}, stdout={len(out)} bytes, stderr={err[-300:]!r}")
+    if over_errors:
+        raise AssertionError("; ".join(over_errors))
+
+    over = initialize_frame(4 * 1024 * 1024 + 1, 7, b"")
+    rc, out, err = run_open_stdin_overflow(env, over)
+    if rc != 2 or out or b"frame" not in err.lower():
+        raise AssertionError(
+            "open stdin without LF must stop at frame cap: "
+            f"rc={rc}, stdout={len(out)} bytes, stderr={err[-300:]!r}")
+
+
 def scenario_negative():
     home, chome, project = home_dirs()
     write_config(chome)
@@ -1445,6 +1536,7 @@ def main():
                          ("delete-unloaded", scenario_delete_unloaded),
                          ("delete-storage-failure", scenario_delete_storage_failure),
                          ("eof-pending", scenario_eof_pending),
+                         ("input-frame-budget", scenario_input_frame_budget),
                          ("negative", scenario_negative)):
             signal.alarm(120)
             try:
@@ -1466,7 +1558,8 @@ def main():
         sys.exit(1)
     print("PASS: check-acp (initialize/new/stream/permission/load/cancel/"
           "fresh-load/session-race/close-lifecycle/delete-lifecycle/external-lease/"
-          "delete-unloaded/storage-failure/eof-pending/file-diffs/cancel-continue/queued/stale-text/errors)")
+          "delete-unloaded/storage-failure/eof-pending/input-frame-budget/"
+          "file-diffs/cancel-continue/queued/stale-text/errors)")
 
 
 if __name__ == "__main__":

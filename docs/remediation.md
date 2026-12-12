@@ -625,12 +625,18 @@ code888 0.2.0 的强项是**可验证内核**：
 - **验收**：stdio18/18，含fresh/warm取消、重试、读循环、EOF活动load及排队resume；close旧测试同步等待旁load形成权限等待环，按单worker语义改成先应答权限后收全部终响应，定向1/0/0及最终全套通过。Zed4105历史逐帧→{}、WAL/meta不变、UI尾部和续答end_turn，1/0/0。主证据 [`plans/verify/acp-load-cancel-r37.log`](plans/verify/acp-load-cancel-r37.log)。
 - **边界**：session打开/fold、单次投影/序列化及输出阻塞不强制打断；无硬时延/RSS承诺。五仓、API迁移与复用单源 [`ide/ACP.md`](ide/ACP.md)；无core修改，无CLI/config/格式迁移。
 
-### I01a-o ACP 输入帧与排队载荷字节预算（R37源码边界派生，OPEN）
+### I01a-o ACP 输入帧与排队载荷字节预算（R38 DONE）
 
-- **证据**：`src/code888.cli.acpops.pas::CliAcp` 使用 `ReadLn(Line)` 整行接收；`acp.protocol::HandleLine` 在无字节门下 `JsonParse`，`SubmitPromptJob/SubmitLoadJob` 的执行闭包保留正文/参数。R37限制128个未结算任务，单行与累计排队字节仍无显式上限；这是源码边界，未宣称实测OOM。
-- **目标**：定义输入行、解析和待执行载荷的分层预算，使用core有界流/行读取现货；大行在无界物化前拒绝，超限/取消/完成/提交失败恰一次释放字节登记，保持标准ID、权限、EOF及成功load语义。
-- **开工顺序**：五仓对照并核对core现货→同生产读入口的未换行超长输入/完整帧失败门→单模块实现→精确上限与一字节超限、128任务内累计上限、取消/异常/EOF回收及stdio恢复验收。core缺能力时按worktree流程补齐；不以截断JSON或丢弃既有工作绕过错误。
-- **独立范围**：不扩展v2、主动历史翻页或诊断/plan；stdout backpressure退出策略另行约束，R37协作取消不承诺硬退出。
+- **已冻结设计**：单帧 4 MiB（不含 LF、含可选 CR），未完成 `session/prompt|load|resume` 按原始帧字节共用 16 MiB 上限；沿用 128 job 上限。额度在同一 jobs 锁内准入，保留到终响应写完后由 `EndJob` 恰好归还。超长帧 fatal、stderr 诊断、进程退出码 2；排队总额不足返回 `-32000` 且不建 job/占 session。完整预算、错误语义、五仓比较与 core 选择以 [`ide/ACP.md`](ide/ACP.md)「ACP 输入帧与请求载荷字节预算」为唯一主源。
+- **core 与实现边界**：复用 `platform_console_read`、`TBytesBuilder`、`BytesToString`；已核实在 `origin/main`，本轮登记 `core-required-symbols.txt`。读取器保留同块剩余字节、仅以 LF 分帧；禁止改用会丢同块后缀的交互 `ReadLn` 或 app 层复制通用 reader。无需 core 反哺。
+- **红绿与生产边界**：旧协议 ACP 48/2/0，准确命中 4 MiB+1 接受和 16 MiB+1 准入；新增低报门在实现前 52/1/0，准确失败为 `AFrameBytes` 小于实际行长度。修复后 ACP **53/0/0**，覆盖低报拒绝。真实 stdio 旧实现曾把超限 LF/EOF 帧当成成功 initialize（rc=0/stdout 297B）；R38 最终 `make check-acp` **20/20 场景通过**，新增保持 stdin 打开、无 LF 输入第 4 MiB+1 字节后立即退出 rc=2/零 stdout/帧诊断，并验证 LF/CRLF/EOF 的超限帧路径。
+- **额度生命周期与实现**：prompt/load/resume 共用 16 MiB 原始帧预算，jobs 锁内准入；取消、submit/host 异常、终响应阻塞、响应写失败均验证归还时点与额度复用。core 使用 `platform_console_read`、`TBytesBuilder`、`BytesToString`，均来自 `origin/main`，未改 core。
+- **静态与交付**：最终 `make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core check-core docs-check check-docs-truth check-cli-contract check-cli-docs check-modules && git diff --check` 通过；core 242 项/缺失0，CLI契约193项一致，模块图383单元/3766边/3761行/12语义边，测试注册4388项。`check-duplication` 在同轮收尾命令中通过。ACP/CLI契约、CHANGELOG、ROADMAP、progress/findings 与证据日志同轮同步；无 UI、ACP wire、配置或持久格式迁移。Windows broken-pipe EOF 路径依据 core 映射实现，本轮运行环境为 Linux，未进行 Windows runtime 测试。详细命令及输出见 [`plans/verify/acp-input-budget-r38.log`](plans/verify/acp-input-budget-r38.log)。
+
+### I01a-p ACP JSON parser 节点分配预算（候选，待设计）
+
+- **推导证据**：R38 将 ACP stdio 帧上限设为 4 MiB，但 core `src/nextpas.core.json.parser.pas::TJsonDocument.Parse` 仍先按 `LEstimate := UInt32(AInput.Len div 4)` 估算节点容量，再预分配 `LEstimate * SizeOf(TJsonNode)`；深度限制 512 已有，不覆盖节点数组容量。4 MiB 有效帧可令初始容量达到约 1,048,576 个节点槽位；FPC 对 `TJsonNode` 的 `SizeOf` 实测为 40 字节，数组请求量约 40 MiB，即输入帧的 10 倍，哪怕 JSON 本身只有少量节点（例如填充空白的 initialize 帧）。这是节点数组容量/请求量的源码证据，不代表进程峰值 RSS；实际峰值与可配置节点预算尚未测量。
+- **下一轮门**：先用 allocator 观测或同等源码级证据测量稀疏大帧与高密度节点帧的实际分配；明确 ACP 入口所需的节点/字节上限、失败语义及其对其他 core JSON 调用方的兼容性，再完成五仓对照和 API 设计。需要 core 修改时按 core bridge 在独立 worktree 实现、自测并先落 `origin/main` 后，本仓才消费。当前只登记候选，不视为设计冻结或产品实现。
 
 ### I01a-e ACP EOF 排空与所有者生命周期（R15 复核派生，DONE）
 

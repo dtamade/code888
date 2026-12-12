@@ -7,6 +7,7 @@
 > Zed 取消后继续 DONE（R25）；load 历史回放/静默 resume DONE（R28）；Zed 1.32.0 跨进程 `session/load` 可见恢复 DONE（R31：user/assistant 文本、ReadFile 工具调用与展开后的原始输出均显示）；`session/delete` 生命周期 DONE（R32）；预算内完整长历史 load 与 Zed 冷启动 DONE（R34：2105 条连续消息）。R36 已交付标准 v1 两遍有界回放；R37 已交付异步 load/resume、请求 ID 取消与 EOF 回收，Zed 4105 条冷启动/续答通过。
 > 主线卡 [`docs/remediation.md`](../remediation.md) I01a。传输：stdio，
 > newline-delimited JSON-RPC（每行一个对象；不是 LSP Content-Length 帧）。
+> R38 已交付单帧 4 MiB 与未完成请求 16 MiB 原始字节预算；ACP 53/0/0、真实 stdio 20/20 场景通过。
 
 ## 已实现
 
@@ -93,9 +94,42 @@ session events + 隔离 settings）。关键坑：Zed `--user-data-dir` 的配�
 - `scripts/check_acp.py` + `make check-acp`：真实 stdio **18/18 场景通过**。长历史组覆盖 2105/4105 连续消息与恢复后 prompt，4097 updates、累计源字段/编码超过旧 4 MiB 成功且 resume 静默；65537 updates、编码 >64 MiB、损坏在第4097条的6505消息夹具均整体失败、零历史帧、fresh owner不注册、WAL不变。新增 fresh/warm 发送中取消、取消后完整重试、旁请求响应和 EOF 活动 load/排队 resume；close 场景按单 worker 队列语义验证权限应答和旁会话 load。其他权限/流式/取消/delete 回归保持。
 - R32 红绿：原实现 protocol `0/1/0` 且真实请求为 `-32601 method not found`；外部租约失败门先抓到 clean meta 时间戳变化，使用 facade 的条件确认后全目录快照不变。最终门与静态结果见 [`../plans/verify/acp-delete.log`](../plans/verify/acp-delete.log)。
 
-## 下一步（ACP 历史）
+## ACP 输入帧与请求载荷字节预算（I01a-o，R38 DONE）
 
-I01a-n 已完成。下一项 **I01a-o：ACP 输入帧与待执行载荷字节预算**。任务数已有 128 上限；`CliAcp` 仍通过 `ReadLn(Line)` 接收整行，prompt 文本及 load 参数被闭包保留，缺少输入行和排队载荷的字节上限。先核对 core 有界行读取现货与五仓预算，再建立超长未换行/完整帧、队列累计和取消回收的失败门。v2、主动按需翻页、诊断/plan 独立。
+R37 的 128 个任务上限限制任务数量，不能限制每个请求保留的文本大小。R38 在 ACP stdio 入口和协议任务登记处增加共享字节上限；完整方案、五仓来源及验收标准以本节为唯一设计主源。
+
+### 预算与错误语义
+
+| 层级 | 上限 | 计量与处理 |
+|---|---:|---|
+| 单输入帧 | 4 MiB | UTF-8 原始帧字节；不计 `LF`，计入 `CRLF` 中的 `CR`。读取器只按 `LF` 分帧，交给 JSON 前剥去紧邻 `LF` 的 `CR`。EOF 前没有 `LF` 的末帧按完整末帧处理。 |
+| 未完成请求 | 16 MiB | 对已接收的 `session/prompt`、`session/load`、`session/resume`，按完整原始帧字节保守计费；包括排队、活动、取消清理和终响应写入期间。 |
+| 并发任务数 | 128 | 沿用 R37 上限；数量和字节额度都必须通过才建立 job、占用 session 或提交 executor。 |
+
+读取器在累积缓冲达到单帧上限后停止接收该帧。再收到第 4 MiB + 1 个帧字节（无论后续是否有换行）即向 stderr 报告帧超限并以退出码 `2` 结束 ACP 进程；不把截断内容送入 JSON parser，也不尝试丢弃到下一个换行重同步。有效 JSON 的末帧允许以 EOF 结束。帧上限在协议 `HandleLine` 入口再次检查，且发生在空白扫描和 `JsonParse` 之前；显式传入的帧字节数不得小于实际行字符串长度，避免内部调用方低报绕过帧帽或少计额度。超限帧没有可信 request ID，因此不写 JSON-RPC 错误响应。
+
+当总请求额度不足时，协议在同一 jobs 锁内、创建 job 前拒绝请求，返回 `-32000` busy；不进入 host 或 executor，不占 session。每个已接收 job 以 job 自身持有 prompt 文本或 load/resume cwd，executor 闭包只捕获 job。`EndJob` 在终响应写入结束后清除载荷并恰好返还一次原始帧额度；取消、host/submit 异常、EOF 排空和响应写失败都复用这条释放路径。额度在 job 与响应生命周期结束前保持占用。
+
+该额度约束输入帧和由未完成请求拥有的载荷，不承诺 JSON parser 内部放大、运行时/会话固定内存、序列化临时值或 stdout 阻塞下的进程 RSS 上限。CLI、配置、ACP v1 方法/消息形状和会话存储格式无需迁移；超上限请求的行为变化如上。
+
+### 五仓与 core 选择
+
+| 参照（只读固定检出） | 源码事实 | 选择与边界 |
+|---|---|---|
+| codex `b12ac84be` | `codex-rs/protocol/src/user_input.rs:10` 将用户输入限为 1 Mi 字符；`app-server/src/request_processors/turn_processor.rs:503–522` 累计 item 字符并拒绝。 | 借鉴在业务准入处累计并明确拒绝；字符预算不等于 UTF-8 帧字节，故不照搬数值或单位。 |
+| opencode `8c74af2695` | `packages/process-daemon/src/protocol.rs:20,333–347` 先读 4 字节长度并在分配 payload 前检查 8 MiB；另有 1 MiB 输入业务帽。 | 借鉴先验边界再物化、区分帧与业务额度；其二进制长度前缀不适用于 ACP NDJSON，本轮取更保守的 4 MiB 帧帽。 |
+| grok-build `2bdd1d6a` | `xai-acp-lib/src/line_reader.rs:137–177` 有界 `fill_buf/consume` 行读取；实际 shell `stdin_reader.rs:60–90,169–190` 仍通过 `read_until` 进入 64 项 channel，`agent/app.rs:245–263` 消费该路径。 | 借鉴跨块保持未完成行有界；逐条区分工具实现与真实调用路径，不把独立 bounded reader 误当实际入口已限额。 |
+| deepseek-harness `fcc0ad46` | `packages/acp/acp/src/index.ts:374–377` 接入 SDK `ndJsonStream`；wrapper 未显式限输入帧，SDK 内部上限未核实。 | 记录为无可确认的 wrapper 预算；不推断 SDK 无帽，也不照搬未知语义。 |
+| t3code `65accaf23c` | `packages/effect-acp/src/protocol.ts:184–220` 按 chunk 最后换行解析；notification pending queue 为 32 项/16 Mi UTF-16 code units，允许淘汰最旧项。 | 借鉴跨 chunk 保留后缀；通知 best-effort 淘汰不适用于已接受的 ACP request，request 采用拒绝和精确归还。 |
+
+core 现货核对：`IoFdReadLine`/`StdInReadLine` 是交互行读取，超限后排空且不报告溢出，底层分块读遇换行会丢同块余下数据；固定 1 Mi token 的 `Scanner` 不能区分 EOF 与超帽，且不是 ACP 行读取契约。选择复用 `nextpas.core.platform.console.platform_console_read` 分块读取、`nextpas.core.bytes.TBytesBuilder` 有界累积及 `BytesToString` 转换；这些符号均已在 `origin/main` 存在并在本轮 `core-required-symbols.txt` 登记。读取器保留同块未消费后缀并只在 LF 处分帧。Windows 管道写端关闭时，`ReadFile` 可通过 `PLATFORM_ERR_PIPE` 报告 EOF；读取器用 `nextpas.core.platform.error` 的单次 portable/raw 错误捕获将该码归为 EOF，其他读取错误仍失败关闭。无需 core 反哺，也不在 app 新写通用 reader、byte builder 或 JSON parser。
+
+### R38 验收结果
+
+- `tests/server/test_acp.lpr`：**53/0/0**。新增五门覆盖：协议 `HandleLine` 精确帧帽/+1 与 `AFrameBytes` 低报拒绝；16 MiB 精确累计/+1 与取消后额度复用；submit/host 异常后额度释放；终响应阻塞期间额度继续占用、释放后满额重试；响应写失败后的额度归还。
+- `scripts/check_acp.py` + `make check-acp`：真实 stdio **20/20 场景通过**。新场景覆盖精确 4 MiB LF/CRLF、同一输入流多帧和 EOF 末帧；4 MiB + 1 的 LF/CRLF/EOF 帧均以 rc=2 退出、stdout 无响应且 stderr 有诊断；另保持 stdin 打开、不发送 LF，确认读循环收到第 4 MiB + 1 字节后立即退出。
+- `make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core check-core docs-check check-docs-truth check-cli-contract check-cli-docs check-modules && git diff --check`：收尾通过；core 242 项/缺失 0，CLI 契约 193 项一致，模块图 383 单元/3766 边/3761 行/12 语义边，测试注册 4388 项，文档引用和状态一致。`check-duplication` 也已通过；完整门测证据见 [`../plans/verify/acp-input-budget-r38.log`](../plans/verify/acp-input-budget-r38.log)。Windows EOF 路径以 core 错误源码映射为依据，本机为 Linux，未执行 Windows 运行时验收。
+- 本轮只改 ACP CLI 边界，无 UI、ACP 方法/消息形状、CLI 参数、配置或会话格式变化；无需真实 Zed UI 复验。R37 Zed 4105 条正常恢复结果保持原证据范围，不作为新帧边界的证明。
 
 ## 长历史请求任务与取消（I01a-n，R37 DONE）
 

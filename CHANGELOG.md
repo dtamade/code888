@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-13 — ACP 输入帧与未完成请求字节预算（R38）
+
+- ACP stdio 输入帧限制为 4 MiB（UTF-8 原始字节，不计 LF，CRLF 中 CR 计入）；超限时输出 stderr 诊断并以退出码 2 结束，避免无界读入或截断 JSON。
+- 未完成的 prompt/load/resume 请求共用 16 MiB 原始帧额度，额度保留至终响应写入完成；超额准入返回 `-32000`。沿用 128 个任务上限，CLI 参数、配置、ACP v1 消息形状与会话格式保持。
+- 实现复用 core `platform_console_read`、bytes builder 与 `platform.error` facade（Windows broken-pipe EOF 识别）；core 无源改动。ACP 53/0/0、真实 stdio 20/20 场景通过，证据见 [`docs/plans/verify/acp-input-budget-r38.log`](docs/plans/verify/acp-input-budget-r38.log)。
+
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
 > **当前发布线**：0.2.0 Local GA 已发布；0.3.0 为开发线（Peer Table），
 > 用户向目标见 [`docs/releases/0.3.0.md`](docs/releases/0.3.0.md)，发布契约见
