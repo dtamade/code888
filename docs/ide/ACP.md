@@ -131,6 +131,38 @@ core 现货核对：`IoFdReadLine`/`StdInReadLine` 是交互行读取，超限�
 - `make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core check-core docs-check check-docs-truth check-cli-contract check-cli-docs check-modules && git diff --check`：收尾通过；core 242 项/缺失 0，CLI 契约 193 项一致，模块图 383 单元/3766 边/3761 行/12 语义边，测试注册 4388 项，文档引用和状态一致。`check-duplication` 也已通过；完整门测证据见 [`../plans/verify/acp-input-budget-r38.log`](../plans/verify/acp-input-budget-r38.log)。Windows EOF 路径以 core 错误源码映射为依据，本机为 Linux，未执行 Windows 运行时验收。
 - 本轮只改 ACP CLI 边界，无 UI、ACP 方法/消息形状、CLI 参数、配置或会话格式变化；无需真实 Zed UI 复验。R37 Zed 4105 条正常恢复结果保持原证据范围，不作为新帧边界的证明。
 
+## ACP JSON parser 分配预算（I01a-p，R39 DONE）
+
+R38 的 4 MiB 原始帧帽限制了输入长度，不能限制 core JSON parser 按输入长度预估的节点表及重分配峰值。R39 在 `TAcpServer.HandleLine` 单帧解析调用点注入现有 `TBoundedAllocator`，每个 JSON 文档的同时存活 allocator 请求载荷预算为 **64 MiB**；预算在整次同步解析期间独立建立，解析结束/失败释放文档后归零。它统计 allocator 请求的活跃载荷字节，不含 allocator wrapper/header、原始 Pascal 字符串及运行时固定开销，也不代表进程 RSS 上限或多连接总预算。
+
+解析输入使用借用的 `TStringView`，在同步调用期间裁去 JSON 外部首尾 `<=32` 字节，与 core parser 的外层空白规则一致。这样 4 MiB 帧尾部填充不会放大 core 按 `AInput.Len div 4` 计算的节点初始容量；帧额度仍按 R38 原始行字节计费。视图不跨 `HandleLine` 生命周期保存，ACP 异步 job 仍持有自己的字符串载荷。
+
+allocator 拒绝，或 core parser 报告 `out of memory`，返回 JSON-RPC `-32000`、消息 `JSON parser allocation budget exceeded`。失败解析尚未完成外层 JSON-RPC 对象，request ID 不可信，响应使用 `id:null`；后续输入帧继续由同一 ACP 进程处理。语法错误与非对象根仍返回 `-32700 parse error`。该限制只影响 ACP 入口，不改变 core JSON 全局分配策略、其他 JSON 调用方、ACP wire 形状、CLI 参数、配置或会话格式，无迁移步骤。
+
+### allocator 测量与门测
+
+256 MiB 测量预算下，未裁剪的 core `JsonParseWith`：
+
+| 输入 | 长度 | PeakBytes | 结果 |
+|---|---:|---:|---|
+| 4 MiB 尾部空白稀疏 notification | 4,194,304 B | 41,946,368 B | 解析成功，拒绝数 0；释放文档后 ActiveBytes=0 |
+| 1,000,000 项标量数组 | 2,000,056 B | 60,002,704 B | 解析成功，拒绝数 0；释放后 ActiveBytes=0 |
+| 1,200,000 项标量数组 | 2,400,056 B | 72,002,704 B | 测量预算下解析成功；64 MiB生产预算拒绝重分配，释放失败文档后 ActiveBytes=0 |
+
+PeakBytes 包含 `realloc` 迁移时旧块与新块的同时存活请求，故高密度案例的峰值高于解析完成后的活动分配。未裁剪测量用于观察 core 现有路径；生产入口已先剥离两端空白。ACP 单元 **55/0/0**，真实 stdio **21/21 场景通过**，覆盖 exact-cap 稀疏帧、密集请求资源拒绝、`id:null` / `-32000`、后续合法 initialize 恢复。证据见 [`../plans/verify/acp-json-budget-r39.log`](../plans/verify/acp-json-budget-r39.log)。
+
+### 五仓对照与选择
+
+| 参照（固定只读检出） | 源码事实 | 选择与边界 |
+|---|---|---|
+| codex `b12ac84be` | `codex-rs/app-server-client/src/remote.rs:67,816–817` WebSocket frame/message 128 MiB；`cloud-client/src/lib.rs:33` gRPC 消息 64 MiB | 借鉴传输层显式消息边界；其协议帧限不能替代本仓 JSON parser 每次调用的 allocator 预算。 |
+| opencode `8c74af2695` | `packages/client/src/mcp.ts:157–164` 通过 `JSON.parse` 后检查对象；`packages/plugin-browser/src/stream-wire.ts` 有独立 64 KiB 流帧边界 | 保留帧与解析资源分层；拒绝把浏览器子协议帧帽等同 MCP parser 内存帽。 |
+| grok-build `2bdd1d6a` | ACP connection 路径在 `connection.rs:1423` 分类 `serde_json` 错误，hello 在 `handshake.rs:56` 解析；连接建立位于 `connection.rs:1367` | 借鉴解析错误在协议连接边界归类；没有依据把别处 serde 错误处理推成通用 allocator 上限。 |
+| deepseek-harness `fcc0ad46` | `packages/sdk/protocol/src/transport.ts:65–280` 缓冲到换行后 `JSON.parse` | 当前 transport 层未见 parser allocator 预算；范围限于已读 SDK transport，不概括其他路径。 |
+| t3code `65accaf23c` | `apps/server/src/guest/http.ts:128–137` 限制 64 KiB 请求体；`scheduledTasks/webhookRoute.ts:58–78` 对声明长度与实际 reader 均设帽 | 借鉴声明长度与实际读入双重限制；这些 HTTP/Webhook 限额不能证明 ACP JSON parser 有逐文档 allocator 预算。 |
+
+**取舍**：只在 ACP protocol 入口复用已经存在且位于 core `origin/main` 的 `JsonParseWith`、`TBoundedAllocator`、`DefaultAllocator` 与 `TStringView`；不复制 parser、不修改 core 的全局节点估算、不把请求帧帽降到妨碍现有客户端的值。64 MiB 可容纳已测 1,000,000 项解析峰值并拒绝 1,200,000 项的 72,002,704 B 峰值。R39 对 4 MiB 尾空白的峰值测量是未裁剪 core parser 的直接调用；生产 ACP 已剥离外层空白。结构内空白仍进入 core 节点长度估算，生产形状的内部空白夹具需在后继 core 优化候选中实测。
+
 ## 长历史请求任务与取消（I01a-n，R37 DONE）
 
 实现：load/resume与prompt复用CLI的单worker执行器和同一任务登记/EOF排空计数，读循环继续处理初始化、通知、权限响应和旁会话生命周期。单worker保持runtime与投影串行，最多128个已接收未结算任务（含写响应），超限返回busy；不增加独立线程池或第二owner表。

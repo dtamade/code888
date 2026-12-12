@@ -633,10 +633,12 @@ code888 0.2.0 的强项是**可验证内核**：
 - **额度生命周期与实现**：prompt/load/resume 共用 16 MiB 原始帧预算，jobs 锁内准入；取消、submit/host 异常、终响应阻塞、响应写失败均验证归还时点与额度复用。core 使用 `platform_console_read`、`TBytesBuilder`、`BytesToString`，均来自 `origin/main`，未改 core。
 - **静态与交付**：最终 `make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core check-core docs-check check-docs-truth check-cli-contract check-cli-docs check-modules && git diff --check` 通过；core 242 项/缺失0，CLI契约193项一致，模块图383单元/3766边/3761行/12语义边，测试注册4388项。`check-duplication` 在同轮收尾命令中通过。ACP/CLI契约、CHANGELOG、ROADMAP、progress/findings 与证据日志同轮同步；无 UI、ACP wire、配置或持久格式迁移。Windows broken-pipe EOF 路径依据 core 映射实现，本轮运行环境为 Linux，未进行 Windows runtime 测试。详细命令及输出见 [`plans/verify/acp-input-budget-r38.log`](plans/verify/acp-input-budget-r38.log)。
 
-### I01a-p ACP JSON parser 节点分配预算（候选，待设计）
+### I01a-p ACP JSON parser 节点分配预算（R39 DONE）
 
-- **推导证据**：R38 将 ACP stdio 帧上限设为 4 MiB，但 core `src/nextpas.core.json.parser.pas::TJsonDocument.Parse` 仍先按 `LEstimate := UInt32(AInput.Len div 4)` 估算节点容量，再预分配 `LEstimate * SizeOf(TJsonNode)`；深度限制 512 已有，不覆盖节点数组容量。4 MiB 有效帧可令初始容量达到约 1,048,576 个节点槽位；FPC 对 `TJsonNode` 的 `SizeOf` 实测为 40 字节，数组请求量约 40 MiB，即输入帧的 10 倍，哪怕 JSON 本身只有少量节点（例如填充空白的 initialize 帧）。这是节点数组容量/请求量的源码证据，不代表进程峰值 RSS；实际峰值与可配置节点预算尚未测量。
-- **下一轮门**：先用 allocator 观测或同等源码级证据测量稀疏大帧与高密度节点帧的实际分配；明确 ACP 入口所需的节点/字节上限、失败语义及其对其他 core JSON 调用方的兼容性，再完成五仓对照和 API 设计。需要 core 修改时按 core bridge 在独立 worktree 实现、自测并先落 `origin/main` 后，本仓才消费。当前只登记候选，不视为设计冻结或产品实现。
+- **问题与实测**：R38 的 4 MiB ACP 帧帽不限制 core parser 节点表的长度预估。`TJsonDocument.Parse` 先按 `AInput.Len div 4` 估节点容量，再为每个 `TJsonNode` 分配 40 字节。256 MiB bounded allocator 实测：4 MiB 尾空白稀疏帧 PeakBytes 41,946,368；2,000,056 B / 1,000,000 项密集数组 PeakBytes 60,002,704；2,400,056 B / 1,200,000 项 PeakBytes 72,002,704。此处均为 allocator 同时存活请求载荷峰值，不是进程 RSS。
+- **方案与复用**：R39 在 `TAcpServer.HandleLine` 为每次同步 JSON parse 注入现有 `TBoundedAllocator`，单文档 64 MiB；通过借用 `TStringView` 去掉首尾 `<=32` 空白，避免外层 padding 扩大 core 的输入长度预估。拒绝或 parser `out of memory` → `-32000` / `JSON parser allocation budget exceeded`；未完成信封 `id:null`，语法错继续 `-32700`。复用的 core API 已在 `origin/main`，登记能力及模块依赖；不改 core、不复制 parser、不改变其他调用方策略。五仓证据、精确 allocator 口径与错误语义以 [`ide/ACP.md`](ide/ACP.md)「ACP JSON parser 分配预算」为唯一主源。
+- **验收**：ACP 单元 **55/0/0**，含 sparse exact-cap 保留、valid `session/prompt` dense 请求在 host 前拒绝、拒绝后 ActiveBytes 归零；真实 stdio 场景覆盖 2,400,056 B JSON body 的资源错误后同进程合法 initialize 成功。静态与原始输出见 [`plans/verify/acp-json-budget-r39.log`](plans/verify/acp-json-budget-r39.log)。
+- **边界与后继**：64 MiB 是每次同步解析的 bounded allocator 活跃请求载荷预算，不包括 wrapper/header、输入字符串或运行时固定内存，不是 RSS/进程总量硬帽。未测 RSS、Windows/macOS 和真实 Zed UI。下一候选是 core JSON parser 对结构内空白仍按总输入长度过度预分配节点表；先在独立 core worktree 复现/测量并完成五仓比较，再决定通用 parser 是否改用更贴近结构的估算或增长策略。应用消费仍必须等待能力进入 `origin/main`。
 
 ### I01a-e ACP EOF 排空与所有者生命周期（R15 复核派生，DONE）
 

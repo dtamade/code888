@@ -1,0 +1,32 @@
+# R39 — ACP JSON parser allocator budget
+
+## Baseline and frozen contract
+
+- Worktree: `.worktrees/r39-acp-json-budget-20261213`, branch `task/r39-acp-json-budget-20261213`, baseline `1735196fa4ac1a1a196e53cf661ac8ac8e1466ee` (R38).
+- Core checkout: `/home/dtamade/projects/nextPas/core` at `ddc5fe71ccbbdeeb43f153202085241e9d907d7f`, source clean; local `origin/main` is `70a0d258b32172aa0bcb6aa0ec63a5ec655e7a0c`. Both expose the reused allocator-aware JSON API. No core source changed.
+- Frozen behavior: ACP `HandleLine` gives each synchronous JSON document a 64 MiB `TBoundedAllocator` live-request-payload budget. Parser resource rejection and parser `out of memory` return `-32000` / `JSON parser allocation budget exceeded`; incomplete envelopes use `id:null`; syntax errors remain `-32700`. The borrowed parser view trims outer bytes `<=32`; raw frame accounting remains R38's 4 MiB contract. This allocator accounting is not an RSS or process-wide memory cap.
+- Five-repository evidence, selected solution, scope, and limits are in [`../../ide/ACP.md`](../../ide/ACP.md), section “ACP JSON parser 分配预算”.
+
+## Allocation profile
+
+The ACP unit profile used a 256 MiB `TBoundedAllocator` with untrimmed core parser input:
+
+| Input | Length | PeakBytes | Result |
+|---|---:|---:|---|
+| Sparse notification with 4 MiB trailing whitespace | 4,194,304 B | 41,946,368 B | parsed; rejected 0; ActiveBytes returned to 0 |
+| Dense array, 1,000,000 scalar items | 2,000,056 B | 60,002,704 B | parsed; rejected 0; ActiveBytes returned to 0 |
+| Dense array, 1,200,000 scalar items | 2,400,056 B | 72,002,704 B | parsed under measurement cap; rejected by the 64 MiB cap; failed document released all active bytes |
+
+PeakBytes is the allocator's simultaneous live requested payload, including old/new blocks during reallocation. It excludes allocator wrapper/header, input string, runtime overhead, and process RSS.
+
+## Verification
+
+- `make test-acp`: exit 0; **55 passed / 0 failed / 0 skipped**. Includes sparse exact-frame acceptance, dense valid `session/prompt` resource rejection before host entry, `id:null` and stable `-32000` diagnostic, allocation rejection accounting, and ActiveBytes returning to zero after failed-document release.
+- `PYTHONUNBUFFERED=1 make check-acp`: exit 0; real stdio parser-allocation scenario passes. A 2,400,056-byte dense JSON body (2,400,057 bytes including LF) receives `id:null` / `-32000`; the same process then accepts and answers a valid `initialize` request. **21 ACP stdio scenarios passed**.
+- `check-core` during `test-acp` and `check-acp`: **252 capabilities checked / 0 missing**; core source clean.
+- `make check-core docs-check check-docs-truth check-cli-contract check-cli-docs check-modules`: every component gate passed; core 252/0, generated tests 4390, CLI contract 193 consistent, module graph **383 units / 3770 edges / 3765 allowlist rows / 12 semantic edges**, relative links and documentation truth passed. The first aggregate command returned 2 only because final `git diff --check` found an extra blank line at EOF in `progress.md`; the task log was normalized and a fresh `git diff --check` exited 0.
+
+## Limits and next candidate
+
+- Linux only; Windows/macOS runtime, Zed UI, and process RSS were not measured. No CLI/config/wire/session-format migration.
+- The ACP budget bounds allocator requests for one synchronous document. R39's 4 MiB trailing-whitespace profile measured the untrimmed core parser path; production ACP trims outer whitespace. The core parser still estimates initial node capacity from `AInput.Len div 4`, so structurally sparse JSON with internal whitespace can retain a large node-table allocation under the 64 MiB allowance. A production-shaped internal-whitespace fixture has not yet been measured; this is a follow-up core optimization candidate, not a defect hidden by the ACP cap. Any core implementation must use an independent core worktree and satisfy the repository's `origin/main` consumption sequence.

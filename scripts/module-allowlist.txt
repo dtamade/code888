@@ -22,7 +22,7 @@
 #
 # 覆盖范围＝全图边（含 nextpas.core.* 与 RTL 单元名）：现状＝全登记，故默认模式 U=0。
 #   有效性自检（证据 build/logs/t51a-*.txt，命令随日志给出）：
-#     · 非空转：edges 数 = 本表行数（当前 269 单元 / 2724 条边），U=0 只因逐条登记；
+#     · 非空转：edges 数 = 本表行数（当前 383 单元 / 3770 条边 / 3765 行），U=0 只因逐条登记；
 #     · 图源修正（2026-10-19）：取词字符类补 0-9/_（旧版把 code888.tools.k8 截成
 #       code888.tools，并把 nextpas.core.tui.widget.input_editor 截成 …widget.input——
 #       16 条真边名被改对这些真名）＋ 尾点归并（38 条 `…base.` 形态并入 `…base`，别名去重）；
@@ -87,8 +87,12 @@ code888.acp.protocol	nextpas.core.json	baseline	-
 code888.acp.protocol	nextpas.core.json.builder	baseline	-
 code888.acp.protocol	nextpas.core.json.types	baseline	-
 code888.acp.protocol	nextpas.core.json.value	baseline	-
+code888.acp.protocol	nextpas.core.mem.allocator.base	baseline	-
+code888.acp.protocol	nextpas.core.mem.allocator.bounded	baseline	-
+code888.acp.protocol	nextpas.core.mem.default	baseline	-
 code888.acp.protocol	nextpas.core.sync	baseline	-
 code888.acp.protocol	nextpas.core.text.conv	baseline	-
+code888.acp.protocol	nextpas.core.text.view	baseline	-
 code888.acp.replay	code888.acp.protocol	baseline	-
 code888.acp.replay	code888.acp.toolresult	baseline	-
 code888.acp.replay	code888.protocol.types	baseline	-

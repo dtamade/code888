@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-13 — ACP JSON parser 分配预算（R39）
+
+- ACP 单次 JSON 文档解析限制为 64 MiB 同时存活 allocator 请求载荷；复用 core bounded allocator 与 `JsonParseWith`，裁去 parser 输入两端空白，保留原始帧计费。
+- parser 资源拒绝返回 `-32000` / `JSON parser allocation budget exceeded`，未完成信封使用 `id:null`；进程继续处理下一帧。CLI参数、配置、ACP wire 与会话格式保持。
+- ACP 单元 **55/0/0**，真实 stdio **21/21**；测量及完整证据见 [`docs/plans/verify/acp-json-budget-r39.log`](docs/plans/verify/acp-json-budget-r39.log)。预算统计不承诺进程 RSS 上限。
+
 ## 2026-12-13 — ACP 输入帧与未完成请求字节预算（R38）
 
 - ACP stdio 输入帧限制为 4 MiB（UTF-8 原始字节，不计 LF，CRLF 中 CR 计入）；超限时输出 stderr 诊断并以退出码 2 结束，避免无界读入或截断 JSON。

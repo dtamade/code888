@@ -443,3 +443,12 @@
 - **五仓选择**：codex 的业务累计拒绝、opencode 的解析前检查、grok-build/t3code 的分块后缀各按真实入口借鉴；拒绝将通知淘汰语义用于已接收请求；deepseek-harness SDK 内部帧帽未核实，保持 N/A。完整检出版本、源码事实与理由以 `docs/ide/ACP.md` 为唯一主源。
 - **证据**：初版旧实现 ACP 48/2/0、真实 stdio 超帧 rc=0；低报回归先红52/1/0。最终 `test_acp` **53/0/0**，真实 `make check-acp` **20/20**，包括保持 stdin 打开的无 LF 超限即时退出；core **242 checked / 0 missing**，CLI契约193一致，模块图383/3766/3761/12，生成计数4388。最终文档/link门和 `git diff --check` 通过。Windows runtime 未实测。细节见 `docs/plans/verify/acp-input-budget-r38.log`。
 - **后继候选 I01a-p**：core `TJsonDocument.Parse` 按 `AInput.Len div 4` 预分配 `TJsonNode` 数组；当前 `SizeOf(TJsonNode)=40`，稀疏4MiB ACP帧可请求约40MiB节点数组。已有512深度与16MiB输入帽未将该估算限制到 ACP 最大帧内。该数组申请量由源码和 `SizeOf` 得出，进程RSS峰值尚未测。下一轮先使用 core allocator 量化稀疏/密集输入，再做五仓对照和预算API设计；如需修改 core，必须在独立 worktree 完成、通过自测并先落 `origin/main`。当前只登记候选，不冻结设计或实现。
+
+## R39 / I01a-p ACP JSON parser allocation budget (DONE)
+
+- **预算与生命周期**：ACP `HandleLine` 每次同步 `JsonParseWith(TStringView)` 使用独立 `TBoundedAllocator`，同一 JSON 文档最多 64 MiB 同时存活 allocator 请求载荷。该数值排除 wrapper/header、输入 string 与运行时固定开销，不是 RSS 或进程总量硬帽。解析输入 view 去掉外层 `<=32` 空白，原始4 MiB frame计费不变；借用view仅在同步调用期间有效，异步job继续持有owned文本。
+- **错误契约**：bounded allocator拒绝或parser `out of memory` 返回 `-32000` / `JSON parser allocation budget exceeded`；失败的外层JSON-RPC对象未完成，request ID不可信，使用`id:null`。语法错误与非对象根保持`-32700`，拒绝后进程继续处理后续帧。无CLI/config/ACP wire/会话格式迁移。
+- **量化**：256 MiB profile：4 MiB 尾空白稀疏帧 PeakBytes **41,946,368**；2,000,056 B / 1,000,000项密集数组 **60,002,704**；2,400,056 B / 1,200,000项 **72,002,704**。峰值计入realloc旧/新块同时存活请求。单位门同时验证成功及失败Doc释放后的ActiveBytes均为0。选择64 MiB以容纳测量的1M节点请求峰值并拒绝1.2M节点目标。
+- **五仓与core**：codex `b12ac84be`、opencode `8c74af2695`、grok-build `2bdd1d6a`、deepseek-harness `fcc0ad46`、t3code `65accaf23c` 的源码事实、适用边界和借鉴/拒绝理由见 `docs/ide/ACP.md`。选择ACP入口局部注入现有core API；不复制parser、不更改core全局策略。本轮core checkout `ddc5fe71cc` source clean，`origin/main=70a0d258b3`；未改core，并登记消费符号和模块依赖。
+- **验证**：`make test-acp` **55/0/0**；`PYTHONUNBUFFERED=1 make check-acp` **21/21场景**，2,400,056 B dense JSON body资源拒绝后同一进程成功处理initialize。静态组件门通过：core **252 checked / 0 missing**、测试注册 **4390**、CLI **193一致**、模块图 **383/3770/3765/12**；docs-check/docs-truth/check-cli-docs/check-modules均通过。证据与命令见 `docs/plans/verify/acp-json-budget-r39.log`。
+- **遗留与后继**：未测进程RSS、Windows/macOS运行时或真实Zed UI。R39只trim parser输入外层空白；core parser对结构内部空白仍按`AInput.Len div 4`估算初始node capacity，源算法可令大块结构内空白继续触发较大节点表请求。R39的4MiB尾空白测量来自未裁剪的core直接调用，生产形状的内部空白输入尚未直接量化。下一候选为core通用parser降低稀疏JSON节点表过度预分配；先在独立core worktree复现/量化、完成五仓对照和设计，再评估实现；应用侧消费须等能力进入`origin/main`。

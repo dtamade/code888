@@ -195,10 +195,17 @@ function AcpMessageChunkUpdate(const AKind, AText: string;
 
 implementation
 
-uses nextpas.core.exception;
+uses
+  nextpas.core.exception,
+  nextpas.core.mem.allocator.base,
+  nextpas.core.mem.allocator.bounded,
+  nextpas.core.mem.default,
+  nextpas.core.text.view;
 
 const
   kAcpPermissionTimeoutMs = 300000;
+  kAcpMaxParserAllocationBytes = 64 * 1024 * 1024;
+  kAcpParserAllocationError = 'JSON parser allocation budget exceeded';
 
 type
   TAcpRequestControl = class(TInterfacedObject, IAcpRequestControl)
@@ -212,6 +219,23 @@ type
     procedure Cancel;
     function TryComplete: Boolean;
   end;
+
+function AcpJsonContentView(const AText: string): TStringView;
+var
+  LStart, LStop: SizeUInt;
+begin
+  LStart := 0;
+  LStop := SizeUInt(Length(AText));
+  { Match the parser's existing outer-byte whitespace rule while keeping
+    padding out of its input-length-based node-capacity estimate. }
+  while (LStart < LStop) and (Byte(AText[LStart + 1]) <= 32) do
+    Inc(LStart);
+  while (LStop > LStart) and (Byte(AText[LStop]) <= 32) do
+    Dec(LStop);
+  if LStart = LStop then
+    Exit(TStringView.Empty);
+  Result := TStringView.Create(PAnsiChar(AText) + LStart, LStop - LStart);
+end;
 
 constructor TAcpRequestControl.Create;
 begin
@@ -1232,6 +1256,9 @@ function TAcpServer.HandleLine(const ALine: string;
 var
   Doc: IJsonDocument;
   Root, IdV, MethodV: TJsonValue;
+  ParserInput: TStringView;
+  ParserBudget: TBoundedAllocator;
+  ParserAllocator: TMemAllocator;
   IdJson, Method: string;
   FrameBytes: SizeUInt;
 begin
@@ -1243,11 +1270,24 @@ begin
     raise ECore.Create('ACP input frame byte count is smaller than line');
   if FrameBytes > kAcpMaxFrameBytes then
     raise ECore.Create('ACP input frame exceeds 4 MiB limit');
-  if Trim(ALine) = '' then
+  ParserInput := AcpJsonContentView(ALine);
+  if ParserInput.Len = 0 then
     Exit;
   Result := True;
-  Doc := JsonParse(ALine);
-  if Doc.HasError or (not Doc.Root.IsObject) then
+  ParserBudget := TBoundedAllocator.Create(DefaultAllocator,
+    kAcpMaxParserAllocationBytes);
+  ParserAllocator := ParserBudget;
+  Doc := JsonParseWith(ParserInput, ParserAllocator);
+  if Doc.HasError then
+  begin
+    if (ParserBudget.GetStats.RejectedCount > 0) or
+      (Doc.Error.Message.ToString = 'out of memory') then
+      WriteError('null', -32000, kAcpParserAllocationError)
+    else
+      WriteError('null', -32700, 'parse error');
+    Exit;
+  end;
+  if not Doc.Root.IsObject then
   begin
     WriteError('null', -32700, 'parse error');
     Exit;

@@ -16,6 +16,9 @@ uses
   nextpas.core.json.value,
   nextpas.core.json.types,
   nextpas.core.text.conv,
+  nextpas.core.mem.allocator.base,
+  nextpas.core.mem.allocator.bounded,
+  nextpas.core.mem.default,
   code888.protocol.types,
   code888.protocol.filechanges,
   code888.acp.toolresult,
@@ -2195,6 +2198,128 @@ begin
     FillChar(Result[Length(AJson) + 1], ASize - Length(AJson), Ord(' '));
 end;
 
+function BuildDenseJsonArray(const AItemCount: SizeInt): string;
+var
+  I: SizeInt;
+  LPos: SizeInt;
+begin
+  CheckTrue((AItemCount > 0) and (AItemCount <= High(SizeInt) div 2),
+    'dense JSON fixture count is representable');
+  SetLength(Result, AItemCount * 2 + 1);
+  Result[1] := '[';
+  LPos := 2;
+  for I := 0 to AItemCount - 1 do
+  begin
+    if I > 0 then
+    begin
+      Result[LPos] := ',';
+      Inc(LPos);
+    end;
+    Result[LPos] := '0';
+    Inc(LPos);
+  end;
+  Result[LPos] := ']';
+end;
+
+procedure TestAcpParserAllocatorProfile;
+const
+  MEASUREMENT_BUDGET = 256 * 1024 * 1024;
+  DENSE_ITEM_COUNT = 1200000;
+var
+  LAllocatorObj: TBoundedAllocator;
+  LAllocator: TMemAllocator;
+  LDoc: IJsonDocument;
+  LJson: string;
+  LStats: TBoundedStats;
+begin
+  LJson := PadAcpFrame('{"jsonrpc":"2.0","method":"session/cancel",' +
+    '"params":{"sessionId":"unused"}}', kTestAcpFrameBytes);
+  LAllocatorObj := TBoundedAllocator.Create(DefaultAllocator, MEASUREMENT_BUDGET);
+  LAllocator := LAllocatorObj;
+  LDoc := JsonParseWith(LJson, LAllocator);
+  CheckFalse(LDoc.HasError, 'exact-cap sparse frame parses under measurement allocator');
+  LStats := LAllocatorObj.GetStats;
+  WriteLn('R39 allocator profile sparse: input=', Length(LJson),
+    ' peak_bytes=', LStats.PeakBytes, ' rejected=', LStats.RejectedCount);
+  CheckTrue(LStats.PeakBytes >= 40 * 1024 * 1024,
+    'sparse frame reports the large parser node-table allocation');
+  CheckEqual(UInt64(0), LStats.RejectedCount,
+    'measurement budget admits the sparse frame');
+  LDoc := nil;
+  CheckEqual(UInt64(0), LAllocatorObj.ActiveBytes,
+    'sparse parse releases all allocator-owned bytes');
+  LAllocator := nil;
+  LAllocatorObj := nil;
+
+  LJson := '{"jsonrpc":"2.0","id":804,"method":"no/such",' +
+    '"params":' + BuildDenseJsonArray(DENSE_ITEM_COUNT) + '}';
+  LAllocatorObj := TBoundedAllocator.Create(DefaultAllocator, MEASUREMENT_BUDGET);
+  LAllocator := LAllocatorObj;
+  LDoc := JsonParseWith(LJson, LAllocator);
+  CheckFalse(LDoc.HasError, 'dense frame parses under measurement allocator');
+  LStats := LAllocatorObj.GetStats;
+  WriteLn('R39 allocator profile dense: input=', Length(LJson),
+    ' peak_bytes=', LStats.PeakBytes, ' rejected=', LStats.RejectedCount);
+  CheckTrue(LStats.PeakBytes > LStats.ActiveBytes,
+    'node-table growth exposes transient reallocation peak');
+  LDoc := nil;
+  CheckEqual(UInt64(0), LAllocatorObj.ActiveBytes,
+    'dense parse releases all allocator-owned bytes');
+  LAllocator := nil;
+  LAllocatorObj := nil;
+
+  LAllocatorObj := TBoundedAllocator.Create(DefaultAllocator,
+    64 * 1024 * 1024);
+  LAllocator := LAllocatorObj;
+  LDoc := JsonParseWith(LJson, LAllocator);
+  CheckTrue(LDoc.HasError,
+    'dense parse is rejected when its live allocation exceeds the 64 MiB budget');
+  LStats := LAllocatorObj.GetStats;
+  CheckTrue(LStats.RejectedCount > 0,
+    'bounded allocator records the rejected growth');
+  LDoc := nil;
+  CheckEqual(UInt64(0), LAllocatorObj.ActiveBytes,
+    'failed parse releases all allocator-owned bytes');
+  LAllocator := nil;
+  LAllocatorObj := nil;
+end;
+
+procedure TestAcpParserAllocationBudget;
+var
+  H: TFakeHost;
+  S: TAcpServer;
+  LJson, SessionId, Err: string;
+  Doc: IJsonDocument;
+begin
+  ResetCapture;
+  H := TFakeHost.Create;
+  H.NewSession('.', SessionId, Err);
+  S := TAcpServer.Create(H, @CaptureLine);
+  try
+    LJson := PadAcpFrame('{"jsonrpc":"2.0","method":"session/cancel",' +
+      '"params":{"sessionId":"unused"}}', kTestAcpFrameBytes);
+    CheckTrue(S.HandleLine(LJson), 'exact-cap sparse ACP frame is handled');
+    CheckEqual(0, CapturedCount, 'sparse ACP notification remains silent');
+
+    LJson := '{"jsonrpc":"2.0","id":805,"method":"session/prompt",' +
+      '"params":{"sessionId":"' + SessionId + '","prompt":[' +
+      '{"type":"text","text":"x"}],"opaque":' +
+      BuildDenseJsonArray(1200000) + '}}';
+    CheckTrue(S.HandleLine(LJson), 'dense ACP request reaches parser budget handling');
+    Doc := LastJson;
+    CheckTrue(Doc.Root.ObjectGet('id').IsNull,
+      'allocation failure uses null ID because the JSON-RPC envelope was not completed');
+    CheckEqual(Int64(-32000), Doc.Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'parser allocation exhaustion maps to a resource error');
+    CheckEqual('JSON parser allocation budget exceeded',
+      Doc.Root.ObjectGet('error').ObjectGet('message').AsStr.ToString,
+      'parser resource error has a stable diagnostic');
+    CheckEqual(0, H.PromptCalls, 'resource-rejected request never enters the host');
+  finally
+    S.Free;
+  end;
+end;
+
 function PromptFrame(const AId: Integer): string;
 begin
   Result := '{"jsonrpc":"2.0","id":' + IntToStr(AId) +
@@ -2533,6 +2658,8 @@ begin
   T.Test('tool result incomplete facts', @TestToolResultIncomplete);
   T.Test('tool result workspace boundary', @TestToolResultPathBoundary);
   T.Test('tool result invalid facts', @TestToolResultInvalidFacts);
+  T.Test('R39 JSON parser allocator profile', @TestAcpParserAllocatorProfile);
+  T.Test('R39 ACP parser allocation budget', @TestAcpParserAllocationBudget);
   T.Test('R38 input frame byte cap', @TestInputFrameByteLimit);
   T.Test('R38 pending request byte cap', @TestPendingRequestByteBudget);
   T.Test('R38 submit and host failure release byte charge', @TestRequestByteBudgetFailureCleanup);

@@ -19588,3 +19588,16 @@
 - 验证：低报门先红 **52 passed / 1 failed / 0 skipped**，准确失败为 `AFrameBytes` 低报；修复后 `test_acp` **53/0/0**。旧协议两门曾为48/2/0；真实旧 stdio 4 MiB+1 曾 rc=0。最终 `PYTHONUNBUFFERED=1 make NEXTPAS_CORE=… check-acp` **20/20 场景通过**，覆盖精确LF/CRLF、同流多帧、合法EOF、LF/CRLF/EOF超限和 stdin 保持打开时无LF超限。最终协议套件 **53/0/0**；生产CLI编译通过。静态门最终 core **242/0**、CLI **193一致**、模块图 **383单元/3766边/3761行/12语义边**、测试注册 **4388**；`docs-check`、`check-docs-truth`、`check-cli-docs`、`check-modules`、`check-duplication` 与 `git diff --check` 通过。日志见 `docs/plans/verify/acp-input-budget-r38.log`。
 - 结论：I01a-o DONE。Linux 实测覆盖生产 stdio；Windows broken-pipe 分支依据 core 映射并编译检查，本机无 Windows runtime，未声称 Windows 实机验收。无 UI/wire/配置/存储迁移；真实 Zed 不需重测。全部实现与文档将在本轮本地提交保存，不合并、推送或删除 worktree/分支。
 - 下一步：登记 I01a-p ACP JSON parser 节点分配预算候选。core parser 对输入长度按四分之一预分配节点；FPC 实测 `SizeOf(TJsonNode)=40`，4 MiB 稀疏帧可请求约40 MiB节点数组。该数值是数组请求量，不是实测RSS。下一轮先通过 core allocator 量化，再五仓对照及设计；需要 core 改动时按独立 worktree 和 `origin/main` 消费时序执行。
+
+## R39 — I01a-p ACP JSON parser 分配预算（DONE）
+
+- 时间：开始 2026-12-13 03:52（+0800），结束 2026-12-13 04:42（+0800）。
+- 执行者：本轮执行代理。
+- 目标：以 allocator 量化稀疏/密集 JSON 的解析分配；在 ACP 单帧解析入口加可测预算；验证资源拒绝、错误语义、释放及进程恢复。
+- 基线：R38 `1735196fa4ac1a1a196e53cf661ac8ac8e1466ee`；worktree `.worktrees/r39-acp-json-budget-20261213` / `task/r39-acp-json-budget-20261213`。core checkout `ddc5fe71cc`、`origin/main=70a0d258b3`，两者具备现有 API；core 源码干净，本轮无 core 改动。其他 worktree只读核对并保持原状态。
+- 改动：`src/code888.acp.protocol.pas` 在 `HandleLine` 复用 `TBoundedAllocator` + `JsonParseWith(TStringView)`，每次解析64 MiB live allocator请求载荷帽，trim外层 `<=32` 空白避免padding放大节点估算；资源失败返回 `id:null` / `-32000`，语法错仍`-32700`。`tests/server/test_acp.lpr` 增加 allocator profile、超过64MiB失败释放归零、有效prompt解析资源拒绝前不进host。`scripts/check_acp.py` 新增2.4 MB dense stdio拒绝后同进程initialize恢复。同步ACP/CLI契约、CHANGELOG、ROADMAP、remediation、testing计数、core required symbols、module allowlist和本日志/证据。
+- 设计与复用：五仓实证及借鉴/拒绝理由见 `docs/ide/ACP.md`。选择ACP入口局部预算，不复制parser、不更改core全局分配策略；64 MiB计allocator请求活跃载荷，不等于RSS/进程总量。未知/不完整解析不读取部分Root恢复ID。
+- 分配测量：256 MiB measurement cap下，4 MiB尾空白稀疏帧 PeakBytes=41,946,368；2,000,056 B / 1,000,000项数组=60,002,704；2,400,056 B / 1,200,000项数组=72,002,704。高密度目标在64 MiB预算下拒绝；成功/失败Doc释放后ActiveBytes=0。
+- 验证：`make test-acp` **55 passed / 0 failed / 0 skipped**；`PYTHONUNBUFFERED=1 make check-acp` **21场景通过**（含dense拒绝、`-32000`、后续initialize成功）。静态组件门 `check-core docs-check check-docs-truth check-cli-contract check-cli-docs check-modules` 均通过：252 core能力/缺失0，测试注册4390，CLI契约193一致，模块图383单元/3770边/3765 allowlist行/12语义边，文档链接与truth通过。聚合命令最初仅因本文件末尾多余空行在最终`git diff --check`返回2；已定位清理，单独复跑`git diff --check`退出0。`make hygiene`不是项目根Makefile目标（退出2），后续使用模块既有门。
+- 结论：I01a-p R39功能与定向门完成；Linux ACP unit/stdio路径已验。没有RSS、Windows/macOS runtime或真实Zed UI证据。详细profile、命令和五仓主源见 `docs/plans/verify/acp-json-budget-r39.log` 与 `docs/ide/ACP.md`。
+- 下一步：core parser仍按`AInput.Len div 4`估节点表；R39测得的4MiB尾空白峰值来自未裁剪core直接调用，ACP入口已trim外层空白；结构内空白仍参与估算，生产形状尚未直接量化。下一候选为core通用parser降低稀疏JSON过度预分配；先独立core worktree复现/测量、完成五仓对照和设计，再决定实现；应用消费等能力进入`origin/main`。

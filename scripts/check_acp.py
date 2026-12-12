@@ -1439,6 +1439,55 @@ def initialize_frame(frame_bytes, request_id, ending=b"\n"):
     return body + b" " * (raw_size - len(body)) + ending
 
 
+def dense_array_request(item_count, request_id=804):
+    prefix = (b'{"jsonrpc":"2.0","id":' + str(request_id).encode()
+              + b',"method":"no/such","params":[')
+    if item_count < 0:
+        raise AssertionError("dense array item count must be non-negative")
+    body = prefix + b"0," * max(0, item_count - 1)
+    if item_count:
+        body += b"0"
+    body += b"]}"
+    if len(body) > 4 * 1024 * 1024:
+        raise AssertionError(
+            f"dense JSON fixture exceeds ACP frame cap: {len(body)} bytes")
+    return body + b"\n"
+
+
+def scenario_parser_allocation_budget():
+    """A dense frame over the parser allocation cap fails, then the process recovers."""
+    _, chome, _ = home_dirs()
+    write_config(chome)
+    env = dict(os.environ, CODE888_HOME=chome)
+    client = Client(env)
+    try:
+        dense = dense_array_request(1200000)
+        if len(dense) != 2400057:
+            raise AssertionError(f"dense JSON fixture size drifted: {len(dense)}")
+        client.proc.stdin.write(dense.decode("ascii"))
+        client.proc.stdin.flush()
+        rejected = client.read("parser allocation budget error")
+        if rejected.get("id") is not None:
+            raise AssertionError(
+                f"incomplete JSON-RPC envelope must use null ID: {rejected}")
+        error = rejected.get("error", {})
+        if error.get("code") != -32000 or error.get("message") != (
+                "JSON parser allocation budget exceeded"):
+            raise AssertionError(f"dense frame was not resource-rejected: {rejected}")
+
+        client.send({"jsonrpc": "2.0", "id": 805,
+                     "method": "initialize", "params": {"protocolVersion": 1}})
+        recovered = client.read("valid request after parser budget rejection")
+        if recovered.get("id") != 805 or recovered.get("result", {}).get(
+                "protocolVersion") != 1:
+            raise AssertionError(f"ACP process did not recover after budget rejection: {recovered}")
+        client.close()
+    finally:
+        if client.proc.poll() is None:
+            client.proc.kill()
+            client.proc.wait(timeout=10)
+
+
 def scenario_input_frame_budget():
     """Exercise byte caps, CRLF accounting, chunk boundaries and EOF framing."""
     home, chome, project = home_dirs()
@@ -1536,6 +1585,7 @@ def main():
                          ("delete-unloaded", scenario_delete_unloaded),
                          ("delete-storage-failure", scenario_delete_storage_failure),
                          ("eof-pending", scenario_eof_pending),
+                         ("parser-allocation-budget", scenario_parser_allocation_budget),
                          ("input-frame-budget", scenario_input_frame_budget),
                          ("negative", scenario_negative)):
             signal.alarm(120)
@@ -1558,8 +1608,8 @@ def main():
         sys.exit(1)
     print("PASS: check-acp (initialize/new/stream/permission/load/cancel/"
           "fresh-load/session-race/close-lifecycle/delete-lifecycle/external-lease/"
-          "delete-unloaded/storage-failure/eof-pending/input-frame-budget/"
-          "file-diffs/cancel-continue/queued/stale-text/errors)")
+          "delete-unloaded/storage-failure/eof-pending/parser-allocation-budget/"
+          "input-frame-budget/file-diffs/cancel-continue/queued/stale-text/errors)")
 
 
 if __name__ == "__main__":
