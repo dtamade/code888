@@ -19614,3 +19614,16 @@
 - 验证：临时 Pascal profile 最终编译通过并运行2/2测量（0失败、0跳过）；首次编译因探针局部类型别名错误失败，修正后通过；一次错误的可执行文件拼写调用退出127，随后用正确路径运行成功。`make docs-check check-docs-truth` RC=0：29 light targets、130 light binaries、测试注册4390、TUI75套、编辑器ledger129 IDs、相对链接全通过；`git diff --check` RC=0。未运行模块测试、性能计时基准或RSS测量。scratch已清理。
 - 结论：测量确认4 MiB结构内空白可将3节点输入的 allocator 峰值放大到41,946,368 B。推荐下一步在独立 core worktree 比较非空白字节估算、现有估算与按需增长，重点测稠密数组、空白字符串、分配峰值/解析时间及OOM/字符串搬迁语义；方案尚未冻结，等待用户批准后才进入 core 实现工作。
 - 下一步：用户确认候选设计后再创建 core worktree；此轮不合并、不推送、不删除任何 worktree/分支。
+
+## R41 — core JSON parser 节点容量估算（已本地提交，未 landing）
+
+- 时间：开始 2026-12-13 05:29（+0800），结束 2026-12-13 06:02（+0800）。
+- 目标：在隔离 core worktree 比较现有长度估算、非空白字节估算与按需几何增长，测分配峰值和解析时间，按数据实现最佳策略。
+- 基线：core main `ddc5fe71cc`，初始干净、ahead 1；新 core worktree `.worktrees/json-node-estimate-20261213` / `task/json-node-estimate-20261213`。code888审计worktree HEAD `60bd5859`。所有其他 worktree 仅只读；main 未改。
+- 设计选择：profile显示“非空白字节数/4”能缩小稀疏输入，却使含空格字符串低估节点容量；按需增长令1.2M-node数组的搬迁峰值达到125,830,144 B。选“非空白字节数/2”：紧凑/稀疏输入不增加容量；1M/1.2M密集数组避免过度搬迁；字符串内空白仍降低估算，但几何扩容保持正确性。
+- 改动：core `TJsonDocument.Parse` 忽略 byte `<=32` 的输入字节，用余下字节数/2预估node capacity，保留初始32容量和`AddNode`几何扩容；增加稀疏结构内空白与空格字符串回归；同步 JSON CONTRACT 2.4、README与 core CHANGELOG。无公共 API、wire、解析值或配置变化。
+- 分配证据（256 MiB bounded allocator，Linux x86_64/FPC3.3.1）：4MiB有效结构内空白三节点 PeakBytes 41,946,368→2,304、capacity 1,048,576→32；JSON-RPC 1M/1.2M数组60,002,464/72,002,464→40,004,328/48,004,328；30万条、每条10个空格的字符串39,003,328→18,003,328。按需增长1.2M transient PeakBytes=125,830,144。计数为allocator同时存活请求载荷，不是RSS。
+- 计时：现有 `nextpas.core.bench` 在 CPU 2 上三轮交错，五样本/轮；基线与当前的中位数-of-medians分别为稀疏17.04/16.93ms、dense1M 135.52/136.05ms、dense1.2M 161.20/158.62ms、空格字符串55.88/54.64ms。单轮有高方差，结论为测量区间重叠；不宣称稳定加速或延迟回归。全profile/变体细节见 `docs/plans/verify/core-json-node-estimate-r41.log`。
+- TDD：原有 parser gate 41/0/0。新增测试先红：64KiB稀疏输入capacity期望32、实得16384；首次夹具draft因builder缺`try..finally`出现655,360B test leak，补可靠清理后再次红于预期断言。实现后最终 `make focused` parser42/0/0、builder38/0/0、robustness21/0/0，三者均`[HEAPTRC] OK`；focused入口`build-hygiene=pass`。`python3 core/tests/architecture/source_contracts/check_doc_paths.py core/docs/json/CONTRACT.md core/docs/json/README.md`通过（7 references/2 docs）；`make hygiene`和`git diff --check`通过。code888 `make docs-check check-docs-truth` RC=0（29 light targets、130 light binaries、4390注册测试、相对链接与文档truth通过），code888 `git diff --check`通过。无全仓测试/RSS/跨平台运行时。
+- 提交：core本地提交 `5b99074688 fix(json): estimate node capacity without whitespace`。core main仍`ddc5fe71cc`，未merge/push；task worktree与分支保留。任务专属ignored profile目录已清理。
+- 下一步：由用户决定是否进入 core landing/`origin/main`；在能力进入`origin/main`并登记required symbol前，code888继续沿用现有实现。所有worktree/分支保留。

@@ -1,0 +1,41 @@
+# R41 — core JSON node-capacity estimate
+
+## Scope and baseline
+
+- User-approved direction: compare the existing input-length estimate, a non-whitespace estimate, and geometric growth, then implement the measured choice test-first.
+- Core main stayed at `ddc5fe71cc` (`main`, initially clean and ahead 1 of `origin/main`). Implementation worktree: `/home/dtamade/projects/nextPas/.worktrees/json-node-estimate-20261213`, branch `task/json-node-estimate-20261213`, created from core main. No other worktree was modified.
+- code888 audit worktree: `/home/dtamade/projects/code888/.worktrees/r39-acp-json-budget-20261213`, HEAD `60bd5859` at start. Core and app changes remain in their separate worktrees.
+- Baseline checks: root `make hygiene` passed; `make focused FOCUS=core/tests/nextpas.core.json/test_json_parser` passed **41/0/0**, `[HEAPTRC] OK`.
+
+## Strategy profile
+
+The temporary profile lived under the ignored `core/build/probe-json-node-estimate/` directory. It generated fixtures with `TBufStringBuilder`, parsed through `TJsonDocument.Parse`, and measured `NodeCapacity` and `TBoundedStats` with a 256 MiB `TBoundedAllocator`. Timing used the existing `nextpas.core.bench` framework, with the fixture built outside the timed parser operation. No RSS measurement was taken.
+
+| Fixture | Input / nodes | Existing `Len / 4` PeakBytes | Non-whitespace `/ 2` capacity / PeakBytes | Geometric growth capacity / PeakBytes |
+|---|---:|---:|---:|---:|
+| Compact `{"x":0}` | 7 B / 3 | 32 / 2,304 B | 32 / 2,304 B | 32 / 2,304 B |
+| Interior whitespace | 4,194,304 B / 3 | 1,048,576 / 41,946,368 B | 32 / 2,304 B | 32 / 2,304 B |
+| Dense JSON-RPC array, 1.0M items | 2,000,050 B / 1,000,009 | 1,000,024 / 60,002,464 B | 1,000,025 / 40,004,328 B | 1,048,576 / 62,915,584 B |
+| Dense JSON-RPC array, 1.2M items | 2,400,050 B / 1,200,009 | 1,200,024 / 72,002,464 B | 1,200,025 / 48,004,328 B | 2,097,152 / 125,830,144 B |
+| 300K strings, 10 spaces each | 3,900,001 B / 300,001 | 975,000 / 39,003,328 B | 450,000 / 18,003,328 B | 524,288 / 31,458,304 B |
+
+All allocator profiles parsed successfully with zero rejected requests. Parser capacity figures are node counts; PeakBytes is simultaneous live requested allocator payload and excludes input strings, allocator headers, runtime overhead, and RSS. Values for dense fixtures differ slightly from R39 because this profile uses a JSON-RPC envelope with exact lengths shown above.
+
+The original recommendation to count non-whitespace bytes and keep `/4` reduced the sparse fixture to capacity 32. It left dense-array allocation peaks at baseline and estimated the whitespace-string fixture too low, causing geometric growth. Dividing by 2 kept dense capacity close to the parsed node count, reduced dense transient peaks by about one third, and halved the whitespace-string peak. Removing preallocation achieved the same sparse peak but made the 1.2M-node transient peak 125.8 MB, so it was rejected.
+
+Three interleaved baseline/current timing rounds ran on Linux x86_64, FPC 3.3.1, with `taskset -c 2`; each benchmark entry collected five samples. Median-of-run-medians, in milliseconds, was: sparse 17.04 vs 16.93; dense 1.0M 135.52 vs 136.05; dense 1.2M 161.20 vs 158.62; 300K whitespace strings 55.88 vs 54.64. The per-run ranges overlapped. One baseline 1.2M/string round had high variance, so these readings support no latency win claim and show no consistent slowdown.
+
+## Implementation and tests
+
+- `core/src/nextpas.core.json.parser.pas`: count bytes greater than 32, estimate `count / 2`, retain the 32-node minimum and existing geometric `AddNode` fallback. Existing input-size guard bounds the count before conversion. Parsing, borrowed string contents, and OOM/ownership paths remain unchanged.
+- `core/tests/nextpas.core.json/test_json_parser/test_json_parser.lpr`: add regression coverage for a 64 KiB valid document with three nodes and for strings containing whitespace, including exact decoded contents.
+- `core/docs/json/CONTRACT.md`, `core/docs/json/README.md`, and `core/CHANGELOG.md`: document the estimate and behavior.
+- TDD evidence: before implementation the new test failed as intended (`expected capacity 32`, actual `16384` for 64 KiB input). The first fixture draft omitted `try..finally` around builders; heap tracing exposed one retained 655,360-byte builder buffer. The fixture was corrected before production changes, then the red test reproduced only the capacity failure.
+- Final focused gates: parser **42/0/0**, builder **38/0/0**, robustness **21/0/0**; each reported `[HEAPTRC] OK`. All three focused commands completed with `build-hygiene=pass`. The parser test includes the existing OOM and node-growth cases. No full JSON-family or repository-wide suite was run.
+
+## Current state and limits
+
+- Core implementation is locally committed as `5b99074688 fix(json): estimate node capacity without whitespace` on `task/json-node-estimate-20261213`. Core main remains `ddc5fe71cc`; no landing, merge, or push occurred.
+- The task-owned ignored `core/build/probe-json-node-estimate/` directory, including generated variants, logs, binaries, and unit caches, was removed after the measurements were recorded here. The implementation worktree is clean.
+- The app must continue using its current registered core capabilities until this implementation reaches `origin/main`; no app code or symbol registration changed in R41.
+- No process RSS, non-Linux runtime, full JSON family, or code888 ACP integration run was performed. The allocator profile measures live allocator request payload only.

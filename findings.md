@@ -458,3 +458,10 @@
 - 使用 core `TBoundedAllocator`（256 MiB cap）直接测量相同的3节点文档：紧凑 `{"x":0}` 为7 B、node capacity 32、PeakBytes 2,304；冒号后填充空格至4 MiB后 node capacity 1,048,576、PeakBytes 41,946,368。两次均成功、拒绝0，`Done` 后 ActiveBytes=0。指标是 allocator 请求载荷，不是RSS；R39的尾空白数据仍单独保留。
 - 打开并比较五仓对应解析/输入边界源码：codex可借 record 字节帽，t3code可借预缓冲Content-Length门，opencode/grok-build/deepseek-harness显示完整文本解析与消息形状验证；没有直接可移植的节点表估算算法。文件、行号和取舍见 `docs/plans/verify/core-json-whitespace-r40.log`。
 - 推荐验证“按非空白字节数/4估算”候选：稠密JSON保持当前估算，稀疏结构内空白缩回初始容量；其线性预扫及空白字符串对估算的影响须与按需增长方案一起测解析时间、PeakBytes、稠密数组与OOM/字符串搬迁契约。设计未冻结；未改 core/产品代码，未建 core worktree。待用户确认后再开隔离实施与基准阶段。
+
+## 2026-12-13 R41 / core JSON parser 节点容量估算
+
+- 在独立 worktree `nextPas/.worktrees/json-node-estimate-20261213` 对比 `AInput.Len div 4`、非空白字节 `/4`、非空白字节 `/2`、按需几何增长。三节点4MiB内部空白输入的 PeakBytes 从41,946,368降至2,304。JSON-RPC 1M/1.2M节点数组从60,002,464/72,002,464降至40,004,328/48,004,328；30万条、每条10空格的字符串从39,003,328降至18,003,328。所有profile分配均成功；指标为allocator同时存活请求载荷，不代表RSS。
+- `/4` 在含空格字符串样本估算不足并多走几何扩容；纯按需增长使1.2M节点的旧/新块搬迁峰值达到125,830,144 B。选 `/2`，保留最小capacity32与现有AddNode增长语义。CPU2固定亲和、三轮交错的核心 bench 中位数区间重叠，无延迟提升或回归的确定性结论。
+- 先红后绿：新增稀疏结构空白容量和字符串空白保真门，旧实现失败于capacity（expected32/got16384）；清理fixture后无heap leak。最终parser42/0/0、builder38/0/0、robustness21/0/0，均`[HEAPTRC] OK`。JSON文档坐标checker 7处引用/2份文档通过，`make hygiene`和`git diff --check`通过。未跑全JSON族/整仓测试、RSS或非Linux运行时。
+- core本地提交 `5b99074688`（`fix(json): estimate node capacity without whitespace`），worktree `task/json-node-estimate-20261213` 保留；core main仍`ddc5fe71cc`，未landing/推送。ACP尚未消费该变化；必须等core进入`origin/main`并完成required-symbol登记后再改app。详细测量与限制见 `docs/plans/verify/core-json-node-estimate-r41.log`。
