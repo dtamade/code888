@@ -1599,6 +1599,7 @@ code888.session.core	nextpas.core.exception	baseline	-
 code888.session.core	nextpas.core.fs	baseline	-
 code888.session.core	nextpas.core.id.uuid	baseline	-
 code888.session.core	nextpas.core.id.v7.monotonic	baseline	-
+code888.session.core	nextpas.core.io	baseline	-
 code888.session.core	nextpas.core.io.base	baseline	-
 code888.session.core	nextpas.core.json	baseline	-
 code888.session.core	nextpas.core.json.builder	baseline	-

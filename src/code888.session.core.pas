@@ -21,6 +21,7 @@ uses
   nextpas.core.fs,
   nextpas.core.id.uuid,
   nextpas.core.id.v7.monotonic,
+  nextpas.core.io,
   nextpas.core.io.base,
   nextpas.core.json,
   nextpas.core.json.builder,
@@ -73,7 +74,26 @@ const
   amFireAndForget: TAckMode = code888.session.pure.amFireAndForget;
   amAwaitAck: TAckMode = code888.session.pure.amAwaitAck;
 
+  kSessionHistoryMaxSourceBytes = 64 * 1024 * 1024;
+  kSessionHistoryMaxPageMessages = 256;
+  kSessionHistoryMaxPageBytes = 4 * 1024 * 1024;
+
 type
+  { Owns one immutable WAL prefix. Payload views stay valid until Free;
+    returned messages own their data and page cursors are reader-local. }
+  TSessionHistoryReader = class
+  private
+    FText: string;
+    FToken: string;
+    FHistory: TFoldMessageViewArray;
+    { Keep raw WAL paths behind OpenSessionHistoryReader's validation. }
+    constructor CreateSnapshot(const APath: string);
+  public
+    function ReadPage(const ACursor: string; AMaxMessages, AMaxPayloadBytes: Integer;
+      out AMessages: TMessageList; out ANextCursor: string;
+      out AMore: Boolean; out AErr: string): Boolean;
+  end;
+
   TSessionMeta = record
     Id: string;
     WorkspaceKey: string;
@@ -485,6 +505,11 @@ function SessionEventListPaged(const AHome, AWorkspaceKey, ASessionId: string;
   AAfterSeq: Int64; ALimit: Integer; out ANextSeq: Int64;
   out AMore: Boolean): TStringArray;
 
+{ Read-only factory; failures return nil + reason, including malformed WAL.
+  Call after flushing pending events. No sidecar/meta/lease files are written. }
+function OpenSessionHistoryReader(const AHome, AWorkspaceKey, ASessionId: string;
+  out AErr: string): TSessionHistoryReader;
+
 implementation
 
 const
@@ -652,6 +677,152 @@ end;
 function TEventLineIter.AtLastLine: Boolean;
 begin
   Result := FCur.Len = 0;
+end;
+
+constructor TSessionHistoryReader.CreateSnapshot(const APath: string);
+var
+  F, WriterLock: IFile;
+  Size: Int64;
+  It: TEventLineIter;
+  Line: TStringView;
+  Env: TEventEnvelopeView;
+  Views: array of TFoldEventView;
+  Count, Cap: Integer;
+  Err: string;
+  Outcome: TSessionFoldOutcome;
+begin
+  inherited Create;
+  { Cooperate with the existing WAL writer without creating any lock file.
+    The captured initial size excludes later append-only writes. }
+  if FileExists(APath + '.lock') then
+  begin
+    WriterLock := Open(APath + '.lock', [fmRead]);
+    if not WriterLock.TryLock(flkShared) then
+      raise ESessionOpFailed.Create('session history: WAL writer busy; retry');
+  end;
+  F := Open(APath, [fmRead]);
+  Size := F.Size;
+  if (Size < 0) or (Size > kSessionHistoryMaxSourceBytes) then
+    raise ESessionOpFailed.Create('session history: WAL exceeds 64 MiB source limit');
+  SetLength(FText, SizeInt(Size));
+  if Size > 0 then
+    ReadFull(F, FText[1], SizeUInt(Size));
+  F := nil;
+  WriterLock := nil;
+  FToken := UuidV7MonotonicRaw.ToStringNoDash;
+  It.Init(FText);
+  Views := nil;
+  Count := 0;
+  Cap := 0;
+  while It.Next(Line) do
+  begin
+    if IsBlankEventLineView(Line) then Continue;
+    if not TryEventEnvelopeFromView(Line, Env, Err) then
+      raise ESessionCorrupt.CreateAtLine('session history: bad event JSON: ' + Err,
+        It.LineNo);
+    if Count = Cap then
+    begin
+      if Cap = 0 then Cap := 64 else Cap := Cap * 2;
+      SetLength(Views, Cap);
+    end;
+    Views[Count].Kind := Env.KindId;
+    Views[Count].Payload := Env.Payload;
+    Views[Count].LineNo := It.LineNo;
+    Inc(Count);
+  end;
+  SetLength(Views, Count);
+  if not FoldSessionEventViewsHistory(Views, FHistory, Outcome) then
+    raise ESessionCorrupt.CreateAtLine('session history: ' + Outcome.Err,
+      Outcome.LineNo);
+end;
+
+function OpenSessionHistoryReader(const AHome, AWorkspaceKey, ASessionId: string;
+  out AErr: string): TSessionHistoryReader;
+begin
+  Result := nil;
+  AErr := '';
+  if (AHome = '') or (AWorkspaceKey = '') or
+    (not IsValidSessionId(ASessionId)) then
+  begin
+    AErr := 'session history: invalid address';
+    Exit;
+  end;
+  try
+    Result := TSessionHistoryReader.CreateSnapshot(PathJoin2(
+      SessionPersistPath(AHome, AWorkspaceKey, ASessionId), 'events.jsonl'));
+  except
+    on E: Exception do AErr := E.Message;
+  end;
+end;
+
+function TSessionHistoryReader.ReadPage(const ACursor: string;
+  AMaxMessages, AMaxPayloadBytes: Integer; out AMessages: TMessageList;
+  out ANextCursor: string; out AMore: Boolean; out AErr: string): Boolean;
+var
+  Prefix, PosText, DecodeErr: string;
+  Position: Int64;
+  Start, Stop, I, UsedBytes: Integer;
+  Page: TMessageList;
+begin
+  Result := False;
+  AMessages := nil;
+  ANextCursor := ACursor;
+  AMore := False;
+  AErr := '';
+  if (AMaxMessages < 1) or (AMaxMessages > kSessionHistoryMaxPageMessages) or
+    (AMaxPayloadBytes < 1) or (AMaxPayloadBytes > kSessionHistoryMaxPageBytes) then
+  begin
+    AErr := 'session history: invalid page budget';
+    Exit;
+  end;
+  Start := 0;
+  Prefix := 'h1.' + FToken + '.';
+  if ACursor <> '' then
+  begin
+    if System.Copy(ACursor, 1, Length(Prefix)) <> Prefix then
+    begin
+      AErr := 'session history: cursor belongs to another reader';
+      Exit;
+    end;
+    PosText := System.Copy(ACursor, Length(Prefix) + 1, Length(ACursor));
+    Position := StrToInt64Def(PosText, -1);
+    if (Position < 0) or (Position > Length(FHistory)) or
+      (IntToStr(Position) <> PosText) then
+    begin
+      AErr := 'session history: invalid cursor position';
+      Exit;
+    end;
+    Start := Integer(Position);
+  end;
+  Stop := Start;
+  UsedBytes := 0;
+  while (Stop < Length(FHistory)) and (Stop - Start < AMaxMessages) do
+  begin
+    if FHistory[Stop].Payload.Len > SizeUInt(AMaxPayloadBytes - UsedBytes) then
+    begin
+      if Stop = Start then
+      begin
+        AErr := 'session history: message exceeds page byte budget (line ' +
+          IntToStr(FHistory[Stop].LineNo) + ')';
+        Exit;
+      end;
+      Break;
+    end;
+    Inc(UsedBytes, Integer(FHistory[Stop].Payload.Len));
+    Inc(Stop);
+  end;
+  SetLength(Page, Stop - Start);
+  for I := Start to Stop - 1 do
+    if not TryMessageFromView(FHistory[I].Payload, Page[I - Start], DecodeErr) then
+    begin
+      AErr := 'session history: bad message payload: ' + DecodeErr +
+        ' (line ' + IntToStr(FHistory[I].LineNo) + ')';
+      Exit;
+    end;
+  AMessages := Page;
+  ANextCursor := Prefix + IntToStr(Stop);
+  AMore := Stop < Length(FHistory);
+  Result := True;
 end;
 
 { K6 耐久纯规则薄转发（实现单源 pure） }
@@ -1433,7 +1604,7 @@ begin
       begin
         L := Length(T);
         if L > 72 then
-          T := Copy(T, 1, 72);
+          T := System.Copy(T, 1, 72);
         FTitle := T;
       end;
     end;

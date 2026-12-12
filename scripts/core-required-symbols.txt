@@ -269,3 +269,4 @@ ENotFoundError	a038c292ab	缺席与不可读分开，保守判定 create/update
 Lstat	a038c292ab	检测存在性与特殊文件，失败仅影响呈现
 
 StringsUnique	29afb32fbe	R23 路径集合排序去重core单源
+ReadFull	29afb32fbe	session history reader reads exactly the bounded WAL prefix

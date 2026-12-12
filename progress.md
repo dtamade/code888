@@ -19510,3 +19510,17 @@
 - 设计：五仓对照及取舍落 `docs/ide/ACP.md`；busy 在 protocol 层先拒绝，host 负责 owner close/租约释放与 facade 删除，unloaded ID 唯一 workspace 解析，审计与索引复用现有 session 真源。无新通用算法或 core 反哺。
 - 结论：R32 DONE，产品/测试/文档已本地提交，提交后工作区干净。R28 的保留消息窗/单次 load 预算与 R31 短 transcript 实客户端验收共同派生下一项 I01a-l：完整长历史分页。下一轮先主攻 `session` 模块核对 WAL/cursor/page 现货并建立超窗失败门，完成模块验收后再独立接 ACP；cursor 形状留待五仓与客户端协议核实。诊断/plan 视图独立。
 - 下一步：结束 R32。下一轮从 ROADMAP 的 I01a-l 启动前置核验。
+
+
+## R33 — session 语义历史页（I01a-l session 前置）
+
+- 时间：开始 2026-12-12 11:42（+0800），结束 2026-12-12 13:50（+0800）。
+- 目标：只完成 session 只读语义分页，compact/rollback 后可见 transcript 超过内存消息窗时可按完整消息续读；ACP 接入独立排期。
+- 基线：main `70cde0a9` 干净；隔离 worktree `.worktrees/r33-session-history-20261212`，分支 `task/r33-session-history-20261212`；不改 core、不合并/推送/删除 worktree。
+- 改动：pure fold 增加 payload-view 历史投影并共享唯一 marker reducer；session core/facade 增加 factory 和 reader，64 MiB 固定 WAL 前缀上限、256 消息/4 MiB 单页预算、绑定 reader 的可重放 cursor、页边物化；不写 meta/index。测试覆盖 2100 条存活消息、compact+rollback、跨 reader 拒绝、后续 append 隔离、预算原子失败、cursor 重试/终页及坏 payload 延迟页错误。更新 session CONTRACT/README/focused gate、ACP 边界与下步、remediation 阶段处置、测试计数、CHANGELOG、ROADMAP。
+- 设计与复用：现有 event/export cursor 只提供 raw 行/窗口能力；`events.idx` 是可重建的快开派生缓存，不能作为完整历史正文。选择同源 fold + 固定 WAL 快照 + reader-local cursor，不复制 WAL/parser，不引入旁车。`ReadFull` 为 core 已有能力，登记于 `scripts/core-required-symbols.txt`；core 检出 `29afb32fbeee6a8fd7976f49d2c92e199353071f` 源码干净。
+- 五仓对照：codex `b12ac84be` `thread_lifecycle.rs:939` 持久语义投影；opencode `83fffc8b` `acp/service.ts:174` load replay/resume attach 分离；grok-build `2bdd1d6a` `session_setup.rs:134` `AttachPolicy` 单点；deepseek-harness `fcc0ad46` `api/session-controller/src/history.ts` 共享地址/页预算校验；t3code `65accaf2` `client-runtime/state/threads-atoms.test.ts` cursor/竞态测试。借鉴语义投影、load/resume 分离、统一 attach policy、显式消息预算及快照/cursor测试；拒绝按原始 WAL 行分页、复刻外仓协议、第二旁车/marker reducer和跨仓依赖。
+- 验证：`make NEXTPAS_CORE=… test-session` RC=0，262 passed/0 failed/0 skipped，权威全量 + 13 分片均 PASS（全量完成于末次 test 断言扩展之前，产品代码未变化）；最终重建后 `build/bin/test_session --filter='R33 semantic history pages'` 1/0/0，覆盖真实 session writer 追加后的快照隔离和坏 payload 页路径。`sh scripts/check-modules.sh` 383 units、allowlist edges=3760/rows=3755/semantic=12 PASS；`sh scripts/gen-test-count.sh --check` PASS（4362）；`make docs-check check-docs-truth` 与 `git diff --check` PASS。`check-core` 235 checked/0 missing。日志证据：`docs/plans/verify/session-history-r33.log`。
+- 结论：session 前置阶段 DONE；I01a-l 整体仍 OPEN。ACP `session/load` 的多页通知顺序、续读协议、ACP 预算协调与 Zed 长历史冷启动尚未实现/验证；不得宣称端到端长历史完成。无 core/CLI/config/wire 迁移、无远程 CI。
+- 下一步：独立 ACP 切片先核对客户端可用的 continuation 机制，再消费此 reader 实施 load 多页协调，补真实 stdio 长 transcript 与 Zed 冷启动验收；不与诊断/plan 视图混做。
+- 工作树交接：本地提交后保留 worktree 与分支；不自动合入 main 或删除 worktree，等待用户决定。

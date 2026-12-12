@@ -55,6 +55,14 @@ type
     Payload: TStringView;
   end;
 
+  { Surviving message payload in the post-marker transcript. Source spans remain
+    owned by the immutable WAL snapshot and are decoded only when a page is read. }
+  TFoldMessageView = record
+    Payload: TStringView;
+    LineNo: Integer;
+  end;
+  TFoldMessageViewArray = array of TFoldMessageView;
+
   { T-11 折叠错误面（纯；core 侧转 ESessionCorrupt，行号由调用方供给） }
   TSessionFoldError = (sfeNone, sfeBadPayload);
 
@@ -195,6 +203,11 @@ function FoldSessionEventViewsSnap(const AEvents: array of TFoldEventView;
   out AOutcome: TSessionFoldOutcome;
   const AMsgCap, AMsgSlack, ASnapEvery: Integer; const ASnapBase: Int64;
   out ASnapshots: TFoldSnapshotArray): Boolean;
+{ Full semantic transcript projection: same reducer and marker rules, retaining
+  payload views only so callers can decode bounded pages on demand. }
+function FoldSessionEventViewsHistory(const AEvents: array of TFoldEventView;
+  out AHistory: TFoldMessageViewArray;
+  out AOutcome: TSessionFoldOutcome): Boolean;
 
 { compact / rollback marker 取 kept / drop_messages 双键（缺键即 0；
   坏 JSON 或缺对象同旧 ApplyEv：两键皆 0）。T-12 尾部安全预判复用。 }
@@ -439,7 +452,9 @@ function FoldViewsInternal(const AEvents: array of TFoldEventView;
   out AOutcome: TSessionFoldOutcome;
   const AMsgCap, AMsgSlack, ASnapEvery: Integer;
   const ASnapBase: Int64;
-  var ASnapshots: TFoldSnapshotArray): Boolean;
+  ACollectHistory: Boolean;
+  var ASnapshots: TFoldSnapshotArray;
+  out AHistory: TFoldMessageViewArray): Boolean;
 var
   I, LN, LC, Base, AKeep, ADrop: Integer;
   Ev: ^TFoldEventView;
@@ -592,6 +607,8 @@ var
     K, J, N: Integer;
     S: TFoldSnapshot;
   begin
+    if ASnapEvery <= 0 then
+      Exit;
     S.Seq := ASeq;
     S.MsgCount := VN;
     S.Appends := AState.Appends;
@@ -632,7 +649,8 @@ begin
   { 窗口化只在「空消息轨 + 明确上限」时启用：已有物化消息的续折必须保持
     marker 对旧消息的裁剪语义，逐条物化（等值路径）。 }
   Lazy := (AMsgCap > 0) and (LN = 0);
-  Collect := Lazy and (ASnapEvery > 0) and (AMsgCap > 0);
+  Collect := Lazy and (AMsgCap > 0) and (ASnapEvery > 0);
+  AHistory := nil;
   Views := nil;
   Seqs := nil;
   VBase := 0;
@@ -737,21 +755,21 @@ begin
         end;
       end;
     end;
-    if Collect and (((I + 1) mod ASnapEvery) = 0) then
+    if (ASnapEvery > 0) and Collect and
+      (((I + 1) mod ASnapEvery) = 0) then
       EmitSnapshot(ASnapBase + I + 1);
   end;
 
   { 收尾快照：末事件不落在 4096 边界时补一条，使「打开 = 最近快照 + 微尾」
     对任意事件总数成立（追加型重开的核心快路）。 }
-  if Collect and (System.Length(AEvents) > 0) and
+  if (ASnapEvery > 0) and Collect and (System.Length(AEvents) > 0) and
     ((System.Length(AEvents) mod ASnapEvery) <> 0) then
     EmitSnapshot(ASnapBase + System.Length(AEvents));
 
   if Lazy then
   begin
-    { 收尾一次定形：S <= Cap+Slack 时物化全部存活消息（小会话/边界带），
-      否则只物化末 Cap 条——这正是 TrimMessagesLocked 的最终态，调用方
-      的 TrimMessagesLocked 成为幂等收口，不再二次深拷。 }
+    { Windowed loads materialize their retained suffix; history mode sets the
+      cap to the event count and returns all surviving views. }
     Survivors := VN;
     if Survivors > AMsgCap + AMsgSlack then
       VMaterialize := AMsgCap
@@ -760,23 +778,36 @@ begin
     if VMaterialize < 0 then
       VMaterialize := 0;
     VStart := VBase + (Survivors - VMaterialize);
-    SetLength(AMessages, VMaterialize);
-    for VJ := 0 to VMaterialize - 1 do
+    if ACollectHistory then
     begin
-      if not TryMessageFromView(Views[VStart + VJ].Payload, AMessages[VJ],
-        AOutcome.Err) then
+      SetLength(AHistory, VMaterialize);
+      for VJ := 0 to VMaterialize - 1 do
       begin
-        { 窗内坏 payload：fail-closed，行号取该 append 的物理行。 }
-        AOutcome.Error := sfeBadPayload;
-        AOutcome.LineNo := Views[VStart + VJ].LineNo;
-        SetLength(AMessages, VJ);
-        AOutcome.MessageCount := VJ;
-        AOutcome.PayloadParses := AState.PayloadParses;
-        AOutcome.Appends := AState.Appends;
-        AOutcome.PayloadSkips := AState.Appends - AState.PayloadParses;
-        Exit;
+        AHistory[VJ].Payload := Views[VStart + VJ].Payload;
+        AHistory[VJ].LineNo := Views[VStart + VJ].LineNo;
       end;
-      Inc(AState.PayloadParses);
+      SetLength(AMessages, 0);
+    end
+    else
+    begin
+      SetLength(AMessages, VMaterialize);
+      for VJ := 0 to VMaterialize - 1 do
+      begin
+        if not TryMessageFromView(Views[VStart + VJ].Payload, AMessages[VJ],
+          AOutcome.Err) then
+        begin
+          { 窗内坏 payload：fail-closed，行号取该 append 的物理行。 }
+          AOutcome.Error := sfeBadPayload;
+          AOutcome.LineNo := Views[VStart + VJ].LineNo;
+          SetLength(AMessages, VJ);
+          AOutcome.MessageCount := VJ;
+          AOutcome.PayloadParses := AState.PayloadParses;
+          AOutcome.Appends := AState.Appends;
+          AOutcome.PayloadSkips := AState.Appends - AState.PayloadParses;
+          Exit;
+        end;
+        Inc(AState.PayloadParses);
+      end;
     end;
     LN := Survivors;
     LC := VMaterialize;
@@ -801,10 +832,12 @@ function FoldSessionEventViews(const AEvents: array of TFoldEventView;
   const AMsgCap: Integer = 0; const AMsgSlack: Integer = 0): Boolean;
 var
   NoSnaps: TFoldSnapshotArray;
+  NoHistory: TFoldMessageViewArray;
 begin
   NoSnaps := nil;
+  NoHistory := nil;
   Result := FoldViewsInternal(AEvents, AMessages, AState, AOutcome,
-    AMsgCap, AMsgSlack, 0, 0, NoSnaps);
+    AMsgCap, AMsgSlack, 0, 0, False, NoSnaps, NoHistory);
 end;
 
 { T-12 快照入口：同一折叠环 + 事件边界快照采集（仅窗口化全量折叠产出） }
@@ -813,10 +846,32 @@ function FoldSessionEventViewsSnap(const AEvents: array of TFoldEventView;
   out AOutcome: TSessionFoldOutcome;
   const AMsgCap, AMsgSlack, ASnapEvery: Integer; const ASnapBase: Int64;
   out ASnapshots: TFoldSnapshotArray): Boolean;
+var
+  NoHistory: TFoldMessageViewArray;
 begin
   ASnapshots := nil;
+  NoHistory := nil;
   Result := FoldViewsInternal(AEvents, AMessages, AState, AOutcome,
-    AMsgCap, AMsgSlack, ASnapEvery, ASnapBase, ASnapshots);
+    AMsgCap, AMsgSlack, ASnapEvery, ASnapBase, False,
+    ASnapshots, NoHistory);
+end;
+
+function FoldSessionEventViewsHistory(const AEvents: array of TFoldEventView;
+  out AHistory: TFoldMessageViewArray;
+  out AOutcome: TSessionFoldOutcome): Boolean;
+var
+  Messages: TMessageList;
+  State: TFoldState;
+  Snaps: TFoldSnapshotArray;
+  Cap: Integer;
+begin
+  Messages := nil;
+  State := Default(TFoldState);
+  Snaps := nil;
+  AHistory := nil;
+  Cap := System.Length(AEvents);
+  Result := FoldViewsInternal(AEvents, Messages, State, AOutcome,
+    Cap, 0, 0, 0, True, Snaps, AHistory);
 end;
 
 { TEvent 轨适配：数组路径（增量批 / 全文重折回退）与流式路径共用同一

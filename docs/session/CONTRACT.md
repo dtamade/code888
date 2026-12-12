@@ -204,6 +204,11 @@ function  NewSessionId: string;       // s-<UUIDv7 去横线 32 hex>；**唯一�
 function  ListSessionsRecent(home, workspaceKey, limit): TSessionMetaArray;
 function  TryPeekSessionMeta(...): Boolean; // 只读 meta，不重放 events
 function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessageId: string): Integer; // 只读 cursor（R3 L1a）：message id 所在磁盘物理行 1-based（含空白行，与 ForkSession Keep 同口径）；0=未找到/坏参/缺文件/读错（不抛，严格语义走 Fork/Load 抛错路径）
+function  OpenSessionHistoryReader(const AHome, AWorkspaceKey, ASessionId: string;
+  out AErr: string): TSessionHistoryReader; // 只读语义 transcript 快照；nil+错误表示地址/WAL/大小/结构失败
+// TSessionHistoryReader.ReadPage(cursor, maxMessages, maxPayloadBytes, out messages,
+//   out nextCursor, out more, out err): 每页 1..256 条、源 payload 1..4 MiB；
+//   cursor 只对打开它的 reader 有效，失败不推进；reader 释放后失效
 ```
 
 - **Append-only 经 `FlushPendingOutside` 锁外批量刷盘**：`AppendEvent` 锁内仅序号分配+`AssembleWALLine`+内存入队+`FPendingLines`入队+`FMetaDirty`（零IO）；锁外 steal→单次批量 Write→按 `EventSyncBatch` 攒批 Sync（`FlushPersist`/`DisablePersist`/`Terminate`/meta 路径强制 Sync，对标 grok durable append）；失败整批回队下次重试，一律转 `ESessionOpFailed`+recovery（`ECore`/`ENextPasError`/foreign 全路径回队，资源异常路径完整）
@@ -257,6 +262,7 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 - **R898（2026-11-03）异常分档**：`LoadSession` 原先把「目录存在但 `meta.json` 与 `events.jsonl` 都不存在」也抛 `ESessionNotFound`，把**数据损坏**说成 **id 不存在**；现改为 `ESessionCorrupt`（CLI 退出 **2** 而非 **1**）。判据：目录不存在 → NotFound；目录在且两持久文件都没了 → Corrupt；目录在、meta 缺失/损坏但真源完好 → 正常重放加载（**0**）；events 有坏行 → Corrupt（既有）。门测 `test_session` `ERR empty dir is corrupt (R898)`。
 - **CountEventLinesOnDisk**：磁盘非空行探针；**DiskHasMoreEvents 按全量语义**：优先 `meta.event_count`（=`FEventTotal`）>`ALoaded`，meta 缺失/损坏才回退行数探针；`ALoaded` 应传全量口径（meta/`FEventTotal`/WAL 行数），**禁传内存窗口 `EventCount` 作总数比较**（截窗会话会误判历史完整性）
 - **只读 cursor（R3 L1a，`code888.session.cursor`）**：`SessionEventCursorFind` 仅 `ReadFileLines` + `TryEventFromJSON` + payload `id` 比对，零写盘（不截盘、不愈合 torn-tail）；返回命中行的磁盘物理行号（含空白行计数，与 `ForkSession` Keep 同口径），未找到/空参/非法 id/缺文件/读异常即 `0` 不抛；遇坏行即止（返回已见前缀，未见即 `0`），严格坏行语义仍走 `ForkSession`/`LoadSession` 的 `ESessionCorrupt(line)` 路径；行号非内存窗口下标，窗口外 id 仍可定位  
+- **R33 语义历史页（I01a-l 前置）**：`OpenSessionHistoryReader` 读取 `events.jsonl` 的不可变打开时字节前缀（64 MiB 硬上限），不创建/更新 `meta.json`、`events.idx` 或其他旁车；打开期间复用 WAL writer lock（仅读已有 lock 文件），后续追加不进入该 reader。先用 `code888.session.pure.FoldSessionEventViewsHistory` 复用唯一 compact/rollback reducer 选出存活 payload view，再在 `ReadPage` 页边按需物化 `TMessage`。每页最多 256 条、4 MiB payload 源字节；单条超预算 fail-closed 且游标不推进。游标带 reader token 与投影位置，外部不可伪造跨 reader 使用；成功页是幂等可重放的，终页返回空页 + `more=false`。坏事件信封在打开时报 `ESessionCorrupt(line)`，坏消息 payload 在到达对应页时返回错误；ACP `session/load` 多页编排与更新预算留下一独立切片。
 - `LoadSession`：meta.json（core.json）+ 重放 events；坏行 → `ESessionCorrupt` **含 1-based 行号**  
 - `ListSessions` / `ListSessionsRecent`：扫 `meta.json`，按 `updated_at` **降序**；limit 截断（对标 grok recent）；`limit<=0` = 不限（返回全量降序，B105 落字）  
 - 物理 IO **只** `nextpas.core.fs` + `core.json`；**禁止** FPC `SysUtils`/`Classes`  

@@ -141,6 +141,10 @@ end;
 
 完整不变量与开发契约见 **[CONTRACT.md](CONTRACT.md)**。数据流与状态机见 **[ARCHITECTURE.md](ARCHITECTURE.md)**。
 
+### 3.4 完整历史页（R33 前置能力）
+
+`OpenSessionHistoryReader` 面向需要超过内存 2000 条消息窗的只读调用方。reader 打开时固定 `events.jsonl` 的字节前缀，按同一 compact/rollback reducer 生成完整存活 transcript；`ReadPage` 再按消息数和 payload 源字节预算解码。每页上限为 256 条和 4 MiB，cursor 只属于对应 reader，失败不会推进 cursor。此接口为 ACP `session/load` 多页接入的 session 层基础，ACP 编排另行验收。
+
 ## 4. 典型用法
 
 ### 4.1 创建与追加

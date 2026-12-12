@@ -1,0 +1,36 @@
+# R33 session semantic-history reader — verification evidence
+
+## Scope and baseline
+
+- Baseline: `70cde0a9` (`feat(acp): add session delete lifecycle`), main worktree clean.
+- Worktree: `.worktrees/r33-session-history-20261212`, branch `task/r33-session-history-20261212`.
+- Core checkout: `/home/dtamade/projects/nextPas/core`, commit `29afb32fbeee6a8fd7976f49d2c92e199353071f`, source tree clean.
+- Scope is the `session` read-only history prerequisite. ACP multi-page orchestration and real-client long-history recovery remain open.
+
+## Failure-first evidence and implementation
+
+- The new over-window test initially could not compile because `TSessionHistoryReader` and `OpenSessionHistoryReader` did not exist. The intended history-page API was then implemented in the session core and exposed through the session facade.
+- Initial compile found `Copy` ambiguity after adding `nextpas.core.io`; the affected Pascal string operations now use `System.Copy` explicitly.
+- The final design reads at most a fixed 64 MiB prefix with existing core `ReadFull`, folds compact/rollback markers with the single pure reducer, retains payload views into the reader-owned snapshot, then decodes complete messages on page reads. Pages are bounded to 256 messages and 4 MiB source payload bytes. Cursors are reader-local and stateless; failures return no partial page and do not advance the supplied cursor.
+- Final focused assertions cover 2,100 live messages after compaction and rollback, 21 consecutive pages without gaps/duplicates, foreign-reader cursor rejection, replay of a successful cursor, terminal empty page, a real `TSession.RecordMessage` WAL append after reader creation, over-budget failure atomicity, page-cap rejection, and lazy fail-closed decoding of a malformed message payload. Opening the reader leaves `meta.json` unchanged and creates no `events.idx`.
+- A final pure-fold cleanup removed an unused source-ordinal array; history readers retain only payload views and physical line numbers. Snapshot sequence storage remains limited to the pre-existing snapshot path.
+
+## Commands and results
+
+- Core/test dependency rebuild after the pure-fold cleanup: exit 0; 26,869 lines compiled, 45 warnings and 8 notes. After the final private-constructor comment, production units rebuilt successfully: 23,760 lines, 39 warnings and 7 notes. No compile errors.
+- After the final test-fixture cleanup and change to append through a real `TSession` writer, the target rebuilt 11,536 lines with 4 warnings and 6 notes; the affected focused test then passed. No production source changed after the 23,760-line build.
+- `build/bin/test_session --filter='R33 semantic history pages'`: 1 passed, 0 failed, 0 skipped, after the final test additions and pure-fold cleanup.
+- `make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core test-session`: exit 0; full session suite 262 passed, 0 failed, 0 skipped; all 13 configured shards passed. This full suite ran before the final test-only malformed-payload assertions and the pure-fold removal of the unused source-ordinal array. The final code was rebuilt and the affected R33 test rerun successfully; the rest of production behavior was unchanged.
+- `sh scripts/check-modules.sh`: 383 units, dependency direction/RTL checks pass; generated allowlist current at 3,760 edges, 3,755 rows, 12 semantic entries.
+- `sh scripts/gen-test-count.sh --check`: pass; 29 light targets, 130 test binaries, 4,362 `T.Test` entries.
+- `make docs-check check-docs-truth`: exit 0; links and document truth checks pass.
+- `git diff --check`: exit 0 as the final command in the closeout chain.
+- `check-core`: 235 capabilities checked, 0 missing; core source clean.
+
+The compiler reports one new warning, `Constructor should be public`, for the private snapshot-path constructor. Its visibility intentionally forces callers through the validated `OpenSessionHistoryReader` factory; exposing a raw path constructor would bypass address validation. The other diagnostics are existing warnings/notes in touched and dependent units.
+
+## Design comparison and boundaries
+
+- Five-repository comparison is recorded in the R33 entry in `progress.md`: codex, opencode, grok-build, deepseek-harness, and t3code. The implementation adopts semantic projection, separation of load/replay from resume, bounded pages, and reader snapshot/cursor tests. It rejects raw WAL-line paging, protocol copying, duplicate marker logic, new sidecars, and cross-repository dependencies.
+- No core source changes, ACP implementation changes, config/session-format migration, remote CI, push, merge, or worktree removal.
+- Known untested limits for this session-only slice: explicit fixtures for 64 MiB source overflow, busy writer-lock contention, absent WAL, and malformed event-envelope/torn-tail rejection; plus ACP/client end-to-end long-history flow. The reader enforces the byte cap and maps open/envelope failures to errors, but these branches lack R33-specific assertions. ACP continuation remains the next slice.

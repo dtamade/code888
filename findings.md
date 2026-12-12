@@ -392,3 +392,10 @@
 - 真实stdio覆盖 active/queued、通知/null id、加载/未加载、workspace 重名/owner消歧、未知/重复、外部租约、存储失败重试、索引/audit、删除后恢复/提示失败及旁会话。存储失败夹具在删除开始前拒绝写入，目录字节未变且权限修复后重试成功；既有递归删除若中途 I/O 失败不保证事务回滚。最终 `make check-acp`：test_acp 28/0/0，stdio 17/17，通过；check-core 234项、缺0。证据 `docs/plans/verify/acp-delete.log`；测试计数4359→4361。
 - 五仓取舍与 owner 生命周期落 ACP 主文档；session facade 的内部确认模式桥接明确记录。无 core/CLI/config/wire 其他改动、无远程CI/推送。
 - 新下一刀 I01a-l 有实证：R28 受保留消息窗和4096 updates/4MiB预算约束；R31 Zed 真实路径只验短 transcript/一个工具历史。先主攻 session 模块检查 WAL/cursor/page 现货并写超窗门；若缺口成立，再单独接 ACP load 多页和真实客户端验收。诊断/plan 视图独立。
+
+## R33 — session 语义历史页（I01a-l session 前置，2026-12-12）
+
+- **证据结论**：`SessionEventListPaged` / export 页是在物理 WAL 行上分页；`events.idx` 只供重放快开且留存内存窗状态。两者均无法恢复 compact/rollback 后完整且有序的消息 transcript。长历史必须把 durable event source 经过既有 fold reducer 投影后再按消息分页。
+- **设计取舍**：借五仓持久语义投影、load 与 resume 分离、单点 attach policy、明确页预算、cursor 竞态门测；拒绝 raw-WAL 行分页、照搬外仓 wire、引入第二旁车/marker reducer/跨仓依赖。打开时固定 ≤64 MiB WAL 前缀；reader 持有 source views；页边按 ≤256 个消息与 ≤4 MiB payload 源字节解码；cursor 绑定 reader token，成功可重放，失败不推进。
+- **验证和限制**：compact 900 + 后续 append 1300 + rollback drop 100 得到 2100 条（m1401..m3500）；21 个 100-message 页身份连续，无重复/遗漏。测试覆盖打开后的追加隔离、foreign cursor、精确终页、oversized payload、预算上限与坏 message payload 延迟 fail-closed；reader 不改 meta、不建 events.idx。`make test-session` 在最终纯逻辑精简前 262/0/0 + 13/13 shard；最后修改只去掉无消费者的 source ordinal 存储，最终重建的 focused 门 1/0/0，包含新增 payload 腿。core hard gate 235 checked/0 missing；module graph 383 units，edges=3760。
+- **仍 OPEN**：该交付只是 session 前置 API，不承诺 ACP 端到端。ACP cursor 续读触发、每次 response 的 update completion、4096/4 MiB ACP 输出配额、Zed 长历史恢复尚未实现或验收。下一轮单独推进 ACP，不扩展到 diagnostics/plan。

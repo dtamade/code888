@@ -9434,6 +9434,146 @@ begin
   end;
 end;
 
+{ R33：完整消息语义页跨越 2000 条内存消息窗；marker 折叠与游标稳定。 }
+procedure TestR33SemanticHistoryPages;
+var
+  Home, WKey, Lines, EvPath, Err, Cursor, NextCursor, FirstCursor: string;
+  MetaPath, MetaBefore, IdxPath, BadEvPath: string;
+  Reader, Other, BadReader: TSessionHistoryReader;
+  Writer: TSession;
+  Page: TMessageList;
+  More, OtherMore, Ok: Boolean;
+  I, Total, Pages: Integer;
+begin
+  Home := TempHome('code888-r33-page-' + TempHomeSuffix());
+  WKey := EncodeWorkspaceKey('/ws/t13');
+  Lines := '';
+  for I := 1 to 2300 do
+    Lines := Lines + T13AppendLine('m' + IntToStr(I), I) + #10;
+  Lines := Lines + T13CompactLine(900, 1) + #10;
+  for I := 2301 to 3600 do
+    Lines := Lines + T13AppendLine('m' + IntToStr(I), I) + #10;
+  Lines := Lines + T13RollbackLine(100, 2) + #10;
+  EvPath := T13SeedEvents(Home, 'r33page', Lines);
+  MetaPath := PathJoin2(PathDir(EvPath), 'meta.json');
+  IdxPath := PathJoin2(PathDir(EvPath), 'events.idx');
+  MetaBefore := ReadFileText(MetaPath);
+
+  Reader := nil;
+  Other := nil;
+  BadReader := nil;
+  try
+    Reader := OpenSessionHistoryReader(Home, WKey, 'r33page', Err);
+    CheckTrue(Reader <> nil, 'history reader opens: ' + Err);
+    if Reader = nil then Exit;
+    CheckEqual(MetaBefore, ReadFileText(MetaPath), 'reader open does not rewrite meta');
+    CheckFalse(Exists(IdxPath), 'reader does not create replay index');
+    { First-page budget failure is atomic and permits retry from the same cursor. }
+    Ok := Reader.ReadPage('', 100, 1, Page, NextCursor, More, Err);
+    CheckFalse(Ok, 'oversized first message rejected');
+    CheckEqual(Int64(0), Int64(Length(Page)), 'failed page has no partial messages');
+    CheckEqual('', NextCursor, 'failed page does not advance cursor');
+
+    Ok := Reader.ReadPage('', 100, 4 * 1024 * 1024, Page,
+      NextCursor, More, Err);
+    CheckTrue(Ok, 'first page reads: ' + Err);
+    CheckEqual(Int64(100), Int64(Length(Page)), 'first page count');
+    CheckEqual('m1401', Page[0].Id, 'compact determines first surviving message');
+    CheckEqual('m1500', Page[99].Id, 'first page last message');
+    for I := 0 to High(Page) do
+      CheckEqual('m' + IntToStr(1401 + I), Page[I].Id, 'first page identity');
+    CheckTrue(More, 'more pages remain');
+    Cursor := NextCursor;
+    FirstCursor := Cursor;
+
+    Other := OpenSessionHistoryReader(Home, WKey, 'r33page', Err);
+    CheckTrue(Other <> nil, 'second snapshot opens: ' + Err);
+    if Other <> nil then
+    begin
+      Ok := Other.ReadPage(Cursor, 100, 4 * 1024 * 1024, Page,
+        NextCursor, OtherMore, Err);
+      CheckFalse(Ok, 'cursor cannot cross reader snapshots');
+      CheckEqual(Int64(0), Int64(Length(Page)), 'foreign cursor returns no messages');
+    end;
+
+    { A later WAL append is outside this reader's fixed snapshot. }
+    Writer := CreatePersistedSession(Home, '/ws/t13', 'r33page');
+    try
+      Writer.RecordMessage(MakeTextMessage('m3601', mrUser,
+        T11TextOf('m3601')), 'r33-test');
+      Writer.FlushPersist;
+    finally
+      Writer.Free;
+    end;
+    CheckTrue(Pos('m3601', ReadFileText(EvPath)) > 0,
+      'later message is appended to the WAL');
+    Total := 100;
+    Pages := 1;
+    while More do
+    begin
+      Ok := Reader.ReadPage(Cursor, 100, 4 * 1024 * 1024, Page,
+        NextCursor, More, Err);
+      CheckTrue(Ok, 'next page reads: ' + Err);
+      if not Ok then Break;
+      CheckEqual(Int64(100), Int64(Length(Page)), 'exact page boundary count');
+      for I := 0 to High(Page) do
+        CheckEqual('m' + IntToStr(1401 + Total + I), Page[I].Id, 'page identity');
+      Cursor := NextCursor;
+      Inc(Total, Length(Page));
+      Inc(Pages);
+    end;
+    CheckEqual(Int64(2100), Int64(Total), 'folded historical message total');
+    CheckEqual(Int64(21), Int64(Pages), 'exact 100-message page count');
+    CheckFalse(More, 'last exact page reports end');
+
+    { Stateless cursor replay is deterministic, and an exhausted cursor is terminal. }
+    Ok := Reader.ReadPage(FirstCursor, 100, 4 * 1024 * 1024, Page,
+      NextCursor, More, Err);
+    CheckTrue(Ok, 'retrying a page cursor succeeds: ' + Err);
+    CheckEqual('m1501', Page[0].Id, 'retry returns same first message');
+    Ok := Reader.ReadPage(Cursor, 100, 4 * 1024 * 1024, Page,
+      NextCursor, More, Err);
+    CheckTrue(Ok, 'terminal page read succeeds: ' + Err);
+    CheckEqual(Int64(0), Int64(Length(Page)), 'terminal cursor is empty');
+    CheckFalse(More, 'terminal cursor remains terminal');
+
+    Ok := Reader.ReadPage('', 257, 4 * 1024 * 1024, Page,
+      NextCursor, More, Err);
+    CheckFalse(Ok, 'page count above hard cap rejected');
+    CheckEqual('', NextCursor, 'invalid page size does not advance cursor');
+
+    { Envelope validation is eager; message decoding is page-local and atomic. }
+    BadEvPath := T13SeedEvents(Home, 'r33badpayload',
+      T13AppendLine('good', 1) + #10 +
+      EventToJSON(MakeEvent('badmsg', '2026-07-31T12:00:03Z', 'seed',
+        EK_MESSAGE_APPENDED,
+        '{"id":"bad","role":"wizard","parts":[{"kind":"text","text":"bad"}]}')) + #10);
+    CheckTrue(Exists(BadEvPath), 'bad message payload fixture exists');
+    BadReader := OpenSessionHistoryReader(Home, WKey, 'r33badpayload', Err);
+    CheckTrue(BadReader <> nil, 'bad message payload remains deferred: ' + Err);
+    if BadReader <> nil then
+    begin
+      Ok := BadReader.ReadPage('', 1, 4 * 1024 * 1024, Page,
+        NextCursor, More, Err);
+      CheckTrue(Ok, 'valid prefix page reads before bad payload: ' + Err);
+      Cursor := NextCursor;
+      Ok := BadReader.ReadPage(Cursor, 1, 4 * 1024 * 1024, Page,
+        NextCursor, More, Err);
+      CheckFalse(Ok, 'bad message payload fails on its page');
+      CheckEqual(Int64(0), Int64(Length(Page)), 'bad payload page has no partial output');
+      CheckEqual(Cursor, NextCursor, 'bad payload page does not advance cursor');
+    end;
+  finally
+    BadReader.Free;
+    Other.Free;
+    Reader.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 { marker 交错：compact 留后缀 / rollback 留前缀可把最终窗口移到视图窗
   任意位置（含早已滑出「尾 2256」的头段），窗口化必须仍与全量折叠同解。 }
 procedure TestT13WindowMarkerEquivalence;
@@ -10978,6 +11118,7 @@ begin
     @TestT11FoldExtendRollbackAfterCapTrim);
   T.Test('T-11 fold valid envelope bad msg line no', @TestT11FoldValidEnvelopeBadMsgLineNo);
   T.Test('T-13 window boundary matrix', @TestT13WindowBoundaryMatrix);
+  T.Test('R33 semantic history pages', @TestR33SemanticHistoryPages);
   T.Test('T-13 window marker equivalence', @TestT13WindowMarkerEquivalence);
   T.Test('T-13 window bad payload boundary', @TestT13WindowBadPayloadBoundary);
   T.Test('T-12 replay index fast open', @TestT12ReplayIndexFastOpen);

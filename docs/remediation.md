@@ -610,6 +610,7 @@ code888 0.2.0 的强项是**可验证内核**：
 - **模块顺序**：先以 `session` 为唯一主攻模块，核对 WAL 真源、已存在的 cursor/export/event-page API 与快照窗口，写失败门及模块契约；只在证据显示无可复用完整能力时新增最小只读页 API。该模块验收后，再由独立 ACP 切片消费页面并维护 `load` 的响应完成边界。禁止同时摊开 session 与 ACP 半成品，禁止复制 JSONL/分页/持久化实现。
 - **前置设计**：开工先读 `docs/session/CONTRACT.md`、`docs/ide/ACP.md`、`docs/nextpas-core-bridge.md`，再按五仓固定对照审查 transcript 真源、cursor 稳定性、慢页/取消/损坏语义和客户端恢复体验；记录借鉴、拒绝、N/A 与理由。产品/API 形状由实证与客户端协议能力决定，本卡不预定 cursor 格式。
 - **验收**：确定性超窗历史 red→green；覆盖空页、精确页界、超页、工具调用/结果关联、重复/断页、损坏尾部、预算、resume 静默、失败零误报和每次 response 的完整顺序；真实 stdio 多页恢复与至少一个 ACP 客户端冷启动验证；源码/文档/证据/路线图同轮更新并本地提交。详细实现形状待本轮设计冻结。
+- **阶段处置（R33，2026-12-12）**：session 前置阶段 DONE。已证明现有 raw-event cursor/export/page API 不能提供 compact/rollback 后的完整语义消息 transcript；新增 `OpenSessionHistoryReader` 复用唯一 fold，固定 64 MiB WAL 前缀快照，每页最多 256 消息/4 MiB 源 payload，失败原子且游标 reader-local。`test_session` 262/0/0、分片全通过；`check-modules`、生成计数、`docs-check` 通过。五仓对照与取舍记录在 `progress.md` R33，契约和门测证据已同步。ACP 多页通知顺序/预算与 cursor 编排、Zed 真实长历史恢复仍 OPEN；下一切片只接 ACP。
 
 ### I01a-e ACP EOF 排空与所有者生命周期（R15 复核派生，DONE）
 

@@ -83,7 +83,7 @@ session events + 隔离 settings）。关键坑：Zed `--user-data-dir` 的配�
 
 - **Zed 跨进程历史恢复** 已通过 R31 真实客户端验收：同一隔离 user-data 完全退出并重启后，Zed 对既有会话调用 `session/load`；文本与 ReadFile 工具更新在 ACP 响应前回放，UI 重现 user/assistant 消息与工具行，展开后可见原始输入/输出。恢复后 text prompt 在同一线程继续成功。证据见 [`../plans/verify/zed-acp-history-20261212/README.md`](../plans/verify/zed-acp-history-20261212/README.md)。
 - **会话删除** 已通过 R32 ACP 单元与真实 stdio 生命周期验收：成功后目录/检查点/索引条目消失并写入 0600 审计；active/queued 先于 host 调用拒绝，不取消提示；外部共享租约拒绝后 owner 已卸载、历史文件字节不变，可显式 resume 后重试；未装载的唯一 workspace 可直接删除，跨 workspace 同 ID 拒绝歧义，已装载 owner 可消歧；存储失败返回内部错误，权限拒绝夹具下文件字节不变且修复权限后可重试。现有递归删除不是事务操作，发生中途 I/O 错误时不保证回滚已删除条目。未知/重复删除幂等，删除后不能 load/resume/prompt，旁会话继续可用。证据见 [`../plans/verify/acp-delete.log`](../plans/verify/acp-delete.log)。
-- **长历史分页** 仍未覆盖。R28 的历史投影受每次 load 的 update/字节预算约束，并读取 session 保留消息窗；R31 真实 Zed 验收覆盖短 transcript 和单个 ReadFile 工具历史。超出可回放范围的旧历史没有 ACP cursor/继续读取协议，本项为下一条独立技术债。
+- **长历史分页**：session 前置 API 已在 R33 交付：不可变 WAL 前缀、compact/rollback 后的语义消息视图、reader-local 可重试 cursor 和 256 消息/4 MiB 页预算。ACP 仍按每次 load 的 update/字节预算回放当前消息窗，尚未编排多页，也未证明 Zed 长历史 UI 恢复。见 [`../session/CONTRACT.md`](../session/CONTRACT.md) 和 [`../plans/verify/session-history-r33.log`](../plans/verify/session-history-r33.log)。
 - 会话内并发 `session/prompt` 仍按单 worker 串行（多会话可排队）；stdio 单客户端。
 
 ## 门测（本轮证据）
@@ -94,7 +94,7 @@ session events + 隔离 settings）。关键坑：Zed `--user-data-dir` 的配�
 
 ## 下一步（ACP 历史）
 
-1. I01a-l：完整长历史分页。先由 `session` 模块核验 WAL 真源及既有 cursor/page API，以超窗 red 门确认缺口后补最小只读分页；模块验收后，独立接入 ACP `session/load`。页面顺序、cursor、预算和恢复协议在五仓对照与客户端能力验证后定案，详见 remediation。
+1. I01a-l ACP 接入：消费 session 历史页，将消息逐页投影为有序 `session/update`，设计适配 ACP/Zed 的 continuation 触发与终止边界；`session/resume` 继续静默附着。复用 session reader/cursor，不新增 WAL 解析器或消息 fold。实现前核对 ACP 客户端协议能力，补长历史真实 stdio 场景并做 Zed 冷启动 UI 验收；session 层契约与验证见 [`../session/CONTRACT.md`](../session/CONTRACT.md) 和 [`../plans/verify/session-history-r33.log`](../plans/verify/session-history-r33.log)。
 2. 诊断与 plan 视图保持单独后继，不与 transcript 分页合并。
 
 ## 会话关闭契约（I01a-c，2026-12-11）

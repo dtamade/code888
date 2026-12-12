@@ -42,6 +42,7 @@ type
   { T-11 装载观测面（公开只读；不变量见 docs/session/CONTRACT.md R749） }
   TSessionLoadStats = code888.session.core.TSessionLoadStats;
   TSession = code888.session.core.TSession;
+  TSessionHistoryReader = code888.session.core.TSessionHistoryReader;
 
 // —— 三字段投影（P2 presence窄化：server.presence唯一入口，经门面取id/title/updated）——
 type
@@ -157,6 +158,9 @@ function SessionIndexListPaged(const AHome, AWorkspaceKey: string;
 function SessionEventListPaged(const AHome, AWorkspaceKey, ASessionId: string;
   AAfterSeq: Int64; ALimit: Integer; out ANextSeq: Int64;
   out AMore: Boolean): TStringArray;
+{ Full post-marker transcript, read-only and reader-local cursors. }
+function OpenSessionHistoryReader(const AHome, AWorkspaceKey, ASessionId: string;
+  out AErr: string): TSessionHistoryReader;
 { S-T6 健康快照薄转发（实现单源 index；只读） }
 function SessionIndexHealth(const AHome, AWorkspaceKey: string): TSessionIndexHealth;
 { Y-T1 导出分页薄转发（实现单源 export；limit<=0 即全量；旧全量入口保留） }
@@ -473,6 +477,13 @@ function SessionEventListPaged(const AHome, AWorkspaceKey, ASessionId: string;
 begin
   Result := code888.session.core.SessionEventListPaged(AHome, AWorkspaceKey,
     ASessionId, AAfterSeq, ALimit, ANextSeq, AMore);
+end;
+
+function OpenSessionHistoryReader(const AHome, AWorkspaceKey, ASessionId: string;
+  out AErr: string): TSessionHistoryReader;
+begin
+  Result := code888.session.core.OpenSessionHistoryReader(AHome, AWorkspaceKey,
+    ASessionId, AErr);
 end;
 
 function SessionIndexHealth(const AHome, AWorkspaceKey: string): TSessionIndexHealth;

@@ -8,6 +8,12 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-12 — session 长历史语义分页前置能力
+
+- session 新增只读 `TSessionHistoryReader`：打开时固定 `events.jsonl` 字节快照并限制 64 MiB 源文件，复用唯一 compact/rollback fold，按最多 256 条/4 MiB payload 预算分页物化消息。
+- reader-local cursor 可重试且失败不推进；后续 WAL 追加不改变已打开 reader，跨 reader cursor fail-closed；ACP `session/load` 多页接入保留为下一独立切片。
+- `test_session` 新增长历史、marker、游标和预算边界门；focused 证据见 [`docs/plans/verify/session-history-r33.log`](docs/plans/verify/session-history-r33.log)。
+
 ## 2026-12-12 — ACP 显式会话删除
 
 - ACP 声明 `sessionCapabilities.delete` 并接入 `session/delete`：忙态拒绝不取消工作，空闲 owner 释放后复用 session 删除、租约、索引与审计真源；未知/重复幂等，存储失败显式返回错误。
