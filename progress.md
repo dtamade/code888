@@ -19600,4 +19600,17 @@
 - 分配测量：256 MiB measurement cap下，4 MiB尾空白稀疏帧 PeakBytes=41,946,368；2,000,056 B / 1,000,000项数组=60,002,704；2,400,056 B / 1,200,000项数组=72,002,704。高密度目标在64 MiB预算下拒绝；成功/失败Doc释放后ActiveBytes=0。
 - 验证：`make test-acp` **55 passed / 0 failed / 0 skipped**；`PYTHONUNBUFFERED=1 make check-acp` **21场景通过**（含dense拒绝、`-32000`、后续initialize成功）。静态组件门 `check-core docs-check check-docs-truth check-cli-contract check-cli-docs check-modules` 均通过：252 core能力/缺失0，测试注册4390，CLI契约193一致，模块图383单元/3770边/3765 allowlist行/12语义边，文档链接与truth通过。聚合命令最初仅因本文件末尾多余空行在最终`git diff --check`返回2；已定位清理，单独复跑`git diff --check`退出0。`make hygiene`不是项目根Makefile目标（退出2），后续使用模块既有门。
 - 结论：I01a-p R39功能与定向门完成；Linux ACP unit/stdio路径已验。没有RSS、Windows/macOS runtime或真实Zed UI证据。详细profile、命令和五仓主源见 `docs/plans/verify/acp-json-budget-r39.log` 与 `docs/ide/ACP.md`。
-- 后置文档修正：R39提交后检查发现 ROADMAP §0「下一刀」行有重复后缀，已删除重复文本；`make docs-check check-docs-truth`、测试计数与 `git diff --check` 复验通过，作为独立文档修正提交。\n- 下一步：core parser仍按`AInput.Len div 4`估节点表；R39测得的4MiB尾空白峰值来自未裁剪core直接调用，ACP入口已trim外层空白；结构内空白仍参与估算，生产形状尚未直接量化。下一候选为core通用parser降低稀疏JSON过度预分配；先独立core worktree复现/测量、完成五仓对照和设计，再决定实现；应用消费等能力进入`origin/main`。
+- 后置文档修正：R39提交后检查发现 ROADMAP §0「下一刀」行有重复后缀，已删除重复文本；`make docs-check check-docs-truth`、测试计数与 `git diff --check` 复验通过，作为独立文档修正提交。
+- 下一步：core parser仍按`AInput.Len div 4`估节点表；R39测得的4MiB尾空白峰值来自未裁剪core直接调用，ACP入口已trim外层空白；结构内空白仍参与估算，生产形状尚未直接量化。下一候选为core通用parser降低稀疏JSON过度预分配；先独立core worktree复现/测量、完成五仓对照和设计，再决定实现；应用消费等能力进入`origin/main`。
+
+## R40 — core JSON parser 结构内空白分配评估（候选待确认）
+
+- 时间：开始 2026-12-13 05:15（首次确认时钟），结束 2026-12-13 05:21（+0800）。
+- 目标：只读量化结构内空白是否会放大节点表分配，完成五仓源码对照并提出可比较的方案；设计确认前不改 core、不创建 core worktree。
+- 基线：code888 worktree `.worktrees/r39-acp-json-budget-20261213`，分支 `task/r39-acp-json-budget-20261213`，HEAD `ffc0b39f`；core main `ddc5fe71cc`，开始/结束均干净。
+- 改动：新增证据 `docs/plans/verify/core-json-whitespace-r40.log`；更新 `findings.md` 与 `docs/plans/ROADMAP.md` 记载实测结果及待确认状态；修复 progress.md 中 R39 后置说明与下一步之间误写的换行转义。本轮没有改 core 源码、产品代码或测试。
+- 量化：用 core `TBoundedAllocator`（256 MiB cap）解析相同3节点文档。`{"x":0}`（7 B）容量32、PeakBytes 2,304；在冒号后填充至4 MiB的有效 JSON 容量1,048,576、PeakBytes 41,946,368；两次 `Done` 后 ActiveBytes=0，均解析成功且 allocator 拒绝数0。计数是 allocator 请求载荷，不是RSS；详细命令口径、五仓证据与选项见证据日志。
+- 五仓对照：实际打开 codex/opencode/grok-build/deepseek-harness/t3code 对应源码；找到输入字节帽、形状验证和分离分配/时间测量的借鉴点，没有可直接复用的节点表估算算法。具体文件/行及拒绝理由见证据日志。
+- 验证：临时 Pascal profile 最终编译通过并运行2/2测量（0失败、0跳过）；首次编译因探针局部类型别名错误失败，修正后通过；一次错误的可执行文件拼写调用退出127，随后用正确路径运行成功。`make docs-check check-docs-truth` RC=0：29 light targets、130 light binaries、测试注册4390、TUI75套、编辑器ledger129 IDs、相对链接全通过；`git diff --check` RC=0。未运行模块测试、性能计时基准或RSS测量。scratch已清理。
+- 结论：测量确认4 MiB结构内空白可将3节点输入的 allocator 峰值放大到41,946,368 B。推荐下一步在独立 core worktree 比较非空白字节估算、现有估算与按需增长，重点测稠密数组、空白字符串、分配峰值/解析时间及OOM/字符串搬迁语义；方案尚未冻结，等待用户批准后才进入 core 实现工作。
+- 下一步：用户确认候选设计后再创建 core worktree；此轮不合并、不推送、不删除任何 worktree/分支。

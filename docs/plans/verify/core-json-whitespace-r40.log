@@ -1,0 +1,44 @@
+# R40 — Core JSON parser interior-whitespace allocation assessment
+
+## Scope and baseline
+
+- App worktree: `/home/dtamade/projects/code888/.worktrees/r39-acp-json-budget-20261213`, branch `task/r39-acp-json-budget-20261213`, HEAD `ffc0b39f7e02b9f7736137bc5f6e42f43eb95232`.
+- Core checkout: `/home/dtamade/projects/nextPas`, branch `main`, HEAD `ddc5fe71ccbbdeeb43f153202085241e9d907d7f`; clean at start and end. No core files or worktrees were changed or created.
+- `core/src/nextpas.core.json.parser.pas:TJsonDocument.Parse` computes `LEstimate := UInt32(AInput.Len div 4)` and allocates node capacity before `LState.Scanner.Init`. `SizeOf(TJsonNode)=40` on this build.
+
+## Interior-whitespace profile
+
+A temporary Pascal program used `TBoundedAllocator(DefaultAllocator, 256 MiB)`, `TJsonDocument.Parse(TStringView.FromStr(...))`, and `NodeCount`/`NodeCapacity`/`TBoundedStats`. The two valid documents had the same three nodes: compact `{"x":0}` and the same document padded with spaces after the colon to exactly 4,194,304 input bytes.
+
+| Input | Bytes | Nodes | Node capacity | PeakBytes | Released after `Done` |
+|---|---:|---:|---:|---:|---:|
+| Compact `{"x":0}` | 7 | 3 | 32 | 2,304 | 0 |
+| 4 MiB with interior whitespace | 4,194,304 | 3 | 1,048,576 | 41,946,368 | 0 |
+
+Both parses succeeded; allocator rejections were zero. The whitespace case requested a 40 MiB node table for three nodes, about 18,206 times the compact case's peak. These are allocator-requested live payload bytes, not process RSS; the input string and allocator headers are outside the counter. This reproduces a production-relevant shape within R38's 4 MiB raw ACP frame cap; R39 trims only outer whitespace.
+
+The temporary program compiled with FPC `3.3.1-19195-gebfc7485b1-dirty` and ran successfully. The first compile attempt used an unavailable `TMemAllocator` name; changing the local variable to the exposed `IAllocator` fixed the probe. One invocation then used the wrong executable spelling; running the compiler-produced executable yielded the table above. The two measured cases passed (2/2, 0 failed, 0 skipped). No module tests or timing benchmarks were run. Scratch files were removed.
+
+## Five-repository comparison
+
+Reviewed the relevant source at the previously recorded clean HEADs: codex `b12ac84be`, opencode `8c74af2695`, grok-build `2bdd1d6a`, deepseek-harness `fcc0ad46`, and t3code `65accaf23c`.
+
+- **codex** `codex-rs/rollout/src/reverse_jsonl_scanner.rs:14-18,43-57,138-158`: record buffering has an optional byte cap and then uses `serde_json`; no application-level node-capacity estimate. Borrow the explicit input bound; do not transplant its reverse JSONL scanner.
+- **opencode** `packages/client/src/mcp.ts:157-164` and `packages/cli/test/acp/subprocess.ts:329-337`: complete text goes to `JSON.parse`, followed by object-shape checks. N/A for parser allocation strategy; retain shape validation as a separate concern.
+- **grok-build** `crates/codegen/xai-grok-pager-bin/src/main.rs:914-920,979-982,1014-1020`: complete ACP strings use `serde_json::from_str::<Value>`. No application-level capacity heuristic to reuse.
+- **deepseek-harness** `packages/api/gateway/src/stream-protocol.ts:264-326`: complete WebSocket text uses `JSON.parse` and strict message validation. Its separate user-text benchmark distinguishes allocation and timing measurements; borrow that measurement separation only, not as evidence about JSON parser allocation.
+- **t3code** `infra/task-cache/src/NativeClients.ts:169-177`: checks a 64 KiB Content-Length before buffering the request body. Borrow the pre-buffer input-bound principle; it does not address node-table allocation.
+
+The five reviewed integration paths supply boundary and validation precedents, but no directly comparable node-table sizing strategy.
+
+## Design options for approval
+
+1. **Remove the input-length preallocation.** Sparse JSON starts at the existing 32-node capacity and grows only when nodes are parsed. Dense arrays would progress geometrically to a power-of-two capacity. With the ACP bounded allocator's move-and-copy `ReallocMem`, 1.2 million nodes would transiently hold capacities 1,048,576 and 2,097,152 together (about 120 MiB of node payload by calculation); this candidate has not been measured.
+2. **Estimate from non-whitespace bytes.** Count bytes greater than 32, then keep the existing `/ 4` heuristic. Dense JSON retains today's estimate; the measured sparse fixture falls back to the existing 32-node initial capacity. The extra pass costs O(input bytes). Spaces inside JSON strings also reduce the estimate, so tests must cover whitespace-heavy strings and node-dense documents; normal geometric growth preserves parser correctness.
+3. **Add a grammar-aware prepass.** Count an upper bound on actual nodes before allocating. This may give the best capacity estimate, with a second lexical/grammar pass and added maintenance complexity.
+
+**Recommended experiment: option 2**, because it addresses the measured cause while preserving the current estimate for dense, whitespace-free payloads. This is a candidate for comparative measurement, not a frozen design. The next core worktree should compare current behavior, option 2, and (if useful) option 1 using identical compact, 4 MiB interior-whitespace, 1M/1.2M dense-array, and whitespace-heavy-string inputs. Record both `PeakBytes` and parse time; preserve parser OOM, node growth, owned-string relocation, and borrowed-string lifetime tests. No implementation should start before design confirmation.
+
+## Verification limits
+
+No core test suite, benchmark suite, ACP integration test, RSS measurement, or non-Linux runtime was run. The core main checkout remains clean; the R39 app worktree carries this assessment as documentation only and contains no core implementation.

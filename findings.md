@@ -452,3 +452,9 @@
 - **五仓与core**：codex `b12ac84be`、opencode `8c74af2695`、grok-build `2bdd1d6a`、deepseek-harness `fcc0ad46`、t3code `65accaf23c` 的源码事实、适用边界和借鉴/拒绝理由见 `docs/ide/ACP.md`。选择ACP入口局部注入现有core API；不复制parser、不更改core全局策略。本轮core checkout `ddc5fe71cc` source clean，`origin/main=70a0d258b3`；未改core，并登记消费符号和模块依赖。
 - **验证**：`make test-acp` **55/0/0**；`PYTHONUNBUFFERED=1 make check-acp` **21/21场景**，2,400,056 B dense JSON body资源拒绝后同一进程成功处理initialize。静态组件门通过：core **252 checked / 0 missing**、测试注册 **4390**、CLI **193一致**、模块图 **383/3770/3765/12**；docs-check/docs-truth/check-cli-docs/check-modules均通过。证据与命令见 `docs/plans/verify/acp-json-budget-r39.log`。
 - **遗留与后继**：未测进程RSS、Windows/macOS运行时或真实Zed UI。R39只trim parser输入外层空白；core parser对结构内部空白仍按`AInput.Len div 4`估算初始node capacity，源算法可令大块结构内空白继续触发较大节点表请求。R39的4MiB尾空白测量来自未裁剪的core直接调用，生产形状的内部空白输入尚未直接量化。下一候选为core通用parser降低稀疏JSON节点表过度预分配；先在独立core worktree复现/量化、完成五仓对照和设计，再评估实现；应用侧消费须等能力进入`origin/main`。
+
+## 2026-12-13 R40 / core JSON parser 结构内空白分配评估
+
+- 使用 core `TBoundedAllocator`（256 MiB cap）直接测量相同的3节点文档：紧凑 `{"x":0}` 为7 B、node capacity 32、PeakBytes 2,304；冒号后填充空格至4 MiB后 node capacity 1,048,576、PeakBytes 41,946,368。两次均成功、拒绝0，`Done` 后 ActiveBytes=0。指标是 allocator 请求载荷，不是RSS；R39的尾空白数据仍单独保留。
+- 打开并比较五仓对应解析/输入边界源码：codex可借 record 字节帽，t3code可借预缓冲Content-Length门，opencode/grok-build/deepseek-harness显示完整文本解析与消息形状验证；没有直接可移植的节点表估算算法。文件、行号和取舍见 `docs/plans/verify/core-json-whitespace-r40.log`。
+- 推荐验证“按非空白字节数/4估算”候选：稠密JSON保持当前估算，稀疏结构内空白缩回初始容量；其线性预扫及空白字符串对估算的影响须与按需增长方案一起测解析时间、PeakBytes、稠密数组与OOM/字符串搬迁契约。设计未冻结；未改 core/产品代码，未建 core worktree。待用户确认后再开隔离实施与基准阶段。
