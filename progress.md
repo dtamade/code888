@@ -19630,13 +19630,14 @@
 
 ## R42 — core JSON parser landing 候选准备
 
-- 时间：开始 2026-12-13 06:14（+0800），结束 2026-12-13 06:29（+0800）。
+- 时间：开始 2026-12-13 06:14（+0800），结束 2026-12-13 06:44（+0800）。
 - 目标：为 R41 core 改动启动安全 landing，限定目标路径，完整保留其他 AI 的 worktree 与提交。
 - 基线：core `main=ddc5fe71cc`，`origin/main=70a0d258b3`；本地 main 比 origin 多一个既有提交 `ddc5fe71cc feat(http): expose peer-disconnect abort token for suspended responses`。R41 task 提交 `5b99074688`。独立 landing worktree `.worktrees/json-node-estimate-20261213-r41` / `landing/json-node-estimate-20261213-r41`，提交 `eac0fbed7b` 以当前本地 main 为唯一父提交。code888 记录继续在 `.worktrees/r39-acp-json-budget-20261213`。
-- 改动：仅更新 `progress.md`、`findings.md`、`docs/plans/ROADMAP.md` 与 `docs/plans/verify/core-json-node-estimate-r41.log` 的 landing 记录；没有改 app 源码、API、配置或 core 主工作树。
+- 改动：code888 记录仅更新 `progress.md`、`findings.md`、`docs/plans/ROADMAP.md` 与 `docs/plans/verify/core-json-node-estimate-r41.log`；经用户确认后，R41 候选快进合入 core 本地 `main`。未改 app 源码、API、配置；其他 AI 的 worktree/分支未触碰。
 - Worktree 安全审计：core 登记 50 个 worktree；R41 五个 owner 路径冲突数 0。审计发现 1 个历史 unavailable external worktree（`/home/dtamade/.cache/gotmp/grok-goal-ffb146d2aeda/implementer/core-6ddde041` 的 gitdir 指向不存在位置），保持原状。未读取、改动或清理其他 AI 的未跟踪内容、worktree 或分支。
 - Landing gate：在候选 worktree 执行 `make landing-check BASE_REF=main ALLOW_PATHS='core/CHANGELOG.md core/docs/json/CONTRACT.md core/docs/json/README.md core/src/nextpas.core.json.parser.pas core/tests/nextpas.core.json/test_json_parser/test_json_parser.lpr' FOCUS=core/tests/nextpas.core.json/test_json_parser`；`build-hygiene=pass`、`landing-candidate=pass`，parser **42 passed / 0 failed / 0 skipped**，`[HEAPTRC] OK`。候选相对 main 仅改这 5 个允许路径，`git diff --check main...landing/json-node-estimate-20261213-r41` 通过。
-- code888 文档验证：在记录 worktree 执行 `make docs-check check-docs-truth`，2/2 Make 目标通过、0失败、0跳过；`light_targets=29`、`light_binaries=130`、`ttest_entries=4390`，相对链接与文档truth检查通过。`git diff --check`通过。docs-only变更未重跑产品套件。
-- 状态：复核时 core main 仍为 `ddc5fe71cc`、origin/main 仍为 `70a0d258b3`；本地 main 比 origin 多 1 个既有提交，候选相对本地 main ahead=1、behind=0，候选相对 origin/main 含 2 个提交。候选干净。未合并本地 main、未推送、未删除任何 worktree/分支；core 能力未进入 origin/main，code888 不消费该变更。
-- 结论：R41 landing 候选及窄范围 gate 已准备完成，core 主线和其他 AI 工作均保留。完整证据与限制见 `docs/plans/verify/core-json-node-estimate-r41.log` 的 R42 段。
-- 下一步：等待明确授权决定是否把候选合入 core 本地 main。候选继承的本地 main 还包含未在 `origin/main` 的既有提交 `ddc5fe71cc`；推进远端前需先决定该提交的发布/保留方式，推送另需单独授权。进入 `origin/main` 并按桥接清单登记前，app 侧继续使用现有 parser 能力。
+- code888 文档验证：在合并状态更新后的记录 worktree 执行 `make docs-check check-docs-truth`，2/2 Make 目标通过、0失败、0跳过；`light_targets=29`、`light_binaries=130`、`ttest_entries=4390`，相对链接与文档truth检查通过。`git diff --check`通过。app 改动仅为记录/路线图/证据文档，未重跑产品套件。
+- 状态：R42开始时 core main 为 `ddc5fe71cc`、origin/main ref 为 `70a0d258b3`；本地 main 比 origin ref 多 1 个既有提交，候选相对本地 main ahead=1、behind=0。2026-12-13 06:38 在干净的 core 主工作树以 `git merge --ff-only landing/json-node-estimate-20261213-r41` 快进合入 `eac0fbed7b`。合入后 main 与 landing 候选一致，origin/main ref 仍为 `70a0d258b3`，本地 main 相对该 ref 含既有 HTTP 提交与 R41 共 2 个提交。候选 worktree clean；未推送、未删除任何 worktree/分支，core 能力尚未发布，code888 不消费该变更。
+- 合并后验证：在 core 主工作树依次执行 `make focused FOCUS=core/tests/nextpas.core.json/test_json_parser`、`make focused FOCUS=core/tests/nextpas.core.json/test_json_builder`、`make focused FOCUS=core/tests/nextpas.core.json/test_json_robustness`；分别 **42/0/0、38/0/0、21/0/0**，每套均 `[HEAPTRC] OK` 且 focused 前后 hygiene 通过。
+- 结论：R41 已快进合入 core 本地 `main`，合并后 parser/builder/robustness 三个定向门均通过；主线和其他 AI 工作均保留。完整证据与限制见 `docs/plans/verify/core-json-node-estimate-r41.log` 的 R42 段。
+- 下一步：core 本地 `main` 已含 R41；推送前需重新核对远端并决定本地既有 HTTP peer-disconnect 提交的发布方式，且推送需单独授权。进入 `origin/main` 并按桥接清单登记前，app 侧继续使用现有 parser 能力。code888 与 core worktree/分支均保留。

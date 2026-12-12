@@ -472,4 +472,5 @@
 - `make landing-check` 的 hygiene 与候选检查通过；parser 42/0/0、HEAPTRC OK。path-limited diff 只有预设的五个 JSON owner 路径，`git diff --check` 通过。
 - code888 记录 worktree 的 `make docs-check check-docs-truth` 2/2 Make 目标通过、0失败、0跳过（29 light targets、130 light binaries、4390测试注册、相对链接与文档truth通过）；`git diff --check` 通过。该轮只改文档，未重跑产品套件。
 - 对 core 50 个已登记 worktree 的路径审计结果：R41 目标路径冲突 0；1 个已有 unavailable external worktree，未触碰。其他 AI 的工作、未跟踪内容、worktree 与分支均保留。
-- 本轮仅完成候选和 gate；core main 仍 `ddc5fe71cc`，`origin/main` 仍 `70a0d258b3`，没有合并、推送或删除。候选继承本地 main 的未发布提交，面向 origin landing 前须先确认该既有提交的处理方式；推送需单独授权。code888 继续等待 core 能力进入 `origin/main` 及 required-symbol 登记后再消费。详细命令、五路径清单与状态见 `docs/plans/verify/core-json-node-estimate-r41.log` 的 R42 记录。
+- 本轮记录提交后，R41 候选已于 2026-12-13 06:38 以 `git merge --ff-only landing/json-node-estimate-20261213-r41` 快进合入 core 本地 `main`，HEAD=`eac0fbed7b`。主工作树合并后 parser **42/0/0**、builder **38/0/0**、robustness **21/0/0**，三套均 HEAPTRC OK 且 hygiene 通过。
+- `origin/main` 的本地 tracking ref 仍为 `70a0d258b3`；本地 main 相对它包含既有 HTTP peer-disconnect 提交和 R41，共 2 个提交。未推送、未删除 worktree/分支；core 变化尚未发布，app 仍等待 origin 发布及 required-symbol 登记。详细记录见 `docs/plans/verify/core-json-node-estimate-r41.log` 的 R42 段。
