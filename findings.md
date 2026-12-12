@@ -474,3 +474,11 @@
 - 对 core 50 个已登记 worktree 的路径审计结果：R41 目标路径冲突 0；1 个已有 unavailable external worktree，未触碰。其他 AI 的工作、未跟踪内容、worktree 与分支均保留。
 - 本轮记录提交后，R41 候选已于 2026-12-13 06:38 以 `git merge --ff-only landing/json-node-estimate-20261213-r41` 快进合入 core 本地 `main`，HEAD=`eac0fbed7b`。主工作树合并后 parser **42/0/0**、builder **38/0/0**、robustness **21/0/0**，三套均 HEAPTRC OK 且 hygiene 通过。
 - `origin/main` 的本地 tracking ref 仍为 `70a0d258b3`；本地 main 相对它包含既有 HTTP peer-disconnect 提交和 R41，共 2 个提交。未推送、未删除 worktree/分支；core 变化尚未发布，app 仍等待 origin 发布及 required-symbol 登记。详细记录见 `docs/plans/verify/core-json-node-estimate-r41.log` 的 R42 段。
+
+## 2026-12-13 R43 / R41 origin-only landing candidate
+
+- 实时远端查询确认 `origin/main=70a0d258b32172aa0bcb6aa0ec63a5ec655e7a0c`，本地 tracking ref 相同。本地 main 比 origin 多 HTTP peer-disconnect `ddc5fe71cc` 与 R41 两个提交。
+- 为避免候选携带既有 HTTP 提交，基于 `origin/main` 新建 worktree `/home/dtamade/projects/nextPas/.worktrees/json-node-estimate-origin-20261213` / 分支 `landing/json-node-estimate-origin-20261213`，只 cherry-pick R41；候选提交 `6b5023ed39`，5 个 JSON owner 路径。
+- `make landing-check BASE_REF=origin/main ... FOCUS=core/tests/nextpas.core.json/test_json_parser` 通过，parser 42/0/0、HEAPTRC OK、hygiene pass；`make -C core/tests/architecture/source_contracts test` RC=0；`git diff --check` 通过。候选 ahead=1/behind=0 且干净。
+- 创建前审计 51 个登记 worktree，R41 路径冲突 0；1 个既存 unavailable worktree 保持未触碰。未 push、未改 core main、未清理任何 AI worktree 或分支。推送仍待单独授权；应用继续等待 origin 发布及 required-symbol 登记。证据见 `docs/plans/verify/core-json-node-estimate-r41.log` 的 R43 段。
+- 收尾远端复核曾遇一次 HTTP `Empty reply from server`；随后 15 秒有界 `git ls-remote` 重试退出 0，仍返回 `70a0d258b32172aa0bcb6aa0ec63a5ec655e7a0c`，与本地 tracking ref 和候选父提交一致。未 fetch 或写远端。候选 worktree 保留，推送仍等待明确授权。

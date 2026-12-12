@@ -19641,3 +19641,16 @@
 - 合并后验证：在 core 主工作树依次执行 `make focused FOCUS=core/tests/nextpas.core.json/test_json_parser`、`make focused FOCUS=core/tests/nextpas.core.json/test_json_builder`、`make focused FOCUS=core/tests/nextpas.core.json/test_json_robustness`；分别 **42/0/0、38/0/0、21/0/0**，每套均 `[HEAPTRC] OK` 且 focused 前后 hygiene 通过。
 - 结论：R41 已快进合入 core 本地 `main`，合并后 parser/builder/robustness 三个定向门均通过；主线和其他 AI 工作均保留。完整证据与限制见 `docs/plans/verify/core-json-node-estimate-r41.log` 的 R42 段。
 - 下一步：core 本地 `main` 已含 R41；推送前需重新核对远端并决定本地既有 HTTP peer-disconnect 提交的发布方式，且推送需单独授权。进入 `origin/main` 并按桥接清单登记前，app 侧继续使用现有 parser 能力。code888 与 core worktree/分支均保留。
+
+## R43 — R41 origin-only landing 候选
+
+- 时间：开始 2026-12-13 07:06（+0800），结束 2026-12-13 07:37（+0800）。
+- 目标：在保留本地 main 的既有 HTTP peer-disconnect 提交前提下，准备只发布 R41 的 origin-based 候选；保护其他 AI 的 worktree。
+- 基线：实时 `git ls-remote origin refs/heads/main` 返回 `70a0d258b32172aa0bcb6aa0ec63a5ec655e7a0c`，与本地 `origin/main` tracking ref 一致。本地 core main 为 `eac0fbed7b`，领先 origin 两个提交（既有 HTTP `ddc5fe71cc` + R41）；R41 原始提交为 `5b99074688`。
+- Worktree 安全审计：创建候选前检查 51 个登记 worktree，R41 五个 JSON owner 路径冲突 0；1 个既存 unavailable external worktree 未触碰。创建新候选后总数为 52；其他 AI 的 dirty/未跟踪内容均保持原样。
+- 改动：通过 `scripts/worktree-add.sh landing/json-node-estimate-origin-20261213 origin/main` 创建独立 worktree `/home/dtamade/projects/nextPas/.worktrees/json-node-estimate-origin-20261213`，仅 cherry-pick R41，生成 `6b5023ed39 fix(json): estimate node capacity without whitespace`。候选父提交精确为 `70a0d258b3`，只改 R41 原有五个 JSON owner 路径；本地 main、原 landing 候选与任务 worktree均未改动。
+- 验证：`make landing-check BASE_REF=origin/main ALLOW_PATHS='core/CHANGELOG.md core/docs/json/CONTRACT.md core/docs/json/README.md core/src/nextpas.core.json.parser.pas core/tests/nextpas.core.json/test_json_parser/test_json_parser.lpr' FOCUS=core/tests/nextpas.core.json/test_json_parser` 通过：hygiene 和 landing-candidate 均通过，parser **42/0/0**、`[HEAPTRC] OK`。另运行 `make -C core/tests/architecture/source_contracts test`，RC=0（含 source-contract registry 与预期 RED/GREEN fixture 检查）；`git diff --check origin/main...HEAD` 通过。候选 ahead=1、behind=0、clean，changed paths=5。
+- 远端复核：整理收尾时一次无界时限的只读 `git ls-remote` 收到 `Empty reply from server`；随后加 15 秒超时重试成功（RC=0），仍返回 `70a0d258b32172aa0bcb6aa0ec63a5ec655e7a0c`，与本地 tracking ref 和候选父提交一致。未执行 fetch 或远端写操作。
+- 状态边界：没有 push、没有更新 core main，也没有删除分支/worktree。候选只含 R41，不携带既有 HTTP 提交；core `main` 当前仍本地领先 origin 两个提交。R41 进入 `origin/main` 且登记 required symbol 前，code888 不消费该能力。
+- 结论：R41-only origin candidate 已准备并通过窄范围 gate；推送到 `origin/main` 仍需用户明确授权。细节见 `docs/plans/verify/core-json-node-estimate-r41.log` 的 R43 段。
+- 下一步：等待是否授权将 `landing/json-node-estimate-origin-20261213` 推送到 `origin/main`；所有相关 worktree/分支保留。
