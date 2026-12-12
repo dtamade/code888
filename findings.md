@@ -425,3 +425,13 @@
 - **限制与后继**：固定WAL/语义views仍驻留，批次只是附加投影缓冲受限，未宣称RSS/交互时延硬限。load两遍仍同步占stdio读循环，prompt取消无法中断load；I01a-n先建立确定性屏障门和请求/worker/owner/EOF契约再实施。v2、主动按需翻页和诊断/plan独立。配置/CLI/存储无需迁移，预算行为变化已写README/ACP/CHANGELOG。
 
 - **收尾证据**：文档/状态/CLI契约/依赖图/差异门全部RC=0，CLI193一致、module383/edges3761、测试计数4373、core235/0。当前code888/core/其他worktree保持可说明状态，交付仅本地提交、不合并/推送/删除。
+
+## R37 — I01a-n 异步load与请求取消（2026-12-12）
+
+- **根因与选择**：原HandleLine→LoadSession两遍同步占读循环，manual executor同生产入口0/1/0（预期0帧/实际3）。统一prompt/load/resume的单worker与128请求登记使读循环继续处理取消/权限/旁会话生命周期。五仓来源、取舍与API迁移单源ACP.md；继续复用Event/Mutex、唯一host owner、ProjectMessages及session reader，无通用算法/core反哺。
+- **生命周期**：typed request ID留存至终响应写完，host清理后HostReleased释放busy；终响应屏障抓到首版提前释放ID（7/1/0），修正后8/0/0。Cancel/TryComplete线性裁决；fresh owner在全部发送及成功裁决后发布，warm取消保留已有owner。EOF关闭准入与全取消同一jobs锁；排队取消不进host、活动协作退出、终响应结束再释server/pool。首帧前全量预检和R36配额保持。
+- **证据**：ACP最终48/0/0，stdio18/18（fresh/warm/retry/reader/EOF新子路径及既有预算/权限/close/delete回归），Zed4105原帧全量顺序→{}、WAL/meta不变、UI尾部/续答end_turn，1/0/0。close旧测试同步等旁load时持有权限应答，依单worker改为先应答权限后等全部终响应，定向及全套通过。最后EOF同锁修正与静态验收末段见`docs/plans/verify/acp-load-cancel-r37.log`；客户端归档`zed-acp-load-cancel-20261212/`，八文件字节比对通过，自建进程退出。
+- **依赖与限制**：core外部70a0d258b3→ddc5fe71cc（HTTP abort能力），src干净，final build/check-core235/0消费当前检出，不改core-record、不消费新符号。无硬时延/RSS/阻塞输出强停承诺；未操作Zed load取消UI，unit/stdio承担该路径。CLI/config/格式无迁移；内部host追加control，计划入口可选event。
+- **后继I01a-o**：源码CliAcp的ReadLn整行、HandleLine全串JsonParse、闭包保留prompt/load参数缺输入/累计排队字节帽；128任务数仍无法推出内存字节上限。记录源码风险，未宣称实测OOM。下一轮五仓/core现货及同读取入口超长/未换行/累计队列失败门先行，预算/回收语义确定后再实现；v2、主动翻页、diagnostics/plan独立。
+
+- **最终收口**：EOF同锁后ACP48/0/0及stdio两组2/0/0；此前完整18场景和Zed正常恢复沿稳定范围复用。docs/truth/CLI193/modules383与3763边、图门6/0/0+闭包4/0/0均RC0，生成4383。源码、测试、证据、文档同次本地提交；worktree与分支保留，无合并/推送。

@@ -82,6 +82,7 @@ code888.acp.host	nextpas.core.os.env	baseline	-
 code888.acp.host	nextpas.core.sync	baseline	-
 code888.acp.host	nextpas.core.text.conv	baseline	-
 code888.acp.protocol	nextpas.core.base	baseline	-
+code888.acp.protocol	nextpas.core.exception	baseline	-
 code888.acp.protocol	nextpas.core.json	baseline	-
 code888.acp.protocol	nextpas.core.json.builder	baseline	-
 code888.acp.protocol	nextpas.core.json.types	baseline	-
@@ -93,6 +94,7 @@ code888.acp.replay	code888.acp.toolresult	baseline	-
 code888.acp.replay	code888.protocol.types	baseline	-
 code888.acp.replay	code888.protocol.validate	baseline	-
 code888.acp.replay	code888.session	baseline	-
+code888.acp.replay	nextpas.core.sync	baseline	-
 code888.acp.toolresult	code888.acp.protocol	baseline	-
 code888.acp.toolresult	code888.protocol.codec	baseline	-
 code888.acp.toolresult	code888.protocol.filechanges	baseline	-

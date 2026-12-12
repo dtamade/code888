@@ -30,8 +30,8 @@ type
     tool_call_update, ...) is embedded under params.update unchanged. }
   TAcpUpdateProc = procedure(const ASessionId, AUpdateJson: string) of object;
 
-  { Prompt jobs are executed by an injected executor (CLI: one pool worker)
-    so the read loop stays free to route permission responses. }
+  { Prompt/load/resume share one executor (CLI: one pool worker), leaving
+    the read loop available for cancellation and permission responses. }
   TAcpJobProc = reference to procedure;
 
   IAcpExecutor = interface
@@ -45,18 +45,28 @@ type
       out AApproved, AAlways: Boolean; out AFeedback, AErr: string): Boolean;
   end;
 
+  IAcpRequestControl = interface
+    ['{C0DE8880-AC01-4F01-9E11-000000000004}']
+    function CancellationEvent: IEvent;
+    procedure Cancel;
+    function TryComplete: Boolean;
+  end;
+
+  TAcpJobKind = (ajPrompt, ajLoad, ajResume);
+
   TAcpDeleteStatus = (adsDeleted, adsInvalid, adsBusy, adsFailed);
 
   IAcpHost = interface
     ['{C0DE8880-AC01-4F01-9E11-000000000001}']
     function NewSession(const ACwd: string; out AId, AErr: string): Boolean;
-    { Caller excludes queued/active prompts; load replays before returning. }
+    { Caller reserves the session against prompt/load/resume. The host checks
+      cancellation and wins TryComplete before publishing a fresh owner. }
     function LoadSession(const AId, ACwd: string; AReplayHistory: Boolean;
-      out AErr: string): Boolean;
-    { Caller excludes queued/active prompts; the host closes and deletes the
+      const AControl: IAcpRequestControl; out AErr: string): Boolean;
+    { Caller excludes queued/active requests; the host closes and deletes the
       persisted session through the existing session lifecycle APIs. }
     function DeleteSession(const AId: string; out AErr: string): TAcpDeleteStatus;
-    { Caller guarantees no queued or active prompt for AId. }
+    { Caller guarantees no queued or active request for AId. }
     function CloseSession(const AId: string; out AErr: string): Boolean;
     function Prompt(const AId, AText: string; const AEmit: TAcpUpdateSink;
       const ACancel: IEvent; out AStopReason, AErr: string): Boolean;
@@ -67,11 +77,14 @@ type
 
   TAcpBrokerProxy = class;
 
-  { One accepted prompt owns one cancellation signal through its response write. }
-  TAcpPromptJob = class
+  { One accepted request owns its cancellation and response-write lifetime. }
+  TAcpRequestJob = class
   public
-    SessionId: string;
-    CancelEvent: IEvent;
+    SessionId, RequestIdJson, RequestKey: string;
+    Kind: TAcpJobKind;
+    HostReleased: Boolean;
+    Control: IAcpRequestControl;
+    function CancelEvent: IEvent;
   end;
 
   TAcpServer = class(TInterfacedObject)
@@ -91,21 +104,28 @@ type
     FPendingErr: string;
     FNextReqId: Int64;
     FUpdateSessionId: string;
-    FActivePromptJob: TAcpPromptJob;
+    FActivePromptJob: TAcpRequestJob;
     FPermissionTimeoutMs: Int64;
     FJobsActive: Integer;
     FStopping: Boolean;
-    FPromptJobs: array of TAcpPromptJob;
+    FJobs: array of TAcpRequestJob;
     FIdleEvent: IEvent;
     procedure WriteLine(const ALine: string);
-    function BeginJob(const ASessionId: string; out AJob: TAcpPromptJob): Boolean;
+    function BeginJob(const ASessionId, AReqIdJson: string; AKind: TAcpJobKind;
+      out AJob: TAcpRequestJob; out ACode: Integer; out AErr: string): Boolean;
     procedure BeginShutdown;
-    function ReleaseSession(AJob: TAcpPromptJob): Boolean;
+    function ReleaseSession(AJob: TAcpRequestJob): Boolean;
     procedure CancelJobsLocked(const ASessionId: string);
-    procedure EndJob;
+    procedure CancelAllJobsLocked;
+    procedure EndJob(AJob: TAcpRequestJob);
+    function RequestPending(const AKey: string): Boolean;
     function SessionBusy(const ASessionId: string): Boolean;
-    procedure RunPromptJob(AJob: TAcpPromptJob; const AText, AReqIdJson: string);
+    procedure RunPromptJob(AJob: TAcpRequestJob; const AText, AReqIdJson: string);
     procedure SubmitPromptJob(const ASessionId, AText, AReqIdJson: string);
+    procedure SubmitLoadJob(const ASessionId, ACwd, AReqIdJson: string;
+      AReplay: Boolean);
+    procedure RunLoadJob(AJob: TAcpRequestJob; const ACwd: string);
+    procedure CancelRequest(const AKey: string);
     procedure HandleClientResponse(const ADoc: IJsonDocument);
     procedure WritePermissionRequest(const AReqId: Int64;
       const ASessionId, AToolName, AReason: string);
@@ -124,13 +144,13 @@ type
     destructor Destroy; override;
     { Feed one JSON line. Returns False only when the line is empty/EOF. }
     function HandleLine(const ALine: string): Boolean;
-    { Bounded observation of queued prompt jobs and response writes. }
+    { Bounded observation of all queued requests and response writes. }
     function WaitIdle(const ATimeoutMs: Int64): Boolean;
     { EOF closes admission after a grace period, then joins all jobs. The
       second deadline emits a diagnostic; owners remain alive until joined. }
     procedure Drain(const AGraceMs: Int64 = 2000;
       const ADiagnosticMs: Int64 = 10000; const AWarning: TAcpWriteProc = nil);
-    { Cancel the in-flight prompt (permission wait included) before draining. }
+    { Cancel all accepted requests and active prompt permission waits. }
     procedure CancelActive;
     function Ask(const ASessionId, AToolName, AReason: string;
       out AApproved, AAlways: Boolean;
@@ -152,6 +172,11 @@ type
       out AFeedback, AErr: string): Boolean;
   end;
 
+function NewAcpRequestControl: IAcpRequestControl;
+
+const
+  kAcpMaxPendingJobs = 128;
+
 { Advisory display vocabulary shared by permission requests and tool calls. }
 function AcpToolKind(const AToolName: string): string;
 function AcpMessageChunkUpdate(const AKind, AText: string;
@@ -159,8 +184,76 @@ function AcpMessageChunkUpdate(const AKind, AText: string;
 
 implementation
 
+uses nextpas.core.exception;
+
 const
   kAcpPermissionTimeoutMs = 300000;
+
+type
+  TAcpRequestControl = class(TInterfacedObject, IAcpRequestControl)
+  private
+    FCancel: IEvent;
+    FMu: INativeMutex;
+    FComplete: Boolean;
+  public
+    constructor Create;
+    function CancellationEvent: IEvent;
+    procedure Cancel;
+    function TryComplete: Boolean;
+  end;
+
+constructor TAcpRequestControl.Create;
+begin
+  inherited Create;
+  FCancel := Event(True);
+  FMu := Mutex;
+end;
+
+function TAcpRequestControl.CancellationEvent: IEvent;
+begin
+  Result := FCancel;
+end;
+
+procedure TAcpRequestControl.Cancel;
+begin
+  FMu.Acquire;
+  try
+    if not FComplete then FCancel.SetEvent;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TAcpRequestControl.TryComplete: Boolean;
+begin
+  FMu.Acquire;
+  try
+    Result := not FCancel.IsSet;
+    if Result then FComplete := True;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function NewAcpRequestControl: IAcpRequestControl;
+begin
+  Result := TAcpRequestControl.Create;
+end;
+
+function TAcpRequestJob.CancelEvent: IEvent;
+begin
+  Result := Control.CancellationEvent;
+end;
+
+function AcpRequestKey(const V: TJsonValue): string;
+begin
+  case V.Kind of
+    jnkString: Result := 's:' + V.AsStr.ToString;
+    jnkInt: Result := 'n:' + IntToStr(V.AsInt);
+  else
+    Result := '';
+  end;
+end;
 
 constructor TAcpServer.Create(const AHost: IAcpHost;
   const AWrite: TAcpWriteProc; const AExecutor: IAcpExecutor);
@@ -299,25 +392,57 @@ begin
   WriteLine(B.ToString);
 end;
 
-function TAcpServer.BeginJob(const ASessionId: string;
-  out AJob: TAcpPromptJob): Boolean;
+function TAcpServer.BeginJob(const ASessionId, AReqIdJson: string;
+  AKind: TAcpJobKind; out AJob: TAcpRequestJob;
+  out ACode: Integer; out AErr: string): Boolean;
+var
+  I: Integer;
+  Key: string;
 begin
   AJob := nil;
+  ACode := -32000;
+  AErr := '';
+  Key := AcpRequestKey(JsonParse(AReqIdJson).Root);
   FJobsMu.Acquire;
   try
-    if FStopping then
-      Exit(False);
-    AJob := TAcpPromptJob.Create;
+    if FStopping then AErr := 'server is shutting down'
+    else if Key = '' then
+    begin
+      ACode := -32600;
+      AErr := 'request id must be a string or integer';
+    end
+    else if FJobsActive >= kAcpMaxPendingJobs then
+      AErr := 'request queue limit reached';
+    if AErr <> '' then Exit(False);
+    for I := 0 to High(FJobs) do
+    begin
+      if FJobs[I].RequestKey = Key then
+      begin
+        ACode := -32600;
+        AErr := 'request id is already pending';
+        Exit(False);
+      end;
+      if (not FJobs[I].HostReleased) and (FJobs[I].SessionId = ASessionId) and
+        ((AKind <> ajPrompt) or (FJobs[I].Kind <> ajPrompt)) then
+      begin
+        AErr := 'session is busy; wait for the pending request';
+        Exit(False);
+      end;
+    end;
+    AJob := TAcpRequestJob.Create;
     try
       AJob.SessionId := ASessionId;
-      AJob.CancelEvent := Event(True);
-      SetLength(FPromptJobs, Length(FPromptJobs) + 1);
+      AJob.RequestIdJson := AReqIdJson;
+      AJob.RequestKey := Key;
+      AJob.Kind := AKind;
+      AJob.Control := NewAcpRequestControl;
+      SetLength(FJobs, Length(FJobs) + 1);
     except
       AJob.Free;
       AJob := nil;
       raise;
     end;
-    FPromptJobs[High(FPromptJobs)] := AJob;
+    FJobs[High(FJobs)] := AJob;
     Inc(FJobsActive);
     FIdleEvent.Reset;
     Result := True;
@@ -326,35 +451,48 @@ begin
   end;
 end;
 
-function TAcpServer.ReleaseSession(AJob: TAcpPromptJob): Boolean;
-var
-  I, J: Integer;
+function TAcpServer.ReleaseSession(AJob: TAcpRequestJob): Boolean;
 begin
   FJobsMu.Acquire;
   try
-    Result := FStopping or AJob.CancelEvent.IsSet;
-    if FActivePromptJob = AJob then
-      FActivePromptJob := nil;
-    for I := 0 to High(FPromptJobs) do
-      if FPromptJobs[I] = AJob then
-      begin
-        for J := I to High(FPromptJobs) - 1 do
-          FPromptJobs[J] := FPromptJobs[J + 1];
-        SetLength(FPromptJobs, Length(FPromptJobs) - 1);
-        Break;
-      end;
+    Result := FStopping or not AJob.Control.TryComplete;
+    if FActivePromptJob = AJob then FActivePromptJob := nil;
+    { Keep typed request identity until the terminal write has returned. }
+    AJob.HostReleased := True;
   finally
     FJobsMu.Release;
   end;
 end;
 
-procedure TAcpServer.EndJob;
+procedure TAcpServer.EndJob(AJob: TAcpRequestJob);
+var I, J: Integer;
 begin
   FJobsMu.Acquire;
   try
+    for I := 0 to High(FJobs) do
+      if FJobs[I] = AJob then
+      begin
+        for J := I to High(FJobs) - 1 do FJobs[J] := FJobs[J + 1];
+        SetLength(FJobs, Length(FJobs) - 1);
+        Break;
+      end;
+    AJob.Free;
     Dec(FJobsActive);
-    if FJobsActive = 0 then
-      FIdleEvent.SetEvent;
+    if FJobsActive = 0 then FIdleEvent.SetEvent;
+  finally
+    FJobsMu.Release;
+  end;
+end;
+
+function TAcpServer.RequestPending(const AKey: string): Boolean;
+var I: Integer;
+begin
+  Result := False;
+  if AKey = '' then Exit;
+  FJobsMu.Acquire;
+  try
+    for I := 0 to High(FJobs) do
+      if FJobs[I].RequestKey = AKey then Exit(True);
   finally
     FJobsMu.Release;
   end;
@@ -367,8 +505,8 @@ begin
   Result := False;
   FJobsMu.Acquire;
   try
-    for I := 0 to High(FPromptJobs) do
-      if FPromptJobs[I].SessionId = ASessionId then
+    for I := 0 to High(FJobs) do
+      if (not FJobs[I].HostReleased) and (FJobs[I].SessionId = ASessionId) then
         Exit(True);
   finally
     FJobsMu.Release;
@@ -395,10 +533,10 @@ begin
   FJobsMu.Acquire;
   try
     FStopping := True;
+    CancelAllJobsLocked;
   finally
     FJobsMu.Release;
   end;
-  CancelActive;
 end;
 
 procedure TAcpServer.Drain(const AGraceMs, ADiagnosticMs: Int64;
@@ -410,7 +548,7 @@ begin
   try
     BeginShutdown;
     if (not Idle) and (not WaitIdle(ADiagnosticMs)) and Assigned(AWarning) then
-      AWarning('acp: waiting for prompt jobs after EOF cancellation');
+      AWarning('acp: waiting for request jobs after EOF cancellation');
   finally
     FIdleEvent.Wait;
     FJobsMu.Acquire;
@@ -421,9 +559,9 @@ end;
 procedure TAcpServer.CancelJobsLocked(const ASessionId: string);
 var I: Integer;
 begin
-  for I := 0 to High(FPromptJobs) do
-    if FPromptJobs[I].SessionId = ASessionId then
-      FPromptJobs[I].CancelEvent.SetEvent;
+  for I := 0 to High(FJobs) do
+    if (FJobs[I].Kind = ajPrompt) and (FJobs[I].SessionId = ASessionId) then
+      FJobs[I].Control.Cancel;
   if (FActivePromptJob <> nil) and
     (FActivePromptJob.SessionId = ASessionId) then
   begin
@@ -432,12 +570,41 @@ begin
   end;
 end;
 
+procedure TAcpServer.CancelAllJobsLocked;
+var I: Integer;
+begin
+  for I := 0 to High(FJobs) do FJobs[I].Control.Cancel;
+  if FActivePromptJob <> nil then
+    CancelJobsLocked(FActivePromptJob.SessionId);
+end;
+
 procedure TAcpServer.CancelActive;
 begin
   FJobsMu.Acquire;
   try
-    if FActivePromptJob <> nil then
-      CancelJobsLocked(FActivePromptJob.SessionId);
+    CancelAllJobsLocked;
+  finally
+    FJobsMu.Release;
+  end;
+end;
+
+procedure TAcpServer.CancelRequest(const AKey: string);
+var I: Integer;
+begin
+  if AKey = '' then Exit;
+  FJobsMu.Acquire;
+  try
+    for I := 0 to High(FJobs) do
+      if FJobs[I].RequestKey = AKey then
+      begin
+        FJobs[I].Control.Cancel;
+        if FActivePromptJob = FJobs[I] then
+        begin
+          FHost.Cancel(FJobs[I].SessionId);
+          ResolvePendingCancel(FJobs[I].SessionId);
+        end;
+        Exit;
+      end;
   finally
     FJobsMu.Release;
   end;
@@ -674,7 +841,7 @@ begin
   end;
 end;
 
-procedure TAcpServer.RunPromptJob(AJob: TAcpPromptJob;
+procedure TAcpServer.RunPromptJob(AJob: TAcpRequestJob;
   const AText, AReqIdJson: string);
 var
   Stop, Err: string;
@@ -720,8 +887,7 @@ begin
       WriteError(AReqIdJson, -32603, Err);
   finally
     { EOF drain includes writing the response, so the server stays alive. }
-    AJob.Free;
-    EndJob;
+    EndJob(AJob);
   end;
 end;
 
@@ -729,11 +895,13 @@ procedure TAcpServer.SubmitPromptJob(const ASessionId, AText,
   AReqIdJson: string);
 var
   Job: TAcpJobProc;
-  PromptJob: TAcpPromptJob;
+  PromptJob: TAcpRequestJob;
+  Code: Integer;
+  Err: string;
 begin
-  if not BeginJob(ASessionId, PromptJob) then
+  if not BeginJob(ASessionId, AReqIdJson, ajPrompt, PromptJob, Code, Err) then
   begin
-    WriteError(AReqIdJson, -32000, 'server is shutting down');
+    WriteError(AReqIdJson, Code, Err);
     Exit;
   end;
   if FExecutor = nil then
@@ -749,9 +917,84 @@ begin
     FExecutor.Submit(Job);
   except
     ReleaseSession(PromptJob);
-    EndJob;
-    PromptJob.Free;
+    EndJob(PromptJob);
     raise;
+  end;
+end;
+
+procedure TAcpServer.RunLoadJob(AJob: TAcpRequestJob; const ACwd: string);
+var
+  Ok: Boolean;
+  Err: string;
+  Code: Integer;
+begin
+  Ok := False;
+  Err := '';
+  Code := -32602;
+  try
+    try
+      try
+        if not AJob.CancelEvent.IsSet then
+          Ok := FHost.LoadSession(AJob.SessionId, ACwd, AJob.Kind = ajLoad,
+            AJob.Control, Err);
+      except
+        on E: TObject do
+        begin
+          Code := -32603;
+          Err := CurrentExceptionMessage;
+        end;
+      end;
+    finally
+      ReleaseSession(AJob);
+    end;
+    if AJob.CancelEvent.IsSet then
+      WriteError(AJob.RequestIdJson, -32800, 'request cancelled')
+    else if Ok then
+      WriteResult(AJob.RequestIdJson, '{}')
+    else
+      WriteError(AJob.RequestIdJson, Code, Err);
+  finally
+    EndJob(AJob);
+  end;
+end;
+
+procedure TAcpServer.SubmitLoadJob(const ASessionId, ACwd, AReqIdJson: string;
+  AReplay: Boolean);
+var
+  Job: TAcpRequestJob;
+  Proc: TAcpJobProc;
+  Kind: TAcpJobKind;
+  Code: Integer;
+  Err: string;
+begin
+  if AReplay then Kind := ajLoad else Kind := ajResume;
+  if not BeginJob(ASessionId, AReqIdJson, Kind, Job, Code, Err) then
+  begin
+    WriteError(AReqIdJson, Code, Err);
+    Exit;
+  end;
+  if FExecutor = nil then
+  begin
+    RunLoadJob(Job, ACwd);
+    Exit;
+  end;
+  Proc := procedure
+    begin
+      RunLoadJob(Job, ACwd);
+    end;
+  try
+    FExecutor.Submit(Proc);
+  except
+    on E: TObject do
+    begin
+      Err := CurrentExceptionMessage;
+      ReleaseSession(Job);
+      try
+        WriteError(AReqIdJson, -32603, Err);
+      finally
+        EndJob(Job);
+      end;
+    end;
   end;
 end;
 
@@ -877,15 +1120,10 @@ begin
       Cwd := '.';
     if SessionBusy(Id) then
     begin
-      WriteError(AIdJson, -32000, 'session is busy; cancel and wait for prompt completion');
+      WriteError(AIdJson, -32000, 'session is busy; wait for the pending request');
       Exit;
     end;
-    if not FHost.LoadSession(Id, Cwd, AMethod = 'session/load', Err) then
-    begin
-      WriteError(AIdJson, -32602, Err);
-      Exit;
-    end;
-    WriteResult(AIdJson, '{}');
+    SubmitLoadJob(Id, Cwd, AIdJson, AMethod = 'session/load');
     Exit;
   end;
 
@@ -897,7 +1135,7 @@ begin
     else if Id = '' then
       WriteError(AIdJson, -32602, 'sessionId is required')
     else if SessionBusy(Id) then
-      WriteError(AIdJson, -32000, 'session is busy; cancel and wait for prompt completion')
+      WriteError(AIdJson, -32000, 'session is busy; wait for the pending request')
     else
       case FHost.DeleteSession(Id, Err) of
         adsDeleted: WriteResult(AIdJson, '{}');
@@ -914,7 +1152,7 @@ begin
     if Id = '' then
       WriteError(AIdJson, -32602, 'sessionId is required')
     else if SessionBusy(Id) then
-      WriteError(AIdJson, -32000, 'session is busy; cancel and wait for prompt completion')
+      WriteError(AIdJson, -32000, 'session is busy; wait for the pending request')
     else if not FHost.CloseSession(Id, Err) then
       WriteError(AIdJson, -32603, Err)
     else
@@ -945,8 +1183,12 @@ begin
     Id := ParamsString(ADoc, 'sessionId');
     if Id <> '' then
     begin
-      FHost.Cancel(Id);
-      ResolvePendingCancel(Id);
+      FJobsMu.Acquire;
+      try
+        CancelJobsLocked(Id);
+      finally
+        FJobsMu.Release;
+      end;
     end;
     { ACP cancel is a notification: no response. }
     Exit;
@@ -990,7 +1232,9 @@ begin
   if not IdV.IsValid then
   begin
     { Notification. Only cancel is meaningful in this slice. }
-    if Method = 'session/cancel' then
+    if Method = '$/cancel_request' then
+      CancelRequest(AcpRequestKey(Root.ObjectGet('params').ObjectGet('requestId')))
+    else if Method = 'session/cancel' then
     begin
       IdJson := ParamsString(Doc, 'sessionId');
       if IdJson <> '' then
@@ -1006,7 +1250,10 @@ begin
     Exit;
   end;
   IdJson := RequestIdJson(Doc);
-  HandleRequest(Doc, IdJson, Method);
+  if RequestPending(AcpRequestKey(IdV)) then
+    WriteError(IdJson, -32600, 'request id is already pending')
+  else
+    HandleRequest(Doc, IdJson, Method);
 end;
 
 end.

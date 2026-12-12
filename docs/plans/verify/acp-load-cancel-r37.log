@@ -1,0 +1,105 @@
+# R37 / I01a-n — ACP asynchronous history load and cooperative cancellation
+
+Date: 2026-12-12 (+0800). Baseline: R36 72f22c7bef95174ec574d1d97322568baa4a4099.
+Worktree: /home/dtamade/projects/code888/.worktrees/r37-acp-load-cancel-20261212
+Branch: task/r37-acp-load-cancel-20261212. Local delivery only; all worktrees/branches retained, no merge or push.
+
+## Scope and design source
+
+The design and five-repository comparison are in docs/ide/ACP.md, section “长历史请求任务与取消”. Sources opened at codex b12ac84be, opencode 8c74af2695, grok-build 2bdd1d6a, deepseek-harness fcc0ad46, t3code 65accaf23c. The official cancellation URL fetch returned CRAWL_NOT_FOUND; its HTTP status was not established. Typed requestId and -32800 were checked against the pinned t3code v1 schema.
+
+The existing single CLI acp:turn worker executes prompt/load/resume. A single bounded registry holds up to 128 accepted requests through terminal response writing. HostReleased allows the host/session reservation to end after cleanup while typed request identity remains owned until EndJob. No second pool, owner registry, WAL parser, marker fold or history projection was added. Event/Mutex/exception use existing nextpas.core facades; no core edits or new required symbols.
+
+$/cancel_request uses JSON type and decoded value; integer and string IDs are distinct, equivalent escaped strings match. Unknown/invalid/completed IDs have no effect. Duplicate unsettled IDs return -32600. Request cancellation produces -32800 for load/resume and cancelled stopReason for prompt. session/cancel stays prompt-only, scoped to already accepted jobs. A shared request control serializes Cancel and TryComplete. Successful completion wins late cancellation; cancelled requests cannot publish a fresh owner. A fresh host owner is published only after all frames are sent and completion wins. Existing owners survive replay cancellation.
+
+Preflight checks cancellation around source pages and plan publication. Batch reads check before/after bounded materialization; the host checks between frames and before publication. The bounded session open/fold, individual projection/serialization and blocked stdout writes are cooperative boundaries. No hard latency, RSS or forced-exit guarantee is made. Content/budget failures stay before the first frame; cancellation after sending begins may leave a prefix, followed by cancellation error. Client completion remains the successful load response. R36 budgets and silent resume remain intact.
+
+EOF closes admission and cancels accepted tasks under the same jobs lock. Queued loads never enter the host after cancellation. Active work cooperatively finishes; owner/server/pool stay alive through response completion. An output consumer that stops reading can still block writing and requires process supervision.
+
+## Failure-first and corrective records
+
+1. Before production changes, absolute target build plus `timeout 120 build/bin/test_acp --filter='load uses executor'` returned RC=1. One selected test: 0 passed / 1 failed / 0 skipped. Exact behavior: “load must yield to injected executor before touching host: expected: 0 / actual: 3”. This used the production HandleLine entry and manual executor, proving synchronous host execution. The same test passed 1/0/0 after implementation.
+2. Initial host editing left an implementation/declaration signature mismatch; inspection corrected the implementation to include IAcpRequestControl before compiling it. Adding real runtime host coverage then exposed `Duplicate identifier "Cancel"` (1 compiler error); the local signal was renamed LoadCancel. This was a build correction, not a behavioral red test.
+3. First eight new R37 tests ran 7 passed / 1 failed / 0 skipped. “duplicate ID held through terminal write” failed because ReleaseSession removed the request identity before response writing. Root fix: HostReleased only releases the session reservation; EndJob removes identity, frees control and decrements drain count after terminal writing. The same group passed 8/0/0.
+4. Initial integrated run passed all 47 unit tests and 17 of 18 stdio scenarios, with close-lifecycle timing out. Its old test synchronously waited for a sibling load while an active prompt waited for the test's permission response. Both now share one worker. The test now enqueues sibling load, proves initialize can be served, answers permission and waits for both prompts plus load. The corrected scenario passed 1/0/0 and final full stdio passed 18/18. No production concurrency expansion or timeout relaxation was used.
+5. A final review made shutdown admission closure and cancellation atomic under FJobsMu, sharing CancelAllJobsLocked with CancelActive. Final-state verification below covers this exact change. Other accepted stable paths are reused by impact.
+
+## Accepted verification
+
+Commands ran inside the R37 worktree, NEXTPAS_CORE=/home/dtamade/projects/nextPas/core. Absolute make targets compile this worktree's source. FPC 3.3.1-19195-gebfc7485b1-dirty, ObjFPC, -O1 -gl. Existing core comment and dependent-unit deprecated-symbol warnings remained visible, with no new suppressions.
+
+- `make NEXTPAS_CORE=... "$W/build/bin/test_acp" "$W/build/bin/code888" && timeout 120 build/bin/test_acp`: RC=0, 48 passed / 0 failed / 0 skipped. Ten new tests beyond R36 cover executor yield, completion arbitration, typed/escaped/invalid/stale cancellation, same-session lifecycle/prompt busy, sibling lifecycle response, duplicate IDs, 128-task cap and cleanup, host/submit exceptions, active load plus queued resume EOF, directed prompt cancel during permission with queued same-session prompt preserved, load terminal response barrier/identity/EOF, replay plan cancellation, real runtime fresh/warm owner and write exception cleanup.
+- `PYTHONUNBUFFERED=1 make NEXTPAS_CORE=... check-acp`: RC=0, all 18 named stdio scenarios pass / 0 failed / 0 skipped. The existing long-history scenario now also tests fresh/warm load cancellation during actual pipe backpressure, ordered prefix, -32800, responsive initialize, no fresh owner after cancelled load, unchanged WAL/meta, full retry, silent resume and EOF active load/queued resume. A short pause deliberately fills the OS pipe; it is not a latency benchmark. Deterministic scheduling races are covered by Pascal event barriers.
+- The 18-scenario run preserves 2105/4105 complete histories, 4097 updates and >4MiB source/encoded successes, 65537 updates / >64MiB encoded / bad later payload atomic failures, permission/streaming/prompt cancel/close/delete/lease/storage error regressions. The adjusted close test validates the shared-worker queue and read-loop permission routing.
+- `python3 -m py_compile scripts/check_acp.py`: RC=0.
+- Real Zed 1.32.0 private Xvfb :153: one complete cold restore/continue path passed / 0 failed / 0 skipped. A real UI seed was extended offline to 4105 messages/4112 events. All message IDs/roles/text/order precede matching load {}; WAL/meta SHA256 unchanged before continuation. UI restored tail and submitted prompt/reply/end_turn visible. Raw frames/provenance/screenshots are in zed-acp-load-cancel-20261212/. All eight files were byte-compared to owned scratch. Seed/cold Zed and ACP/Xvfb exited normally, RC=0. This verifies normal client load/continue; targeted load cancellation uses unit/stdio evidence, without a Zed load-cancel UI claim. Long mixed-tool UI coverage is unchanged.
+
+The core checkout externally advanced during this task: start 70a0d258b32172aa0bcb6aa0ec63a5ec655e7a0c -> ddc5fe71ccbbdeeb43f153202085241e9d907d7f, src clean. The added commit concerns HTTP peer-disconnect abort tokens. Final builds use that current checkout. check-core reports 235 checked / 0 missing, behind origin/main 0 / ahead 1 at the recorded check. NEXTPAS_CORE.rev remains advisory 29afb32f...; no core-record, shared edits or publishing. No new API from the external commit is consumed.
+
+## Delivery and successor
+
+Contracts/usage are synchronized in ACP.md, CLI CONTRACT/README, session consumer lifetime and root README; API migration and wire cancellation examples are documented. CHANGELOG, remediation, authoritative docs/plans/ROADMAP.md, generated docs/testing.md count, findings/progress and dependency allowlist are updated in the same task. Server daemon RPC contracts are unaffected; ACP remains its own contract source. Generated entries: 4373 -> 4383; module edges: 3761 -> 3763 from existing core.exception and core.sync imports.
+
+I01a-o is derived from concrete source: CliAcp still uses unbounded ReadLn(Line), HandleLine parses the full string, and queued prompt/load closures retain text/parameters. A 128-task count cap gives no byte bound. Next work must compare five repositories, inspect existing core bounded line/stream support, define frame/parse/queued payload byte budgets and establish same-production-entry overlong/no-newline plus cumulative-queue red tests, then implement scoped cleanup/cancellation/EOF recovery. This records a source risk, not measured OOM. v2, client-driven pagination and diagnostics/plan remain independent.
+
+No full-project/release sweep, public model request or remote CI was run. ACP module and actual CLI/client affected paths have their own acceptance. Session reader implementation is unchanged; prior session tests are reused. Final static results, final-state shutdown tests and fingerprints follow below.
+
+## Final-state and static closeout
+
+Final review change: BeginShutdown sets FStopping and invokes CancelAllJobsLocked under one FJobsMu acquisition. This closes the stop/cancel gap for queued loads. CancelActive calls the same locked helper. No other product behavior changed after the accepted 18-scenario run.
+
+Final-state command:
+`make NEXTPAS_CORE=... "$W/build/bin/test_acp" "$W/build/bin/code888" && timeout 120 build/bin/test_acp`, then runpy('scripts/check_acp.py') selecting scenario_eof_pending() and scenario_load_long_history(4105, verify_rejections=False), signal deadline 90s, owned fixture cleanup in finally.
+RC=0; 48 passed / 0 failed / 0 skipped, plus 2 selected production stdio scenario groups passed / 0 failed / 0 skipped. The long-load group covers fresh/warm cancellation, responsive reader, retry, silent resume and active/queued EOF. Other unchanged accepted 18-scenario paths and normal Zed load/continue are reused by affected scope.
+
+Static command:
+`make NEXTPAS_CORE=/home/dtamade/projects/nextPas/core docs-check check-docs-truth check-cli-contract check-cli-docs check-modules && git diff --check`
+RC=0. Relative links valid, generated count4383; TUI75 suites/editor129 IDs/63 cards consistent; CLI193 items consistent; CLI-doc negative controls2 correctly red; graph tests6/0/0 and closure-admission tests4/0/0; module383, edges3763/rows3758/semantic12, RTL/core facade boundaries and body freshness PASS. Core235 checked/0 missing, source clean at ddc5fe71cc. No unrelated full-project duplication/test/release sweep.
+
+Selected final test output:
+  + R37 request completion arbitration
+  + R37 typed request cancellation
+  + R37 load admission and queue limit (1ms)
+  + R37 load failure cleanup
+  + R37 active load cancellation and EOF (51ms)
+  + R37 request cancel isolates permission and queued prompt (10ms)
+  + R37 response retains request identity (151ms)
+  + R37 replay plan cancellation
+  + R37 runtime load cancellation cleanup (86ms)
+  48 passed, 0 failed, 0 skipped
+ok: acp load-cancel (fresh/warm/retry/reader/EOF)
+PASS: atomic shutdown final-state stdio EOF and long-load cancel/retry/EOF (2/0/0)
+
+Selected accepted full stdio output:
+ok: acp file-diffs
+ok: acp approve
+ok: acp reject
+ok: acp cancel
+ok: acp cancel-continue
+ok: acp cancel-queued
+ok: acp cancel-stale-text
+ok: acp new-during-prompt
+ok: acp load-restore
+ok: acp load-cancel (fresh/warm/retry/reader/EOF)
+ok: acp load-long-history
+ok: acp load-rejected-snapshot
+ok: acp close-lifecycle
+ok: acp delete-lifecycle
+ok: acp delete-external-lease
+ok: acp delete-unloaded
+ok: acp delete-storage-failure
+ok: acp eof-pending
+ok: acp negative
+PASS: check-acp (initialize/new/stream/permission/load/cancel/fresh-load/session-race/close-lifecycle/delete-lifecycle/external-lease/delete-unloaded/storage-failure/eof-pending/file-diffs/cancel-continue/queued/stale-text/errors)
+
+Accepted source/test SHA256:
+fe289f2a1c9f1ea9329ccd4c402122e7119c19e013a77b62e527f80da70f0e6b  src/code888.acp.protocol.pas
+e1963f3373c8daf1f7210ee2e4ad950e361702a914a9aa20b228309a400bfa9d  src/code888.acp.host.pas
+a776b07f86a05ce22838ec745093a3c48dd6e132de4e0feace63734efd5b95a5  src/code888.acp.replay.pas
+284e5ca6b95f652b07b8be76160923fa588cad51b15babc1416eaf32c07e5d26  tests/server/test_acp.lpr
+3d79609428c9d36887c36fff04acddf53936b0ec0835ae4fb5ee8c4b1477b876  scripts/check_acp.py
+Final static-gate production CLI SHA256 (generated build metadata may relink): ea12d5c99dc88c3c8181f84b6432335946dd00e0dae1ff014282761af491107f
+
+All code888 sibling worktrees remain at their recorded commits with clean status; only the R37 branch contains this scoped change. Owned temporary raw logs/helpers/isolated client fixtures are removed after evidence is preserved. No branch/worktree deletion or integration. Final prose-only closeout reuses all product evidence.
+
+Prose-only finalization check: `make NEXTPAS_CORE=... docs-check check-docs-truth && git diff --check`, RC=0, generated4383/relative links/current-state truth PASS. Archived8 client files byte-identical and JSONL parseable; final protocol SHA256 matches the accepted same-lock shutdown state.

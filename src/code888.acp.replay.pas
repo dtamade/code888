@@ -5,6 +5,7 @@ unit code888.acp.replay;
 interface
 
 uses
+  nextpas.core.sync,
   code888.protocol.types,
   code888.session;
 
@@ -36,7 +37,7 @@ type
     function GetBatchCount: Integer;
   public
     function ReadBatch(AIndex: Integer; out AUpdates: TAcpReplayUpdateArray;
-      out AErr: string): Boolean;
+      out AErr: string; const ACancel: IEvent = nil): Boolean;
     property BatchCount: Integer read GetBatchCount;
     property UpdateCount: Integer read FUpdateCount;
     property SourceBytes: Int64 read FSourceBytes;
@@ -46,7 +47,7 @@ type
 { Failure publishes no plan. The caller keeps AReader alive until Plan.Free. }
 function AcpPrepareHistoryReplay(const AReader: TSessionHistoryReader;
   const ALogicalRoot: string; out APlan: TAcpHistoryReplayPlan;
-  out AErr: string): Boolean;
+  out AErr: string; const ACancel: IEvent = nil): Boolean;
 
 { Pure projection of a validated message sequence. Failure leaves no updates. }
 function AcpReplayMessages(const AMessages: array of TMessage;
@@ -257,13 +258,20 @@ begin
   Result := True;
 end;
 
+function ReplayCancelled(const ACancel: IEvent; out AErr: string): Boolean;
+begin
+  Result := (ACancel <> nil) and ACancel.IsSet;
+  if Result then AErr := 'session history replay cancelled';
+end;
+
 function TAcpHistoryReplayPlan.GetBatchCount: Integer;
 begin
   Result := Length(FBatches);
 end;
 
 function TAcpHistoryReplayPlan.ReadBatch(AIndex: Integer;
-  out AUpdates: TAcpReplayUpdateArray; out AErr: string): Boolean;
+  out AUpdates: TAcpReplayUpdateArray; out AErr: string;
+  const ACancel: IEvent): Boolean;
 var
   Messages: TSessionHistoryMessageList;
   NextCursor: string;
@@ -274,6 +282,7 @@ begin
   Result := False;
   AUpdates := nil;
   AErr := '';
+  if ReplayCancelled(ACancel, AErr) then Exit;
   if (AIndex < 0) or (AIndex >= Length(FBatches)) then
   begin
     AErr := 'session history replay: invalid batch index';
@@ -287,6 +296,7 @@ begin
     AErr := 'session history replay: immutable batch cursor changed';
     Exit;
   end;
+  if ReplayCancelled(ACancel, AErr) then Exit;
   Count := 0;
   BatchSourceBytes := 0;
   BatchEncodedBytes := 0;
@@ -300,12 +310,17 @@ begin
     AErr := 'session history replay: immutable batch projection changed';
     Exit;
   end;
+  if ReplayCancelled(ACancel, AErr) then
+  begin
+    AUpdates := nil;
+    Exit;
+  end;
   Result := True;
 end;
 
 function AcpPrepareHistoryReplay(const AReader: TSessionHistoryReader;
   const ALogicalRoot: string; out APlan: TAcpHistoryReplayPlan;
-  out AErr: string): Boolean;
+  out AErr: string; const ACancel: IEvent): Boolean;
 var
   Plan: TAcpHistoryReplayPlan;
   Cursor, NextCursor: string;
@@ -318,6 +333,7 @@ begin
   Result := False;
   APlan := nil;
   AErr := '';
+  if ReplayCancelled(ACancel, AErr) then Exit;
   if AReader = nil then
   begin
     AErr := 'session history replay has no reader';
@@ -331,8 +347,10 @@ begin
     repeat
       Limit := kSessionHistoryMaxPageMessages;
       repeat
+        if ReplayCancelled(ACancel, AErr) then Exit;
         if not AReader.ReadPage(Cursor, Limit, kSessionHistoryMaxPageBytes,
           Messages, NextCursor, More, AErr) then Exit;
+        if ReplayCancelled(ACancel, AErr) then Exit;
         Count := 0;
         SourceBytes := 0;
         EncodedBytes := 0;
@@ -388,6 +406,7 @@ begin
       Updates := nil;
       Cursor := NextCursor;
     until not More;
+    if ReplayCancelled(ACancel, AErr) then Exit;
     APlan := Plan;
     Plan := nil;
     Result := True;

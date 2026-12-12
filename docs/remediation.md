@@ -618,12 +618,19 @@ code888 0.2.0 的强项是**可验证内核**：
 - **验收**：ACP38/0/0（最后test-only工具页边关联定向复验），真实stdio18场景覆盖4097/4105更新及跨4MiB source/encoded成功；65537更新/编码>64MiB/第4097条坏payload零帧、未注册fresh owner、WAL不变；Zed1.32.0冷启动4105 updates→{}、尾部可见和同线程续答成功。归档证据见 [`plans/verify/acp-bounded-replay-r36.log`](plans/verify/acp-bounded-replay-r36.log)。
 - **取舍**：完整方案和五仓来源单源 [`ide/ACP.md`](ide/ACP.md)。独立协商页扩展保留给主动按需翻页；v2迁移独立；当前任务通过标准v1完成恢复，外部客户端/对照仓无改动，无core反哺。两遍借用reader及逻辑根直到发送结束，读取/投影共享实现。
 
-### I01a-n ACP 长历史load协作取消与读循环响应性（R36源码边界派生，OPEN）
+### I01a-n ACP 长历史load协作取消与读循环响应性（R37 DONE）
 
-- **证据**：`src/code888.cli.acpops.pas` 读循环同步调用 `Srv.HandleLine`；`src/code888.acp.protocol.pas` 的load/resume分支同步调用host；`src/code888.acp.host.pas::LoadSession` 两遍读取/投影/发送在该调用内完成。`session/cancel`当前只标记prompt jobs。R36证明有界且完整恢复，尚无load期间cancel/EOF/旁会话请求的响应时延保证；此结论为源码检查，未声明量化延迟或实测挂起。
-- **目标**：在保留固定快照、全部内容预算预检、busy/fresh-owner准入、按成功响应识别完成的前提下，为长load设计有界worker/协作取消。先明确取消方法、请求所有权、进程EOF排空与其他session读循环响应；不把prompt cancellation复用成跨请求取消。
-- **失败优先门**：用确定性reader/发送屏障固定load阶段，验证取消前首帧约束、取消后零成功误报、已发送前缀的未完成语义、owner和reader/plan回收、EOF join与旁会话请求响应；旧同步阻塞行为必须由同一入口红门捕获。随后真实stdio和Zed/目标客户端验证，才给出性能预算与DONE。
-- **范围**：ACP协议/host/CLI排空的单一所有权设计，按模块串行；session/core仅缺能力时补齐。v2、客户端主动按需翻页、诊断/plan继续独立。
+- **失败优先**：原 `HandleLine` 同步进入 host，manual executor门期望0帧实际3帧，0/1/0。共享任务实现后转绿；新增终响应屏障抓到请求ID提前释放，7/1/0，保留身份至写完后8/0/0；补权限定向取消隔离和load响应EOF屏障后最终48/0/0。
+- **交付**：load/resume/prompt统一128任务登记、单worker、带类型ID取消与完成裁决；同会话互斥，旁会话load排队，读循环继续处理取消/权限/初始化/空闲生命周期。fresh owner在全部发送与成功裁决后发布，已有owner保留；请求ID和排空计数至响应写完，host清理后释放busy。
+- **验收**：stdio18/18，含fresh/warm取消、重试、读循环、EOF活动load及排队resume；close旧测试同步等待旁load形成权限等待环，按单worker语义改成先应答权限后收全部终响应，定向1/0/0及最终全套通过。Zed4105历史逐帧→{}、WAL/meta不变、UI尾部和续答end_turn，1/0/0。主证据 [`plans/verify/acp-load-cancel-r37.log`](plans/verify/acp-load-cancel-r37.log)。
+- **边界**：session打开/fold、单次投影/序列化及输出阻塞不强制打断；无硬时延/RSS承诺。五仓、API迁移与复用单源 [`ide/ACP.md`](ide/ACP.md)；无core修改，无CLI/config/格式迁移。
+
+### I01a-o ACP 输入帧与排队载荷字节预算（R37源码边界派生，OPEN）
+
+- **证据**：`src/code888.cli.acpops.pas::CliAcp` 使用 `ReadLn(Line)` 整行接收；`acp.protocol::HandleLine` 在无字节门下 `JsonParse`，`SubmitPromptJob/SubmitLoadJob` 的执行闭包保留正文/参数。R37限制128个未结算任务，单行与累计排队字节仍无显式上限；这是源码边界，未宣称实测OOM。
+- **目标**：定义输入行、解析和待执行载荷的分层预算，使用core有界流/行读取现货；大行在无界物化前拒绝，超限/取消/完成/提交失败恰一次释放字节登记，保持标准ID、权限、EOF及成功load语义。
+- **开工顺序**：五仓对照并核对core现货→同生产读入口的未换行超长输入/完整帧失败门→单模块实现→精确上限与一字节超限、128任务内累计上限、取消/异常/EOF回收及stdio恢复验收。core缺能力时按worktree流程补齐；不以截断JSON或丢弃既有工作绕过错误。
+- **独立范围**：不扩展v2、主动历史翻页或诊断/plan；stdout backpressure退出策略另行约束，R37协作取消不承诺硬退出。
 
 ### I01a-e ACP EOF 排空与所有者生命周期（R15 复核派生，DONE）
 

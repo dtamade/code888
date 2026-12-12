@@ -10,6 +10,8 @@ uses
   nextpas.core.thread,
   nextpas.core.thread.intf,
   nextpas.core.time,
+  nextpas.core.exception,
+  nextpas.core.os.env,
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.types,
@@ -20,6 +22,7 @@ uses
   code888.acp.replay,
   code888.session,
   test_daemon_fixture,
+  code888.acp.host,
   code888.acp.protocol;
 
 var
@@ -36,13 +39,13 @@ type
     FActivePromptId: string;
     FNextSession: Integer;
     FHoldEntered, FHoldRelease: IEvent;
-    FPromptCalls: Integer;
+    FPromptCalls, FLoadCalls: Integer;
     FPostStopAskRejected: Boolean;
   public
     constructor Create;
     function NewSession(const ACwd: string; out AId, AErr: string): Boolean;
     function LoadSession(const AId, ACwd: string; AReplayHistory: Boolean;
-      out AErr: string): Boolean;
+      const AControl: IAcpRequestControl; out AErr: string): Boolean;
     function Prompt(const AId, AText: string; const AEmit: TAcpUpdateSink;
       const ACancel: IEvent; out AStopReason, AErr: string): Boolean;
     procedure Cancel(const AId: string);
@@ -53,6 +56,7 @@ type
     property HoldEntered: IEvent read FHoldEntered;
     property HoldRelease: IEvent read FHoldRelease;
     property PromptCalls: Integer read FPromptCalls;
+    property LoadCalls: Integer read FLoadCalls;
     property PostStopAskRejected: Boolean read FPostStopAskRejected;
     property Cancelled: string read FCancelled;
     property Deleted: string read FDeleted;
@@ -66,6 +70,20 @@ type
   public
     procedure Submit(const AJob: TAcpJobProc);
     procedure RunNext;
+    function PendingCount: Integer;
+  end;
+
+  TRejectExecutor = class(TInterfacedObject, IAcpExecutor)
+  public
+    procedure Submit(const AJob: TAcpJobProc);
+  end;
+
+  TReplayCancelSink = class
+  public
+    Control: IAcpRequestControl;
+    Count: Integer;
+    FailWrite: Boolean;
+    procedure Emit(const ASessionId, AUpdateJson: string);
   end;
 
   TPoolExecutor = class(TInterfacedObject, IAcpExecutor)
@@ -166,9 +184,17 @@ begin
 end;
 
 function TFakeHost.LoadSession(const AId, ACwd: string; AReplayHistory: Boolean;
-  out AErr: string): Boolean;
+  const AControl: IAcpRequestControl; out AErr: string): Boolean;
 begin
   AErr := '';
+  Inc(FLoadCalls);
+  if ACwd = 'throw' then raise ECore.Create('load fixture failure');
+  if ACwd = 'hold load' then
+  begin
+    FHoldEntered.SetEvent;
+    FHoldRelease.Wait;
+  end;
+  if AControl.CancellationEvent.IsSet then Exit(False);
   Result := (AId = 'sess-1') or (AId = 'sess-2');
   if not Result then
     AErr := 'unknown session: ' + AId;
@@ -179,6 +205,7 @@ begin
     FUpdateSink(AId, '{"sessionUpdate":"agent_message_chunk","messageId":"a1",' +
       '"content":{"type":"text","text":"answer"}}');
   end;
+  if Result then Result := AControl.TryComplete;
 end;
 
 function TFakeHost.Prompt(const AId, AText: string; const AEmit: TAcpUpdateSink;
@@ -275,6 +302,11 @@ begin
   for I := 0 to High(FJobs) - 1 do FJobs[I] := FJobs[I + 1];
   SetLength(FJobs, Length(FJobs) - 1);
   Job();
+end;
+
+function TManualExecutor.PendingCount: Integer;
+begin
+  Result := Length(FJobs);
 end;
 
 constructor TPoolExecutor.Create(const APool: IThreadPool);
@@ -983,6 +1015,381 @@ begin
     Reader.Free;
     Sess.Free;
     TestTempRelease(Home);
+  end;
+end;
+
+procedure TRejectExecutor.Submit(const AJob: TAcpJobProc);
+begin
+  raise ECore.Create('executor fixture failure');
+end;
+
+procedure TReplayCancelSink.Emit(const ASessionId, AUpdateJson: string);
+begin
+  Inc(Count);
+  if FailWrite then raise ECore.Create('write fixture failure');
+  Control.Cancel;
+end;
+
+procedure TestRequestControlArbitration;
+var C: IAcpRequestControl;
+begin
+  C := NewAcpRequestControl;
+  C.Cancel;
+  CheckFalse(C.TryComplete, 'accepted cancellation wins completion');
+  CheckTrue(C.CancellationEvent.IsSet, 'cancel signal retained');
+  C := NewAcpRequestControl;
+  CheckTrue(C.TryComplete, 'completion wins');
+  C.Cancel;
+  CheckFalse(C.CancellationEvent.IsSet, 'late cancel preserves completed request');
+end;
+
+procedure TestLoadTypedCancellation;
+var H: TFakeHost; S: TAcpServer; M: TManualExecutor; E: IAcpExecutor;
+  D: IJsonDocument;
+begin
+  ResetCapture;
+  H := TFakeHost.Create;
+  M := TManualExecutor.Create;
+  E := M;
+  S := TAcpServer.Create(H, @CaptureLine, E);
+  try
+    S.HandleLine('{"id":210,"method":"session/load","params":{"sessionId":"sess-1"}}');
+    S.HandleLine('{"id":"210","method":"session/resume","params":{"sessionId":"sess-2"}}');
+    S.HandleLine('{"method":"$/cancel_request","params":{"requestId":"210"}}');
+    M.RunNext;
+    CheckTrue(LastJson.Root.ObjectGet('result').IsObject, 'numeric ID remains live');
+    M.RunNext;
+    D := LastJson;
+    CheckEqual(Int64(-32800), D.Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'string ID cancelled');
+    CheckEqual(1, H.LoadCalls, 'queued cancellation skips host');
+    S.HandleLine('{"id":"escaped\u002dload","method":"session/load","params":{"sessionId":"sess-1"}}');
+    S.HandleLine('{"method":"$/cancel_request","params":{"requestId":"escaped-load"}}');
+    M.RunNext;
+    CheckEqual(Int64(-32800), LastJson.Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'decoded string identity');
+    S.HandleLine('{"method":"$/cancel_request","params":{"requestId":210}}');
+    S.HandleLine('{"method":"$/cancel_request","params":{"requestId":null}}');
+    S.HandleLine('{"method":"$/cancel_request","params":{"requestId":{}}}');
+    S.HandleLine('{"id":211,"method":"session/load","params":{"sessionId":"sess-1"}}');
+    S.HandleLine('{"method":"session/cancel","params":{"sessionId":"sess-1"}}');
+    M.RunNext;
+    CheckTrue(LastJson.Root.ObjectGet('result').IsObject, 'stale and session cancel leave new load live');
+    CheckEqual('', H.Cancelled, 'load cancellation never reaches prompt cancel');
+    CheckTrue(S.WaitIdle(0), 'all requests settled');
+  finally
+    while M.PendingCount > 0 do M.RunNext;
+    S.Free;
+  end;
+end;
+
+procedure TestLoadAdmissionAndLimit;
+var H: TFakeHost; S: TAcpServer; M: TManualExecutor; E: IAcpExecutor;
+  I: Integer;
+const Methods: array[0..3] of string = ('session/load', 'session/resume',
+  'session/close', 'session/delete');
+begin
+  ResetCapture;
+  H := TFakeHost.Create;
+  M := TManualExecutor.Create;
+  E := M;
+  S := TAcpServer.Create(H, @CaptureLine, E);
+  try
+    S.HandleLine('{"id":220,"method":"session/load","params":{"sessionId":"sess-1"}}');
+    for I := 0 to High(Methods) do
+    begin
+      S.HandleLine('{"id":221,"method":"' + Methods[I] + '","params":{"sessionId":"sess-1"}}');
+      CheckEqual(Int64(-32000), LastJson.Root.ObjectGet('error').ObjectGet('code').AsInt,
+        'pending load reserves all same-session lifecycle');
+    end;
+    S.HandleLine('{"id":222,"method":"session/prompt","params":{"sessionId":"sess-1",' +
+      '"prompt":[{"type":"text","text":"busy"}]}}');
+    CheckEqual(Int64(-32000), LastJson.Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'pending load reserves prompt');
+    S.HandleLine('{"id":220,"method":"session/resume","params":{"sessionId":"sess-2"}}');
+    CheckEqual(Int64(-32600), LastJson.Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'duplicate pending ID rejected');
+    S.HandleLine('{"id":null,"method":"session/load","params":{"sessionId":"sess-2"}}');
+    CheckEqual(Int64(-32600), LastJson.Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'invalid request ID rejected');
+    S.HandleLine('{"id":223,"method":"session/close","params":{"sessionId":"sess-2"}}');
+    CheckTrue(LastJson.Root.ObjectGet('result').IsObject, 'sibling lifecycle remains responsive');
+    for I := 1 to kAcpMaxPendingJobs - 1 do
+      S.HandleLine('{"id":' + IntToStr(1000 + I) + ',"method":"session/resume",' +
+        '"params":{"sessionId":"queued-' + IntToStr(I) + '"}}');
+    CheckEqual(kAcpMaxPendingJobs, M.PendingCount, 'bounded accepted requests');
+    S.HandleLine('{"id":2000,"method":"session/load","params":{"sessionId":"overflow"}}');
+    CheckEqual(Int64(-32000), LastJson.Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'queue overflow rejected');
+    CheckEqual(kAcpMaxPendingJobs, M.PendingCount, 'overflow reserves no job');
+    S.CancelActive;
+    while M.PendingCount > 0 do M.RunNext;
+    CheckEqual(0, H.LoadCalls, 'cancelled queue never enters host');
+    CheckTrue(S.WaitIdle(0), 'bounded queue fully settled');
+  finally
+    while M.PendingCount > 0 do M.RunNext;
+    S.Free;
+  end;
+end;
+
+procedure TestLoadFailuresReleaseJobs;
+var H: TFakeHost; S: TAcpServer; E: IAcpExecutor;
+begin
+  ResetCapture;
+  H := TFakeHost.Create;
+  S := TAcpServer.Create(H, @CaptureLine);
+  try
+    S.HandleLine('{"id":230,"method":"session/load","params":{"sessionId":"sess-1","cwd":"throw"}}');
+    CheckEqual(Int64(-32603), LastJson.Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'host exception becomes terminal error');
+    CheckTrue(S.WaitIdle(0), 'exception releases job');
+    S.HandleLine('{"id":231,"method":"session/load","params":{"sessionId":"sess-1"}}');
+    CheckTrue(LastJson.Root.ObjectGet('result').IsObject, 'exception releases busy admission');
+  finally S.Free; end;
+  H := TFakeHost.Create;
+  E := TRejectExecutor.Create;
+  S := TAcpServer.Create(H, @CaptureLine, E);
+  try
+    S.HandleLine('{"id":232,"method":"session/load","params":{"sessionId":"sess-1"}}');
+    CheckEqual(Int64(-32603), LastJson.Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'submit exception becomes terminal error');
+    CheckTrue(S.WaitIdle(0), 'submit exception releases job');
+    CheckEqual(0, H.LoadCalls, 'rejected executor never enters host');
+  finally S.Free; end;
+end;
+
+procedure TestActiveLoadCancelAndDrain;
+var H: TFakeHost; S: TAcpServer; Pool, Runner: IThreadPool;
+  E: IAcpExecutor; Line: string;
+begin
+  ResetCapture;
+  GDrainDone := Event(True);
+  GDrainWarning := Event(True);
+  Pool := ThreadPool(1);
+  Runner := ThreadPool(1);
+  E := TPoolExecutor.Create(Pool);
+  H := TFakeHost.Create;
+  S := TAcpServer.Create(H, @CaptureLine, E);
+  try
+    S.HandleLine('{"id":240,"method":"session/load","params":{"sessionId":"sess-1","cwd":"hold load"}}');
+    CheckTrue(H.HoldEntered.WaitTimeout(5000000000), 'active load entered host');
+    S.HandleLine('{"id":241,"method":"session/resume","params":{"sessionId":"sess-2"}}');
+    S.HandleLine('{"method":"$/cancel_request","params":{"requestId":240}}');
+    CheckFalse(S.WaitIdle(0), 'cancellation retains active host');
+    Runner.Submit(procedure begin S.Drain(0, 0, @CaptureDrainWarning); GDrainDone.SetEvent; end);
+    CheckTrue(GDrainWarning.WaitTimeout(5000000000), 'active load drain diagnosed');
+    CheckFalse(GDrainDone.WaitTimeout(50000000), 'drain retains active host');
+    H.HoldRelease.SetEvent;
+    CheckTrue(GDrainDone.WaitTimeout(5000000000), 'load and response joined');
+    CheckEqual(1, H.LoadCalls, 'EOF skips queued resume');
+    CheckTrue(WaitForResult(240, 0, 5000, Line), 'active load settled');
+    CheckEqual(Int64(-32800), JsonParse(Line).Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'active load cancellation result');
+    CheckTrue(WaitForResult(241, 0, 5000, Line), 'queued resume settled');
+    CheckEqual(Int64(-32800), JsonParse(Line).Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'queued resume cancellation result');
+    CheckEqual(2, CapturedCount, 'cancel before replay emits no updates');
+  finally
+    H.HoldRelease.SetEvent;
+    Runner.Shutdown;
+    Pool.Shutdown;
+    S.Free;
+  end;
+end;
+
+procedure TestRequestCancelPermission;
+var H: TFakeHost; S: TAcpServer; Pool: IThreadPool; E: IAcpExecutor;
+  Idx: Integer; Line: string;
+begin
+  ResetCapture;
+  Pool := ThreadPool(1);
+  E := TPoolExecutor.Create(Pool);
+  H := TFakeHost.Create;
+  S := TAcpServer.Create(H, @CaptureLine, E);
+  try
+    S.HandleLine('{"id":245,"method":"session/prompt","params":' +
+      '{"sessionId":"sess-1","prompt":[{"type":"text","text":"ask cancel"}]}}');
+    CheckTrue(WaitForMethod('session/request_permission', 0, 5000, Idx), 'request permission barrier');
+    S.HandleLine('{"id":246,"method":"session/prompt","params":' +
+      '{"sessionId":"sess-1","prompt":[{"type":"text","text":"next"}]}}');
+    S.HandleLine('{"method":"$/cancel_request","params":{"requestId":245}}');
+    CheckTrue(WaitForResult(245, 0, 5000, Line), 'target request cancellation settles permission');
+    CheckEqual('cancelled', JsonParse(Line).Root.ObjectGet('result').ObjectGet('stopReason').AsStr.ToString,
+      'target prompt cancelled');
+    CheckTrue(WaitForResult(246, 0, 5000, Line), 'same session sibling completes');
+    CheckEqual('end_turn', JsonParse(Line).Root.ObjectGet('result').ObjectGet('stopReason').AsStr.ToString,
+      'request cancel leaves queued same-session prompt live');
+    CheckTrue(S.WaitIdle(5000), 'permission jobs settled');
+  finally
+    S.CancelActive;
+    Pool.Shutdown;
+    S.Free;
+  end;
+end;
+
+procedure TestLoadResponseRetainsRequestId;
+var H: TFakeHost; S: TAcpServer; Pool, Runner, Drainer: IThreadPool;
+  E: IAcpExecutor; Submitted: IEvent;
+begin
+  ResetCapture;
+  GWriteEntered := Event(True);
+  GWriteRelease := Event(True);
+  GBlockedWriteId := 250;
+  Submitted := Event(True);
+  GDrainDone := Event(True);
+  GDrainWarning := Event(True);
+  Pool := ThreadPool(1);
+  Runner := ThreadPool(1);
+  Drainer := ThreadPool(1);
+  E := TPoolExecutor.Create(Pool);
+  H := TFakeHost.Create;
+  S := TAcpServer.Create(H, @CaptureLine, E);
+  try
+    S.HandleLine('{"id":250,"method":"session/resume","params":{"sessionId":"sess-1"}}');
+    CheckTrue(GWriteEntered.WaitTimeout(5000000000), 'load response write barrier');
+    Runner.Submit(procedure begin
+      S.HandleLine('{"id":250,"method":"session/resume","params":{"sessionId":"sess-2"}}');
+      Submitted.SetEvent;
+    end);
+    CheckFalse(Submitted.WaitTimeout(100000000), 'duplicate ID held through terminal write');
+    CheckFalse(S.WaitIdle(0), 'write retains drain ownership');
+    S.HandleLine('{"method":"$/cancel_request","params":{"requestId":250}}');
+    Drainer.Submit(procedure begin S.Drain(0, 0, @CaptureDrainWarning); GDrainDone.SetEvent; end);
+    CheckTrue(GDrainWarning.WaitTimeout(5000000000), 'load response drain warning');
+    CheckFalse(GDrainDone.WaitTimeout(50000000), 'load drain retains blocked response');
+    GWriteRelease.SetEvent;
+    CheckTrue(GDrainDone.WaitTimeout(5000000000), 'load drain joins terminal write');
+    CheckTrue(Submitted.WaitTimeout(5000000000), 'duplicate rejection written');
+    CheckTrue(S.WaitIdle(5000), 'response jobs finished');
+    CheckEqual(Int64(-32600), LastJson.Root.ObjectGet('error').ObjectGet('code').AsInt,
+      'duplicate ID rejected until write completes');
+    CheckEqual(1, H.LoadCalls, 'duplicate never reaches host');
+  finally
+    GWriteRelease.SetEvent;
+    Drainer.Shutdown;
+    Runner.Shutdown;
+    Pool.Shutdown;
+    S.Free;
+    GBlockedWriteId := 0;
+  end;
+end;
+
+procedure TestReplayPlanCancellation;
+var Home, Err: string; Sess: TSession; Reader: TSessionHistoryReader;
+  Plan: TAcpHistoryReplayPlan; Updates: TAcpReplayUpdateArray; C: IEvent;
+begin
+  Home := TestTempHome('r37-plan-cancel');
+  Sess := CreatePersistedSession(Home, '/ws/r37-plan', 'r37plancancel');
+  Reader := nil;
+  Plan := nil;
+  try
+    Sess.RecordMessage(MakeMessage('r37m', mrUser, [MakeTextPart('cancel')]), 'r37');
+    Sess.FlushPersist;
+    Reader := OpenSessionHistoryReader(Home, Sess.WorkspaceKey, Sess.Id, Err);
+    C := Event(True);
+    C.SetEvent;
+    CheckFalse(AcpPrepareHistoryReplay(Reader, Sess.Root, Plan, Err, C), 'cancelled preflight fails');
+    CheckTrue(Plan = nil, 'cancelled preflight publishes no plan');
+    C.Reset;
+    CheckTrue(AcpPrepareHistoryReplay(Reader, Sess.Root, Plan, Err, C), 'uncancelled preflight succeeds');
+    C.SetEvent;
+    CheckFalse(Plan.ReadBatch(0, Updates, Err, C), 'cancelled batch fails');
+    CheckEqual(0, Length(Updates), 'cancelled batch returns empty output');
+    C.Reset;
+    CheckTrue(Plan.ReadBatch(0, Updates, Err, C), 'same fixed batch remains retryable');
+  finally
+    Plan.Free;
+    Reader.Free;
+    Sess.Free;
+    TestTempRelease(Home);
+  end;
+end;
+
+procedure TestRuntimeLoadCancellationCleanup;
+var Home, OldHome, OldProvider, Err, Stop: string; H: IAcpHost; Sess: TSession;
+  Sink: TReplayCancelSink; C: IAcpRequestControl; Cancel: IEvent; I: Integer;
+begin
+  Home := TestTempHome('r37-host-cancel');
+  OldHome := GetEnv('CODE888_HOME');
+  OldProvider := GetEnv('CODE888_ACP_PROVIDER');
+  Sink := TReplayCancelSink.Create;
+  try
+    SetEnv('CODE888_HOME', Home);
+    SetEnv('CODE888_ACP_PROVIDER', 'fake');
+    Sess := CreatePersistedSession(Home, '/ws/r37-host', 'r37hostcancel');
+    try
+      for I := 1 to 300 do
+        Sess.RecordMessage(MakeMessage('r37-' + IntToStr(I), mrUser,
+          [MakeTextPart('history')]), 'r37');
+      Sess.FlushPersist;
+    finally Sess.Free; end;
+    H := NewAcpRuntimeHost(nil);
+    H.SetUpdateSink(@Sink.Emit);
+    Sink.Control := NewAcpRequestControl;
+    CheckFalse(H.LoadSession('r37hostcancel', '/ws/r37-host', True, Sink.Control, Err),
+      'cancel during first send exits host');
+    CheckEqual(1, Sink.Count, 'only prefix before cancellation emitted');
+    Cancel := Event(True);
+    Cancel.SetEvent;
+    CheckFalse(H.Prompt('r37hostcancel', 'unused', nil, Cancel, Stop, Err),
+      'cancelled fresh load publishes no owner');
+    C := NewAcpRequestControl;
+    CheckTrue(H.LoadSession('r37hostcancel', '/ws/r37-host', False, C, Err),
+      'cancelled fresh load releases lease for retry: ' + Err);
+    Sink.Control := NewAcpRequestControl;
+    Sink.Count := 0;
+    CheckFalse(H.LoadSession('r37hostcancel', '/ws/r37-host', True, Sink.Control, Err),
+      'existing owner replay can be cancelled');
+    CheckTrue(H.Prompt('r37hostcancel', 'unused', nil, Cancel, Stop, Err),
+      'existing owner preserved after replay cancellation');
+    H.CloseSession('r37hostcancel', Err);
+    Sink.Control := NewAcpRequestControl;
+    Sink.FailWrite := True;
+    try
+      H.LoadSession('r37hostcancel', '/ws/r37-host', True, Sink.Control, Err);
+      CheckTrue(False, 'write exception expected');
+    except on E: ECore do CheckEqual('write fixture failure', E.Message, 'write failure preserved'); end;
+    CheckFalse(H.Prompt('r37hostcancel', 'unused', nil, Cancel, Stop, Err),
+      'failed write publishes no fresh owner');
+    C := NewAcpRequestControl;
+    CheckTrue(H.LoadSession('r37hostcancel', '/ws/r37-host', False, C, Err),
+      'write exception releases plan/reader/runtime/session lease');
+  finally
+    H := nil;
+    Sink.Free;
+    if OldHome = '' then UnsetEnv('CODE888_HOME') else SetEnv('CODE888_HOME', OldHome);
+    if OldProvider = '' then UnsetEnv('CODE888_ACP_PROVIDER') else SetEnv('CODE888_ACP_PROVIDER', OldProvider);
+    TestTempRelease(Home);
+  end;
+end;
+
+procedure TestLoadUsesExecutor;
+var
+  H: TFakeHost;
+  S: TAcpServer;
+  Manual: TManualExecutor;
+  Executor: IAcpExecutor;
+begin
+  ResetCapture;
+  H := TFakeHost.Create;
+  Manual := TManualExecutor.Create;
+  Executor := Manual;
+  S := TAcpServer.Create(H, @CaptureLine, Executor);
+  try
+    S.HandleLine('{"jsonrpc":"2.0","id":200,"method":"session/load",' +
+      '"params":{"sessionId":"sess-1","cwd":"/tmp"}}');
+    CheckEqual(0, CapturedCount, 'load must yield to injected executor before touching host');
+    CheckEqual(1, Manual.PendingCount, 'one load job reserved');
+    CheckFalse(S.WaitIdle(0), 'queued load belongs to EOF drain');
+    S.HandleLine('{"jsonrpc":"2.0","id":201,"method":"initialize",' +
+      '"params":{"protocolVersion":1}}');
+    CheckEqual(Int64(201), LastJson.Root.ObjectGet('id').AsInt,
+      'read loop handles another request while load is pending');
+    Manual.RunNext;
+    CheckTrue(S.WaitIdle(100), 'load completes through response');
+  finally
+    while Manual.PendingCount > 0 do Manual.RunNext;
+    S.Free;
   end;
 end;
 
@@ -1838,6 +2245,16 @@ begin
   T.Test('replay plan bounded encoding split', @TestReplayPlanBatchSplit);
   T.Test('replay plan exact global update limit', @TestReplayPlanGlobalLimit);
   T.Test('replay plan late failure atomic', @TestReplayPlanLateFailure);
+  T.Test('R37 request completion arbitration', @TestRequestControlArbitration);
+  T.Test('R37 typed request cancellation', @TestLoadTypedCancellation);
+  T.Test('R37 load admission and queue limit', @TestLoadAdmissionAndLimit);
+  T.Test('R37 load failure cleanup', @TestLoadFailuresReleaseJobs);
+  T.Test('R37 active load cancellation and EOF', @TestActiveLoadCancelAndDrain);
+  T.Test('R37 request cancel isolates permission and queued prompt', @TestRequestCancelPermission);
+  T.Test('R37 response retains request identity', @TestLoadResponseRetainsRequestId);
+  T.Test('R37 replay plan cancellation', @TestReplayPlanCancellation);
+  T.Test('R37 runtime load cancellation cleanup', @TestRuntimeLoadCancellationCleanup);
+  T.Test('load uses executor and leaves reader responsive', @TestLoadUsesExecutor);
   T.Test('session/load busy guard', @TestLoadBusyGuard);
   T.Test('session/load replays and resume stays silent', @TestLoadReplaysButResumeSilent);
   T.Test('prompt golden', @TestPromptGolden);

@@ -17,7 +17,7 @@ nextpas.core.* = 唯一底层能力
 3. 关键设计对照 **codex · opencode · grok-build · deepseek-harness · t3code** 择优  
 4. **按模块开发**（一模块一边界一门测；Phase 只是验收打包）
 
-**编辑器接入**：`code888 acp` 支持 ACP v1 完整历史恢复；内部语义分页与全量预检保持消息顺序，Zed 1.32.0 已验证 4105 条历史冷启动及续答。两遍固定快照保持全量预检与有界发送；单批4096 updates / 4 MiB源字段及编码，整段65536 updates / 64 MiB源字段及编码，WAL前缀64 MiB；具体边界见 [ACP 契约](docs/ide/ACP.md)。
+**编辑器接入**：`code888 acp` 支持 ACP v1 完整历史恢复；内部语义分页与全量预检保持消息顺序，Zed 1.32.0 已验证 4105 条历史冷启动及续答。load/resume与prompt共用单worker，读循环可处理 `$/cancel_request{requestId}`；load取消返回-32800，fresh owner在全部发送及完成裁决后发布。两遍固定快照保持全量预检与有界发送；单批4096 updates / 4 MiB源字段及编码，整段65536 updates / 64 MiB源字段及编码，WAL前缀64 MiB；具体边界见 [ACP 契约](docs/ide/ACP.md)。
 
 ## Quickstart（0.3.0）
 

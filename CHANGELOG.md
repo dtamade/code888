@@ -8,6 +8,12 @@
 > 下方 2026-11-20 及更早条目是 0.1.x/main 历史快照（HEAD `10687391`，2026-10-30），
 > 保留为追溯；当前状态以 ROADMAP §0 为准。
 
+## 2026-12-12 — ACP 长历史协作取消与异步请求（R37）
+
+- load/resume 与 prompt 共用现有单 worker、统一登记及 EOF 排空；读循环继续处理取消/权限/旁会话生命周期，128 个未结算任务上限包含终响应写入。同会话 load/resume 与 prompt 互斥。
+- 标准 `$/cancel_request{requestId}` 按类型和值取消，load/resume 返回 `-32800`，prompt 收尾 cancelled；`session/cancel` 保持回合语义。取消与完成单点裁决，请求 ID 延续至响应写完；fresh owner 在全部历史发送与完成裁决后发布，取消/失败清理未发布资源，已有 owner 保留。
+- ACP48/0/0、真实stdio18场景及Zed1.32.0的4105条冷恢复/续答通过；R36预算和首帧前全量预检保持。输入帧/排队载荷字节预算列 I01a-o 后继；CLI/config/存储无需迁移，内部host接口同步更新。证据见 [`docs/plans/verify/acp-load-cancel-r37.log`](docs/plans/verify/acp-load-cancel-r37.log)。
+
 ## 2026-12-12 — ACP 两遍有界完整回放（R36）
 
 - 标准v1 `session/load` 在固定语义快照上全量预检，成功后逐批重物化/发送并返回 `{}`。单批4096 updates / 4 MiB源字段及编码；整段65536 updates / 64 MiB源字段及编码 / 4096批次，WAL前缀64 MiB保持。

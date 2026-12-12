@@ -85,7 +85,7 @@ type
     destructor Destroy; override;
     function NewSession(const ACwd: string; out AId, AErr: string): Boolean;
     function LoadSession(const AId, ACwd: string; AReplayHistory: Boolean;
-      out AErr: string): Boolean;
+      const AControl: IAcpRequestControl; out AErr: string): Boolean;
     function DeleteSession(const AId: string; out AErr: string): TAcpDeleteStatus;
     function CloseSession(const AId: string; out AErr: string): Boolean;
     function Prompt(const AId, AText: string; const AEmit: TAcpUpdateSink;
@@ -437,7 +437,8 @@ begin
 end;
 
 function TAcpRuntimeHost.LoadSession(const AId, ACwd: string;
-  AReplayHistory: Boolean; out AErr: string): Boolean;
+  AReplayHistory: Boolean; const AControl: IAcpRequestControl;
+  out AErr: string): Boolean;
 var
   Sess: TSession;
   Rt: TRuntime;
@@ -447,9 +448,18 @@ var
   HistoryReader: TSessionHistoryReader;
   I, Batch: Integer;
   ReplayPlan: TAcpHistoryReplayPlan;
+  LoadCancel: IEvent;
+  function Cancelled: Boolean;
+  begin
+    Result := (LoadCancel <> nil) and LoadCancel.IsSet;
+    if Result then AErr := 'session load cancelled';
+  end;
 begin
   Result := False;
   AErr := '';
+  LoadCancel := nil;
+  if AControl <> nil then LoadCancel := AControl.CancellationEvent;
+  if Cancelled then Exit;
   Existing := Find(AId);
   Sess := nil;
   Rt := nil;
@@ -486,6 +496,7 @@ begin
             Exit;
           end;
         end;
+        if Cancelled then Exit;
         Rt := TRuntime.Create;
         SetupRuntime(Rt, Sess, Root);
         Root := Rt.Assembly.ToolLogicalRoot;
@@ -498,7 +509,26 @@ begin
       end;
     end;
     if AReplayHistory and not AcpPrepareHistoryReplay(HistoryReader,
-      Root, ReplayPlan, AErr) then Exit;
+      Root, ReplayPlan, AErr, LoadCancel) then Exit;
+    { Protocol admission reserves this session; the serial executor keeps
+      history and turn callbacks ordered while the read loop stays available. }
+    if AReplayHistory and Assigned(FUpdateSink) then
+      for Batch := 0 to ReplayPlan.BatchCount - 1 do
+      begin
+        if not ReplayPlan.ReadBatch(Batch, Updates, AErr, LoadCancel) then
+          Exit;
+        for I := 0 to High(Updates) do
+        begin
+          if Cancelled then Exit;
+          FUpdateSink(AId, Updates[I]);
+        end;
+      end;
+    if Cancelled then Exit;
+    if (AControl <> nil) and not AControl.TryComplete then
+    begin
+      AErr := 'session load cancelled';
+      Exit;
+    end;
     if Sess <> nil then
     begin
       if not AddSession(Sess, Rt, LId) then
@@ -509,15 +539,6 @@ begin
       Sess := nil;
       Rt := nil;
     end;
-    { The reader serializes load/close/admission. A busy session was rejected
-      before snapshotting; unrelated prompt callbacks use their own session id. }
-    if AReplayHistory and Assigned(FUpdateSink) then
-      for Batch := 0 to ReplayPlan.BatchCount - 1 do
-      begin
-        if not ReplayPlan.ReadBatch(Batch, Updates, AErr) then
-          raise Exception.Create(AErr);
-        for I := 0 to High(Updates) do FUpdateSink(AId, Updates[I]);
-      end;
     Result := True;
   finally
     ReplayPlan.Free;

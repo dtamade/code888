@@ -13,6 +13,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "build/bin/code888")
@@ -681,6 +682,118 @@ def scenario_load_restore():
         if c3.proc.poll() is None:
             c3.proc.kill()
 
+def check_long_load_cancellation(env, sid, project, event_path, meta_path,
+                                 before_events, before_meta, expected):
+    """Use pipe backpressure to retain a real host during cancel and EOF.
+
+    Deterministic scheduling/identity races have event-barrier Pascal tests.
+    The short pause here lets a 4105-frame load fill the OS pipe while the
+    client deliberately stops reading; it is not a latency assertion.
+    """
+    def assert_unchanged():
+        for path, original in ((event_path, before_events), (meta_path, before_meta)):
+            with open(path, 'rb') as f:
+                if f.read() != original:
+                    raise AssertionError('cancelled history changed persisted bytes')
+
+    c = Client(env)
+    try:
+        c.request('initialize', {'protocolVersion': 1})
+        c.send({'id': 'load-cancel', 'method': 'session/load',
+                'params': {'sessionId': sid, 'cwd': project}})
+        first = c.read('first replay frame')
+        if first.get('method') != 'session/update':
+            raise AssertionError(f'load did not begin replay: {first}')
+        time.sleep(0.05)
+        c.send({'method': '$/cancel_request', 'params': {'requestId': 'load-cancel'}})
+        c.send({'id': 'reader-alive', 'method': 'initialize',
+                'params': {'protocolVersion': 1}})
+        seen, prefix = {}, [first]
+        while len(seen) < 2:
+            doc = c.read('cancel and reader response')
+            if doc.get('method') == 'session/update':
+                prefix.append(doc)
+            elif doc.get('id') in ('load-cancel', 'reader-alive'):
+                seen[doc['id']] = doc
+            else:
+                raise AssertionError(f'unexpected load cancel frame: {doc}')
+        if seen['load-cancel'].get('error', {}).get('code') != -32800:
+            raise AssertionError(f'load cancellation result: {seen}')
+        if not 0 < len(prefix) < len(expected):
+            raise AssertionError(f'load did not stop within history: {len(prefix)}')
+        for index, frame in enumerate(prefix):
+            update = frame['params']['update']
+            if update.get('messageId') != expected[index][0]:
+                raise AssertionError(f'cancelled prefix lost order at {index}')
+        if 'result' not in seen['reader-alive']:
+            raise AssertionError('reader request failed during load')
+        absent, _, _, _ = run_prompt(c, sid, 900, 'must remain unloaded', None)
+        if absent.get('error', {}).get('code') != -32603:
+            raise AssertionError('cancelled fresh load published owner')
+        assert_unchanged()
+        c.send({'method': '$/cancel_request', 'params': {'requestId': 'load-cancel'}})
+        complete, history, extra = c.request_with_updates(
+            'session/load', {'sessionId': sid, 'cwd': project})
+        if complete.get('result') != {} or len(history) != len(expected) or extra:
+            raise AssertionError('retry after cancel failed complete replay')
+        # A cancelled warm replay preserves the already attached runtime.
+        c.send({'id': 'warm-cancel', 'method': 'session/load',
+                'params': {'sessionId': sid, 'cwd': project}})
+        first = c.read('warm replay frame')
+        if first.get('method') != 'session/update':
+            raise AssertionError(f'warm replay failed: {first}')
+        time.sleep(0.05)
+        c.send({'method': '$/cancel_request', 'params': {'requestId': 'warm-cancel'}})
+        while True:
+            doc = c.read('warm cancellation')
+            if doc.get('id') == 'warm-cancel':
+                break
+        if doc.get('error', {}).get('code') != -32800:
+            raise AssertionError(f'warm load cancellation failed: {doc}')
+        attached, silent, extra = c.request_with_updates(
+            'session/resume', {'sessionId': sid, 'cwd': project})
+        if attached.get('result') != {} or silent or extra:
+            raise AssertionError('warm cancellation lost owner or silent resume')
+        assert_unchanged()
+        c.close()
+    finally:
+        if c.proc.poll() is None:
+            c.proc.kill()
+            c.proc.wait(timeout=10)
+
+    c = Client(env)
+    try:
+        c.request('initialize', {'protocolVersion': 1})
+        sibling = c.request('session/new', {'cwd': project})['result']['sessionId']
+        c.send({'id': 910, 'method': 'session/load',
+                'params': {'sessionId': sid, 'cwd': project}})
+        first = c.read('EOF first replay frame')
+        if first.get('method') != 'session/update':
+            raise AssertionError(f'EOF load failed before replay: {first}')
+        c.send({'id': 911, 'method': 'session/resume',
+                'params': {'sessionId': sibling, 'cwd': project}})
+        c.proc.stdin.close()
+        # EOF grace is 2 seconds. Keep the stdout pipe full across that grace.
+        time.sleep(2.3)
+        results = {}
+        for line in c.proc.stdout:
+            doc = json.loads(line)
+            if doc.get('id') in (910, 911):
+                results[doc['id']] = doc
+        rc = c.proc.wait(timeout=20)
+        if rc != 0:
+            raise AssertionError(f'load EOF exit {rc}: {c.proc.stderr.read()[-400:]}')
+        if any(results.get(i, {}).get('error', {}).get('code') != -32800
+               for i in (910, 911)):
+            raise AssertionError(f'EOF failed to cancel active load and queued resume: {results}')
+        assert_unchanged()
+    finally:
+        if c.proc.poll() is None:
+            c.proc.kill()
+            c.proc.wait(timeout=10)
+    print('ok: acp load-cancel (fresh/warm/retry/reader/EOF)')
+
+
 def scenario_load_long_history(target_messages=2105, verify_rejections=True):
     """Fresh stdio load replays the entire semantic transcript across pages."""
     _, chome, project = home_dirs()
@@ -745,6 +858,9 @@ def scenario_load_long_history(target_messages=2105, verify_rejections=True):
         before_meta = f.read()
 
     set_fixture('after long load')
+    if target_messages == 4105:
+        check_long_load_cancellation(env, sid, project, event_path, meta_path,
+                                     before_events, before_meta, expected)
     c2 = Client(env)
     try:
         c2.request('initialize', {'protocolVersion': 1})
@@ -946,16 +1062,26 @@ def scenario_close_lifecycle():
                     raise AssertionError(f"active/queued session {method} was allowed: {r}")
             if snapshot_files(persisted_session_dir(chome, target)) != guarded[target]:
                 raise AssertionError("busy lifecycle rejection changed session files")
-        r, history, unexpected = c.request_with_updates(
-            'session/load', {'sessionId': idle, 'cwd': project})
-        if r.get('result') != {} or history or unexpected:
-            raise AssertionError('empty unrelated session load failed during active prompt')
+        # A sibling load shares the single worker and queues behind the turn.
+        # The reader still handles initialize and the permission reply.
+        load_id = c.next_id
+        c.next_id += 1
+        c.send({'id': load_id, 'method': 'session/load',
+                'params': {'sessionId': idle, 'cwd': project}})
+        if 'result' not in c.request('initialize', {'protocolVersion': 1}):
+            raise AssertionError('reader failed while sibling load queued')
         c.send({"jsonrpc": "2.0", "id": pending["id"],
                 "result": {"outcome": {"outcome": "selected", "optionId": "allow_once"}}})
         finished = set()
-        while finished != {700, 701}:
-            doc = c.read("settled prompts")
-            if doc.get("id") in (700, 701) and ("result" in doc or "error" in doc):
+        while finished != {700, 701, load_id}:
+            doc = c.read("settled prompts and sibling load")
+            if doc.get('method') == 'session/update' and doc['params']['sessionId'] == idle:
+                raise AssertionError('empty sibling load emitted history')
+            if doc.get('id') == load_id:
+                if doc.get('result') != {}:
+                    raise AssertionError(f'sibling load failed after permission: {doc}')
+                finished.add(load_id)
+            elif doc.get("id") in (700, 701) and ("result" in doc or "error" in doc):
                 if doc.get("result", {}).get("stopReason") != "end_turn":
                     raise AssertionError(f"close attempt disturbed a pending prompt: {doc}")
                 finished.add(doc["id"])

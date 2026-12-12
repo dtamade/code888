@@ -19563,3 +19563,16 @@
 - 客户端：私有Xvfb :151/隔离HOME/user-data的真实Zed1.32.0 seed后离线扩展4105消息/4112事件；冷启动实际initialize(v1)/session-load，原帧逐条核对4105更新→{}；load后WAL/metaSHA256完全不变；UI历史尾部可见，输入continue after 4105 history messages得到R36 continued after 4105 restored messages/end_turn。1条端到端用户路径通过/0失败/0跳过。非4105次真人对话；UI只验可见区域，全部身份/顺序由原帧核对；长工具混合UI未声称覆盖。自建seed/cold Zed、ACP和Xvfb均正常退出，原帧/三张截图已归档。
 - 结论：I01a-m预算分层后的完整标准v1恢复DONE；RSS还包括固定WAL、语义views、解码页、序列化临时值与runtime，未给出进程RSS/时延硬承诺。全量预检后传输失败仍可截断已发批次，客户端以成功响应识别完整load。本轮模块交付，未执行全项目/发布门或公网模型/远程CI。
 - 下一步：I01a-n长load协作取消/读循环响应性（源码证据：CliAcp同步HandleLine→host两遍→返回，cancel只针对prompt jobs），先屏障失败门与请求/worker/owner/EOF设计，再独立实施；主动按需翻页、v2迁移、诊断/plan另项。源码/门测/证据/文档同次本地提交保存；所有worktree/分支保留、不合并/不推送，临时夹具/日志完成字节归档校验后清理。
+
+## R37 — I01a-n 长历史load请求任务与协作取消
+
+- 时间：开始2026-12-12 19:45（+0800），结束2026-12-12 23:45（+0800）；本地提交随本轮保存。
+- 目标：单worker异步load/resume、请求ID精确取消、取消/完成线性裁决、fresh owner发布与EOF响应写入生命周期；保留R36全量预检和预算。
+- 基线：R36 `72f22c7b`；独立worktree `.worktrees/r37-acp-load-cancel-20261212` / `task/r37-acp-load-cancel-20261212`；初始干净，main/R33-R36只读干净。core由外部从70a0d258b3推进ddc5fe71cc（HTTP peer-disconnect能力），src干净，最终构建消费当前检出；本轮无core改动/新能力、合并、推送或worktree/分支删除。
+- 改动：`acp.protocol`统一128请求登记/身份、HostReleased/busy与终响应分离，load/resume进入既有单worker，标准$/cancel_request带类型和值匹配，Event/Mutex完成裁决，EOF停止准入与全取消同锁；`acp.host`及`acp.replay`页/批次/帧检查取消，fresh owner延后至全部发送及成功裁决，异常/取消释放Plan→Reader→Rt→Sess、已有owner保留。`tests/server/test_acp.lpr`新增10门；`scripts/check_acp.py`复用4105夹具加fresh/warm/retry/reader/EOF，close测试适配单worker。同步ACP/CLI/session契约及README、CHANGELOG、remediation、ROADMAP、testing生成4383、allowlist新增2条core边。
+- 设计与复用：五仓与API迁移单源`docs/ide/ACP.md`；codex b12ac84be、opencode8c74af2695、grok-build2bdd1d6a、deepseek-harnessfcc0ad46、t3code65accaf23c；采用准入登记/请求身份/协作join与响应完成归属，单worker和唯一owner/ProjectMessages/reader保持。官方cancellation页抓取CRAWL_NOT_FOUND（HTTP状态未核实），固定t3 v1schema核对requestId/-32800。CLI/config/持久格式无需迁移；内部host追加control，计划API追加可选event。
+- 红绿与纠错：旧同步load门0/1/0（expected0 / actual3帧）→同门1/0/0；真实host编译暴露局部Cancel与方法重名，改LoadCancel后编过。新增身份响应屏障7/1/0→HostReleased保留身份至写完后8/0/0。首轮stdio17/18，close旧测试在权限等待中同步等旁load形成队列等待环；改为先应答权限再收两prompt/load，定向1/0/0及最终18/18。无放宽超时/开第二worker。最后收紧停止准入与全取消同锁，定向EOF/取消复验见证据末段。
+- 验证：绝对make目标实际编译本worktree，`timeout 120 build/bin/test_acp`最终48通过/0失败/0跳过；`PYTHONUNBUFFERED=1 make NEXTPAS_CORE=… check-acp`最终18场景通过/0失败/0跳过，含新取消子路径和R36预算正反边界；Python语法RC0。core235 checked/0 missing，ddc5fe71cc/src clean、origin/main behind0/ahead1（只读记录）。最后EOF同锁变更后重建ACP48/0/0与stdio EOF/4105长load两组2/0/0，RC0。`make docs-check check-docs-truth check-cli-contract check-cli-docs check-modules && git diff --check`RC0：链接/状态有效、CLI193一致、module383/edges3763/rows3758/semantic12、图门6/0/0+闭包4/0/0、生成4383；无无关全项目/duplication重扫。完整记录`docs/plans/verify/acp-load-cancel-r37.log`。
+- 客户端：真实Zed1.32.0/私有Xvfb:153/隔离HOME与user-data，UI seed后离线扩为4105消息/4112事件；冷恢复实际load，原帧全量messageId/角色/文本/顺序→{}，续答前WAL/metaSHA256不变，UI尾部及同session续答R37 continued after async history load/end_turn可见，1/0/0。8文件字节归档`docs/plans/verify/zed-acp-load-cancel-20261212/`，自建客户端/ACP/Xvfb正常退出RC0。Zed本轮未操作load取消UI，取消由unit/stdio验证；长工具混合UI范围保持。
+- 结论：I01a-n DONE，功能/受影响路径/静态已验收，源码/测试/文档/证据同次本地提交保存。无硬实时/RSS/强制退出承诺，session打开/fold、单次投影/序列化与stdout阻塞保留协作边界；无全项目/release/公网模型/远程CI宣称。所有worktree/分支保留。
+- 下一步：I01a-o输入帧/排队载荷字节预算：ReadLn整行、JsonParse及闭包保留文本缺字节门，128任务上限不能限定字节。先五仓/core现货和同生产读取入口红门，再冻结分层预算及取消/异常/EOF恰一次回收。v2/主动翻页/诊断plan独立。本轮交付边界到此，后继已登记；所有分支/worktree保留，不合并/推送。
