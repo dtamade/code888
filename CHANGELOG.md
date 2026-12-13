@@ -1,5 +1,10 @@
 # CHANGELOG — code888
 
+## 2026-12-14 — 增量构建识别未跟踪和被忽略的 core 输入（R47）
+
+- Make 现在能识别 `core/src` 中未跟踪单元和被 Git 忽略的 include 文件的原地修改。输入稳定时继续复用产物，编译输入摘要计算失败时阻止写入新状态。
+- 构建测试的普通、并行和 dry-run 子进程共用隔离环境，避免覆盖外层 `BUILD` 的依赖清单。已受污染的构建目录可通过重新生成 `closures.mk` 恢复，详见 [构建说明 §7](docs/testing.md) 和 [R47 验收记录](docs/plans/verify/core-untracked-fingerprint-r47.log)。
+
 ## 2026-12-13 — Make 外部 core revision freshness（R46）
 
 - Make 对实际二进制输出目标增加 per-`BUILD` `.core-state` 依赖；core HEAD 或 tracked dirty 状态变化会进入现有 `compile-pas.sh`/`build-inc.sh` 指纹路径，稳定状态保持缓存复用。

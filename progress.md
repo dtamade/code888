@@ -19723,3 +19723,12 @@
 - 纠错：第一次以外层 `BUILD` 运行组合静态门时，临时夹具继承了递归 Make 覆盖，产生目标路径错误；这是测试夹具问题，修复后完整组合门通过。
 - 结论：R46 完成；code888 本地 task worktree 保持隔离，nextpas.core 未改。
 - 下一步：R47 候选为 core dirty/untracked 内容未完整进入增量指纹；先写红测确认新增未跟踪 core 源的实际消费和假 `SKIP` 风险。
+
+## R47 — core 未跟踪与忽略编译输入的增量指纹
+
+- 时间：2026-12-13 19:27 开始，2026-12-14 01:10 完成集成核对（+0800）。
+- 目标：应用源码和 Git 状态相同时，按 core 编译输入的实际变化判断是否重编；稳定输入继续复用。
+- 改动：基于 `8f6dbb68` 在 `.worktrees/r47-core-untracked-fingerprint-20261213`（`task/r47-core-untracked-fingerprint-20261213`）修改 `scripts/build-inc.sh` 与 `tests/tooling/test_closure_admission.py`。更新 `docs/testing.md`、路线图、CHANGELOG 和 findings。开工时只读核对共享 core 的 55 个可用工作树（13 个已有改动）及 1 个不可用路径，保留原状。
+- 验证：R46 旧脚本的真实 FPC 用例 **0/2/0**：未跟踪单元及忽略 include 编辑后仍输出 `1:1`。外层 `BUILD` 泄漏另有 **0/1/0**，已统一隔离普通、并行、dry-run 子进程。修复后 `python3 tests/tooling/test_closure_admission.py` **8/0/0**；`make BUILD="$PWD/build/r47-final-verify2" NEXTPAS_CORE=/home/dtamade/projects/nextPas/core test-acp check-acp` **55/0/0**、stdio **21/0/0**、core **252 checked / 0 missing**。同 BUILD 文档与模块门通过，外层闭包中夹具引用数为 0。详见 [命令、失败及恢复记录](docs/plans/verify/core-untracked-fingerprint-r47.log)。
+- 结论：仅修改 code888 构建缓存、测试与文档。保留任务分支和工作树；未合入 main 或推送。
+- 下一步：R48 把编译期间 core 前进导致的错误 `SKIP` 固化成回归测试，验证产物与封存指纹一致。

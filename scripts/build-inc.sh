@@ -34,21 +34,61 @@ _core_head() {
   fi
 }
 
+_core_untracked_hash() {
+  CORE=$(_core_path)
+  GD=$(git -C "$CORE" rev-parse --show-toplevel 2>/dev/null) || return 1
+  # core/src is on the Pascal unit/include search paths used by Make.
+  [ -d "$CORE/src" ] || return 0
+
+  PREFIX=$(git -C "$CORE/src" rev-parse --show-prefix 2>/dev/null) || return 1
+  PREFIX=${PREFIX%/}
+  [ -n "$PREFIX" ] || PREFIX=.
+  PATHSPEC=":(literal)$PREFIX"
+  TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/build-inc-untracked.XXXXXX") || return 1
+  MANIFEST="$TMP_DIR/paths"
+  HASHES="$TMP_DIR/content-hashes"
+  trap 'rm -rf "$TMP_DIR"' 0
+  trap 'exit 1' HUP INT TERM
+  if ! git -C "$GD" ls-files --others --exclude-standard -z -- "$PATHSPEC" > "$MANIFEST" ||
+     ! git -C "$GD" ls-files --others --ignored --exclude-standard -z -- "$PATHSPEC" >> "$MANIFEST"; then
+    return 1
+  fi
+  if [ ! -s "$MANIFEST" ]; then
+    return 0
+  fi
+  if ! CORE_GIT_DIR="$GD" xargs -0 sh -c '
+    cd "$CORE_GIT_DIR" || exit 1
+    for path do
+      [ -f "$path" ] || continue
+      blob=$(git hash-object --no-filters -- "$path") || exit 1
+      printf "%s\000%s\n" "$path" "$blob"
+    done
+  ' sh < "$MANIFEST" > "$HASHES"; then
+    return 1
+  fi
+  HASH=$(git -C "$GD" hash-object --stdin < "$HASHES") || return 1
+  printf '%s\n' "$HASH"
+}
+
 _core_dirty_hash() {
   CORE=$(_core_path)
-  GD=""
-  if command -v git >/dev/null 2>&1 && [ -e "$CORE/.git" ]; then GD="$CORE"
-  elif [ -e "$CORE/../.git" ]; then GD="$CORE/.."
-  fi
-  if [ -z "$GD" ]; then echo "no-git"; return; fi
-  ST=$(git -C "$GD" status --porcelain 2>/dev/null || true)
-  if [ -z "$ST" ]; then
+  command -v git >/dev/null 2>&1 || { echo "no-git"; return; }
+  GD=$(git -C "$CORE" rev-parse --show-toplevel 2>/dev/null) || { echo "no-git"; return; }
+  CORE_PREFIX=$(git -C "$CORE" rev-parse --show-prefix 2>/dev/null) || return 1
+  [ -n "$CORE_PREFIX" ] || CORE_PREFIX=.
+  CORE_PATHSPEC=":(literal)$CORE_PREFIX"
+  ST=$(git -C "$GD" status --porcelain -- "$CORE_PATHSPEC" 2>/dev/null) || return 1
+  UNTRACKED_HASH=$(_core_untracked_hash) || {
+    echo "build-inc: failed to hash untracked core inputs" >&2
+    return 1
+  }
+  if [ -z "$ST" ] && [ -z "$UNTRACKED_HASH" ]; then
     { :; } | _hash_stdin | cut -d' ' -f1     # 干净仓：哈希空清单（与旧口径一致，不扰动既有指纹）
-  else
-    # 脏仓必须连内容一起指纹：--porcelain 只列路径，同一文件的连续改动会骗过快径
-    # （曾致假 SKIP：core 反哺改了内容仍复用旧二进制，证据失真）。
-    printf '%s\n---diff---\n%s\n' "$ST" "$(git -C "$GD" diff HEAD 2>/dev/null || true)" | _hash_stdin | cut -d' ' -f1
+    return
   fi
+  DIFF=$(git -C "$GD" diff HEAD -- "$CORE_PATHSPEC" 2>/dev/null) || return 1
+  printf '%s\n---diff---\n%s\n---untracked---\n%s\n' \
+    "$ST" "$DIFF" "$UNTRACKED_HASH" | _hash_stdin | cut -d' ' -f1
 }
 
 _core_mtime() {
@@ -99,8 +139,13 @@ _src_stat_hash() {
 if [ "${1:-}" = "--refresh-core-state" ]; then
   STATE_PATH="${2:-}"
   [ -n "$STATE_PATH" ] || { echo "build-inc: missing core-state stamp path" >&2; exit 2; }
+  CORE_PATH=$(_core_path)
+  CORE_HEAD=$(_core_head)
+  CORE_DIRTY=$(_core_dirty_hash) || exit 1
+  CORE_MTIME=$(_core_mtime)
+  CORE_REV=$(_core_revfile_hash)
   CORE_STATE=$(printf 'corepath=%s\ncorehead=%s\ncoredirty=%s\ncoremtime=%s\ncore-rev=%s\n' \
-    "$(_core_path)" "$(_core_head)" "$(_core_dirty_hash)" "$(_core_mtime)" "$(_core_revfile_hash)")
+    "$CORE_PATH" "$CORE_HEAD" "$CORE_DIRTY" "$CORE_MTIME" "$CORE_REV")
   mkdir -p "$(dirname -- "$STATE_PATH")" "$(dirname -- "$LOCK")" || exit 1
   touch "$LOCK" || exit 1
   flock "$LOCK" sh -c '
@@ -119,14 +164,19 @@ if [ "${1:-}" = "--seal" ]; then
   shift
   NAME="${1:-}"; OUT="${2:-}"; FLAGS="${3:-}"; shift 3 || true
   FP="$FP_DIR/$NAME.fp"
+  CORE_PATH=$(_core_path)
+  CORE_HEAD=$(_core_head)
+  CORE_DIRTY=$(_core_dirty_hash) || exit 1
+  CORE_MTIME=$(_core_mtime)
+  CORE_REV=$(_core_revfile_hash)
   {
     echo "flags=$FLAGS"
     echo "fpcver=$(_fpc_ver)"
-    echo "corepath=$(_core_path)"
-    echo "corehead=$(_core_head)"
-    echo "coredirty=$(_core_dirty_hash)"
-    echo "coremtime=$(_core_mtime)"
-    echo "core-rev=$(_core_revfile_hash)"
+    echo "corepath=$CORE_PATH"
+    echo "corehead=$CORE_HEAD"
+    echo "coredirty=$CORE_DIRTY"
+    echo "coremtime=$CORE_MTIME"
+    echo "core-rev=$CORE_REV"
     echo "buildinfo=$(_buildinfo_hash)"
     echo "srcstat=$(_src_stat_hash "$@")"
     echo "srccount=$#"
@@ -169,7 +219,8 @@ done < "$FP"
 [ "$(_fpc_ver)" = "$S_FPC" ] || exit 10
 [ "$(_core_path)" = "$S_CPATH" ] || exit 10
 [ "$(_core_head)" = "$S_HEAD" ] || exit 10
-[ "$(_core_dirty_hash)" = "$S_DIRTY" ] || exit 10
+CURRENT_DIRTY=$(_core_dirty_hash) || exit 10
+[ "$CURRENT_DIRTY" = "$S_DIRTY" ] || exit 10
 [ "$(_core_mtime)" = "$S_MTIME" ] || exit 10
 [ "$(_core_revfile_hash)" = "$S_REVFILE" ] || exit 10
 [ "$(_buildinfo_hash)" = "$S_BUILDINFO" ] || exit 10

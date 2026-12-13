@@ -1,0 +1,58 @@
+# R47 — core untracked and ignored compiler-input fingerprint
+
+Integration: 2026-12-13 19:27 to 2026-12-14 01:10 (+0800)
+Worktree: `.worktrees/r47-core-untracked-fingerprint-20261213`
+Branch: `task/r47-core-untracked-fingerprint-20261213`
+Base: `8f6dbb68fc860764bfe85da3fca2ce136d1313c3`
+
+## Contract and root cause
+
+An incremental fingerprint for a selected `nextpas.core` checkout must change when compiler-visible files under its `src/` search path change, including files that Git does not report in the tracked diff. A stable input set must retain the existing Make reuse and `build-inc.sh` `SKIP` path.
+
+R46's `_core_dirty_hash` used status paths and `git diff HEAD`. Git status may summarize an untracked directory, and `git diff` omits untracked and ignored file bytes. Editing an already-untracked source or ignored include in place could therefore leave both the R46 Make state stamp and the binary fingerprint unchanged.
+
+## RED evidence against R46
+
+The test fixture models the checkout layout used here: the repository root contains a `core/` subdirectory, and `core/.git/` is a marker directory while Git resolves its actual top level to the parent. A real Free Pascal Compiler (FPC) build compiles an app that uses an untracked core Pascal unit and an ignored include at `core/src/fixture extra.inc`.
+
+The two permanent tests are:
+
+```text
+python3 tests/tooling/test_closure_admission.py ClosureAdmissionTests.test_untracked_core_unit_content_change_rebuilds_binary
+python3 tests/tooling/test_closure_admission.py ClosureAdmissionTests.test_ignored_core_include_content_change_rebuilds_binary
+```
+
+Both were also run in an isolated fixture with `scripts/build-inc.sh` loaded from R46 commit `8f6dbb68`. The old binary printed `1:1`; after the same-path core input changed, Make reused it and it still printed `1:1`, while the expected output was respectively `2:1` and `1:2`. The app source SHA256 and Git status paths remained unchanged in each edit. Both old-baseline runs failed at the intended stale-output assertions.
+
+## Implementation
+
+- Resolve the actual Git top level from the selected core path and scope status, tracked diff, and untracked enumeration to literal pathspecs for the core subtree.
+- Enumerate both ordinary untracked and Git-ignored files under `core/src`, which is the compiler unit/include search path. This includes Pascal units, includes with arbitrary filenames, and compiler intermediates present there.
+- Pass paths through NUL-delimited Git output and `xargs -0`. Hash original file bytes with `git hash-object --no-filters`, then hash the NUL-framed path/blob manifest. This handles spaces and newline-bearing paths without interpreting them as separators.
+- Store temporary manifests in a private `mktemp -d` directory and remove them on exit or signal. Git enumeration and hashing errors fail closed during state refresh, sealing, and cache checks.
+- Preserve the existing tracked-diff content fingerprint. Unrelated paths elsewhere in the monorepo do not enter the core subtree fingerprint.
+
+## Fixture isolation and recovery
+
+An ACP rebuild after `check-modules` stopped with Make exit 2: the outer `build/r47-final-verify/closures.mk` contained 156 references to `src/code888.fixture.pas`. Parallel Make and the dry run bypassed the environment filter used by the serial fixture, inheriting `BUILD` through `MAKEFLAGS`. The parallel test failed when required to refresh its own fragment under an external `BUILD` override (0/1/0). All three child paths now use `make_env`. The same override test passed (1/0/0).
+
+Final integration used a new `build/r47-final-verify2` directory. After the module gate its `closures.mk` contained zero references to `src/code888.fixture.pas`, with 368 source inputs for code888 and 160 for test_acp. Earlier contaminated fragments were excluded from acceptance. With `B="$PWD/build/r47-final-verify2"`, `make BUILD="$B" NEXTPAS_CORE=/home/dtamade/projects/nextPas/core "$B/bin/test_acp"` after the module gate retained the inode, size and mtime of the executable, `closures.mk` and `.core-state`.
+
+## Verification
+
+- `python3 tests/tooling/test_closure_admission.py`: **8 passed / 0 failed / 0 skipped**. This covers both real-FPC untracked/ignored input edits, stable reuse, R46 revision and tracked-dirty invalidation, injected hash failure cleanup, closure generation failure paths, and parallel refresh.
+- `sh -n scripts/build-inc.sh`: exit 0.
+- `shellcheck --severity=error scripts/build-inc.sh`: exit 0.
+- Python AST parse of `tests/tooling/test_closure_admission.py`: PASS.
+- `make BUILD="$PWD/build/r47-final-verify2" NEXTPAS_CORE=/home/dtamade/projects/nextPas/core test-acp check-acp`: exit 0; ACP **55 passed / 0 failed / 0 skipped**, real stdio **21/21**, and `check-core` **252 checked / 0 missing**.
+- `make BUILD="$PWD/build/r47-final-verify2" docs-check check-docs-truth check-modules`: exit 0. Documentation links/truth passed; module graph passed with **383 units / 3770 edges / 3765 allowlist rows / 12 semantic edges**; `check-modules` ran the uses graph **6/0/0** and closure admission **8/0/0**. An earlier docs-check stopped on the missing link to this record; the linked file is now present.
+- `make check-duplication`: exit 0.
+- `make BUILD="$PWD/build/r47-final-verify" check-test-tempdir`: exit 0 (`PASS: all test temp dirs use core TempDir single source`).
+- `git diff --check`: exit 0.
+- GNU Make **4.4.1**; FPC **3.3.1**; Linux.
+- A clean selected core refresh measured **0.179 s**, **0.165 s**, and **0.160 s** on this environment. This is a local cost sample, not a cross-platform performance claim.
+- No `nextpas.core` files were changed; full release gates and other platforms were not run.
+
+## Next candidate
+
+A separate temporary Make/`compile-pas.sh`/FPC-stub experiment reproduced a build-input snapshot race: FPC read tracked core revision 1; the stub advanced core to revision 2 before `--seal`; the produced binary still printed 1 while the fingerprint sealed revision 2; the following Make invocation reported `SKIP tool (incremental, fingerprint match)` and retained output 1 without another FPC invocation. This is the R48 candidate. Add a permanent failing test before designing a snapshot/recheck fix.

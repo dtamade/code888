@@ -518,3 +518,11 @@
 - **下一债务**：`build-inc.sh` 的 core dirty hash 不含未跟踪文件内容；先做 R47 红测，确认未跟踪 core 源被消费时是否可导致假 `SKIP`，再决定是否扩展 hash。
 
 - **验收纠错**：第一次带外层 `BUILD=build/r46-integration` 执行 `check-modules` 时，递归 `make` 将命令行变量经 `MAKEFLAGS` 传入临时 fixture，导致 fixture 的 `build/closures.mk`/binary 路径指向外部构建目录；生产门尚未执行到错误路径。测试 `make` helper 现在移除 `MAKEFLAGS`/`MAKEOVERRIDES` 并强制使用 fixture 自己的 `build`，修复后独立套件和组合 `check-modules` 均 **5/0/0、RC=0**。
+
+## 2026-12-14 R47 / core 编译输入的内容指纹
+
+- `scripts/build-inc.sh` 原来依靠 Git 状态和 `diff HEAD`。修改同一路径的未跟踪单元或被忽略的 include，既可以保持状态清单不变，也可以完全不出现在 diff 中。R46 的 `.core-state` 和目标指纹因此会同时命中旧值。
+- 对照与选择：codex `b12ac84be` 的 `codex-rs/code-mode-protocol/build.rs` 和 grok-build `2bdd1d6a` 的 `crates/codegen/xai-grok-markdown/build.rs` 显式声明重跑输入；opencode `8c74af2695` 在 `turbo.json` 通过 `transit` 传播依赖哈希；deepseek-harness `fcc0ad46` 的 `scripts/run-gates.ts` 传播阻断性错误。这些入口没有外部 Pascal 源目录的内容指纹实现。采用 t3code `65accaf23c` 的 `scripts/check-changed.ts` 路径与原始字节一起计入缓存键、`scripts/test-cached.ts` 按 NUL 枚举文件的做法。沿用本仓 Make 和 Git，不引入外部构建系统。
+- 取舍：Git 仓库可包含 `core/` 子目录，目录里的 `.git/` 标记不足以识别仓库根。按所选 core 限定状态和 diff；新增内容枚举只覆盖 `src/`。FPC 能读取被忽略且名字含空格的 include，因此 Git 状态为空也要检查。缓存契约见 [测试说明 §7](docs/testing.md#7-资源纪律全量默认锁死日常走增量子集)。
+- 同轮修复：并行和 dry-run 夹具曾继承外层 `BUILD`，将临时闭包写入真实目录。所有 Make 子进程统一使用 `make_env`。两条真实 FPC 回归、构建目录隔离与失败注入见 [R47 验收记录](docs/plans/verify/core-untracked-fingerprint-r47.log)。
+- R48：临时编译器替身读入版本 1 后在封存前将 core 推进到版本 2，下一轮错误地跳过编译，产物仍为 1。复现仅在临时仓进行，后续验收标准见 [路线图 §0](docs/plans/ROADMAP.md)。

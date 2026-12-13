@@ -42,17 +42,20 @@ class ClosureAdmissionTests(unittest.TestCase):
         self.fragment = self.root / 'build/closures.mk'
         self.invocations = self.root / 'compile-invocations'
 
-    def make(self, target='code888', env=None):
-        targets = target if isinstance(target, (list, tuple)) else [target]
+    def make_env(self, env=None):
         run_env = (os.environ.copy() if env is None else env.copy())
         # An outer `make BUILD=... check-modules` propagates command-line
         # overrides through MAKEFLAGS; keep this disposable fixture isolated.
         run_env.pop('MAKEFLAGS', None)
         run_env.pop('MAKEOVERRIDES', None)
         run_env['BUILD'] = str(self.root / 'build')
+        return run_env
+
+    def make(self, target='code888', env=None):
+        targets = target if isinstance(target, (list, tuple)) else [target]
         result = subprocess.run(['make', '--no-print-directory', *targets],
                                 cwd=self.root, text=True, capture_output=True, timeout=60,
-                                env=run_env)
+                                env=self.make_env(env))
         print(f'fixture make {targets} rc={result.returncode}\n{result.stdout}{result.stderr}', flush=True)
         return result
 
@@ -72,6 +75,153 @@ class ClosureAdmissionTests(unittest.TestCase):
         if self.fragment.exists():
             ns = self.unit.stat().st_mtime_ns - 2_000_000_000
             os.utime(self.fragment, ns=(ns, ns))
+
+    def core_source_fixture(self):
+        shutil.copy2(ROOT / 'scripts' / 'compile-pas.sh', self.root / 'scripts' / 'compile-pas.sh')
+        repo = self.root / 'core-repo'
+        core = repo / 'core'
+        (core / 'src').mkdir(parents=True)
+        subprocess.run(['git', 'init', '-q'], cwd=repo, check=True)
+        subprocess.run(['git', 'config', 'user.name', 'Build Fixture'], cwd=repo, check=True)
+        subprocess.run(['git', 'config', 'user.email', 'build-fixture@example.invalid'],
+                       cwd=repo, check=True)
+        (core / '.git').mkdir()
+        (core / '.git/mimocode-project-id').write_text('fixture marker\n')
+        subprocess.run(['git', 'commit', '--allow-empty', '-qm', 'core baseline'],
+                       cwd=core, check=True)
+
+        unit = core / 'src/nextpas.core.fixture_untracked.pas'
+        include = core / 'src/fixture extra.inc'
+        include.write_text('const CoreFixtureRevision = 1;\n')
+        (repo / '.git/info/exclude').write_text('/core/src/fixture extra.inc\n')
+        unit.write_text('''unit nextpas.core.fixture_untracked;
+interface
+const CoreFixtureUnitRevision = 1;
+{$I "fixture extra.inc"}
+implementation
+end.
+''')
+        app_source = self.root / 'tests/server/test_acp.lpr'
+        app_source.write_text('''program test_acp_fixture;
+uses code888.fixture, nextpas.core.fixture_untracked;
+begin
+  WriteLn(CoreFixtureUnitRevision, ':', CoreFixtureRevision);
+end.
+''')
+        binary = self.root / 'build/bin/test_acp'
+        (self.root / 'build/lib').mkdir(parents=True, exist_ok=True)
+        return repo, core, unit, include, app_source, binary, str(binary)
+
+    def assert_core_fixture_output(self, binary, expected):
+        result = subprocess.run([binary], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), expected)
+
+    def test_untracked_core_unit_content_change_rebuilds_binary(self):
+        repo, core, unit, _, app_source, binary, target = self.core_source_fixture()
+        app_hash = hashlib.sha256(app_source.read_bytes()).hexdigest()
+        paths = subprocess.run(['git', 'ls-files', '--others', '--exclude-standard', '-z'],
+                               cwd=repo, text=True, capture_output=True, check=True).stdout.split('\0')
+        self.assertIn('core/src/nextpas.core.fixture_untracked.pas', paths)
+
+        first = self.make([target, f'NEXTPAS_CORE={core}'])
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assert_core_fixture_output(binary, '1:1')
+        stable = self.make([target, f'NEXTPAS_CORE={core}'])
+        self.assertEqual(stable.returncode, 0, stable.stderr)
+        self.assertNotIn('compile-pas.sh test_acp', stable.stdout,
+                         'unchanged untracked core content keeps Make reuse')
+
+        status_before = subprocess.run(['git', 'status', '--porcelain', '--untracked-files=all'],
+                                       cwd=repo, text=True, capture_output=True, check=True).stdout
+        unit.write_text(unit.read_text().replace('CoreFixtureUnitRevision = 1',
+                                                'CoreFixtureUnitRevision = 2'))
+        status_after = subprocess.run(['git', 'status', '--porcelain', '--untracked-files=all'],
+                                      cwd=repo, text=True, capture_output=True, check=True).stdout
+        self.assertEqual(status_after, status_before,
+                         'same-path untracked source edits preserve Git status paths')
+        self.assertEqual(hashlib.sha256(app_source.read_bytes()).hexdigest(), app_hash,
+                         'only the core source changes')
+
+        rebuilt = self.make([target, f'NEXTPAS_CORE={core}'])
+        self.assertEqual(rebuilt.returncode, 0, rebuilt.stderr)
+        self.assert_core_fixture_output(binary, '2:1')
+
+    def test_ignored_core_include_content_change_rebuilds_binary(self):
+        repo, core, _, include, app_source, binary, target = self.core_source_fixture()
+        app_hash = hashlib.sha256(app_source.read_bytes()).hexdigest()
+        status_before = subprocess.run(['git', 'status', '--porcelain', '--untracked-files=all'],
+                                       cwd=repo, text=True, capture_output=True, check=True).stdout
+        self.assertNotIn('fixture extra.inc', status_before)
+        ignored = subprocess.run(['git', 'check-ignore', '--quiet', '--', 'core/src/fixture extra.inc'],
+                                 cwd=repo)
+        self.assertEqual(ignored.returncode, 0)
+
+        first = self.make([target, f'NEXTPAS_CORE={core}'])
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assert_core_fixture_output(binary, '1:1')
+        stable = self.make([target, f'NEXTPAS_CORE={core}'])
+        self.assertEqual(stable.returncode, 0, stable.stderr)
+        self.assertNotIn('compile-pas.sh test_acp', stable.stdout,
+                         'unchanged ignored include content keeps Make reuse')
+
+        include.write_text('const CoreFixtureRevision = 2;\n')
+        status_after = subprocess.run(['git', 'status', '--porcelain', '--untracked-files=all'],
+                                      cwd=repo, text=True, capture_output=True, check=True).stdout
+        self.assertEqual(status_after, status_before,
+                         'ignored include edits do not change Git status')
+        self.assertEqual(hashlib.sha256(app_source.read_bytes()).hexdigest(), app_hash,
+                         'only the ignored core include changes')
+
+        rebuilt = self.make([target, f'NEXTPAS_CORE={core}'])
+        self.assertEqual(rebuilt.returncode, 0, rebuilt.stderr)
+        self.assert_core_fixture_output(binary, '1:2')
+
+    def test_untracked_core_hash_failure_blocks_state_refresh(self):
+        repo = self.root / 'core-repo'
+        core = repo / 'core'
+        (core / 'src').mkdir(parents=True)
+        subprocess.run(['git', 'init', '-q'], cwd=repo, check=True)
+        subprocess.run(['git', 'config', 'user.name', 'Build Fixture'], cwd=repo, check=True)
+        subprocess.run(['git', 'config', 'user.email', 'build-fixture@example.invalid'],
+                       cwd=repo, check=True)
+        (core / '.git').mkdir()
+        (core / '.git/mimocode-project-id').write_text('fixture marker\\n')
+        (core / 'src/untracked.pas').write_text('unit untracked; interface implementation end.\\n')
+        subprocess.run(['git', 'commit', '--allow-empty', '-qm', 'core baseline'],
+                       cwd=core, check=True)
+
+        fake_bin = self.root / 'fake-bin'
+        fake_bin.mkdir()
+        fake_git = fake_bin / 'git'
+        real_git = shutil.which('git')
+        self.assertIsNotNone(real_git)
+        fake_git.write_text(f'''#!/bin/sh
+for arg do
+  if [ "$arg" = hash-object ]; then
+    echo 'injected git hash-object failure' >&2
+    exit 73
+  fi
+done
+exec {shlex.quote(real_git)} "$@"
+''')
+        fake_git.chmod(0o755)
+        temp_dir = self.root / 'tmp'
+        temp_dir.mkdir()
+        env = os.environ.copy()
+        env['PATH'] = str(fake_bin) + os.pathsep + env['PATH']
+        env['NEXTPAS_CORE'] = str(core)
+        env['TMPDIR'] = str(temp_dir)
+        stamp = self.root / 'build/.core-state'
+
+        result = subprocess.run(['sh', 'scripts/build-inc.sh', '--refresh-core-state', str(stamp)],
+                                cwd=self.root, text=True, capture_output=True, timeout=60, env=env)
+        self.assertNotEqual(result.returncode, 0,
+                            'a failed core input hash must reject the state refresh')
+        self.assertIn('failed to hash untracked core inputs', result.stderr)
+        self.assertFalse(stamp.exists(), 'a partial state must never be published')
+        self.assertEqual(list(temp_dir.iterdir()), [],
+                         'temporary untracked manifests are removed on hashing failure')
 
     def test_core_revision_change_rebuilds_binary_without_app_source_change(self):
         shutil.copy2(ROOT / 'scripts' / 'compile-pas.sh', self.root / 'scripts' / 'compile-pas.sh')
@@ -211,7 +361,8 @@ exit 73
         ns = self.unit.stat().st_mtime_ns - 2_000_000_000
         os.utime(self.fragment, ns=(ns, ns))
         jobs = [subprocess.Popen(['make', '--no-print-directory', 'code888'], cwd=self.root,
-                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 env=self.make_env())
                 for _ in range(2)]
         try:
             for job in jobs:
@@ -223,8 +374,11 @@ exit 73
                 if job.poll() is None:
                     job.kill()
                     job.wait()
+        self.assertNotEqual(self.fragment.read_bytes(), previous,
+                            'parallel Make invocations refresh their isolated fixture closure')
         result = subprocess.run(['make', '--no-print-directory', '-n', 'code888'],
-                                cwd=self.root, text=True, capture_output=True, timeout=60)
+                                cwd=self.root, text=True, capture_output=True, timeout=60,
+                                env=self.make_env())
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('src/code888.fixture.pas', result.stdout)
         self.assertEqual(list(self.fragment.parent.glob('closures.mk.*')), [])
