@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Run the shipped Makefile and closure generator in disposable source fixtures."""
+import hashlib
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -17,7 +19,7 @@ class ClosureAdmissionTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         shutil.copy2(ROOT / 'Makefile', self.root / 'Makefile')
         (self.root / 'scripts').mkdir()
-        for name in ('dep-closure.sh', 'uses-graph.sh'):
+        for name in ('dep-closure.sh', 'uses-graph.sh', 'build-inc.sh'):
             shutil.copy2(ROOT / 'scripts' / name, self.root / 'scripts' / name)
         # The full production Makefile discovers every compiler entry point.
         # Minimal bodies keep the test focused on admission and dependency generation.
@@ -40,10 +42,18 @@ class ClosureAdmissionTests(unittest.TestCase):
         self.fragment = self.root / 'build/closures.mk'
         self.invocations = self.root / 'compile-invocations'
 
-    def make(self):
-        result = subprocess.run(['make', '--no-print-directory', 'code888'],
-                                cwd=self.root, text=True, capture_output=True, timeout=60)
-        print(f'fixture make code888 rc={result.returncode}\n{result.stdout}{result.stderr}', flush=True)
+    def make(self, target='code888', env=None):
+        targets = target if isinstance(target, (list, tuple)) else [target]
+        run_env = (os.environ.copy() if env is None else env.copy())
+        # An outer `make BUILD=... check-modules` propagates command-line
+        # overrides through MAKEFLAGS; keep this disposable fixture isolated.
+        run_env.pop('MAKEFLAGS', None)
+        run_env.pop('MAKEOVERRIDES', None)
+        run_env['BUILD'] = str(self.root / 'build')
+        result = subprocess.run(['make', '--no-print-directory', *targets],
+                                cwd=self.root, text=True, capture_output=True, timeout=60,
+                                env=run_env)
+        print(f'fixture make {targets} rc={result.returncode}\n{result.stdout}{result.stderr}', flush=True)
         return result
 
     def seed(self):
@@ -62,6 +72,92 @@ class ClosureAdmissionTests(unittest.TestCase):
         if self.fragment.exists():
             ns = self.unit.stat().st_mtime_ns - 2_000_000_000
             os.utime(self.fragment, ns=(ns, ns))
+
+    def test_core_revision_change_rebuilds_binary_without_app_source_change(self):
+        shutil.copy2(ROOT / 'scripts' / 'compile-pas.sh', self.root / 'scripts' / 'compile-pas.sh')
+        core = self.root / 'core'
+        (core / 'src').mkdir(parents=True)
+        subprocess.run(['git', 'init', '-q'], cwd=core, check=True)
+        subprocess.run(['git', 'config', 'user.name', 'Build Fixture'], cwd=core, check=True)
+        subprocess.run(['git', 'config', 'user.email', 'build-fixture@example.invalid'],
+                       cwd=core, check=True)
+        state_file = core / 'src/revision.txt'
+        state_file.write_text('core revision one\n')
+        subprocess.run(['git', 'add', 'src/revision.txt'], cwd=core, check=True)
+        subprocess.run(['git', 'commit', '-qm', 'core revision one'], cwd=core, check=True)
+
+        fake_bin = self.root / 'fake-bin'
+        fake_bin.mkdir()
+        fpc_log = self.root / 'fpc-invocations'
+        fpc = fake_bin / 'fpc'
+        fpc.write_text('''#!/usr/bin/env python3
+import os
+from pathlib import Path
+import sys
+
+if '-iV' in sys.argv:
+    print('3.3.1')
+    raise SystemExit(0)
+output = next(arg[2:] for arg in sys.argv[1:] if arg.startswith('-o'))
+path = Path(output)
+path.parent.mkdir(parents=True, exist_ok=True)
+path.write_text('fixture binary\\n')
+path.chmod(0o755)
+with open(os.environ['FPC_LOG'], 'a', encoding='utf-8') as stream:
+    stream.write(output + '\\n')
+''')
+        fpc.chmod(0o755)
+        env = os.environ.copy()
+        env['PATH'] = str(fake_bin) + os.pathsep + env['PATH']
+        env['FPC_LOG'] = str(fpc_log)
+        env['NEXTPAS_CORE'] = str(core)
+        binary = self.root / 'build/bin/test_acp'
+        target = str(binary)
+
+        non_binary = self.make(['check-core'], env)
+        self.assertEqual(non_binary.returncode, 0, non_binary.stderr)
+        self.assertFalse((self.root / 'build/.core-state').exists(),
+                         'non-binary checks do not refresh core build state')
+
+        first = self.make([target, f'NEXTPAS_CORE={core}'], env)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(fpc_log.read_text().splitlines(), [str(binary)])
+
+        second = self.make([target, f'NEXTPAS_CORE={core}'], env)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(fpc_log.read_text().splitlines(), [str(binary)],
+                         'unchanged core keeps the existing compiled output')
+        compile_command = next(line for line in first.stdout.splitlines()
+                               if line.startswith('sh scripts/compile-pas.sh '))
+        fingerprint = subprocess.run(shlex.split(compile_command), cwd=self.root, text=True,
+                                     capture_output=True, timeout=60, env=env)
+        self.assertEqual(fingerprint.returncode, 0, fingerprint.stderr)
+        self.assertIn('SKIP test_acp (incremental, fingerprint match)', fingerprint.stdout)
+        self.assertEqual(fpc_log.read_text().splitlines(), [str(binary)],
+                         'fingerprint match must retain the binary')
+
+        app_source = self.root / 'tests/server/test_acp.lpr'
+        app_hash = hashlib.sha256(app_source.read_bytes()).hexdigest()
+        state_file.write_text('core revision two\\n')
+        subprocess.run(['git', 'add', 'src/revision.txt'], cwd=core, check=True)
+        subprocess.run(['git', 'commit', '-qm', 'core revision two'], cwd=core, check=True)
+        self.assertEqual(hashlib.sha256(app_source.read_bytes()).hexdigest(), app_hash,
+                         'the Make invalidation must come from core state alone')
+
+        after_core_change = self.make([target, f'NEXTPAS_CORE={core}'], env)
+        self.assertEqual(after_core_change.returncode, 0, after_core_change.stderr)
+        self.assertEqual(fpc_log.read_text().splitlines(), [str(binary), str(binary)],
+                         'a changed core revision must reach the compiler facade')
+
+        state_file.write_text('core dirty change\\n')
+        dirty_core = self.make([target, f'NEXTPAS_CORE={core}'], env)
+        self.assertEqual(dirty_core.returncode, 0, dirty_core.stderr)
+        self.assertEqual(fpc_log.read_text().splitlines(), [str(binary)] * 3,
+                         'a changed tracked core source must reach the compiler facade')
+        stable_dirty_core = self.make([target, f'NEXTPAS_CORE={core}'], env)
+        self.assertEqual(stable_dirty_core.returncode, 0, stable_dirty_core.stderr)
+        self.assertEqual(fpc_log.read_text().splitlines(), [str(binary)] * 3,
+                         'unchanged dirty core state keeps the compiled output')
 
     def test_existing_refresh_failure_blocks_compile_and_recovers(self):
         previous = self.seed()

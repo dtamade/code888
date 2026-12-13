@@ -19680,3 +19680,46 @@
 - 范围：R45 改动仅 ACP 测试与 real-process fixture；没有改 app 产品源码/API或 core。R41、R44 的性能/分配证据仍以 allocator request payload 为口径，不代表 RSS。
 - 结论：R41 改善后 ACP 64 MiB budget 仍能拒绝更大的单帧合法请求；测试现在按新峰值形状验证该不变量。
 - 下一步候选：code888 Make 的 `test-acp` 可在 core HEAD 已变化时跳过其二进制目标——`build-inc.sh` 的指纹含 core HEAD，但仅在 Make 实际调用 `compile-pas.sh` 时检查；复核时 `build/bin/test_acp` 时间 04:24、源码 `test_acp.lpr` 时间 04:21，R41 源提交时间 05:58；`make -n NEXTPAS_CORE=<published-core> test-acp` 未列出 `test_acp` 编译命令。下轮应在独立构建/Make worktree 先写 core-ref 变化触发重编的红门，再设计最小通用依赖失效机制；不在本轮混入 Make 架构改动。
+
+
+## R46 — Make 对外部 core revision 的增量失效
+
+- 时间：审计开始的精确时刻未由续接记录保留；审计落盘于 2026-12-13 11:51 +0800。
+- 目标：修复 app 源闭包不变而 `nextpas.core` HEAD/脏状态变化时 Make 跳过编译器增量守卫的问题；稳定 core 身份保持现有缓存命中。
+- 基线/工作树：code888 HEAD `5425f8c82afaf6c485cf930a15511d63ffac1b0f`；`.worktrees/r46-core-make-invalidation-20261213` / `task/r46-core-make-invalidation-20261213`，干净；R33–R45 其他工作树只读核对后均干净。
+- 审计：Make binary prerequisites 为 `CLOSURE_<target>` app 源列表；`build-inc.sh` 内已有 core path/HEAD/dirty/mtime/revfile 指纹但仅在 `compile-pas.sh` 被调用时检查。R45 证据记录了旧 test_acp 时间早于发布 core commit、`make -n ... test-acp` 没有列出测试二进制编译。
+- 五仓取舍：opencode Turbo transit 的 workspace 依赖纳入任务 hash 最贴合；codex/grok-build 用 Cargo 包图，deepseek-harness 用显式 gate DAG，t3code 用缓存任务影响图。它们均无本仓这种 Pascal consumer → 外部可变 checkout，具体不照搬。
+- 方案：以 `build-inc.sh` 的同一 core-state 事实写入 per-BUILD 原子状态戳，并把戳依赖通过现有生成的 `CLOSURE_<artifact>` 名称附给全部编译产物。只在状态变化时更新；调度的构建仍走原 `compile-pas.sh` 与原指纹，不重复实现散列。先做同 core SKIP / 变更 commit 必重编红测。
+- 验证：审计阶段最小 Make 样例确认闭包变量可枚举并用精确目标规则合并状态戳依赖；GNU Make 4.4.1。代码/测试尚未修改，R46 验收尚未开始。
+- 结论：根因定位完成，参考取舍与最小通用机制明确。
+- 下一步：先添加真实 Make + build-inc 红测，在当前实现上确认 core HEAD 变更复现失败，再实现状态戳机制。
+
+
+### R46 失败门（RED）
+
+- 时间：2026-12-13 11:51 +0800。
+- 改动：仅扩展 `tests/tooling/test_closure_admission.py`，真实生产 `compile-pas.sh`/`build-inc.sh` 配合临时 Git core 与 FPC stub；用同一 app 闭包连续构建，先检查稳定 core，再只提交 core 新 revision 并重跑。
+- 验证：`python3 tests/tooling/test_closure_admission.py ClosureAdmissionTests.test_core_revision_change_rebuilds_binary_without_app_source_change`：按预期失败。首次 FPC 调用 1 次；同 revision 第二次没有新增调用；core commit 更新后 Make 仍输出“已是最新”，调用数仍为 1，断言期望 2。app source SHA256 前后相同。这精确复现 Make 未到 `build-inc.sh` 的短路。
+- 决策：拒绝无条件 phony/`.EXTRA_PREREQS` 强制所有产物目标 recipe（GNU Make 即便内容没变，`-n` 仍将依赖目标 recipe 标成会执行）。实现改为 Make parse 前检查一次、仅状态变化时原子更新 per-BUILD stamp，再由闭包枚举出的 artifact 输出目标依赖该文件；稳定 core 的输出 mtime 不变，Make 直接复用二进制。状态内容复用 build-inc 的 core path/HEAD/dirty/mtime/revfile 事实，构建仍由现有 fingerprint 兜底。
+- 下一步：给 `build-inc.sh` 增加加锁的 stamp refresh 模式；Make 对每个 `CLOSURE_<artifact>` 输出添加 stamp prerequisite；先复跑 RED，再跑稳定两次及 core 新 commit 对照。
+
+
+### R46 实现阶段 — Make 可见的 core 状态依赖
+
+- 时间：开始 2026-12-13 12:17（+0800）；进行中。
+- 改动：`scripts/build-inc.sh` 新增 `--refresh-core-state <stamp>`，复用其 core path/HEAD/dirty hash/mtime/required-revision 记录值，在原 `build/.build.lock` 下比较并仅在变化时原子替换 per-BUILD stamp。Makefile 从自身显式 `$(BIN_DIR)/...:` 规则提取实际二进制产物列表，附 `.core-state` prerequisite；force 只作用于该 stamp，stamp 状态相同不改 mtime，非二进制目标不触发刷新。`tests/tooling/test_closure_admission.py` 加入实际 Make/生产 build-inc/compile-pas、临时 Git core 和 FPC stub 的矩阵；`docs/testing.md` 同步新的按需缓存契约。
+- TDD 红证：先加入 `test_core_revision_change_rebuilds_binary_without_app_source_change`；旧 Make 三次调用证据显示 initial FPC=1、stable core FPC 仍1、core HEAD 新 commit 后仍“已是最新”且 FPC 仍1，期望2，测试按原因失败。app source SHA256 前后不变。
+- 方案取舍：试验并拒绝全局 parse-time shell 刷新（所有包括 docs 的 Make 都扫描 core）；拒绝无条件 phony/`.EXTRA_PREREQS` 让每个输出 recipe 在 `make -n` 下始终显示重编。最终用真实显式输出目标+force state target；stable core 下 stamp 不变，ordinary Make timestamp 判定直接复用二进制，core revision/dirty 变化才入 compile facade。显式输出列表 131 项与 Makefile 规则数一致，闭包中没有额外BIN规则目标。
+- 绿色证据：R46 新红绿测试通过，校验静态 `check-core` 不产生 `.core-state`、相同 core 不增加 FPC 调用、core 新 commit 与 tracked dirty 内容分别使FPC调用数增加、同一 dirty state 再次构建不增加；随后从真实 `compile-pas.sh` 入口复验稳定指纹输出 `SKIP test_acp (incremental, fingerprint match)`。
+- 纠错记录：第一次测试夹具未复制新调用的 `build-inc.sh`，旧闭包准入测试因此三例以“cannot open scripts/build-inc.sh”失败；将其纳入共用 fixture 后恢复。另一次直接执行提取出的 compile command 时未透传 `NEXTPAS_CORE`，导致 fingerprint 用共享 core 路径；测试环境补入同一路径后稳定 `SKIP` 复验通过。修正均限定在测试 fixture/运行环境。
+- 下一步：完成 Make 变量目标覆盖的核验、全量闭包准入 5 项、shell/Python 静态语法和 diff 检查；再用隔离 BUILD 在真实 core 上构建并运行 `test-acp`/`check-acp`，最后更新路线图/证据、审阅差异并本地提交。
+
+
+### R46 验收与收口
+
+- 时间：开始 2026-12-13 13:39（+0800）；结束 2026-12-13 14:05（+0800）。
+- 改动：补齐证据 `docs/plans/verify/core-make-invalidation-r46.log`；更新 `docs/plans/ROADMAP.md`、`CHANGELOG.md`、`findings.md`；测试夹具清除外层 `MAKEFLAGS`/`MAKEOVERRIDES` 并固定临时 `BUILD`，保证 `make BUILD=... check-modules` 隔离。
+- 验证：`test_closure_admission.py` **5/0/0**；shell/Python 语法 PASS；`docs-check`、`check-docs-truth`、`check-modules` RC=0（383/3770/3765/12）；`check-duplication` RC=0；`git diff --check` RC=0。此前隔离真实 core 的 `test-acp` **55/0/0**、`check-acp` **21/21 场景**、`check-core` **252/0** 仍适用于未变更的生产 Make/build 脚本。
+- 纠错：第一次以外层 `BUILD` 运行组合静态门时，临时夹具继承了递归 Make 覆盖，产生目标路径错误；这是测试夹具问题，修复后完整组合门通过。
+- 结论：R46 完成；code888 本地 task worktree 保持隔离，nextpas.core 未改。
+- 下一步：R47 候选为 core dirty/untracked 内容未完整进入增量指纹；先写红测确认新增未跟踪 core 源的实际消费和假 `SKIP` 风险。

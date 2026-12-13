@@ -497,3 +497,24 @@
 - Updated ACP unit and stdio fixtures to 1.7M scalar nodes (3,400,057-byte real frame, below 4 MiB); revised allocation profile bounds to reflect R41. Final isolated `test-acp` **55/0/0**, sparse 4 MiB peak 4,808 B, dense 3,400,056-byte peak 68,004,448 B; final `check-acp` RC=0 including allocation rejection and same-process recovery. Production budget stays 64 MiB; no app/core production API changed.
 - Evidence and commands: `progress.md` R45, `docs/plans/verify/core-json-node-estimate-r41.log` R45, and `docs/plans/verify/acp-json-budget-r39.log` R45.
 - Next debt candidate (to enter the roadmap): Makefile target freshness omits external `nextpas.core` HEAD. `build-inc.sh` fingerprints core HEAD only when invoked, but `make -n ... test-acp` skipped the test binary recipe after core advanced. Reproduce this with an isolated build, then make the external-revision invalidation a separately tested build-system task.
+
+
+## 2026-12-13 R46 / Make external-core freshness audit
+
+- **基线与隔离**：R45 已快进后的 code888 HEAD `5425f8c82afaf6c485cf930a15511d63ffac1b0f`；R46 worktree `.worktrees/r46-core-make-invalidation-20261213` / `task/r46-core-make-invalidation-20261213`，初始干净。其余 R33–R45 worktree 均只读检查且干净；不触碰 core 分叉与对照仓。
+- **根因证据**：`Makefile` 二进制显式规则仅依赖 app 的 `CLOSURE_<target>`（传递 Pascal 闭包）；R45 实证是 core HEAD 更新、app 源未变时 Make 跳过 `compile-pas.sh`。脚本 `build-inc.sh` 已在被调用时比较 core path/HEAD/dirty hash/commit time/`NEXTPAS_CORE.rev`；失效发生在 Make 调用之前，故无需再发明第二份依赖指纹算法。
+- **五仓对照（检查时均为 clean）**：codex `b12ac84be`（Rust Cargo workspace，包依赖图驱动重编；外部可变 core 检出 N/A）；opencode `8c74af2695`（Turbo `transit` 把 workspace 依赖纳入 task hash，变化使下游缓存失效，最接近本问题）；grok-build `2bdd1d6a`（Cargo workspace 与 compiler incremental cache，外部 Pascal checkout N/A）；deepseek-harness `fcc0ad46`（显式 gate DAG，失败/跳过依赖阻断下游；任务级缓存无 Make 等价）；t3code `65accaf23c`（`vp run -r --cache` 与共享影响图/有效缓存复用；完整 GNU Make include 场景 N/A）。不引入这些仓为构建依赖。
+- **设计选择**：用 `build-inc.sh` 已有 core-state 函数原子维护按 BUILD 隔离的状态戳；一个 Make 调用只检查一次，状态未变时不更新时间戳、让二进制及现有增量缓存自然命中；拒绝无条件 phony prerequisite（会让 `make -n` 每次安排产物配方）；core 身份/脏态变更时戳变新，所有由 `CLOSURE_<artifact>` 导出的编译产物目标重新进入 `compile-pas.sh`，既有指纹完成最终判断。状态戳与编译共用现有 build lock；无需大批复制依赖或逐 target 维护双份列表。
+- **红测范围**：扩展 `tests/tooling/test_closure_admission.py` 的生产 Makefile 夹具，使用真实 `compile-pas.sh/build-inc.sh`、临时 Git core 与可观测 FPC stub；静态 `check-core` 不创建 stamp；同 core 二次构建不增加 FPC 调用并可由既有指纹显示 SKIP；只改 core commit 或 tracked dirty 内容时必须重编且 app 源 SHA256 不变。旧 Make 在 core commit 后输出“已是最新”，FPC 调用数仍为 1，精确复现红点。
+- **限制/未决**：测试只用 Linux/GNU Make 与 FPC stub；之后验证真实 ACP/session 目标以确认生产编译入口，测试本身不执行真实 FPC 全构建。R46 不碰 nextpas.core，不改变公开 API、预算、帧或 wire 行为。
+
+
+## 2026-12-13 R46 / Make external-core freshness delivered
+
+- **根因修复**：实际 `$(BIN_DIR)/...:` 编译输出目标现在依赖当前 `BUILD` 的 `.core-state`。`build-inc.sh --refresh-core-state` 复用原有 core path/HEAD/dirty hash/mtime/`NEXTPAS_CORE.rev` 事实，在既有 build lock 下比较并原子替换；状态相同不更新时间戳，状态变化才让 Make 进入 `compile-pas.sh`。wrapper 目标与静态目标保持原有路径。
+- **测试**：`tests/tooling/test_closure_admission.py` 的真实生产夹具覆盖 `check-core` 不建状态戳、稳定 HEAD、fingerprint `SKIP`、core 新 commit、tracked dirty 内容与稳定 dirty 状态；最终 **5/0/0**。旧实现的 **1→1** FPC 调用红证保留在 progress。
+- **真实验证**：隔离 `BUILD=build/r46-integration` + core 本地 main：`test-acp` **55/0/0**，`check-core` **252 checked / 0 missing**；`check-acp` **21/21 场景**，稳定 code888 复用输出 `SKIP code888 (incremental, fingerprint match)`。
+- **文档/限制**：同步 `docs/testing.md`、`docs/plans/ROADMAP.md`、`CHANGELOG.md` 与 R46 证据日志。验证范围为 Linux/GNU Make/FPC 与 ACP 受影响路径；未改 nextpas.core，未跑全量 release 门。`make -n` 对 force-only refresh recipe 的额外打印属于 dry-run 不执行状态比较的已记录限制。
+- **下一债务**：`build-inc.sh` 的 core dirty hash 不含未跟踪文件内容；先做 R47 红测，确认未跟踪 core 源被消费时是否可导致假 `SKIP`，再决定是否扩展 hash。
+
+- **验收纠错**：第一次带外层 `BUILD=build/r46-integration` 执行 `check-modules` 时，递归 `make` 将命令行变量经 `MAKEFLAGS` 传入临时 fixture，导致 fixture 的 `build/closures.mk`/binary 路径指向外部构建目录；生产门尚未执行到错误路径。测试 `make` helper 现在移除 `MAKEFLAGS`/`MAKEOVERRIDES` 并强制使用 fixture 自己的 `build`，修复后独立套件和组合 `check-modules` 均 **5/0/0、RC=0**。

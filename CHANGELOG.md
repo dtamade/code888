@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-13 — Make 外部 core revision freshness（R46）
+
+- Make 对实际二进制输出目标增加 per-`BUILD` `.core-state` 依赖；core HEAD 或 tracked dirty 状态变化会进入现有 `compile-pas.sh`/`build-inc.sh` 指纹路径，稳定状态保持缓存复用。
+- 状态刷新使用既有 core 身份字段、构建锁和原子替换；静态文档/检查目标不新增 core 扫描。
+- 闭包准入 **5/0/0**、ACP **55/0/0**、真实 stdio **21/21**；完整证据见 [`docs/plans/verify/core-make-invalidation-r46.log`](docs/plans/verify/core-make-invalidation-r46.log)。
+
 ## 2026-12-13 — ACP JSON parser 分配预算（R39）
 
 - ACP 单次 JSON 文档解析限制为 64 MiB 同时存活 allocator 请求载荷；复用 core bounded allocator 与 `JsonParseWith`，裁去 parser 输入两端空白，保留原始帧计费。

@@ -5,6 +5,7 @@
 # 用法：sh scripts/build-inc.sh <target-name> <output-bin> <fpc-flags-string> <src-list...>
 #   exit 0 + 输出 SKIP 时调用方直接返回；exit 10 时调用方必须执行编译，成功后调 --seal 回写。
 #   sh scripts/build-inc.sh --seal <target-name> <output-bin> <fpc-flags-string> <src-list...>
+#   sh scripts/build-inc.sh --refresh-core-state <stamp-path>
 # 复检恒跑：无跳过旋钮；快径命中即毫秒级 SKIP，未命中一律 exit 10（删文件/换选项/依赖脏全部失效）。
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -94,6 +95,25 @@ _src_stat_hash() {
     fi
   done | sort | _hash_stdin | cut -d' ' -f1
 }
+
+if [ "${1:-}" = "--refresh-core-state" ]; then
+  STATE_PATH="${2:-}"
+  [ -n "$STATE_PATH" ] || { echo "build-inc: missing core-state stamp path" >&2; exit 2; }
+  CORE_STATE=$(printf 'corepath=%s\ncorehead=%s\ncoredirty=%s\ncoremtime=%s\ncore-rev=%s\n' \
+    "$(_core_path)" "$(_core_head)" "$(_core_dirty_hash)" "$(_core_mtime)" "$(_core_revfile_hash)")
+  mkdir -p "$(dirname -- "$STATE_PATH")" "$(dirname -- "$LOCK")" || exit 1
+  touch "$LOCK" || exit 1
+  flock "$LOCK" sh -c '
+    state_path=$1
+    state=$2
+    if [ -f "$state_path" ] && [ "$(cat "$state_path")" = "$state" ]; then exit 0; fi
+    tmp="$state_path.tmp.$$"
+    trap '\''rm -f "$tmp"'\'' EXIT HUP INT TERM
+    printf "%s\n" "$state" > "$tmp" || exit 1
+    mv -f "$tmp" "$state_path"
+  ' sh "$STATE_PATH" "$CORE_STATE"
+  exit $?
+fi
 
 if [ "${1:-}" = "--seal" ]; then
   shift

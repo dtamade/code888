@@ -44,6 +44,9 @@ CODE888_SRC_DIRS := $(shell find $(ROOT)/src $(ROOT)/tests $(ROOT)/benchmarks $(
 CLOSURES_MK := $(BUILD)/closures.mk
 include $(CLOSURES_MK)
 CLOSURE = $(if $(strip $(CLOSURE_$(1))),$(CLOSURE_$(1)),$(CODE888_SRC_ALL))
+# Actual compiler-output rules share one freshness stamp; wrapper goals without binary rules
+# already call compile-pas on every invocation and keep fingerprint reuse there.
+CORE_BUILD_OUTPUTS := $(addprefix $(BIN_DIR)/,$(shell sed -n 's|^\$$(BIN_DIR)/\([^: ]*\):.*|\1|p' $(ROOT)/Makefile))
 
 # core 检出（跟随最新 main，不锁 rev；口径见 docs/nextpas-core-bridge.md §2.4；T-02 案 B）：
 # 优先专用 main 血缘检出 <parent>/nextPas/.worktrees/code888-core-main/core（与 code888 同一
@@ -78,6 +81,14 @@ export CORE_PIN
 # 否则增量指纹回退到 sibling 共享检出 → 换 checkout 产生假 SKIP（2026-10-18 实测：
 # 二进制编译自 r37 worktree，指纹却记共享检出 HEAD，切换后仍报 SKIP）。
 export NEXTPAS_CORE
+# Binary targets need a Make-visible core freshness edge. The checker updates the stamp only
+# when the same core identity inputs used by build-inc fingerprints actually change.
+CORE_STATE_STAMP := $(BUILD)/.core-state
+.PHONY: FORCE_CORE_STATE
+FORCE_CORE_STATE:
+$(CORE_STATE_STAMP): FORCE_CORE_STATE
+	@sh scripts/build-inc.sh --refresh-core-state "$(CORE_STATE_STAMP)"
+$(CORE_BUILD_OUTPUTS): $(CORE_STATE_STAMP)
 MOD ?=
 JOBS ?=
 ROUNDS ?=

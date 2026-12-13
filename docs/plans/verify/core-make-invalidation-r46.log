@@ -1,0 +1,54 @@
+# R46 — Make external `nextpas.core` freshness
+
+Date: 2026-12-13 (+0800)
+Worktree: `.worktrees/r46-core-make-invalidation-20261213`
+Branch: `task/r46-core-make-invalidation-20261213`
+Base: `5425f8c82afaf6c485cf930a15511d63ffac1b0f`
+
+## Contract
+
+When an explicit `$(BIN_DIR)/...` compiler-output target is requested, a change in the selected core checkout identity must reach `compile-pas.sh` even when the app source closure is unchanged. A stable core identity must preserve Make reuse and the existing `build-inc.sh` fingerprint `SKIP` path. Static documentation and check targets must not scan core solely because they read the Makefile.
+
+## Root cause and RED
+
+`Makefile` binary rules depended on app Pascal closures only. `build-inc.sh` already compared core path, HEAD, dirty hash, commit time, and `NEXTPAS_CORE.rev`, but Make could skip `compile-pas.sh` before that script ran.
+
+The new fixture test was first run against the old Make behavior:
+
+```text
+python3 tests/tooling/test_closure_admission.py ClosureAdmissionTests.test_core_revision_change_rebuilds_binary_without_app_source_change
+```
+
+It failed at the intended assertion: first FPC invocation = 1; same-core invocation stayed at 1; after a new core commit Make reported the binary as up to date and FPC stayed at 1, while the expected count was 2. The app source SHA256 stayed unchanged.
+
+## Implementation
+
+- `scripts/build-inc.sh --refresh-core-state <stamp>` computes the same core identity fields used by the existing incremental fingerprint, compares them under the existing root build lock, and atomically replaces a per-`BUILD` `.core-state` file only when the content changes.
+- `Makefile` extracts actual explicit `$(BIN_DIR)/...:` output rules and adds `.core-state` as their prerequisite. A force-only state target runs the refresh on requested binary targets; stable content leaves the stamp mtime unchanged.
+- Wrapper targets that invoke `compile-pas.sh` on every invocation retain their existing fingerprint behavior. Static targets do not gain a core prerequisite.
+- `tests/tooling/test_closure_admission.py` uses the production Makefile, `build-inc.sh`, and `compile-pas.sh` with a temporary Git core and observable FPC stub. It covers stable HEAD, a new core commit, tracked dirty content, stable dirty state, fingerprint SKIP, unchanged app source, and the non-binary `check-core` path.
+- `docs/testing.md` documents the new cache contract.
+
+## Verification
+
+- `python3 tests/tooling/test_closure_admission.py`: **5 passed / 0 failed / 0 skipped**.
+- `sh -n scripts/build-inc.sh`: exit 0.
+- Python AST parse of `tests/tooling/test_closure_admission.py`: PASS.
+- `git diff --check`: exit 0.
+- `make BUILD=build/r46-integration NEXTPAS_CORE=/home/dtamade/projects/nextPas/core test-acp`: **55 passed / 0 failed / 0 skipped**; `check-core` **252 checked / 0 missing**.
+- `make BUILD=build/r46-integration NEXTPAS_CORE=/home/dtamade/projects/nextPas/core check-acp`: **21 ACP stdio scenarios passed**, including parser allocation/frame budget paths and same-process recovery; the stable `code888` fingerprint printed `SKIP code888 (incremental, fingerprint match)`.
+- GNU Make version: **4.4.1**. Compiler: FPC 3.3.1.
+
+## Limits and next candidate
+
+The fixture and runtime validation cover Linux/GNU Make and the selected core checkout. `make -n` still prints recipes for the force-only refresh prerequisite because dry-run does not execute the state comparison; normal Make execution was tested for the required stable and changed states. No nextpas.core files were modified.
+
+Next candidate: audit `build-inc.sh` dirty-core hashing for untracked core source content. The current dirty hash includes status text and `git diff HEAD`; untracked file contents are not included, so a newly created untracked core source could remain outside the fingerprint. Reproduce this with a focused red test before choosing the minimal fix.
+
+
+## Final static closeout
+
+- `make BUILD=build/r46-integration docs-check check-docs-truth check-modules`: exit 0. Documentation links/truth passed; module graph passed with **383 units / 3770 edges / 3765 allowlist rows / 12 semantic edges**; closure admission ran **5/0/0**.
+- `make BUILD=build/r46-integration check-duplication`: exit 0.
+- `git diff --check`: exit 0.
+- The first combined static attempt correctly exposed a test-fixture isolation issue when outer `BUILD=...` was propagated through `MAKEFLAGS`; the fixture now clears `MAKEFLAGS`/`MAKEOVERRIDES` and pins its own temporary `BUILD`, and the complete combined command passes.
