@@ -18,6 +18,8 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "build/bin/code888")
 BASE = tempfile.mkdtemp(prefix="code888-acp-", dir=os.path.join(ROOT, "build"))
+# R41 lets 1.2M nodes fit under 64 MiB; 1.7M stays within the 4 MiB frame cap.
+PARSER_BUDGET_DENSE_ITEMS = 1_700_000
 fails = []
 WORK = {"proc": None}
 
@@ -1461,8 +1463,9 @@ def scenario_parser_allocation_budget():
     env = dict(os.environ, CODE888_HOME=chome)
     client = Client(env)
     try:
-        dense = dense_array_request(1200000)
-        if len(dense) != 2400057:
+        dense = dense_array_request(PARSER_BUDGET_DENSE_ITEMS)
+        expected_bytes = PARSER_BUDGET_DENSE_ITEMS * 2 + 57
+        if len(dense) != expected_bytes:
             raise AssertionError(f"dense JSON fixture size drifted: {len(dense)}")
         client.proc.stdin.write(dense.decode("ascii"))
         client.proc.stdin.flush()

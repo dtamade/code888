@@ -489,3 +489,11 @@
 - 候选 landing gate parser **42/0/0**、HEAPTRC OK、hygiene pass；architecture source-contract suite RC=0；`git diff --check` pass。发布 worktree上的 code888 `check-core` 为 **252 checked / 0 missing**。
 - R41 是 parser 内部实现调整，无新增符号；现有 JSON facade / `JsonParseWith` / allocator 条目已覆盖实际消费面，本轮不增加重复 required-symbol 行，也未修改 app 源码。
 - Worktree 审计 52 项，R41 路径冲突 0；10 个既存 dirty/untracked 与 1 个 unavailable worktree 保持原状。远端候选、代码888记录 worktree和 task worktree均保留。core 本地 main 保持 `eac0fbed7b`，与已发布的 cherry-pick commit 图分叉（ahead 2/behind 1）；没有擅自重置或合并本地分支。详细证据见 `docs/plans/verify/core-json-node-estimate-r41.log` R44。
+
+## 2026-12-13 R45 / ACP parser budget consumer after core R41
+
+- Published R41 reduced the measured 1.2M-node JSON allocator peak to ~48 MB, below ACP's unchanged 64 MiB budget. R39's 2.4 MB real-process fixture therefore became valid input and correctly dispatched to `no/such`, making the old `id:null/-32000` assertion stale.
+- A fresh isolated ACP unit build against published core reproduced 2 stale assertions (**53 passed / 2 failed / 0 skipped**): sparse-peak still expected ≥40 MiB, and the 1.2M-node request no longer exceeded the budget. E2E first reproduced the latter as `method not found`.
+- Updated ACP unit and stdio fixtures to 1.7M scalar nodes (3,400,057-byte real frame, below 4 MiB); revised allocation profile bounds to reflect R41. Final isolated `test-acp` **55/0/0**, sparse 4 MiB peak 4,808 B, dense 3,400,056-byte peak 68,004,448 B; final `check-acp` RC=0 including allocation rejection and same-process recovery. Production budget stays 64 MiB; no app/core production API changed.
+- Evidence and commands: `progress.md` R45, `docs/plans/verify/core-json-node-estimate-r41.log` R45, and `docs/plans/verify/acp-json-budget-r39.log` R45.
+- Next debt candidate (to enter the roadmap): Makefile target freshness omits external `nextpas.core` HEAD. `build-inc.sh` fingerprints core HEAD only when invoked, but `make -n ... test-acp` skipped the test binary recipe after core advanced. Reproduce this with an isolated build, then make the external-revision invalidation a separately tested build-system task.

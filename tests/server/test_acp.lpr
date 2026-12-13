@@ -2188,6 +2188,9 @@ end;
 const
   kTestAcpFrameBytes = 4 * 1024 * 1024;
   kTestAcpPendingBytes = 16 * 1024 * 1024;
+  { 1.2M nodes now fit under 64 MiB after R41; 1.7M stays inside the frame cap
+    while exercising the parser allocator rejection path. }
+  kAcpBudgetDenseItemCount = 1700000;
 
 function PadAcpFrame(const AJson: string; const ASize: SizeInt): string;
 begin
@@ -2224,7 +2227,6 @@ end;
 procedure TestAcpParserAllocatorProfile;
 const
   MEASUREMENT_BUDGET = 256 * 1024 * 1024;
-  DENSE_ITEM_COUNT = 1200000;
 var
   LAllocatorObj: TBoundedAllocator;
   LAllocator: TMemAllocator;
@@ -2241,8 +2243,8 @@ begin
   LStats := LAllocatorObj.GetStats;
   WriteLn('R39 allocator profile sparse: input=', Length(LJson),
     ' peak_bytes=', LStats.PeakBytes, ' rejected=', LStats.RejectedCount);
-  CheckTrue(LStats.PeakBytes >= 40 * 1024 * 1024,
-    'sparse frame reports the large parser node-table allocation');
+  CheckTrue(LStats.PeakBytes < 1024 * 1024,
+    'sparse frame avoids a large parser node-table allocation');
   CheckEqual(UInt64(0), LStats.RejectedCount,
     'measurement budget admits the sparse frame');
   LDoc := nil;
@@ -2252,7 +2254,7 @@ begin
   LAllocatorObj := nil;
 
   LJson := '{"jsonrpc":"2.0","id":804,"method":"no/such",' +
-    '"params":' + BuildDenseJsonArray(DENSE_ITEM_COUNT) + '}';
+    '"params":' + BuildDenseJsonArray(kAcpBudgetDenseItemCount) + '}';
   LAllocatorObj := TBoundedAllocator.Create(DefaultAllocator, MEASUREMENT_BUDGET);
   LAllocator := LAllocatorObj;
   LDoc := JsonParseWith(LJson, LAllocator);
@@ -2260,8 +2262,8 @@ begin
   LStats := LAllocatorObj.GetStats;
   WriteLn('R39 allocator profile dense: input=', Length(LJson),
     ' peak_bytes=', LStats.PeakBytes, ' rejected=', LStats.RejectedCount);
-  CheckTrue(LStats.PeakBytes > LStats.ActiveBytes,
-    'node-table growth exposes transient reallocation peak');
+  CheckTrue(LStats.PeakBytes < 80 * 1024 * 1024,
+    'dense frame estimate keeps the parser peak near the final node table');
   LDoc := nil;
   CheckEqual(UInt64(0), LAllocatorObj.ActiveBytes,
     'dense parse releases all allocator-owned bytes');
@@ -2304,7 +2306,7 @@ begin
     LJson := '{"jsonrpc":"2.0","id":805,"method":"session/prompt",' +
       '"params":{"sessionId":"' + SessionId + '","prompt":[' +
       '{"type":"text","text":"x"}],"opaque":' +
-      BuildDenseJsonArray(1200000) + '}}';
+      BuildDenseJsonArray(kAcpBudgetDenseItemCount) + '}}';
     CheckTrue(S.HandleLine(LJson), 'dense ACP request reaches parser budget handling');
     Doc := LastJson;
     CheckTrue(Doc.Root.ObjectGet('id').IsNull,

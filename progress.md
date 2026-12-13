@@ -19668,3 +19668,15 @@
 - 状态：core 本地 `main` 保持 `eac0fbed7b`，远端 `origin/main` 为 `6b5023ed39`。本地 main 与远端提交图不同：本地 main 仍有既有 HTTP 提交并使用另一条 R41 commit，fetch 后相对 origin/main ahead=2/behind=1；未尝试重置或合并该分支。收尾时附加的一次有界 live `ls-remote` 查询超时；推送后的即时 live 查询和 fetch 已先后确认同一发布 SHA，本地 tracking ref 与候选仍相同。发布 worktree、task worktree 和 landing worktree均保留。
 - 结论：R41 已安全发布到远端 `main`；已有能力清单在发布候选上通过，code888 业务源码保持不变。
 - 下一步：需要修改 code888 以利用新行为时，基于已发布 core main 按消费时序开展；当前仍无 app 源码变更。
+
+## R45 — R41 后 ACP parser-budget 消费门校准
+
+- 时间：开始 2026-12-13 10:40（+0800），结束 2026-12-13 10:44（+0800）。
+- 目标：在已发布的 core R41 上复核 code888 ACP 的 64 MiB parser budget 生产路径，并让单元/真实进程门继续检测预算拒绝与错误 envelope。
+- 基线：发布 core `origin/main=6b5023ed39404e263e76129b134148f1d5148a97`；code888 task worktree `task/r39-acp-json-budget-20261213`，HEAD `5941df6a`。生产 parser budget 仍为 64 MiB，ACP frame 上限仍为 4 MiB。
+- 根因：R39 测试用 1.2M 数组节点（real-process body 2,400,057 B）证明超预算；R41 将该类 1.2M 输入的 allocator peak 降到约 48 MB，使请求在 64 MiB 下合法通过，旧场景继续断言 `id:null/-32000` 就会收到 `method not found`。fresh core build 的旧 ACP unit 门亦暴露 sparse `PeakBytes >= 40 MiB` 和 dense transient-growth 断言已过时。第一次 E2E 失败在真实 `check-acp` 中复现；用 R41 published core 做独立新 BUILD 得 **53/2/0**，两条红点精确对应这些过时断言。
+- 改动：`tests/server/test_acp.lpr` 统一用 `kAcpBudgetDenseItemCount=1,700,000`，在 4 MiB frame 内仍触发 64 MiB allocator 拒绝；稀疏 4 MiB 断言改为 PeakBytes `<1 MiB`，dense profile 改为峰值 `<80 MiB` 并保留失败文档释放/拒绝计数门。`scripts/check_acp.py` 共用对应规模，按公式校验 fixture 字节数。生产代码、budget 数值、协议和配置未改。
+- 验证：隔离新 BUILD `make BUILD=build/r45-core-r41-fresh NEXTPAS_CORE=/home/dtamade/projects/nextPas/.worktrees/json-node-estimate-origin-20261213/core test-acp`：**55/0/0**；fresh profile sparse 4 MiB `PeakBytes=4,808`、dense 3,400,056 B `PeakBytes=68,004,448`，预算外资源拒绝及 Doc 释放断言通过。`make NEXTPAS_CORE=... check-acp` RC=0，真实 stdio `parser-allocation-budget`、后续 initialize 恢复和其余 ACP 场景全通过；发布 core `check-core` 为 252 checked / 0 missing。
+- 范围：R45 改动仅 ACP 测试与 real-process fixture；没有改 app 产品源码/API或 core。R41、R44 的性能/分配证据仍以 allocator request payload 为口径，不代表 RSS。
+- 结论：R41 改善后 ACP 64 MiB budget 仍能拒绝更大的单帧合法请求；测试现在按新峰值形状验证该不变量。
+- 下一步候选：code888 Make 的 `test-acp` 可在 core HEAD 已变化时跳过其二进制目标——`build-inc.sh` 的指纹含 core HEAD，但仅在 Make 实际调用 `compile-pas.sh` 时检查；复核时 `build/bin/test_acp` 时间 04:24、源码 `test_acp.lpr` 时间 04:21，R41 源提交时间 05:58；`make -n NEXTPAS_CORE=<published-core> test-acp` 未列出 `test_acp` 编译命令。下轮应在独立构建/Make worktree 先写 core-ref 变化触发重编的红门，再设计最小通用依赖失效机制；不在本轮混入 Make 架构改动。
