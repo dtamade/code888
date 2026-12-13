@@ -80,7 +80,7 @@ export CORE_PIN
 # 子脚本（build-inc.sh/compile-pas.sh 等）必须看到与编译 flags 同一 core 检出，
 # 否则增量指纹回退到 sibling 共享检出 → 换 checkout 产生假 SKIP（2026-10-18 实测：
 # 二进制编译自 r37 worktree，指纹却记共享检出 HEAD，切换后仍报 SKIP）。
-export NEXTPAS_CORE
+export NEXTPAS_CORE BUILD
 # Binary targets need a Make-visible core freshness edge. The checker updates the stamp only
 # when the same core identity inputs used by build-inc fingerprints actually change.
 CORE_STATE_STAMP := $(BUILD)/.core-state
@@ -245,11 +245,10 @@ code888: dirs check-core
 # 发布 dist（LR-10）：固定 SOURCE_DATE_EPOCH/构建根，强制重编，输出 build/dist/code888。
 dist: dirs check-core
 	@mkdir -p $(DIST_DIR) $(DIST_LIB_DIR)
-	@rm -f $(BUILD)/.fingerprints/code888-dist.fp
 	@touch $(BUILD_LOCK)
-	@export SOURCE_DATE_EPOCH="$${SOURCE_DATE_EPOCH:-$$(git show -s --format=%ct HEAD)}"; \
+	@set -e; export SOURCE_DATE_EPOCH="$${SOURCE_DATE_EPOCH:-$$(git show -s --format=%ct HEAD)}"; \
 	sh scripts/gen-build-info.sh --out $(BUILD)/generated/code888.buildinfo.generated.inc; \
-	sh scripts/compile-pas.sh code888-dist $(DIST_DIR)/code888 $(PROG_DIR)/code888.lpr $(DIST_FPC_FLAGS) -- $(call CLOSURE,code888); \
+	sh scripts/compile-pas.sh --force code888-dist $(DIST_DIR)/code888 $(PROG_DIR)/code888.lpr $(DIST_FPC_FLAGS) -- $(call CLOSURE,code888); \
 	$(DIST_DIR)/code888 version --format json > $(DIST_DIR)/build-info.json; \
 	sed -n 's/^core_rev=/core_rev=/p; s/^core_date=/core_date=/p; s/^core_branch=/core_branch=/p' $(BUILD)/core-head.txt > $(DIST_DIR)/core-head.txt
 

@@ -3,18 +3,24 @@
 # 增量构建指纹守卫（资源节流）：产物新于源码闭包且指纹一致即跳过编译器调用。
 # 指纹三部分：①源码文件清单哈希（stat 快径：路径+体积+mtime；seal 另存全内容哈希备查）②编译选项+编译器版本哈希 ③外部依赖HEAD+脏状态+最新mtime+core-rev 记录哈希。
 # 用法：sh scripts/build-inc.sh <target-name> <output-bin> <fpc-flags-string> <src-list...>
-#   exit 0 + 输出 SKIP 时调用方直接返回；exit 10 时调用方必须执行编译，成功后调 --seal 回写。
-#   sh scripts/build-inc.sh --seal <target-name> <output-bin> <fpc-flags-string> <src-list...>
-#   sh scripts/build-inc.sh --refresh-core-state <stamp-path>
-# 复检恒跑：无跳过旋钮；快径命中即毫秒级 SKIP，未命中一律 exit 10（删文件/换选项/依赖脏全部失效）。
-set -u
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-FP_DIR="$ROOT/build/.fingerprints"
-LOCK="$ROOT/build/.build.lock"
-mkdir -p "$FP_DIR" 2>/dev/null || true
-touch "$LOCK" 2>/dev/null || true
+#   exit 0 + SKIP 表示命中，10 表示未命中；其余非零为错误。
+#   --refresh-core-state <stamp-path>  持锁比较并发布 Make 状态戳
+#   --core-state                       输出同口径快照（锁由编译门面持有）
+#   --seal <snapshot> <name> <out> <flags> <src...>  仅向调用方的暂存文件输出已核验指纹
+set -eu
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+BUILD=${BUILD:-$ROOT/build}
+FP_DIR="$BUILD/.fingerprints"
+LOCK="$BUILD/.build.lock"
 
-_hash_stdin() { sha256sum 2>/dev/null || shasum -a 256 2>/dev/null || cat; }
+_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi
+}
+
+_hash_stdin() {
+  digest=$(_sha256) || return 1
+  printf '%s\n' "${digest%% *}"
+}
 
 _core_path() {
   # core 检出解析（与 Makefile 的 NEXTPAS_CORE 缺省同序 + 纵深回退）。
@@ -24,7 +30,6 @@ _core_path() {
 }
 
 _core_head() {
-  CORE=$(_core_path)
   if command -v git >/dev/null 2>&1 && [ -e "$CORE/.git" ]; then
     git -C "$CORE" rev-parse HEAD 2>/dev/null || echo "no-head"
   elif [ -e "$CORE/../.git" ]; then
@@ -35,7 +40,6 @@ _core_head() {
 }
 
 _core_untracked_hash() {
-  CORE=$(_core_path)
   GD=$(git -C "$CORE" rev-parse --show-toplevel 2>/dev/null) || return 1
   # core/src is on the Pascal unit/include search paths used by Make.
   [ -d "$CORE/src" ] || return 0
@@ -56,14 +60,16 @@ _core_untracked_hash() {
   if [ ! -s "$MANIFEST" ]; then
     return 0
   fi
-  if ! CORE_GIT_DIR="$GD" xargs -0 sh -c '
-    cd "$CORE_GIT_DIR" || exit 1
+  # The child shell receives the Git root as $0 and each literal path as an argument.
+  # shellcheck disable=SC2016
+  if ! xargs -0 sh -c '
+    cd "$0" || exit 1
     for path do
       [ -f "$path" ] || continue
       blob=$(git hash-object --no-filters -- "$path") || exit 1
       printf "%s\000%s\n" "$path" "$blob"
     done
-  ' sh < "$MANIFEST" > "$HASHES"; then
+  ' "$GD" < "$MANIFEST" > "$HASHES"; then
     return 1
   fi
   HASH=$(git -C "$GD" hash-object --stdin < "$HASHES") || return 1
@@ -71,7 +77,6 @@ _core_untracked_hash() {
 }
 
 _core_dirty_hash() {
-  CORE=$(_core_path)
   command -v git >/dev/null 2>&1 || { echo "no-git"; return; }
   GD=$(git -C "$CORE" rev-parse --show-toplevel 2>/dev/null) || { echo "no-git"; return; }
   CORE_PREFIX=$(git -C "$CORE" rev-parse --show-prefix 2>/dev/null) || return 1
@@ -83,16 +88,15 @@ _core_dirty_hash() {
     return 1
   }
   if [ -z "$ST" ] && [ -z "$UNTRACKED_HASH" ]; then
-    { :; } | _hash_stdin | cut -d' ' -f1     # 干净仓：哈希空清单（与旧口径一致，不扰动既有指纹）
+    { :; } | _hash_stdin     # 干净仓：哈希空清单（与旧口径一致，不扰动既有指纹）
     return
   fi
   DIFF=$(git -C "$GD" diff HEAD -- "$CORE_PATHSPEC" 2>/dev/null) || return 1
   printf '%s\n---diff---\n%s\n---untracked---\n%s\n' \
-    "$ST" "$DIFF" "$UNTRACKED_HASH" | _hash_stdin | cut -d' ' -f1
+    "$ST" "$DIFF" "$UNTRACKED_HASH" | _hash_stdin
 }
 
 _core_mtime() {
-  CORE=$(_core_path)
   if command -v git >/dev/null 2>&1 && [ -e "$CORE/.git" ]; then
     git -C "$CORE" log -1 --format=%ct 2>/dev/null || echo "no-time"
   elif [ -e "$CORE/../.git" ]; then
@@ -106,7 +110,7 @@ _core_mtime() {
 
 _core_revfile_hash() {
   if [ -f "$ROOT/NEXTPAS_CORE.rev" ]; then
-    _hash_stdin < "$ROOT/NEXTPAS_CORE.rev" | cut -d' ' -f1
+    _hash_stdin < "$ROOT/NEXTPAS_CORE.rev"
   else
     echo "no-revfile"
   fi
@@ -117,120 +121,100 @@ _fpc_ver() {
 }
 
 _buildinfo_hash() {
-  if [ -f "$ROOT/build/generated/code888.buildinfo.generated.inc" ]; then
-    _hash_stdin < "$ROOT/build/generated/code888.buildinfo.generated.inc" | cut -d' ' -f1
+  if [ -f "$BUILD/generated/code888.buildinfo.generated.inc" ]; then
+    _hash_stdin < "$BUILD/generated/code888.buildinfo.generated.inc"
   elif [ -f "$ROOT/src/code888.buildinfo.inc" ]; then
-    _hash_stdin < "$ROOT/src/code888.buildinfo.inc" | cut -d' ' -f1
+    _hash_stdin < "$ROOT/src/code888.buildinfo.inc"
   else
     echo "no-buildinfo"
   fi
 }
 
-# 快径清单哈希：路径+体积+纳秒mtime（stat，只读元数据，毫秒级；stat 命中后再验全内容哈希关窗口）
-_src_stat_hash() {
-  for f in "$@"; do
-    if stat -c '%n %s %y' "$f" 2>/dev/null; then :;
-    elif stat -c '%n %s %Y' "$f" 2>/dev/null; then :;
-    else ls -ld "$f" 2>/dev/null || echo "missing $f";
-    fi
-  done | sort | _hash_stdin | cut -d' ' -f1
+# 状态格式随封存协议升级：旧 Make 戳和旧指纹须一起失效一次。
+_core_state() {
+  CORE=$(_core_path)
+  head=$(_core_head) || return 1
+  dirty=$(_core_dirty_hash) || return 1
+  mtime=$(_core_mtime) || return 1
+  rev=$(_core_revfile_hash) || return 1
+  printf 'core-format=2\ncorepath=%s\ncorehead=%s\ncoredirty=%s\ncoremtime=%s\ncore-rev=%s\n' \
+    "$CORE" "$head" "$dirty" "$mtime" "$rev"
 }
 
-if [ "${1:-}" = "--refresh-core-state" ]; then
-  STATE_PATH="${2:-}"
-  [ -n "$STATE_PATH" ] || { echo "build-inc: missing core-state stamp path" >&2; exit 2; }
-  CORE_PATH=$(_core_path)
-  CORE_HEAD=$(_core_head)
-  CORE_DIRTY=$(_core_dirty_hash) || exit 1
-  CORE_MTIME=$(_core_mtime)
-  CORE_REV=$(_core_revfile_hash)
-  CORE_STATE=$(printf 'corepath=%s\ncorehead=%s\ncoredirty=%s\ncoremtime=%s\ncore-rev=%s\n' \
-    "$CORE_PATH" "$CORE_HEAD" "$CORE_DIRTY" "$CORE_MTIME" "$CORE_REV")
-  mkdir -p "$(dirname -- "$STATE_PATH")" "$(dirname -- "$LOCK")" || exit 1
-  touch "$LOCK" || exit 1
-  flock "$LOCK" sh -c '
-    state_path=$1
-    state=$2
-    if [ -f "$state_path" ] && [ "$(cat "$state_path")" = "$state" ]; then exit 0; fi
-    tmp="$state_path.tmp.$$"
-    trap '\''rm -f "$tmp"'\'' EXIT HUP INT TERM
-    printf "%s\n" "$state" > "$tmp" || exit 1
-    mv -f "$tmp" "$state_path"
-  ' sh "$STATE_PATH" "$CORE_STATE"
-  exit $?
+case "${1:-}" in
+  --core-state) _core_state; exit;;
+  --refresh-core-state)
+    stamp=${2:?build-inc: missing core-state stamp path}
+    mkdir -p "$BUILD" "$(dirname -- "$stamp")"
+    exec 9>>"$LOCK"
+    flock 9
+    state=$(_core_state)
+    if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$state" ]; then exit 0; fi
+    tmp=$(mktemp "$stamp.XXXXXX")
+    trap 'rm -f "$tmp"' EXIT
+    trap 'exit 1' HUP INT TERM
+    printf '%s\n' "$state" > "$tmp"
+    mv -f "$tmp" "$stamp"
+    exit;;
+  --seal)
+    snapshot=${2:?build-inc: missing precompile snapshot}
+    shift 2;;
+  *) snapshot=;;
+esac
+
+NAME=${1:?build-inc: missing target-name}
+OUT=${2:?build-inc: missing output}
+FLAGS=$3
+shift 3
+FP="$FP_DIR/$NAME.fp"
+
+# 快径只比较元数据，命中后仍需比较整个源码清单。
+_src_stat_hash() {
+  stats=$(stat -c '%n %s %y' "$@" 2>/dev/null || ls -ld "$@") || return 1
+  printf '%s\n' "$stats" | LC_ALL=C sort | _hash_stdin
+}
+
+_header() {
+  printf 'flags=%s\nfpcver=%s\n%s\nbuildinfo=%s\nsrcstat=%s\nsrccount=%s\n' \
+    "$FLAGS" "$version" "$state" "$buildinfo" "$srcstat" "$#"
+}
+
+if [ -n "$snapshot" ]; then
+  state=$(cat "$snapshot")
+else
+  [ -x "$OUT" ] && [ -f "$FP" ] || exit 10
+  for f do
+    [ -e "$f" ] && [ ! "$f" -nt "$OUT" ] || exit 10
+  done
+  state=$(_core_state)
+fi
+version=$(_fpc_ver)
+buildinfo=$(_buildinfo_hash)
+srcstat=$(_src_stat_hash "$@")
+header=$(_header "$@")
+if [ -z "$snapshot" ]; then
+  sealed_header=$(sed '/^---src-full---$/q' "$FP")
+  [ "$sealed_header" = "$header
+---src-full---" ] || exit 10
 fi
 
-if [ "${1:-}" = "--seal" ]; then
-  shift
-  NAME="${1:-}"; OUT="${2:-}"; FLAGS="${3:-}"; shift 3 || true
-  FP="$FP_DIR/$NAME.fp"
-  CORE_PATH=$(_core_path)
-  CORE_HEAD=$(_core_head)
-  CORE_DIRTY=$(_core_dirty_hash) || exit 1
-  CORE_MTIME=$(_core_mtime)
-  CORE_REV=$(_core_revfile_hash)
-  {
-    echo "flags=$FLAGS"
-    echo "fpcver=$(_fpc_ver)"
-    echo "corepath=$CORE_PATH"
-    echo "corehead=$CORE_HEAD"
-    echo "coredirty=$CORE_DIRTY"
-    echo "coremtime=$CORE_MTIME"
-    echo "core-rev=$CORE_REV"
-    echo "buildinfo=$(_buildinfo_hash)"
-    echo "srcstat=$(_src_stat_hash "$@")"
-    echo "srccount=$#"
-    echo "---src-full---"
-    for f in "$@"; do [ -e "$f" ] && { sha256sum "$f" 2>/dev/null || shasum -a 256 "$f" 2>/dev/null; }; done | sort
-    if [ -f "$ROOT/NEXTPAS_CORE.rev" ]; then echo "---core-rev-file---"; cat "$ROOT/NEXTPAS_CORE.rev"; fi
-  } > "$FP.tmp" && mv "$FP.tmp" "$FP"
+# 先检查哈希命令的返回码，再排序；管道末尾的 sort 会掩盖读失败。
+manifest=$(_sha256 "$@")
+manifest=$(printf '%s\n' "$manifest" | LC_ALL=C sort)
+if [ -n "$snapshot" ]; then
+  printf '%s\n---src-full---\n%s\n' "$header" "$manifest"
+  if [ -f "$ROOT/NEXTPAS_CORE.rev" ]; then
+    echo '---core-rev-file---'
+    cat "$ROOT/NEXTPAS_CORE.rev"
+  fi
+  # 最后复检。封存内容使用编译前快照，绝不再采一次填入指纹。
+  current=$(_core_state)
+  if [ "$current" != "$state" ]; then
+    echo "build-inc: $NAME: core inputs changed during compilation; retry with stable inputs" >&2
+    exit 1
+  fi
   exit 0
 fi
-
-NAME="${1:-}"; OUT="${2:-}"; FLAGS="${3:-}"; shift 3 || true
-[ -n "$NAME" ] || { echo "build-inc: missing target-name" >&2; exit 2; }
-[ -n "$OUT" ] || { echo "build-inc: missing output" >&2; exit 2; }
-FP="$FP_DIR/$NAME.fp"
-[ -x "$OUT" ] || exit 10
-[ -f "$FP" ] || exit 10
-# 删文件/新于产物：任一源码缺失或新于产物即失效（stat 快径）
-for f in "$@"; do
-  [ -e "$f" ] || exit 10
-  if [ "$f" -nt "$OUT" ]; then exit 10; fi
-done
-# 头部快比：选项/版本/HEAD/脏/mtime/core-rev 记录/清单stat/计数，任一不同即失效（毫秒级，无全内容哈希）
-S_FLAGS=""; S_FPC=""; S_CPATH=""; S_HEAD=""; S_DIRTY=""; S_MTIME=""; S_REVFILE=""; S_BUILDINFO=""; S_STAT=""; S_COUNT=""
-while IFS= read -r line || [ -n "$line" ]; do
-  case "$line" in
-    flags=*) S_FLAGS="${line#flags=}";;
-    fpcver=*) S_FPC="${line#fpcver=}";;
-    corepath=*) S_CPATH="${line#corepath=}";;
-    corehead=*) S_HEAD="${line#corehead=}";;
-    coredirty=*) S_DIRTY="${line#coredirty=}";;
-    coremtime=*) S_MTIME="${line#coremtime=}";;
-    core-rev=*) S_REVFILE="${line#core-rev=}";;
-    buildinfo=*) S_BUILDINFO="${line#buildinfo=}";;
-    srcstat=*) S_STAT="${line#srcstat=}";;
-    srccount=*) S_COUNT="${line#srccount=}";;
-    "---src-full---") break;;
-  esac
-done < "$FP"
-[ "flags=$FLAGS" = "flags=$S_FLAGS" ] || exit 10
-[ "$(_fpc_ver)" = "$S_FPC" ] || exit 10
-[ "$(_core_path)" = "$S_CPATH" ] || exit 10
-[ "$(_core_head)" = "$S_HEAD" ] || exit 10
-CURRENT_DIRTY=$(_core_dirty_hash) || exit 10
-[ "$CURRENT_DIRTY" = "$S_DIRTY" ] || exit 10
-[ "$(_core_mtime)" = "$S_MTIME" ] || exit 10
-[ "$(_core_revfile_hash)" = "$S_REVFILE" ] || exit 10
-[ "$(_buildinfo_hash)" = "$S_BUILDINFO" ] || exit 10
-[ "$#" = "$S_COUNT" ] || exit 10
-[ "$(_src_stat_hash "$@")" = "$S_STAT" ] || exit 10
-# stat 命中后再验全内容哈希：同秒同体积误 SKIP 窗口关闭（纳秒 stat 只做快筛，此处为慢确证）
-if grep -q '^---src-full---$' "$FP" 2>/dev/null; then
-  _sealed_full=$(sed -n '/^---src-full---$/,/^---core-rev-file---$/p' "$FP" 2>/dev/null | grep -v '^---.*---$' || true)
-  _cur_full=$(for f in "$@"; do [ -e "$f" ] && { sha256sum "$f" 2>/dev/null || shasum -a 256 "$f" 2>/dev/null; }; done | sort || true)
-  [ "$_cur_full" = "$_sealed_full" ] || exit 10
-fi
+sealed_manifest=$(sed '1,/^---src-full---$/d; /^---core-rev-file---$/,$d' "$FP")
+[ "$manifest" = "$sealed_manifest" ] || exit 10
 echo "SKIP $NAME (incremental, fingerprint match)"
-exit 0

@@ -1,0 +1,70 @@
+# R48 — core snapshot and publication checks
+
+2026-12-14 (+0800), task/r48-core-seal-race-20261214
+Base: 9db625435b615d400e9f192a5b3a4aeb1702bec8 (R47)
+Linux x86_64, GNU Make 4.4.1, FPC 3.3.1, /bin/sh. Counts: passed / failed / skipped.
+The external checkout was read-only. All source edits for race injection used disposable Git fixtures.
+
+## Reproduction and recovery
+
+python3 tests/tooling/test_closure_admission.py -v \
+  ClosureAdmissionTests.test_core_commit_during_compile_rejects_seal_and_recovers \
+  ClosureAdmissionTests.test_core_include_drift_preserves_last_good_pair \
+  ClosureAdmissionTests.test_dist_stops_on_compile_failure
+
+R47: 0/3/0 (r48-red.log). Make returned 0 after either change and after a compiler exit of 73.
+The wrapper runs the real linked program, edits a fixture input and restores its original mtime
+before returning to compile-pas. The app lock does not exclude edits to the selected core.
+With the new protocol and test_core_revision_change_rebuilds_binary_without_app_source_change:
+4/0/0 (r48-core-check-3594336.log). HEAD changed after 1:1: no output on first rejection,
+retry 2:1, no third link. Ignored include changed after 3:1 with HEAD fixed: previous 1:1
+binary, fingerprint and units preserved, retry 3:2. dist stops before writing build-info.json.
+
+python3 tests/tooling/test_closure_admission.py -v \
+  ClosureAdmissionTests.test_compile_publication_failures_preserve_accepted_outputs \
+  ClosureAdmissionTests.test_parallel_compile_rechecks_cache_and_force_reuses_units
+
+First implementation: 1/1/0 (r48-faults-3637382.log). The unit cache had already changed
+when a rename failed. Targeted injection at each destination: 2/3/0 subcases
+(r48-rename-red-3643882.log); executable, fingerprint and unit marker rename failures all
+changed accepted files. After adding rollback: 2/0/0 (r48-rollback-3659675.log). All five
+faults, including compiler exit 73 and post-link Git hash failure, leave the original SHA-256
+map intact and no staging directories. Retry produces 3:1, then SKIP. Two simultaneous
+requests with an alternate BUILD link once. --force links again with unchanged PPU inode/mtime.
+
+## Integration in the task worktree
+
+CORE=/home/dtamade/projects/nextPas/core
+make --no-print-directory NEXTPAS_CORE="$CORE" check-core
+  PASS: 252 checked, 0 missing; eac0fbed7b8720903db6f6de89d40a409f43b79f, src dirty 0.
+timeout 1500 make --no-print-directory NEXTPAS_CORE="$CORE" test-acp check-acp dist check-dist
+  Exit 0 (r48-integration-3661949.log). ACP 55/0/0; stdio 21/0/0; check-dist 1/0/0,
+  9,593,216 bytes, stripped, no build paths. The compiler emitted warnings and notes.
+timeout 1500 make --no-print-directory BUILD="$PWD/build" NEXTPAS_CORE="$CORE" check-modules
+  Exit 0 (r48-modules-3691920.log). Uses graph 6/0/0; closure admission 13/0/0.
+  383 units, 3770 edges, 3765 allowlist rows and 12 semantic edges. Outer closures.mk SHA-256
+  unchanged, zero references to src/code888.fixture.pas.
+make --no-print-directory NEXTPAS_CORE="$CORE" code888 "$PWD/build/bin/test_acp"
+  Exit 0 (r48-reuse-3796889.log). SKIP code888 (incremental, fingerprint match); Make reused
+  test_acp without invoking compile-pas. stat -c '%n %i %s %y' on both binaries, both fingerprints,
+  build/.core-state, build/lib/.core-state and build/closures.mk was identical before and after.
+  cmp matched the Make stamp with both lib/.core-state and lib-dist/.core-state.
+sh -n scripts/build-inc.sh && sh -n scripts/compile-pas.sh
+shellcheck scripts/compile-pas.sh scripts/build-inc.sh
+  Both syntax checks and ShellCheck passed. Raw logs above are local under build/logs/.
+
+timeout 1500 make --no-print-directory NEXTPAS_CORE="$CORE" docs-check check-docs-truth check-duplication check-test-tempdir
+  Exit 0 (r48-docs-3812288.log), 4/0/0. Relative links, documentation truth, single-source
+  checks and test temporary-directory conventions passed.
+
+## Scope and next reproduction
+
+The comparison covers the core state at the two sampling points. It cannot observe a transient
+A -> B -> A between samples. Full release, benchmarks and other platforms were not run.
+
+R49 candidate (isolated experiment using core_source_fixture and recording_fpc(core, app)):
+keep core stable and compile an app entry that prints AppRevision = 1. After linking, change
+only the entry to AppRevision = 2 and restore mtime. Invoke the same compile-pas command again
+with the entry in its source list. Both calls returned 0, the second printed
+'SKIP app_revision (incremental, fingerprint match)', the link log contained only '1',
+and the executable printed 1. The application manifest is currently collected after linking.

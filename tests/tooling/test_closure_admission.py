@@ -117,6 +117,207 @@ end.
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), expected)
 
+    def recording_fpc(self, core, path=None, *, commit=False):
+        # Real compiler, deterministic barrier: edit only after the link succeeded
+        # and before compile-pas can sample the inputs for sealing.
+        real_fpc = shutil.which('fpc')
+        self.assertIsNotNone(real_fpc)
+        wrapper = self.root / 'compiler' / 'fpc'
+        wrapper.parent.mkdir()
+        log = self.root / 'linked-values'
+        wrapper.write_text(r'''#!/usr/bin/env python3
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+args = sys.argv[1:]
+fpc = os.environ['FIXTURE_FPC']
+if '-iV' in args:
+    os.execv(fpc, [fpc, *args])
+subprocess.run([fpc, *args], check=True)
+out = next(a[2:] for a in args if a.startswith('-o'))
+value = subprocess.check_output([out], timeout=10)
+log = Path(os.environ['FIXTURE_LOG'])
+first = not log.exists()
+with log.open('ab') as stream:
+    stream.write(value)
+if os.environ.get('FIXTURE_FAIL') == 'compiler':
+    raise SystemExit(73)
+if first and os.environ['FIXTURE_EDIT']:
+    path = Path(os.environ['FIXTURE_EDIT'])
+    old = path.stat()
+    path.write_text(path.read_text().replace(' = 1;', ' = 2;'))
+    # A checkout may preserve timestamps; a retry must not trust rejected PPUs.
+    os.utime(path, ns=(old.st_atime_ns, old.st_mtime_ns))
+    if os.environ['FIXTURE_COMMIT'] == '1':
+        subprocess.run(['git', '-C', os.environ['NEXTPAS_CORE'], 'commit', '-qm',
+                        'advance core during compilation', '--', str(path)], check=True)
+''')
+        wrapper.chmod(0o755)
+        return dict(self.make_env(), PATH=str(wrapper.parent) + os.pathsep + os.environ['PATH'],
+                    NEXTPAS_CORE=str(core), FIXTURE_FPC=real_fpc, FIXTURE_LOG=str(log),
+                    FIXTURE_EDIT=str(path or ''), FIXTURE_COMMIT=str(int(commit))), log
+
+    def test_core_commit_during_compile_rejects_seal_and_recovers(self):
+        repo, core, unit, _, _, binary, target = self.core_source_fixture()
+        subprocess.run(['git', 'add', str(unit)], cwd=repo, check=True)
+        subprocess.run(['git', 'commit', '-qm', 'track unit'], cwd=repo, check=True)
+        head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo)
+        env, log = self.recording_fpc(core, unit, commit=True)
+        fp = self.root / 'build/.fingerprints/test_acp.fp'
+        raced = self.make(target, env)
+        self.assertEqual(log.read_text().splitlines(), ['1:1'])
+        new_head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo)
+        self.assertNotEqual(head, new_head)
+        self.assertNotEqual(raced.returncode, 0, 'Make accepted a stale binary on core HEAD drift')
+        self.assertIn('core inputs changed', raced.stderr)
+        self.assertFalse(binary.exists())
+        self.assertFalse(fp.exists())
+        self.assertEqual(list((self.root / 'build/lib').iterdir()), [])
+        self.assertEqual(list(binary.parent.iterdir()), [])
+
+        recovered = self.make(target, env)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        self.assert_core_fixture_output(binary, '2:1')
+        self.assertIn('corehead=' + new_head.decode().strip(), fp.read_text().splitlines())
+        stable = self.make(target, env)
+        self.assertEqual(stable.returncode, 0, stable.stderr)
+        self.assertNotIn('compile-pas.sh test_acp', stable.stdout)
+        self.assertEqual(log.read_text().splitlines(), ['1:1', '2:1'])
+
+    def test_core_include_drift_preserves_last_good_pair(self):
+        repo, core, unit, include, _, binary, target = self.core_source_fixture()
+        first = self.make([target, f'NEXTPAS_CORE={core}'])
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assert_core_fixture_output(binary, '1:1')
+        fp = self.root / 'build/.fingerprints/test_acp.fp'
+        lib = self.root / 'build/lib'
+        self.assertTrue((lib / 'nextpas.core.fixture_untracked.ppu').is_file())
+        accepted = self.accepted_files(binary, fp, lib)
+        old = unit.stat()
+        unit.write_text(unit.read_text().replace(' = 1;', ' = 3;'))
+        os.utime(unit, ns=(old.st_atime_ns, old.st_mtime_ns))
+        head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo)
+        env, log = self.recording_fpc(core, include)
+        raced = self.make(target, env)
+        self.assertEqual(log.read_text().splitlines(), ['3:1'])
+        self.assertIn(' = 2;', include.read_text())
+        self.assertEqual(head, subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo))
+        self.assertNotEqual(raced.returncode, 0, 'Make accepted a stale binary on dirty core drift')
+        self.assertIn('core inputs changed', raced.stderr)
+        self.assertTrue(self.accepted_files(binary, fp, lib) == accepted,
+                        'a rejected build must leave the binary, fingerprint and units intact')
+        recovered = self.make(target, env)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        self.assert_core_fixture_output(binary, '3:2')
+        self.assertEqual(log.read_text().splitlines(), ['3:1', '3:2'])
+
+    def accepted_files(self, binary, fp, lib):
+        for directory in (binary.parent, fp.parent, lib):
+            self.assertFalse(any(p.is_dir() for p in directory.iterdir()),
+                             f'private staging directory left in {directory}')
+        return {f: hashlib.sha256(f.read_bytes()).hexdigest() for f in [binary, fp, *lib.iterdir()]}
+
+    def test_compile_publication_failures_preserve_accepted_outputs(self):
+        _, core, unit, _, source, binary, _ = self.core_source_fixture()
+        env, log = self.recording_fpc(core)
+        lib = self.root / 'build/lib'
+        fp = self.root / 'build/.fingerprints/test_acp.fp'
+        cmd = ['sh', 'scripts/compile-pas.sh', 'test_acp', binary, source,
+               '-FUbuild/lib', '-Fusrc', f'-Fu{core}/src', '--', self.unit]
+
+        def compile_once(**extra):
+            return subprocess.run(cmd, cwd=self.root, env=dict(env, **extra),
+                                  capture_output=True, text=True, timeout=60)
+
+        first = compile_once()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        accepted = self.accepted_files(binary, fp, lib)
+        unit.write_text(unit.read_text().replace(' = 1;', ' = 3;'))
+        # Fail once, after linking; match only the destination of each rename.
+        marker = self.root / 'fault'
+        for tool in ('git', 'mv'):
+            shim = self.root / 'compiler' / tool
+            shim.write_text(f"""#!/bin/sh
+for last do :; done
+case "{tool}:$*:$last" in
+  git:*' hash-object '*) step=hash;;
+  mv:*:{fp}) step=fingerprint;;
+  mv:*:{binary}) step=binary;;
+  mv:*:*/lib/.core-state) step=units;;
+  *) step=none;;
+esac
+if [ "$step" = "$FIXTURE_FAIL" ] && [ -f fault ] && [ -s linked-values ]; then
+  rm fault
+  echo "injected $step failure" >&2
+  exit 73
+fi
+exec {shlex.quote(shutil.which(tool))} "$@"
+""")
+            shim.chmod(0o755)
+        for fault in ('compiler', 'hash', 'binary', 'fingerprint', 'units'):
+            with self.subTest(fault=fault):
+                marker.touch()
+                log.write_text('')
+                failed = compile_once(FIXTURE_FAIL=fault)
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertEqual(log.read_text().splitlines(), ['3:1'])
+                if fault == 'compiler':
+                    self.assertEqual(failed.returncode, 73)
+                else:
+                    self.assertIn(f'injected {fault} failure', failed.stderr)
+                self.assertEqual(self.accepted_files(binary, fp, lib), accepted)
+                self.assert_core_fixture_output(binary, '1:1')
+        recovered = compile_once()
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        self.assert_core_fixture_output(binary, '3:1')
+        self.assertIn('SKIP test_acp', compile_once().stdout)
+
+    def test_parallel_compile_rechecks_cache_and_force_reuses_units(self):
+        _, core, _, _, source, _, _ = self.core_source_fixture()
+        env, log = self.recording_fpc(core)
+        build = self.root / 'build/alternate'
+        env['BUILD'] = str(build)
+        binary = build / 'bin/test_acp'
+        # Direct probe-style invocations have relative paths and no closure separator.
+        cmd = ['sh', 'scripts/compile-pas.sh', 'test_acp', binary.relative_to(self.root), source,
+               '-FUbuild/alternate/lib', '-FEbuild/alternate/bin', '-Fusrc', f'-Fu{core}/src']
+        jobs = [subprocess.Popen(cmd, cwd=self.root, env=env, text=True,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
+        try:
+            results = [job.communicate(timeout=60) for job in jobs]
+            self.assertEqual([job.returncode for job in jobs], [0, 0], results)
+        finally:
+            for job in jobs:
+                if job.poll() is None:
+                    job.kill()
+                    job.wait()
+        self.assertEqual(sum('SKIP test_acp' in out for out, _ in results), 1, results)
+        self.assertEqual(log.read_text().splitlines(), ['1:1'])
+        self.assert_core_fixture_output(binary, '1:1')
+        self.assertFalse((self.root / 'build/.fingerprints').exists())
+        self.assertTrue((build / '.fingerprints/test_acp.fp').is_file())
+        ppu = build / 'lib/nextpas.core.fixture_untracked.ppu'
+        previous = ppu.stat()
+        forced = subprocess.run([*cmd[:2], '--force', *cmd[2:]], cwd=self.root, env=env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(forced.returncode, 0, forced.stderr)
+        self.assertEqual(log.read_text().splitlines(), ['1:1', '1:1'])
+        self.assertEqual((ppu.stat().st_ino, ppu.stat().st_mtime_ns),
+                         (previous.st_ino, previous.st_mtime_ns))
+
+    def test_dist_stops_on_compile_failure(self):
+        # A successful final sed must not hide an error from compile-pas.
+        self.fragment.parent.mkdir(exist_ok=True)
+        (self.fragment.parent / 'core-head.txt').write_text('core_rev=fixture\n')
+        (self.root / 'scripts/compile-pas.sh').write_text(
+            '#!/bin/sh\necho "rejected compile" >&2\nexit 73\n')
+        result = self.make('dist')
+        self.assertIn('rejected compile', result.stderr)
+        self.assertNotEqual(result.returncode, 0, 'dist continued after compile failure')
+        self.assertFalse((self.root / 'build/dist/build-info.json').exists())
+
     def test_untracked_core_unit_content_change_rebuilds_binary(self):
         repo, core, unit, _, app_source, binary, target = self.core_source_fixture()
         app_hash = hashlib.sha256(app_source.read_bytes()).hexdigest()
@@ -208,7 +409,7 @@ exec {shlex.quote(real_git)} "$@"
         fake_git.chmod(0o755)
         temp_dir = self.root / 'tmp'
         temp_dir.mkdir()
-        env = os.environ.copy()
+        env = self.make_env()
         env['PATH'] = str(fake_bin) + os.pathsep + env['PATH']
         env['NEXTPAS_CORE'] = str(core)
         env['TMPDIR'] = str(temp_dir)
@@ -257,7 +458,7 @@ with open(os.environ['FPC_LOG'], 'a', encoding='utf-8') as stream:
     stream.write(output + '\\n')
 ''')
         fpc.chmod(0o755)
-        env = os.environ.copy()
+        env = self.make_env()
         env['PATH'] = str(fake_bin) + os.pathsep + env['PATH']
         env['FPC_LOG'] = str(fpc_log)
         env['NEXTPAS_CORE'] = str(core)
@@ -271,11 +472,14 @@ with open(os.environ['FPC_LOG'], 'a', encoding='utf-8') as stream:
 
         first = self.make([target, f'NEXTPAS_CORE={core}'], env)
         self.assertEqual(first.returncode, 0, first.stderr)
-        self.assertEqual(fpc_log.read_text().splitlines(), [str(binary)])
+        staged, = fpc_log.read_text().splitlines()
+        self.assertNotEqual(Path(staged), binary, 'compile into a private directory')
+        self.assertFalse(Path(staged).exists(), 'staging output must be moved or removed')
+        self.assertEqual(binary.read_text(), 'fixture binary\n')
 
         second = self.make([target, f'NEXTPAS_CORE={core}'], env)
         self.assertEqual(second.returncode, 0, second.stderr)
-        self.assertEqual(fpc_log.read_text().splitlines(), [str(binary)],
+        self.assertEqual(fpc_log.read_text().splitlines(), [staged],
                          'unchanged core keeps the existing compiled output')
         compile_command = next(line for line in first.stdout.splitlines()
                                if line.startswith('sh scripts/compile-pas.sh '))
@@ -283,7 +487,7 @@ with open(os.environ['FPC_LOG'], 'a', encoding='utf-8') as stream:
                                      capture_output=True, timeout=60, env=env)
         self.assertEqual(fingerprint.returncode, 0, fingerprint.stderr)
         self.assertIn('SKIP test_acp (incremental, fingerprint match)', fingerprint.stdout)
-        self.assertEqual(fpc_log.read_text().splitlines(), [str(binary)],
+        self.assertEqual(fpc_log.read_text().splitlines(), [staged],
                          'fingerprint match must retain the binary')
 
         app_source = self.root / 'tests/server/test_acp.lpr'
@@ -296,17 +500,17 @@ with open(os.environ['FPC_LOG'], 'a', encoding='utf-8') as stream:
 
         after_core_change = self.make([target, f'NEXTPAS_CORE={core}'], env)
         self.assertEqual(after_core_change.returncode, 0, after_core_change.stderr)
-        self.assertEqual(fpc_log.read_text().splitlines(), [str(binary), str(binary)],
+        self.assertEqual(len(fpc_log.read_text().splitlines()), 2,
                          'a changed core revision must reach the compiler facade')
 
         state_file.write_text('core dirty change\\n')
         dirty_core = self.make([target, f'NEXTPAS_CORE={core}'], env)
         self.assertEqual(dirty_core.returncode, 0, dirty_core.stderr)
-        self.assertEqual(fpc_log.read_text().splitlines(), [str(binary)] * 3,
+        self.assertEqual(len(fpc_log.read_text().splitlines()), 3,
                          'a changed tracked core source must reach the compiler facade')
         stable_dirty_core = self.make([target, f'NEXTPAS_CORE={core}'], env)
         self.assertEqual(stable_dirty_core.returncode, 0, stable_dirty_core.stderr)
-        self.assertEqual(fpc_log.read_text().splitlines(), [str(binary)] * 3,
+        self.assertEqual(len(fpc_log.read_text().splitlines()), 3,
                          'unchanged dirty core state keeps the compiled output')
 
     def test_existing_refresh_failure_blocks_compile_and_recovers(self):

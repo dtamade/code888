@@ -19732,3 +19732,12 @@
 - 验证：R46 旧脚本的真实 FPC 用例 **0/2/0**：未跟踪单元及忽略 include 编辑后仍输出 `1:1`。外层 `BUILD` 泄漏另有 **0/1/0**，已统一隔离普通、并行、dry-run 子进程。修复后 `python3 tests/tooling/test_closure_admission.py` **8/0/0**；`make BUILD="$PWD/build/r47-final-verify2" NEXTPAS_CORE=/home/dtamade/projects/nextPas/core test-acp check-acp` **55/0/0**、stdio **21/0/0**、core **252 checked / 0 missing**。同 BUILD 文档与模块门通过，外层闭包中夹具引用数为 0。详见 [命令、失败及恢复记录](docs/plans/verify/core-untracked-fingerprint-r47.log)。
 - 结论：仅修改 code888 构建缓存、测试与文档。保留任务分支和工作树；未合入 main 或推送。
 - 下一步：R48 把编译期间 core 前进导致的错误 `SKIP` 固化成回归测试，验证产物与封存指纹一致。
+
+## R48 — 编译期间 core 输入与指纹一致性
+
+- 时间：2026-12-14 02:36 至 2026-12-14 03:53（+0800）。
+- 目标：阻止编译期间 core 变化导致的错误指纹和后续执行，保留已验收产物，输入稳定后恢复增量复用。
+- 改动：基于 `9db62543`，在 `.worktrees/r48-core-seal-race-20261214`（`task/r48-core-seal-race-20261214`）修改 `Makefile`、`scripts/build-inc.sh`、`scripts/compile-pas.sh` 和 `tests/tooling/test_closure_admission.py`。统一 core 快照，暂存并按锁内回退规则发布单元、二进制和指纹；`dist` 传播编译失败。同步 `docs/testing.md` §7、README、CHANGELOG、路线图和 findings。
+- 验证：基线漂移及 dist 失败用例 **0/3/0**；首次发布故障注入发现三处改名回退缺口，修复后五种故障均保留原始文件摘要。`make check-modules` 图 **6/0/0**、闭包 **13/0/0**；`make test-acp check-acp dist check-dist` ACP **55/0/0**、stdio **21/0/0**、dist **1/0/0**，core 252 checked / 0 missing。稳定重试的七份文件元数据未变。`make docs-check check-docs-truth check-duplication check-test-tempdir` **4/0/0**，两脚本语法及 ShellCheck 通过。详见 [命令、失败与恢复证据](docs/plans/verify/core-seal-race-r48.log)。
+- 结论：R48 在任务分支完成；共享 core 保持只读，保留各工作树，未合入 main 或推送。前后快照只能发现两个采样点之间的状态差异。
+- 下一步：[R49 候选](docs/plans/ROADMAP.md)：应用入口在链接后改写并恢复 mtime 时仍能误命中 `SKIP`，已在临时夹具复现。

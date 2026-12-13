@@ -526,3 +526,12 @@
 - 取舍：Git 仓库可包含 `core/` 子目录，目录里的 `.git/` 标记不足以识别仓库根。按所选 core 限定状态和 diff；新增内容枚举只覆盖 `src/`。FPC 能读取被忽略且名字含空格的 include，因此 Git 状态为空也要检查。缓存契约见 [测试说明 §7](docs/testing.md#7-资源纪律全量默认锁死日常走增量子集)。
 - 同轮修复：并行和 dry-run 夹具曾继承外层 `BUILD`，将临时闭包写入真实目录。所有 Make 子进程统一使用 `make_env`。两条真实 FPC 回归、构建目录隔离与失败注入见 [R47 验收记录](docs/plans/verify/core-untracked-fingerprint-r47.log)。
 - R48：临时编译器替身读入版本 1 后在封存前将 core 推进到版本 2，下一轮错误地跳过编译，产物仍为 1。复现仅在临时仓进行，后续验收标准见 [路线图 §0](docs/plans/ROADMAP.md)。
+
+## 2026-12-14 R48 / 编译期间 core 输入一致性
+
+- `scripts/compile-pas.sh` 持有应用编译锁，但外部 core 写者不使用该锁。旧脚本把 FPC 输出直接写到目标，`scripts/build-inc.sh --seal` 完全按编译结束时的状态回写。`Makefile` 文件目标还会按时间戳短路；单纯删除指纹无法阻止下一次复用。`dist` 同一条 shell 配方还会继续执行后续命令。
+- `docs/testing.md` §7 是构建契约来源。对照 t3code `65accaf23c` `scripts/check-changed.ts` 的输入二次检查、codex `b12ac84be` `codex-rs/cloud-config/src/cache.rs` 的 `publish_if_current`、grok-build `2bdd1d6a` `crates/codegen/xai-grok-config/src/cache_file.rs` 的同目录暂存/替换；deepseek-harness `fcc0ad46` `scripts/build.ts` 仅成功后写记录，opencode `8c74af2695` `turbo.json` 用 `transit` 把依赖纳入键。采用现有 core 状态单源、成功才发布和上游报错阻断；t3code 在漂移时仍返回成功的策略不适合后续会立即执行产物的 Make 目标。保留既有编译锁，避免引入新任务图或依赖外部写者配合。
+- RED：真实 FPC 包装器在成功链接并执行临时程序后、退出前只修改夹具文件，恢复其原 mtime，分别触发 HEAD 改变和同 HEAD 被忽略的 include 改变。测试覆盖旧的 `.ppu` 不能伪装成恢复成功；不靠 sleep 或真实 core 写入。旧 Make 两种漂移都误报成功，dist 也吞掉退出码。处理目标包括显式二进制、每次走脚本的 wrapper 和 `dist`。
+- FPC 3.3.1 对照：`-FUlib` 编译本轮临时 `localfoo` 后原地从 1 改成 2 并恢复 mtime，第二次 FPC 仅链接，运行仍为 1。把 `-FU` 定位到私有输出目录，并将已验收的 `-Fulib` 放到 `-Fusrc` 之前，可在输入稳定时复用单元、源码较新时将重编结果写入私有目录。故拒绝只保护 `.fp` 或只暂存最终二进制，失败批次的单元也应隔离。
+- 结果：`build-inc.sh` 的同一份 `core-format=2` 状态用于 Make、编译前快照、单元缓存和指纹；`compile-pas.sh` 在独占锁内复检，按原快照封存。只回退二进制与指纹仍会留下已替换的 `.ppu` / `.o`，三项改名故障复现了这一点。将单元和状态标记一并备份、指纹最后发布后，五类故障均保留原文件摘要。详见 [R48 验收记录](docs/plans/verify/core-seal-race-r48.log)。
+- 后续风险：两次采样覆盖端点差异。应用闭包的 `srcstat` 和完整内容清单仍在链接后采集。使用 `tests/tooling/test_closure_admission.py` 的 `recording_fpc(core, app)`，只改入口并恢复 mtime，第二次 `SKIP app_revision`，入口已为 2 而程序仍打印 1。已列入路线图 R49 候选。
