@@ -482,3 +482,10 @@
 - `make landing-check BASE_REF=origin/main ... FOCUS=core/tests/nextpas.core.json/test_json_parser` 通过，parser 42/0/0、HEAPTRC OK、hygiene pass；`make -C core/tests/architecture/source_contracts test` RC=0；`git diff --check` 通过。候选 ahead=1/behind=0 且干净。
 - 创建前审计 51 个登记 worktree，R41 路径冲突 0；1 个既存 unavailable worktree 保持未触碰。未 push、未改 core main、未清理任何 AI worktree 或分支。推送仍待单独授权；应用继续等待 origin 发布及 required-symbol 登记。证据见 `docs/plans/verify/core-json-node-estimate-r41.log` 的 R43 段。
 - 收尾远端复核曾遇一次 HTTP `Empty reply from server`；随后 15 秒有界 `git ls-remote` 重试退出 0，仍返回 `70a0d258b32172aa0bcb6aa0ec63a5ec655e7a0c`，与本地 tracking ref 和候选父提交一致。未 fetch 或写远端。候选 worktree 保留，推送仍等待明确授权。
+
+## 2026-12-13 R44 / R41 published to origin/main
+
+- 经用户授权，候选 `landing/json-node-estimate-origin-20261213`（`6b5023ed39404e263e76129b134148f1d5148a97`）以 `70a0d258b32172aa0bcb6aa0ec63a5ec655e7a0c` 为父提交，通过普通快进推送到远端 `main`。推送后 live `ls-remote` 与 `fetch origin main` 均确认 `origin/main=6b5023ed39404e263e76129b134148f1d5148a97`。候选仅改五个 JSON owner 路径，没有强制推送。
+- 候选 landing gate parser **42/0/0**、HEAPTRC OK、hygiene pass；architecture source-contract suite RC=0；`git diff --check` pass。发布 worktree上的 code888 `check-core` 为 **252 checked / 0 missing**。
+- R41 是 parser 内部实现调整，无新增符号；现有 JSON facade / `JsonParseWith` / allocator 条目已覆盖实际消费面，本轮不增加重复 required-symbol 行，也未修改 app 源码。
+- Worktree 审计 52 项，R41 路径冲突 0；10 个既存 dirty/untracked 与 1 个 unavailable worktree 保持原状。远端候选、代码888记录 worktree和 task worktree均保留。core 本地 main 保持 `eac0fbed7b`，与已发布的 cherry-pick commit 图分叉（ahead 2/behind 1）；没有擅自重置或合并本地分支。详细证据见 `docs/plans/verify/core-json-node-estimate-r41.log` R44。

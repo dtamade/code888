@@ -19654,3 +19654,17 @@
 - 状态边界：没有 push、没有更新 core main，也没有删除分支/worktree。候选只含 R41，不携带既有 HTTP 提交；core `main` 当前仍本地领先 origin 两个提交。R41 进入 `origin/main` 且登记 required symbol 前，code888 不消费该能力。
 - 结论：R41-only origin candidate 已准备并通过窄范围 gate；推送到 `origin/main` 仍需用户明确授权。细节见 `docs/plans/verify/core-json-node-estimate-r41.log` 的 R43 段。
 - 下一步：等待是否授权将 `landing/json-node-estimate-origin-20261213` 推送到 `origin/main`；所有相关 worktree/分支保留。
+
+## R44 — R41 安全发布到 origin/main
+
+- 时间：开始 2026-12-13 10:10（+0800），结束 2026-12-13 10:16（+0800）。
+- 目标：经用户授权，把只含 R41 的候选普通快进推送至 `origin/main`，保留本地 HTTP 提交及所有其他 AI worktree。
+- 基线：推送前实时 `origin/main=70a0d258b32172aa0bcb6aa0ec63a5ec655e7a0c`，与候选父提交一致；候选 `landing/json-node-estimate-origin-20261213` @ `6b5023ed39404e263e76129b134148f1d5148a97`，ahead=1/behind=0，worktree clean，仅 5 个 JSON owner 路径。
+- 安全审计：52 个登记 worktree，10 个既存 dirty/untracked worktree，1 个既存 unavailable external worktree；R41 五目标路径冲突 0。所有既有脏内容和 unavailable worktree 均保持原状。
+- 发布：普通 `git push origin <candidate>:refs/heads/main` 快进成功，远端从 `70a0d258b3` 到 `6b5023ed39`。推送后 `git ls-remote` 与 `git fetch origin main` 均验证 `origin/main=6b5023ed39404e263e76129b134148f1d5148a97`；候选正好等于远端 main。未 force push。
+- 过程记录：第一次 push 超过 30 秒后停止；只读查询确认远端仍在父提交。第二次尝试因 zsh 对变量冒号的展开把 refspec 拼错，Git 在远端写入前拒绝；再次确认远端未移动后，用 `${COMMIT}:refs/heads/main` 明确边界重试，普通快进成功。
+- 验证：候选 `make landing-check BASE_REF=origin/main ... FOCUS=core/tests/nextpas.core.json/test_json_parser`：hygiene / landing-candidate pass，parser **42/0/0**、`[HEAPTRC] OK`；`make -C core/tests/architecture/source_contracts test` RC=0（RED/GREEN fixtures 按预期通过）；`git diff --check` 通过。推送后以发布 worktree 执行 `make NEXTPAS_CORE=/home/dtamade/projects/nextPas/.worktrees/json-node-estimate-origin-20261213/core check-core`：**252 checked（124 units + 127 symbols），0 missing**。
+- required-symbol 结论：R41 只调整 `TJsonDocument.Parse` 的内部容量估算，没有新增 API 或符号。现有 `unit nextpas.core.json`、`JsonParseWith` 及 allocator 条目覆盖 code888 实际消费面，因此本轮不添加重复/内部实现符号。未改 app 源码或 API。
+- 状态：core 本地 `main` 保持 `eac0fbed7b`，远端 `origin/main` 为 `6b5023ed39`。本地 main 与远端提交图不同：本地 main 仍有既有 HTTP 提交并使用另一条 R41 commit，fetch 后相对 origin/main ahead=2/behind=1；未尝试重置或合并该分支。收尾时附加的一次有界 live `ls-remote` 查询超时；推送后的即时 live 查询和 fetch 已先后确认同一发布 SHA，本地 tracking ref 与候选仍相同。发布 worktree、task worktree 和 landing worktree均保留。
+- 结论：R41 已安全发布到远端 `main`；已有能力清单在发布候选上通过，code888 业务源码保持不变。
+- 下一步：需要修改 code888 以利用新行为时，基于已发布 core main 按消费时序开展；当前仍无 app 源码变更。
