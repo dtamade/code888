@@ -85,7 +85,7 @@ make version
 
 - 全量默认拒绝：`test`（无子集时）/`test-full`/`bench-*`（运行）/`bench-check`/`smoke-tui`/`check-idle-cpu`/`check-server-e2e`/`stress-setmeta`/`check-cancel-feeder`/`e2e-move-changes`/`release-check`/`purge` 无 `FULL=1` 即 `exit 1` 拒绝并打印可用子集命令；`FULL=1` 显式下传子调用（`FULL=$(FULL)`）。
 - 增量构建：Make 按目标的 `uses` 闭包跟踪源码。`build/closures.mk` 刷新失败时构建停止；仅缺少目标专属闭包变量时回退到 `CODE888_SRC_ALL`。
-- 编译期间若检测到所选 core 发生变化，构建会报错并保留上一份有效产物。等 core 稳定后重跑原命令即可。缓存会自动升级，详见[构建与恢复说明 §7](docs/testing.md)。
+- 编译前后如果应用入口、声明的依赖、构建信息或所选 core 发生变化，构建会报错并保留上一份有效产物。等输入稳定后重跑原命令即可。缓存会自动升级，详见[构建与恢复说明 §7](docs/testing.md)。
 - 清理分级：`clean` 只清二进制与临时并保留共享缓存（含 `lib`/`lib-bench`/`lib-stress`/指纹/锁）；`purge` 全清需 `FULL=1` 并持锁独占。
 - 日常通道：`make test TEST_ONLY=<mod>`、`make test-quick MOD=<mod>`、`make test-parallel MOD=<mod> JOBS=1..8`（编译仍串行）、`make check-quick`、`make bench-quick`（ROUNDS=1..10 重复轮数，默认 1）、`make smoke-quick`、`make stress-quick`（2 进程×5 key，ROUNDS=1..10 重复轮数，默认 1）；非法 `JOBS`/`ROUNDS` 直接失败。
 - 脚本节流：`--only`/`--quick`/`--seeds`（1..64）/`--events`（1..5000）/`--cycles`（1..5）子集参数，空输入/超限/缺二进制 `exit 2`；每轮独立临时目录（成功即删、失败保留并打印路径）；输出缓冲 8MB 上限（截断标注）；失败保留证据文件；可复用产物加文件锁（锁内重读去重）。

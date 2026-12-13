@@ -535,3 +535,11 @@
 - FPC 3.3.1 对照：`-FUlib` 编译本轮临时 `localfoo` 后原地从 1 改成 2 并恢复 mtime，第二次 FPC 仅链接，运行仍为 1。把 `-FU` 定位到私有输出目录，并将已验收的 `-Fulib` 放到 `-Fusrc` 之前，可在输入稳定时复用单元、源码较新时将重编结果写入私有目录。故拒绝只保护 `.fp` 或只暂存最终二进制，失败批次的单元也应隔离。
 - 结果：`build-inc.sh` 的同一份 `core-format=2` 状态用于 Make、编译前快照、单元缓存和指纹；`compile-pas.sh` 在独占锁内复检，按原快照封存。只回退二进制与指纹仍会留下已替换的 `.ppu` / `.o`，三项改名故障复现了这一点。将单元和状态标记一并备份、指纹最后发布后，五类故障均保留原文件摘要。详见 [R48 验收记录](docs/plans/verify/core-seal-race-r48.log)。
 - 后续风险：两次采样覆盖端点差异。应用闭包的 `srcstat` 和完整内容清单仍在链接后采集。使用 `tests/tooling/test_closure_admission.py` 的 `recording_fpc(core, app)`，只改入口并恢复 mtime，第二次 `SKIP app_revision`，入口已为 2 而程序仍打印 1。已列入路线图 R49 候选。
+
+## 2026-12-14 R49 / 应用源码闭包与编译产物一致性
+
+- R48 的 `scripts/build-inc.sh --seal` 以编译前 core 快照为准，但应用闭包和构建信息只在链接后采集。`scripts/compile-pas.sh` 还允许 FPC 读取与当前 core 匹配的旧单元，源码恢复 mtime 时需要验证重试用的 `.ppu`。`scripts/dep-closure.sh` 是 Make 的依赖清单来源；本轮沿用调用方声明的闭包和入口。
+- 对照：t3code `65accaf23c` `scripts/check-changed.ts:319–336,605–617` 对路径与原始内容求键，任务结束重算；采纳前后比较，漂移时返回失败，因为下游会立即执行产物。opencode `8c74af2695` `turbo.json:14–25,45–54` 让传递依赖参与键，复用本仓已有闭包。codex `b12ac84be9` `codex-rs/cloud-config/src/cache.rs:185–196` 的 `publish_if_current` 与 grok-build `2bdd1d6a63` `crates/codegen/xai-grok-config/src/cache_file.rs:106–143` 的暂存改名对应现有锁内发布；deepseek-harness `fcc0ad4621` `scripts/build.ts:181–188` 成功才记账，采用失败传播、保留旧有效记录。五家均无 Pascal 单元复用方案，恢复行为用真实 FPC 验证。
+- RED 后决策：封存前只比较元数据无法发现同大小同 mtime 的修改；采用编译前生成完整候选指纹、以同一份头和内容清单在链接后复检、原候选最后改名。仅阻止封存仍会让 FPC 从已有共享缓存链接旧单元；在专用单元目录记录已接纳的应用依赖内容，改变时仅保留匹配的 core 单元可读，应用单元与记录一起走 R48 的发布回退。拒绝每次 `-B` 全编或按整个目标隔离共享 core 单元。
+- 共享目录的已验收记录 `app-inputs.sha256` 与单元一起发布和回退。编译器可能从没有提供闭包的探针留下的 `.ppu` 读取旧值，include 也可能改用另一种路径写法；两项实测均为源码 2、程序 1。已存在的单元缺少对应摘要或出现未登记的 include 时，保守地仅复用匹配的 core 单元。新增且没有旧 `.ppu` 的单元可直接编译，保留其他目标已验收的记录。
+- 结论：真实 FPC 的六个新增回归均通过，应用变化时重试得到新值，稳定输入复用产物。核验范围为进入 `compile-pas.sh` 的请求、入口、声明的闭包、构建信息和 core。Make 的文件目标仍可按时间戳直接复用；此边界留作候选，本轮收口。见 [R49 验收记录](docs/plans/verify/app-seal-race-r49.log)。

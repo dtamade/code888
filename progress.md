@@ -19741,3 +19741,12 @@
 - 验证：基线漂移及 dist 失败用例 **0/3/0**；首次发布故障注入发现三处改名回退缺口，修复后五种故障均保留原始文件摘要。`make check-modules` 图 **6/0/0**、闭包 **13/0/0**；`make test-acp check-acp dist check-dist` ACP **55/0/0**、stdio **21/0/0**、dist **1/0/0**，core 252 checked / 0 missing。稳定重试的七份文件元数据未变。`make docs-check check-docs-truth check-duplication check-test-tempdir` **4/0/0**，两脚本语法及 ShellCheck 通过。详见 [命令、失败与恢复证据](docs/plans/verify/core-seal-race-r48.log)。
 - 结论：R48 在任务分支完成；共享 core 保持只读，保留各工作树，未合入 main 或推送。前后快照只能发现两个采样点之间的状态差异。
 - 下一步：[R49 候选](docs/plans/ROADMAP.md)：应用入口在链接后改写并恢复 mtime 时仍能误命中 `SKIP`，已在临时夹具复现。
+
+## R49 — 应用源码闭包与编译产物一致性
+
+- 时间：2026-12-14 06:52 至 2026-12-14 07:39（+0800）。
+- 目标：将 R48 安全合入本地 main，修复编译期间应用输入变化导致的错误封存，并在 R49 收口。
+- 改动：确认 11 个工作树干净后，`git merge --ff-only f8b619670289fa06666e6fe80e546afdf7c6ae04` 将本地 main 从 `9db62543` 快进至 `f8b61967`。基于该提交在 `.worktrees/r49-app-seal-race-20261214`（`task/r49-app-seal-race-20261214`）修改 `scripts/build-inc.sh`、`scripts/compile-pas.sh` 和 `tests/tooling/test_closure_admission.py`。编译前保存候选指纹，链接后复检；应用依赖清单与单元一起发布或回退。同步 `docs/testing.md` §7、README、CHANGELOG、路线图与 findings。
+- 验证：主树合后 `make check-core check-modules` 能力 252 项、缺失 0，图 **6/0/0**、闭包 **13/0/0**。R49 新用例先后复现 **0/4/0** 和 **0/2/0**；修复后 `make check-modules` 图 **6/0/0**、闭包 **19/0/0**。`make test-acp test-version check-acp dist check-dist` ACP **55/0/0**、版本 **21/0/0**、真实 stdio **21/0/0**、dist **1/0/0**；稳定复用时 10 份文件的 inode、大小、mtime 未变。`make docs-check check-docs-truth check-test-tempdir` **3/0/0**，两脚本语法及 ShellCheck 通过。见 [R49 命令与验收证据](docs/plans/verify/app-seal-race-r49.log)。
+- 结论：编译前后检测到入口、声明的闭包或构建信息变化时拒绝发布。稳定重试得到新值，仍可复用匹配的 core 单元。R49 在任务分支本地提交；共享 core 保持只读，保留所有分支和工作树。
+- 下一步：按要求在 R49 收口。Make 直接按时间戳复用文件目标的边界留在[路线图](docs/plans/ROADMAP.md)作后续候选。

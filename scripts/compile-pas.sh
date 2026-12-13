@@ -28,11 +28,9 @@ fingerprint() {
   mode=$1; shift
   shift "$nflags"
   if [ "${1:-}" = -- ]; then shift; fi
-  if [ "$mode" = seal ]; then
-    sh "$inc" --seal "$snapshot" "$name" "$out" "$flags" "$@" "$lpr"
-  else
-    sh "$inc" "$name" "$out" "$flags" "$@" "$lpr"
-  fi
+  set -- "$name" "$out" "$flags" "$@" "$lpr"
+  if [ "$mode" != check ]; then set -- "$mode" "$fp_stage" "$@"; fi
+  sh "$inc" "$@"
 }
 
 check_cache() {
@@ -62,19 +60,75 @@ cleanup() {
 trap 'cleanup "$@"' EXIT
 trap 'exit 1' HUP INT TERM
 fp_stage=$(mktemp -d "$BUILD/.fingerprints/.seal.XXXXXX")
-snapshot="$fp_stage/core-state"
 newbin="$bin_stage/${out##*/}"
-sh "$inc" --core-state > "$snapshot"
+fingerprint --snapshot "$@"
 
-# 同 mtime 的旧 PPU 也能被 FPC 复用。仅在专用缓存的整个代际匹配时开放 -Fu。
-managed=0 reuse=0
+# 跨目标合并已验收的依赖。入口总是重新编译；同名 Pascal 单元共用一个 PPU 槽。
+# 清单和新单元一起暂存、发布和回退，不能从某个目标的旧指纹推断共享目录的内容。
+prepare_units() {
+  old="$lib/app-inputs.sha256"
+  if ! cmp -s "$fp_stage/core-state" "$lib/.core-state"; then
+    old=/dev/null
+  elif [ -f "$old" ]; then
+    reuse=all
+  else
+    old=/dev/null
+    reuse=core
+  fi
+  # 新目标可新增尚无 PPU 的单元；已有 PPU 必须找到对应源码摘要。
+  # include 无独立 PPU，遇到未登记的路径时保守地重建应用单元。
+  LC_ALL=C awk -v missing="$fp_stage/untracked" '
+    /\.[lL][pP][rR]$/ { next }
+    {
+      key = $0; sub(/^[^ ]+  /, "", key)
+      unit = (tolower(key) ~ /\.pas$/)
+      if (unit) { sub(/^.*\//, "", key); key = tolower(key) }
+      if (FILENAME == ARGV[1]) { prior[key] = $0; next }
+      if (key in prior) {
+        if (prior[key] != $0) changed = 1
+      } else if (unit) {
+        print substr(key, 1, length(key) - 4) ".ppu" > missing
+      } else changed = 1
+      current[key] = $0
+    }
+    END {
+      for (k in current) print current[k]
+      if (!changed) for (k in prior) if (!(k in current)) print prior[k] > (missing ".keep")
+      if (changed) print "changed" > (missing ".reset")
+    }
+  ' "$old" "$fp_stage/inputs" > "$unit_stage/app-inputs.sha256"
+  if [ "$reuse" = all ]; then
+    if [ -f "$fp_stage/untracked.reset" ]; then
+      reuse=core
+    elif [ -f "$fp_stage/untracked" ]; then
+      while IFS= read -r ppu; do
+        if [ -f "$lib/$ppu" ]; then reuse=core; break; fi
+      done < "$fp_stage/untracked"
+    fi
+    if [ "$reuse" = all ] && [ -f "$fp_stage/untracked.keep" ]; then
+      cat "$fp_stage/untracked.keep" >> "$unit_stage/app-inputs.sha256"
+    fi
+  fi
+
+  # 同 mtime 的旧应用单元仍能被 FPC 选中。仅在应用失效时创建只含 core 的搜索目录。
+  case "$reuse" in
+    all) lookup=$lib;;
+    core)
+      lookup="$unit_stage/.core"
+      mkdir "$lookup"
+      set -- "$lib"/nextpas.core.*
+      if [ -f "$1" ]; then ln "$@" "$lookup/"; fi;;
+  esac
+}
+
+managed=0 reuse=none lookup=''
 if [ -n "$lib" ]; then
   mkdir -p "$lib"
   unit_stage=$(mktemp -d "$lib/.compile.XXXXXX")
   for cache in "$BUILD/lib" "$BUILD/lib-bench" "$BUILD/lib-dist"; do
     if [ ! -L "$cache" ] && [ "$lib" -ef "$cache" ]; then managed=1; break; fi
   done
-  if [ "$managed" = 1 ] && cmp -s "$snapshot" "$lib/.core-state"; then reuse=1; fi
+  if [ "$managed" = 1 ]; then prepare_units; fi
 else
   unit_stage=$(mktemp -d "$bin_stage/.units.XXXXXX")
 fi
@@ -91,19 +145,19 @@ run_fpc() {
       *) set -- "$@" "$arg";;
     esac
   done
-  if [ "$reuse" = 1 ]; then set -- "-Fu$lib" "$@"; fi
+  if [ -n "$lookup" ]; then set -- "-Fu$lookup" "$@"; fi
   timeout 600 fpc "-FU$unit_stage" "-FE$bin_stage" "$@" "-o$newbin" "$lpr"
 }
 run_fpc "$@"
 [ -f "$newbin" ] && [ -x "$newbin" ] || { echo "compile-pas: missing executable: $name" >&2; exit 1; }
-fingerprint seal "$@" > "$fp_stage/new"
+fingerprint --seal "$@"
 
 # 同代只移走会被覆盖的单元，换代另移走专用缓存中可能被其他目标误用的旧 PPU / 对象。
 backup_units() {
   mkdir "$previous"
   if [ "$managed" = 1 ]; then
     if [ -f "$lib/.core-state" ]; then mv -f "$lib/.core-state" "$previous/"; fi
-    if [ "$reuse" = 0 ]; then
+    if [ "$reuse" = none ]; then
       for ext in ppu o; do
         set -- "$lib"/*."$ext"
         if [ -f "$1" ]; then mv -f "$@" "$previous/"; fi
@@ -111,6 +165,14 @@ backup_units() {
     fi
   fi
   set --
+  if [ "$reuse" = core ]; then
+    for item in "$lib"/*.ppu "$lib"/*.o; do
+      case "${item##*/}" in nextpas.core.*) continue;; esac
+      if [ -f "$item" ]; then set -- "$@" "$item"; fi
+    done
+    if [ "$#" -gt 0 ]; then mv -f "$@" "$previous/"; fi
+    set --
+  fi
   for item in "$unit_stage"/*; do
     dest="$lib/${item##*/}"
     if [ -f "$dest" ]; then set -- "$@" "$dest"; fi
@@ -142,7 +204,7 @@ rollback() {
 previous="$unit_stage/.previous"
 set -- "$unit_stage"/*
 if [ ! -f "$1" ]; then set --; fi
-if [ "$managed" = 1 ]; then cp "$snapshot" "$unit_stage/.state"; fi
+if [ "$managed" = 1 ]; then cp "$fp_stage/core-state" "$unit_stage/.state"; fi
 if [ -f "$out" ]; then ln "$out" "$newbin.previous"; fi
 publishing=1
 if [ -f "$fp" ]; then mv -f "$fp" "$fp_stage/previous"; fi

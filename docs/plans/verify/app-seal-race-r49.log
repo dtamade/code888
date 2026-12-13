@@ -1,0 +1,71 @@
+# R49 — application inputs and shared Pascal units
+
+2026-12-14 (+0800), task/r49-app-seal-race-20261214
+Base: f8b619670289fa06666e6fe80e546afdf7c6ae04 (R48)
+Linux x86_64, GNU Make 4.4.1, FPC 3.3.1. Counts: passed / failed / skipped.
+All source mutations used temporary fixtures. No shared core changes.
+
+## R48 landing and R49 startup
+
+CORE=/home/dtamade/projects/nextPas/core
+git merge --ff-only f8b619670289fa06666e6fe80e546afdf7c6ae04
+  Local main: 9db62543 -> f8b61967. All 11 existing code888 worktrees clean before landing.
+make --no-print-directory BUILD="$PWD/build/r48-merged-97238" NEXTPAS_CORE="$CORE" check-core check-modules
+  Main: exit 0 (r48-merged-97238.log). 252 capabilities checked, 0 missing; uses graph 6/0/0,
+  closure admission 13/0/0; module rules passed and no fixture paths in the outer closure.
+make --no-print-directory NEXTPAS_CORE="$CORE" check-core
+  R49 worktree: exit 0 (r49-core-201802.log). 252 checked, 0 missing, core eac0fbed7b,
+  src dirty 0. All subsequent runs used this worktree. Raw log names are relative to build/logs/.
+
+## Failure-first tests
+
+python3 tests/tooling/test_closure_admission.py -v \
+  ClosureAdmissionTests.test_app_entry_drift_rejects_first_link_and_recovers \
+  ClosureAdmissionTests.test_app_include_drift_preserves_make_outputs_and_rebuilds_old_ppu \
+  ClosureAdmissionTests.test_generated_buildinfo_drift_rejects_forced_link \
+  ClosureAdmissionTests.test_shared_ppu_reuse_is_bound_to_application_content
+
+R48: 0/4/0 (r49-red-225752.log). The wrapper changed the entry, a transitive include or the
+build-info include after running the staged executable, preserving mtime. All three links were
+accepted. A fourth test recompiled but printed 1 after a same-mtime unit edit to 2.
+First repair: 4/0/0 (r49-focused-250545.log). Direct entry: no output on rejection, retry 2,
+then SKIP. Make include: previous files retained, retry new:2, then no compiler call. Forced
+build-info: previous files retained, retry 2. Two programs shared unchanged PPUs; rebuilding
+for an application unit change preserved the core PPU inode.
+
+python3 tests/tooling/test_closure_admission.py -v \
+  ClosureAdmissionTests.test_undeclared_unit_cannot_seed_a_later_declared_build \
+  ClosureAdmissionTests.test_same_include_under_different_path_rebuilds_warm_unit
+
+First repair: 0/2/0 (r49-coverage-red-284739.log). Missing PPU provenance and switching an
+include from relative to absolute spelling both left the program printing 1. After treating
+unknown cached units and unrecorded include paths as application cache misses, these two tests
+plus the cross-target reuse test passed 3/0/0 (r49-coverage-297406.log).
+
+## Integration
+
+timeout 1500 make --no-print-directory NEXTPAS_CORE="$CORE" test-acp test-version check-acp dist check-dist
+  Exit 0 (r49-integration-359752.log). ACP 55/0/0, version 21/0/0, real stdio 21/0/0,
+  check-dist 1/0/0. Stripped binary: 9,593,216 bytes, no build paths. FPC emitted warnings and notes.
+timeout 1500 make --no-print-directory BUILD="$PWD/build" NEXTPAS_CORE="$CORE" check-modules
+  Exit 0 (r49-modules-375867.log). Uses graph 6/0/0; closure admission 19/0/0 including the
+  six new cases and R48 rollback/concurrency tests. 383 units, 3770 edges, 3765 allowlist rows,
+  12 semantic edges. Outer closures.mk SHA-256 unchanged, zero fixture references.
+make --no-print-directory NEXTPAS_CORE="$CORE" code888 "$PWD/build/bin/test_acp" "$PWD/build/bin/test_version"
+  Exit 0 (r49-reuse-501713.log). SKIP code888; Make reused both test programs. Inode, size and
+  mtime unchanged for three executables, their fingerprints, closures.mk, the Make and dev core
+  stamps and lib/app-inputs.sha256. Both dev and dist core stamps matched the Make stamp.
+sh -n scripts/build-inc.sh && sh -n scripts/compile-pas.sh
+shellcheck scripts/build-inc.sh scripts/compile-pas.sh
+  Exit 0. The updated compile-pas.sh was checked again after the coverage fix.
+
+timeout 1500 make --no-print-directory NEXTPAS_CORE="$CORE" docs-check check-docs-truth check-test-tempdir
+  Exit 0 (r49-docs-549150.log), 3/0/0. Documentation links, current-state assertions and
+  test temporary-directory conventions passed.
+
+## Scope
+
+The check compares the entry, declared closure, build identity and selected core at two points.
+It cannot detect an edit reverted between samples. Make's timestamp-only fast path can bypass
+the facade for existing file targets; direct callers supply the dependency list. Full release,
+performance benchmarks and other platforms were outside this run.

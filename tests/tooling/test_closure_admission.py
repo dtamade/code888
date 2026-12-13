@@ -159,6 +159,171 @@ if first and os.environ['FIXTURE_EDIT']:
                     NEXTPAS_CORE=str(core), FIXTURE_FPC=real_fpc, FIXTURE_LOG=str(log),
                     FIXTURE_EDIT=str(path or ''), FIXTURE_COMMIT=str(int(commit))), log
 
+    def compile_fixture(self, env, source, binary, *inputs, force=False):
+        cmd = ['sh', 'scripts/compile-pas.sh']
+        if force:
+            cmd.append('--force')
+        cmd.extend([binary.name, binary, source, '-FUbuild/lib', '-Fusrc',
+                    '-Fu' + env['NEXTPAS_CORE'] + '/src', '-Fibuild/generated'])
+        if inputs:
+            cmd.extend(['--', *inputs])
+        return subprocess.run(cmd, cwd=self.root, env=env, text=True,
+                              capture_output=True, timeout=60)
+
+    def test_app_entry_drift_rejects_first_link_and_recovers(self):
+        _, core, _, _, source, binary, _ = self.core_source_fixture()
+        source.write_text('program app_revision; const AppRevision = 1; '
+                          'begin WriteLn(AppRevision); end.\n')
+        old = source.stat()
+        env, log = self.recording_fpc(core, source)
+        # Direct probe callers do not necessarily pass a separator or a source list.
+        raced = self.compile_fixture(env, source, binary)
+        self.assertEqual(log.read_text().splitlines(), ['1'])
+        self.assertIn('AppRevision = 2;', source.read_text())
+        self.assertEqual((source.stat().st_size, source.stat().st_mtime_ns),
+                         (old.st_size, old.st_mtime_ns))
+        self.assertNotEqual(raced.returncode, 0, 'accepted the old program under the new source hash')
+        self.assertIn('application inputs changed', raced.stderr)
+        for directory in (binary.parent, self.root / 'build/.fingerprints', self.root / 'build/lib'):
+            self.assertEqual(list(directory.iterdir()), [])
+        recovered = self.compile_fixture(env, source, binary)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        self.assert_core_fixture_output(binary, '2')
+        stable = self.compile_fixture(env, source, binary)
+        self.assertEqual(stable.returncode, 0, stable.stderr)
+        self.assertIn('SKIP test_acp', stable.stdout)
+        self.assertEqual(log.read_text().splitlines(), ['1', '2'])
+
+    def test_app_include_drift_preserves_make_outputs_and_rebuilds_old_ppu(self):
+        _, core, _, _, source, binary, target = self.core_source_fixture()
+        include = self.unit.with_suffix('.inc')
+        include.write_text('const AppRevision = 1;\n')
+        self.unit.write_text('unit code888.fixture; interface\n'
+                             '{$I code888.fixture.inc}\nimplementation end.\n')
+        source.write_text('program app_revision; uses code888.fixture;\n'
+                          'begin WriteLn(AppRevision); end.\n')
+        first = self.make([target, f'NEXTPAS_CORE={core}'])
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIn('src/code888.fixture.inc', first.stdout)
+        self.assert_core_fixture_output(binary, '1')
+        lib = self.root / 'build/lib'
+        fp = self.root / 'build/.fingerprints/test_acp.fp'
+        self.assertTrue((lib / 'code888.fixture.ppu').is_file())
+        accepted = self.accepted_files(binary, fp, lib)
+        # Re-link for an entry edit, then change only the include behind the warm PPU.
+        source.write_text(source.read_text().replace('WriteLn(AppRevision)',
+                                                    "WriteLn('new:', AppRevision)"))
+        before = include.stat().st_mtime_ns
+        env, log = self.recording_fpc(core, include)
+        raced = self.make(target, env)
+        self.assertEqual(log.read_text().splitlines(), ['new:1'])
+        self.assertIn('AppRevision = 2;', include.read_text())
+        self.assertEqual(include.stat().st_mtime_ns, before)
+        self.assertNotEqual(raced.returncode, 0, 'Make accepted a raced include')
+        self.assertIn('application inputs changed', raced.stderr)
+        self.assertEqual(self.accepted_files(binary, fp, lib), accepted)
+        recovered = self.make(target, env)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        self.assert_core_fixture_output(binary, 'new:2')
+        stable = self.make(target, env)
+        self.assertEqual(stable.returncode, 0, stable.stderr)
+        self.assertNotIn('compile-pas.sh test_acp', stable.stdout)
+        self.assertEqual(log.read_text().splitlines(), ['new:1', 'new:2'])
+
+    def test_generated_buildinfo_drift_rejects_forced_link(self):
+        _, core, _, _, source, binary, _ = self.core_source_fixture()
+        inc = self.root / 'build/generated/code888.buildinfo.generated.inc'
+        inc.parent.mkdir()
+        inc.write_text('const AppRevision = 1;\n')
+        self.unit.write_text('unit code888.fixture; interface\n'
+                             '{$I code888.buildinfo.generated.inc}\nimplementation end.\n')
+        source.write_text('program app_revision; uses code888.fixture; '
+                          'begin WriteLn(AppRevision); end.\n')
+        env, log = self.recording_fpc(core, inc)
+        original = dict(env, FIXTURE_EDIT='')
+        first = self.compile_fixture(original, source, binary, self.unit)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        lib = self.root / 'build/lib'
+        fp = self.root / 'build/.fingerprints/test_acp.fp'
+        accepted = self.accepted_files(binary, fp, lib)
+        log.unlink()
+        raced = self.compile_fixture(env, source, binary, self.unit, force=True)
+        self.assertEqual(log.read_text().splitlines(), ['1'])
+        self.assertIn('AppRevision = 2;', inc.read_text())
+        self.assertNotEqual(raced.returncode, 0, 'accepted a build identity changed during --force')
+        self.assertIn('application inputs changed', raced.stderr)
+        self.assertEqual(self.accepted_files(binary, fp, lib), accepted)
+        recovered = self.compile_fixture(env, source, binary, self.unit)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        self.assert_core_fixture_output(binary, '2')
+        self.assertIn('SKIP test_acp', self.compile_fixture(env, source, binary, self.unit).stdout)
+        self.assertEqual(log.read_text().splitlines(), ['1', '2'])
+
+    def test_shared_ppu_reuse_is_bound_to_application_content(self):
+        _, core, _, _, source, binary, _ = self.core_source_fixture()
+        env, log = self.recording_fpc(core)
+        self.unit.write_text('unit code888.fixture; interface const AppRevision = 1; '
+                             'implementation end.\n')
+        source.write_text('program app_revision; uses code888.fixture, nextpas.core.fixture_untracked; '
+                          'begin WriteLn(AppRevision); end.\n')
+        lib = self.root / 'build/lib'
+        first = self.compile_fixture(env, source, binary, self.unit)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        app_ppu = lib / 'code888.fixture.ppu'
+        core_ppu = lib / 'nextpas.core.fixture_untracked.ppu'
+        original = app_ppu.stat().st_ino, core_ppu.stat().st_ino
+        other = binary.with_name('another')
+        other_source = source.with_name('another.lpr')
+        other_source.write_text(source.read_text().replace('app_revision', 'another'))
+        second = self.compile_fixture(env, other_source, other, self.unit)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual((app_ppu.stat().st_ino, core_ppu.stat().st_ino), original)
+        old = self.unit.stat()
+        self.unit.write_text(self.unit.read_text().replace(' = 1;', ' = 2;'))
+        os.utime(self.unit, ns=(old.st_atime_ns, old.st_mtime_ns))
+        rebuilt = self.compile_fixture(env, source, binary, self.unit)
+        self.assertEqual(rebuilt.returncode, 0, rebuilt.stderr)
+        self.assert_core_fixture_output(binary, '2')
+        self.assertEqual(core_ppu.stat().st_ino, original[1], 'stable core units stay reusable')
+        self.assertEqual(log.read_text().splitlines(), ['1', '1', '2'])
+
+    def test_undeclared_unit_cannot_seed_a_later_declared_build(self):
+        _, core, _, _, source, binary, _ = self.core_source_fixture()
+        env, log = self.recording_fpc(core)
+        self.unit.write_text('unit code888.fixture; interface const AppRevision = 1; '
+                             'implementation end.\n')
+        source.write_text('program app_revision; uses code888.fixture; '
+                          'begin WriteLn(AppRevision); end.\n')
+        # A probe can compile a unit without supplying a closure. Its PPU has no
+        # accepted source hash when a later target declares that same dependency.
+        first = self.compile_fixture(env, source, binary.with_name('probe'))
+        self.assertEqual(first.returncode, 0, first.stderr)
+        old = self.unit.stat()
+        self.unit.write_text(self.unit.read_text().replace(' = 1;', ' = 2;'))
+        os.utime(self.unit, ns=(old.st_atime_ns, old.st_mtime_ns))
+        rebuilt = self.compile_fixture(env, source, binary, self.unit)
+        self.assertEqual(rebuilt.returncode, 0, rebuilt.stderr)
+        self.assert_core_fixture_output(binary, '2')
+        self.assertEqual(log.read_text().splitlines(), ['1', '2'])
+
+    def test_same_include_under_different_path_rebuilds_warm_unit(self):
+        _, core, _, _, source, binary, _ = self.core_source_fixture()
+        env, _ = self.recording_fpc(core)
+        include = self.unit.with_suffix('.inc')
+        include.write_text('const AppRevision = 1;\n')
+        self.unit.write_text('unit code888.fixture; interface\n'
+                             '{$I code888.fixture.inc}\nimplementation end.\n')
+        source.write_text('program app_revision; uses code888.fixture; '
+                          'begin WriteLn(AppRevision); end.\n')
+        first = self.compile_fixture(env, source, binary, self.unit, include.relative_to(self.root))
+        self.assertEqual(first.returncode, 0, first.stderr)
+        old = include.stat()
+        include.write_text('const AppRevision = 2;\n')
+        os.utime(include, ns=(old.st_atime_ns, old.st_mtime_ns))
+        rebuilt = self.compile_fixture(env, source, binary, self.unit, include)
+        self.assertEqual(rebuilt.returncode, 0, rebuilt.stderr)
+        self.assert_core_fixture_output(binary, '2')
+
     def test_core_commit_during_compile_rejects_seal_and_recovers(self):
         repo, core, unit, _, _, binary, target = self.core_source_fixture()
         subprocess.run(['git', 'add', str(unit)], cwd=repo, check=True)

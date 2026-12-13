@@ -1,12 +1,12 @@
 #!/usr/bin/env sh
 # 全量须经顶层：make FULL=1 <target>；禁直跑全量（资源节流）。
 # 增量构建指纹守卫（资源节流）：产物新于源码闭包且指纹一致即跳过编译器调用。
-# 指纹三部分：①源码文件清单哈希（stat 快径：路径+体积+mtime；seal 另存全内容哈希备查）②编译选项+编译器版本哈希 ③外部依赖HEAD+脏状态+最新mtime+core-rev 记录哈希。
+# 指纹三部分：①源码文件清单哈希（stat 快径：路径+体积+mtime；命中及封存均校验完整内容）②编译选项+编译器版本哈希 ③外部依赖HEAD+脏状态+最新mtime+core-rev 记录哈希。
 # 用法：sh scripts/build-inc.sh <target-name> <output-bin> <fpc-flags-string> <src-list...>
 #   exit 0 + SKIP 表示命中，10 表示未命中；其余非零为错误。
 #   --refresh-core-state <stamp-path>  持锁比较并发布 Make 状态戳
 #   --core-state                       输出同口径快照（锁由编译门面持有）
-#   --seal <snapshot> <name> <out> <flags> <src...>  仅向调用方的暂存文件输出已核验指纹
+#   --snapshot|--seal <stage> <name> <out> <flags> <src...>  编译前写候选，编译后只复检
 set -eu
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 BUILD=${BUILD:-$ROOT/build}
@@ -137,7 +137,7 @@ _core_state() {
   dirty=$(_core_dirty_hash) || return 1
   mtime=$(_core_mtime) || return 1
   rev=$(_core_revfile_hash) || return 1
-  printf 'core-format=2\ncorepath=%s\ncorehead=%s\ncoredirty=%s\ncoremtime=%s\ncore-rev=%s\n' \
+  printf 'core-format=3\ncorepath=%s\ncorehead=%s\ncoredirty=%s\ncoremtime=%s\ncore-rev=%s\n' \
     "$CORE" "$head" "$dirty" "$mtime" "$rev"
 }
 
@@ -156,10 +156,11 @@ case "${1:-}" in
     printf '%s\n' "$state" > "$tmp"
     mv -f "$tmp" "$stamp"
     exit;;
-  --seal)
-    snapshot=${2:?build-inc: missing precompile snapshot}
+  --snapshot|--seal)
+    mode=$1
+    stage=${2:?build-inc: missing staging directory}
     shift 2;;
-  *) snapshot=;;
+  *) mode=check;;
 esac
 
 NAME=${1:?build-inc: missing target-name}
@@ -171,7 +172,8 @@ FP="$FP_DIR/$NAME.fp"
 # 快径只比较元数据，命中后仍需比较整个源码清单。
 _src_stat_hash() {
   stats=$(stat -c '%n %s %y' "$@" 2>/dev/null || ls -ld "$@") || return 1
-  printf '%s\n' "$stats" | LC_ALL=C sort | _hash_stdin
+  stats=$(printf '%s\n' "$stats" | LC_ALL=C sort) || return 1
+  printf '%s\n' "$stats" | _hash_stdin
 }
 
 _header() {
@@ -179,42 +181,59 @@ _header() {
     "$FLAGS" "$version" "$state" "$buildinfo" "$srcstat" "$#"
 }
 
-if [ -n "$snapshot" ]; then
-  state=$(cat "$snapshot")
-else
+_fingerprint() {
+  printf '%s\n---src-full---\n%s\n' "$header" "$manifest"
+  if [ -f "$ROOT/NEXTPAS_CORE.rev" ]; then
+    echo '---core-rev-file---'
+    cat "$ROOT/NEXTPAS_CORE.rev"
+  fi
+}
+
+if [ "$mode" = check ]; then
   [ -x "$OUT" ] && [ -f "$FP" ] || exit 10
   for f do
     [ -e "$f" ] && [ ! "$f" -nt "$OUT" ] || exit 10
   done
+fi
+
+# 先取 core、再取应用；链接后按相反顺序复检，保留 R48 的最后一次 core 检查。
+if [ "$mode" = --seal ]; then
+  state=$(cat "$stage/core-state")
+else
   state=$(_core_state)
 fi
 version=$(_fpc_ver)
 buildinfo=$(_buildinfo_hash)
 srcstat=$(_src_stat_hash "$@")
 header=$(_header "$@")
-if [ -z "$snapshot" ]; then
+if [ "$mode" = check ]; then
   sealed_header=$(sed '/^---src-full---$/q' "$FP")
   [ "$sealed_header" = "$header
 ---src-full---" ] || exit 10
 fi
 
-# 先检查哈希命令的返回码，再排序；管道末尾的 sort 会掩盖读失败。
+# 分开哈希与排序，避免上游读失败被 sort 的成功状态掩盖。
 manifest=$(_sha256 "$@")
 manifest=$(printf '%s\n' "$manifest" | LC_ALL=C sort)
-if [ -n "$snapshot" ]; then
-  printf '%s\n---src-full---\n%s\n' "$header" "$manifest"
-  if [ -f "$ROOT/NEXTPAS_CORE.rev" ]; then
-    echo '---core-rev-file---'
-    cat "$ROOT/NEXTPAS_CORE.rev"
-  fi
-  # 最后复检。封存内容使用编译前快照，绝不再采一次填入指纹。
-  current=$(_core_state)
-  if [ "$current" != "$state" ]; then
-    echo "build-inc: $NAME: core inputs changed during compilation; retry with stable inputs" >&2
-    exit 1
-  fi
-  exit 0
-fi
-sealed_manifest=$(sed '1,/^---src-full---$/d; /^---core-rev-file---$/,$d' "$FP")
-[ "$manifest" = "$sealed_manifest" ] || exit 10
-echo "SKIP $NAME (incremental, fingerprint match)"
+case "$mode" in
+  --snapshot)
+    printf '%s\n' "$state" > "$stage/core-state"
+    _fingerprint > "$stage/new"
+    # 单元可跨程序入口共享，构建信息是闭包之外单独生成的 include。
+    printf '%s  @buildinfo\n%s\n' "$buildinfo" "$manifest" > "$stage/inputs";;
+  --seal)
+    _fingerprint > "$stage/after"
+    current=$(_core_state)
+    if [ "$current" != "$state" ]; then
+      echo "build-inc: $NAME: core inputs changed during compilation; retry with stable inputs" >&2
+      exit 1
+    fi
+    if ! cmp -s "$stage/new" "$stage/after"; then
+      echo "build-inc: $NAME: application inputs changed during compilation; retry with stable inputs" >&2
+      exit 1
+    fi;;
+  check)
+    sealed_manifest=$(sed '1,/^---src-full---$/d; /^---core-rev-file---$/,$d' "$FP")
+    [ "$manifest" = "$sealed_manifest" ] || exit 10
+    echo "SKIP $NAME (incremental, fingerprint match)";;
+esac
