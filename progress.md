@@ -19750,3 +19750,18 @@
 - 验证：主树合后 `make check-core check-modules` 能力 252 项、缺失 0，图 **6/0/0**、闭包 **13/0/0**。R49 新用例先后复现 **0/4/0** 和 **0/2/0**；修复后 `make check-modules` 图 **6/0/0**、闭包 **19/0/0**。`make test-acp test-version check-acp dist check-dist` ACP **55/0/0**、版本 **21/0/0**、真实 stdio **21/0/0**、dist **1/0/0**；稳定复用时 10 份文件的 inode、大小、mtime 未变。`make docs-check check-docs-truth check-test-tempdir` **3/0/0**，两脚本语法及 ShellCheck 通过。见 [R49 命令与验收证据](docs/plans/verify/app-seal-race-r49.log)。
 - 结论：编译前后检测到入口、声明的闭包或构建信息变化时拒绝发布。稳定重试得到新值，仍可复用匹配的 core 单元。R49 在任务分支本地提交；共享 core 保持只读，保留所有分支和工作树。
 - 下一步：按要求在 R49 收口。Make 直接按时间戳复用文件目标的边界留在[路线图](docs/plans/ROADMAP.md)作后续候选。
+
+## R50 — 全仓 worktree 与分支收口（只留主线）
+
+- 时间：2026-12-16 12:00 至 2026-12-16 12:55（+0800）。
+- 目标：以「一个仓一条主线」为验收，把 code888 与 nextPas/core 的遗留 worktree/分支裁决干净；未落地工作在归档后可恢复；收口后 main 与 origin 同点。
+- 改动：
+  - code888：`git merge --ff-only task/r49-app-seal-race-20261214`（`f8b61967 → 666dd160`）；删除 11 个已合并 task worktree 与分支（删除前逐树确认 `status --porcelain` 为空）；`git push origin main`（远端 `29110fa7..666dd160`）。
+  - nextPas/core（共享仓，只在其 worktree 内操作）：按 A（已并入 origin）/B（tree 与 A 重复）/C（提交已按另一 hash 收录）/D（真实未落地）四档裁决。A+B+C 全清；5 个带未提交改动的活与 r16/exit888/r15 系列改动先做成快照提交或并入原分支，再移除 worktree；D 组 25 条分支原样保留、不建 worktree。清理前打 `baseline/cc-20261216` tag 与全引用 bundle（`git bundle verify` 通过）。
+  - 文档：`findings.md` 重写为「已知结论 + 未落地工作台账」（按日期倒序，历史结论不删）；本文件追加本轮。
+- 验证：
+  - R49 合入前隔离复验：`make BUILD=build/r49-reverify check-core check-modules` RC=0，252 capabilities / 0 missing，闭包 **19/0/0**（独立 `python3 tests/tooling/test_closure_admission.py` 19 tests OK）。
+  - 收口后 `git -C nextPas fsck --connectivity-only` 无可达性错误；`git worktree list` 本仓仅 1 条；`git status --porcelain` 为 0。
+  - `git bundle verify keep/nextpas-refs-20261216.bundle` 通过，记录完整历史。
+- 结论：code888 单树单分支且与 origin 同步；nextPas/core 只剩 1 个主工作树 + 25 条 D 组分支。未落地工作全部可回溯。
+- 下一步：code888 推进 ROADMAP「下一刀」候选（Make 文件目标按时间戳复用的边界验证）；nextPas 的 D 组待逐项裁决，core 本地 main 的 2 个未推送提交需单独授权。
