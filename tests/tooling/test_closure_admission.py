@@ -306,6 +306,34 @@ if first and os.environ['FIXTURE_EDIT']:
         self.assert_core_fixture_output(binary, '2')
         self.assertEqual(log.read_text().splitlines(), ['1', '2'])
 
+    def test_undeclared_entry_dependency_cannot_serve_a_stale_reuse(self):
+        """An entry that reaches a unit without declaring it must not stay warm.
+
+        The entry declares no `--` inputs, so the only protection is the entry
+        itself. If the unit it pulls in changes (same size, restored mtime), a
+        second invocation must not report success from the accepted fingerprint
+        while the program still prints the old value.
+        """
+        _, core, _, _, source, binary, _ = self.core_source_fixture()
+        env, log = self.recording_fpc(core)
+        self.unit.write_text('unit code888.fixture; interface const AppRevision = 1; '
+                             'implementation end.\n')
+        source.write_text('program app_revision; uses code888.fixture; '
+                          'begin WriteLn(AppRevision); end.\n')
+        first = self.compile_fixture(env, source, binary)  # no declared inputs
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assert_core_fixture_output(binary, '1')
+        old = self.unit.stat()
+        self.unit.write_text(self.unit.read_text().replace(' = 1;', ' = 2;'))
+        os.utime(self.unit, ns=(old.st_atime_ns, old.st_mtime_ns))
+        second = self.compile_fixture(env, source, binary)
+        # Either the build notices the changed dependency, or it must not claim
+        # a successful reuse of the stale program.
+        if second.returncode == 0:
+            result = subprocess.run([binary], text=True, capture_output=True)
+            self.assertEqual(result.stdout.strip(), '2',
+                             'reused an accepted artifact while the unit it reads changed')
+
     def test_same_include_under_different_path_rebuilds_warm_unit(self):
         _, core, _, _, source, binary, _ = self.core_source_fixture()
         env, _ = self.recording_fpc(core)

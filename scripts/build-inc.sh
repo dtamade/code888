@@ -202,6 +202,36 @@ if [ "$mode" = --seal ]; then
 else
   state=$(_core_state)
 fi
+# The caller's list only covers files it knows about. When it declares no
+# dependency list at all — a direct probe, or a wrapper that cannot enumerate a
+# closure — the entry can still reach any source sitting on its -Fu search path,
+# and FPC will happily link a stale PPU for it. Add those sources to the input
+# set so a change in them invalidates the accepted fingerprint, exactly as a
+# declared input would.
+_implicit_inputs() {
+  # Any list beyond the entry means the caller enumerated its own inputs.
+  [ "$#" -le 1 ] || return 0
+  for flag in $FLAGS; do
+    case "$flag" in
+      -Fu?*) printf '%s\n' "${flag#-Fu}";;
+    esac
+  done | while IFS= read -r dir; do
+    [ -d "$dir" ] || continue
+    # The flag may be relative to the request's directory, which is the current
+    # one here; leave it as given so the hashed path matches what FPC reads.
+    for f in "$dir"/*.pas "$dir"/*.inc; do
+      [ -f "$f" ] && printf '%s\n' "$f"
+    done
+  done | LC_ALL=C sort -u
+}
+
+implicit=$(_implicit_inputs "$@")
+if [ -n "$implicit" ]; then
+  while IFS= read -r f; do set -- "$@" "$f"; done <<LIST
+$implicit
+LIST
+fi
+
 version=$(_fpc_ver)
 buildinfo=$(_buildinfo_hash)
 srcstat=$(_src_stat_hash "$@")

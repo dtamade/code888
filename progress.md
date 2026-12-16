@@ -19808,3 +19808,12 @@
   - 清理后：nextPas `git worktree list` 仅 1 条（主树）、`status --porcelain` 为 0、`fsck --connectivity-only` 无可达性错误。
 - 结论：TLS 探活不是缺陷（服务端在单次请求内读完整报文，归还与借用之间连接必然空闲；委托密文层反而会读走首字节），原先的 P0 判定撤回。core 现为 `main` + 1 条 compiler 线，无归档引用。
 - 下一步：ROADMAP「下一刀」——compiler-remediation 的 6 条新用例独立跑道。
+
+## R54 — 未声明依赖的陈旧复用
+
+- 时间：2026-12-16 18:40 至 2026-12-16 19:40（+0800）。
+- 目标：修掉「调用方没有 `--` 清单时，入口可到达而未声明的单元改动不触发重建」的陈旧复用。
+- 改动：`scripts/build-inc.sh` 新增 `_implicit_inputs`，无清单时把 `-Fu` 目录下 `*.pas`/`*.inc` 并入输入集合；`scripts/compile-pas.sh` 把相对 `-FU` 解析为绝对路径；`tests/tooling/test_closure_admission.py` 新增失败优先用例；`docs/testing.md` §7 同步；ROADMAP/findings/progress 记录。
+- 验证：新用例修复前 **0/1/0**、修复后 **1/0/0**；负向对照（`implicit=` 置空）复红；全量 `test_closure_admission.py` **21/0/0**；`make check-core check-modules docs-check check-docs-truth` RC=0。
+- 结论：该缺口关闭；显式清单漏列仍属 R49 既有契约，列为下一刀。
+- 下一步：显式声明闭包的完整性（先写失败优先用例）。
