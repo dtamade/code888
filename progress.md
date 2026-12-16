@@ -19794,3 +19794,17 @@
   - nextPas `main` 工作树干净（`status --porcelain` 空）、`fsck --connectivity-only` 无可达性错误、`git bundle verify` 通过（311 MB 全引用包）。
 - 结论：core 主线新增一处可验证的 contract 增强；24 条候选全部裁决完毕，无悬空分支。未修项（TLS idle-pool 探活）已定位到具体函数与调用方，写入 findings 作为下一轮第一口。
 - 下一步：ROADMAP「下一刀」——core TLS idle-pool 探活失败优先修复。
+
+## R53 — TLS 探活：假设证伪、补丁撤回、无用物清理
+
+- 时间：2026-12-16 14:30 至 2026-12-16 16:20（+0800）。
+- 目标：修复 R52 认定的 core TLS idle-pool 探活缺陷，并把无用物清干净。
+- 改动：
+  - 在 `task/core-tls-pool-probe-20261216` worktree 内验证「解密层探活」补丁；**结论为错**，`core` 代码零改动，分支与 worktree 已删除。
+  - 清理：删除 core 的 4 条 `archive/d-2026*`、5 条 `snapshot/*`、1 条 `backup/*` 分支；注销并删除 4 个 `~/.grok-gate-tmp` 下的注册 worktree（其中一个含 266 MB `nextpas/` 仓库残留副本）；删除 631 MB 归档 bundle 目录与 4 个 `/projects` 别名管理目录备份。
+- 验证：
+  - 可重复 A/B（每轮全清 build 后重编）：原代码 **3/0/0**（2 次）、补丁 **2/1/0**（2 次，`actual: 30`）。
+  - 插桩确认：`ConnectionIsReusable` 被调用 29 次，`Supports(AConn, ITcpStreamRuntime)` 为真，探活路径确在运行，排除死代码假设。
+  - 清理后：nextPas `git worktree list` 仅 1 条（主树）、`status --porcelain` 为 0、`fsck --connectivity-only` 无可达性错误。
+- 结论：TLS 探活不是缺陷（服务端在单次请求内读完整报文，归还与借用之间连接必然空闲；委托密文层反而会读走首字节），原先的 P0 判定撤回。core 现为 `main` + 1 条 compiler 线，无归档引用。
+- 下一步：ROADMAP「下一刀」——compiler-remediation 的 6 条新用例独立跑道。

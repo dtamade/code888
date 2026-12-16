@@ -33,11 +33,13 @@
 
 **遗留（下一轮，按优先级）：**
 
-1. **TLS idle-pool 探活（P0，已定位，未修）**：`core/src/nextpas.core.http.impl.tls.stream.pas` 的 `TTlsTcpStream.TryRead` 把 pool 的 borrow-time 探活交给 `InnerRuntime.TryRead`（底层 TCP）。**底层读到的是密文**，只要有 TLS 记录在途就返回 `tsiorOk`，调用方 `core/src/nextpas.core.http.impl.h1.pool.pas:245` 据此判定「对端有数据 → 丢弃连接」，keep-alive 因此每请求重连。
-   实测：rd3 候选分支上 `test_http_https_smoke::H1 HTTPS keep-alive … (accepts=1)` 报 `actual: 30`；main 是 3/0/0。**我最初把它归因于 rd3 的改动是错误的**——rd3 只改 `TryRead/TryWrite` 的返回码映射，`InnerRuntime` 委托在 main 上一直存在，所以这是 core 自身的潜在缺陷（只是 rd3 重放把它暴露出来）。已在 `findings` 中标注「待独立定位」，不混进 rd3 的判定。
-   修法需要 TLS 层提供「已解密待读字节数」的探针（`TSSLStream` 目前没有 `Peek`/`Pending` API），不能简单改成读一次再塞回去（会消费应用数据）。这是下一轮的第一口。
+1. **TLS idle-pool 探活（已查，结论：不是缺陷，撤回）**：我最初判断 `TTlsTcpStream.TryRead` 把探活委托给密文层会导致 keep-alive 每请求重连，据此写了"解密层探活"的补丁。**可重复的 A/B 对照证明这个补丁是错的**（见下），已撤回，core 代码零改动。
+   - 对照实验（`ab.sh`，每轮全清 build + 重编，各跑 2 次）：原代码 **3/0/0 稳定通过**；我的补丁 **2/1/0 稳定失败**（`accepts=30`，期望 1）。
+   - 原因：当前 TLS 服务端在同一个 `ReadOneHttpRequest` 调用里读完整请求，客户端在归还连接前就收到响应，所以探活时连接本来就是空闲的——委托给密文层反而**顺带读走了下一条记录的首字节**，把连接搞坏。
+   - 探活路径经插桩确认确实执行（`ConnectionIsReusable` 被调用 29 次、`Supports(ITcpStreamRuntime)` 为真），排除"死代码"假设。
+   - 结论：`accepts=30` 不是"每请求重连 30 次"，而是该服务端线程在 30 次请求里持续 accept 的计数语义问题；`rd3` 重放时那次失败的具体触发条件**仍未定位**，因为 rd3 分支已按判定收口并删除。若后续需要，从 git reflog/远端重新取出 `6c6c6ccb79` 再查。
 2. **compiler-remediation 的 6 条新用例**：需 `make rebuild-compiler` 后在 `tests/compiler/pass` 独立跑 L3 计数，不依赖 core 合并。
-3. **archive 引用去留**：确认无需回退后删 `archive/*`、`snapshot/*`、`backup/*`，core 就只剩 `main`。
+3. **core 本地 main 领先 origin 4 个提交**（含合入的 peer-close），推送需单独授权。
 
 ## 2026-12-16 R51 — Make 文件目标的时间戳边界（假设被证伪）
 
