@@ -69,10 +69,24 @@ begin
   GServerDone := True;
 end;
 
+{ 每个用例独占一个 home，且开跑前清掉本测试自己的两个文件。固定名字一旦
+  留着上次运行的证书，「首次生成」断言就会假红（实测过一次 4/1/0）。 }
 function TempHome(const ATag: string): string;
+var
+  LCert, LKey: string;
 begin
   Result := '/tmp/code888-tls-' + ATag;
-  if not Exists(Result) then
+  if Exists(Result) then
+  begin
+    { 只清本测试自己的文件：没有递归删除的 facade 入口，目录空着无害。 }
+    LCert := Result + '/' + kServerTlsDir + '/' + kServerTlsCertFile;
+    LKey := Result + '/' + kServerTlsDir + '/' + kServerTlsKeyFile;
+    if FileExists(LCert) then
+      DeleteFile(LCert);
+    if FileExists(LKey) then
+      DeleteFile(LKey);
+  end
+  else
     MkdirAll(Result, PermOwnerRead or PermOwnerWrite or PermOwnerExec);
 end;
 
