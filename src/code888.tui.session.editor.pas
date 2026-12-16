@@ -57,6 +57,7 @@ uses
   code888.tui.editor,
   code888.tui.editor.header,
   code888.tui.editor.runs,
+  code888.tui.editor.footer,
   code888.tui.editor.options,
   code888.tui.editor.buffers,
   code888.tui.editor.gutter,        { T3.2：gutter 几何/行号纯函数（自本单元下沉） }
@@ -240,8 +241,8 @@ type
     FExternalChanged: Boolean;
     FSaveHint: string;
     FSaveHintTok: Int64;
-    FFootCache, FFootNote: string;
-    FFootWidth: Integer;
+    { T3.2 L10：页脚提示决策与缓存移入 code888.tui.editor.footer。 }
+    FFooter: TEditorFooterCache;
     { E3-T2 页脚栏：状态所有权已下沉 `editor.findbar.ui`（T3.2）；页控只留
       门面转发与系统剪贴板/补全互斥副作用。 }
     FBar: TEditorFindBarCtl;
@@ -985,9 +986,7 @@ begin
   FExternalChanged := False;
   FSaveHint := '';
   FSaveHintTok := -1;
-  FFootCache := '';
-  FFootNote := '';
-  FFootWidth := -1;
+  FFooter := TEditorFooterCache.Create;
   FBar := TEditorFindBarCtl.Create(@ActiveEditorForBar, @OnBarOpen);
   FCompOpen := False;
   { E5 自动弹层开关（env 单源，构造读一次）：默认开，`0` 关。 }
@@ -6036,6 +6035,9 @@ var
   LHScroll: Boolean;
   LHead, LNote, LPath: string;
   LHeadInput: TEditorHeaderInput;
+  { T3.2 L10：页脚输入与决策结果。 }
+  LFootInput: TEditorFooterInput;
+  LFootResult: TEditorFooterResult;
   FOutlineCrumbNow: string;   { T6.3 L7b：本帧 breadcrumb（页头缓存键） }
   LView: TEditorVisualRow;
   LStickyView: TEditorVisualRow;
@@ -6314,47 +6316,24 @@ begin
       LNote, ThemeStyleFocus(FTheme));
     Exit;
   end;
-  { 脚行：行文优先（保存失败 / 归一 / 外部编辑 / 粘贴拒绝 / 脏面拒重载），
-    其次保存成功行文（绑内容世代，编辑即失效），再次撤销可用性变体
-    （`UndoBytes` 非零），最后静态键提示。备忘键 = (行文, 宽)；稳态复用同一
-    字符串（每帧零分配）。截断走显示宽（CJK 双列；字节截断会撕开多字节字素）。 }
-  LNote := FEd.NoteText;
-  if FProbOpen then
-    LNote := kEditorProblemsHint       { 面板开：全局键提示优先于旧备忘 }
-  else if LNote = '' then
-  begin
-    if (FSaveHint <> '') and (FSaveHintTok = FEd.TokenRevision) then
-      LNote := FSaveHint
-    else
-    begin
-      FSaveHint := '';                   { 世代已变：保存行文自然失效 }
-      if FCompOpen then
-        LNote := kEditorCompleteHint
-      else if FEd.ReadOnly then
-        LNote := kEditorReadOnlyHint
-      else
-      begin
-        LNote := SignatureText;   { T6.3 L3c：LSP 优先，本地回退 }
-        if LNote = '' then
-        begin
-          if FEd.UndoBytes > 0 then
-            LNote := kEditorUndoHint
-          else if FDiag.Count > 0 then
-            LNote := kEditorProblemHint
-          else
-            LNote := kEditorIdleHint;
-        end;
-      end;
-    end;
-  end;
-  if (FFootNote <> LNote) or (FFootWidth <> LWidth) then
-  begin
-    FFootNote := LNote;
-    FFootWidth := LWidth;
-    FFootCache := ClipToWidth(LNote, LWidth);
-  end;
+  { 脚行决策（T3.2 L10）：优先级顺序与「文本+宽度」缓存归
+    `editor.footer`；页面只填一帧输入、绘制已截断的结果。 }
+  LFootInput.Width := LWidth;
+  LFootInput.NoteText := FEd.NoteText;
+  LFootInput.ProblemsOpen := FProbOpen;
+  LFootInput.CompleteOpen := FCompOpen;
+  LFootInput.ReadOnly := FEd.ReadOnly;
+  LFootInput.SaveHint := FSaveHint;
+  LFootInput.SaveHintToken := FSaveHintTok;
+  LFootInput.TokenRevision := FEd.TokenRevision;
+  LFootInput.UndoBytes := FEd.UndoBytes;
+  LFootInput.DiagCount := FDiag.Count;
+  LFootInput.Signature := SignatureText;
+  LFootResult := FFooter.Resolve(LFootInput);
+  if LFootResult.ClearSaveHint then
+    FSaveHint := '';
   ABuf.SetString(ALayout.Side.X, Integer(ALayout.Side.Bottom) - 1,
-    FFootCache, ThemeStyleDim(FTheme));
+    LFootResult.Text, ThemeStyleDim(FTheme));
 end;
 
 end.

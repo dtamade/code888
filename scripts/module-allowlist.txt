@@ -2287,6 +2287,9 @@ code888.tui.editor.foldkeys	code888.tui.editor.fold	baseline	-
 code888.tui.editor.foldkeys	code888.tui.selection	baseline	-
 code888.tui.editor.foldkeys	nextpas.core.tui.event	baseline	-
 code888.tui.editor.foldkeys	nextpas.core.tui.widget.input_editor	baseline	-
+code888.tui.editor.footer	code888.tui.session.view.geom	baseline	-
+code888.tui.editor.footer	nextpas.core.base	baseline	-
+code888.tui.editor.footer	nextpas.core.text.conv	baseline	-
 code888.tui.editor.gutter	code888.tui.editor.options	baseline	-
 code888.tui.editor.gutter	nextpas.core.base	baseline	-
 code888.tui.editor.header	code888.tui.editor.doc	baseline	-
@@ -3052,6 +3055,7 @@ code888.tui.session.editor	code888.tui.editor.doc	baseline	-
 code888.tui.session.editor	code888.tui.editor.find	baseline	-
 code888.tui.session.editor	code888.tui.editor.findbar	baseline	-
 code888.tui.session.editor	code888.tui.editor.findbar.ui	baseline	-
+code888.tui.session.editor	code888.tui.editor.footer	baseline	-
 code888.tui.session.editor	code888.tui.editor.gitmark	baseline	-
 code888.tui.session.editor	code888.tui.editor.gutter	baseline	-
 code888.tui.session.editor	code888.tui.editor.header	baseline	-
