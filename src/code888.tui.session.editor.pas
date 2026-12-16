@@ -55,6 +55,7 @@ uses
   code888.tui.editor.findbar.ui,
   code888.tui.editor.completion.ui,
   code888.tui.editor,
+  code888.tui.editor.header,
   code888.tui.editor.options,
   code888.tui.editor.buffers,
   code888.tui.editor.gutter,        { T3.2：gutter 几何/行号纯函数（自本单元下沉） }
@@ -231,16 +232,8 @@ type
       不含行号——升级面按行号取词，故由调用方在调用边界提供）。 }
     FTokLine, FTokFrontier: Integer;
     { 头行/脚行零分配备忘（键 = 全部文案输入；稳态命中零字符串分配）。 }
-    FHeadCache, FHeadPath: string;
-    FHeadCursorRow, FHeadLineCount, FHeadWidth: Integer;
-    FHeadDirty: TFileDirtyFlag;
-    FHeadExt: Boolean;                     { 上帧页头是否带外部变更尾注 }
-    FHeadReadOnly: Boolean;                { 上帧页头是否带只读尾注（E3-T6） }
-    FHeadMulti: Integer;                   { 上帧页头输入：多光标数（T5.1） }
-    FHeadWrap: Boolean;                    { 上帧页头输入：wrap 态 }
-    FHeadScroll: Boolean;                  { 上帧页头输入：列区间在场 }
-    FHeadColOff: Integer;                  { 上帧页头输入：水平偏移 }
-    FHeadCrumb: string;                   { 上帧 breadcrumb（进页头缓存键） }
+    { T3.2 L8：页头缓存与重算判据移入 code888.tui.editor.header。 }
+    FHead: TEditorHeaderCache;
     { E3-T7 文件生命周期反馈：外部变更提示（页头）+ 保存成功行文（页脚，
       绑内容世代——下一次编辑自然失效）。 }
     FExternalChanged: Boolean;
@@ -993,21 +986,10 @@ begin
   FFrameSelEnd := 0;
   FTokLine := -1;
   FTokFrontier := -1;
-  FHeadCache := '';
-  FHeadPath := '';
-  FHeadCursorRow := -1;
-  FHeadLineCount := -1;
-  FHeadWidth := -1;
-  FHeadExt := False;
-  FHeadReadOnly := False;
-  FHeadWrap := False;
-  FHeadScroll := False;
-  FHeadColOff := 0;
-  FHeadCrumb := '';
+  FHead := TEditorHeaderCache.Create;
   FExternalChanged := False;
   FSaveHint := '';
   FSaveHintTok := -1;
-  FHeadDirty := fdsClean;
   FFootCache := '';
   FFootNote := '';
   FFootWidth := -1;
@@ -6174,7 +6156,8 @@ var
   LWrapCols, LColFrom, LColTo, LColOff: Integer;
   LCol: Integer;
   LHScroll: Boolean;
-  LHead, LNote, LPath, LExtNote: string;
+  LHead, LNote, LPath: string;
+  LHeadInput: TEditorHeaderInput;
   FOutlineCrumbNow: string;   { T6.3 L7b：本帧 breadcrumb（页头缓存键） }
   LView: TEditorVisualRow;
   LStickyView: TEditorVisualRow;
@@ -6304,51 +6287,29 @@ begin
     LColTo := FEd.ColOff + LBodyW;
   end;
   LPath := FEd.PathText;
-  LExtNote := '';
-  if FEd.ReadOnly then
-    LExtNote := EditorReadOnlyHeaderNote;
-  if FExternalChanged then
-  begin
-    if LExtNote <> '' then
-      LExtNote := LExtNote + ' · ';
-    LExtNote := LExtNote + kEditorExternalNote;
-  end;
-  if FFrameMultiActive then
-  begin
-    if LExtNote <> '' then
-      LExtNote := LExtNote + ' · ';
-    LExtNote := LExtNote + IntToStr(FEd.MultiCount) + ' 光标';
-  end;
   { T6.3 L7b：breadcrumb 由当前符号树与 caret 位置派生，进页头缓存键
-    （光标移动到别的符号内时页头必须重算，即使行列/宽高都没变）。 }
+    （光标移动到别的符号内时页头必须重算，即使行列/宽高都没变）。
+    T3.2 L8：重算判据与缓存本体由 TEditorHeaderCache 持有，页面只组装输入。 }
   FOutlineCrumbNow := BreadcrumbText;
-  if (FHeadPath <> LPath) or (FHeadDirty <> FEd.DirtyFlag) or
-    (FHeadCursorRow <> LCursorRow) or (FHeadLineCount <> LLineCount) or
-    (FHeadWidth <> LWidth) or (FHeadExt <> FExternalChanged) or
-    (FHeadReadOnly <> FEd.ReadOnly) or
-    (FHeadMulti <> FEd.MultiCount) or (FHeadWrap <> FEd.WrapOn) or
-    (FHeadScroll <> LHScroll) or (FHeadColOff <> FEd.ColOff) or
-    (FHeadCrumb <> FOutlineCrumbNow) or (FBuffers.Count > 1) then
-  begin
-    FHeadPath := LPath;
-    FHeadDirty := FEd.DirtyFlag;
-    FHeadCursorRow := LCursorRow;
-    FHeadLineCount := LLineCount;
-    FHeadWidth := LWidth;
-    FHeadExt := FExternalChanged;
-    FHeadReadOnly := FEd.ReadOnly;
-    FHeadMulti := FEd.MultiCount;
-    FHeadWrap := FEd.WrapOn;
-    FHeadScroll := LHScroll;
-    FHeadColOff := FEd.ColOff;
-    FHeadCrumb := FOutlineCrumbNow;
-    if FBuffers.Count > 1 then
-      FHeadCache := TabStripText(LWidth)
-    else
-      FHeadCache := EditorHeaderText(LPath, FEd.DirtyMark, LCursorRow,
-        LLineCount, LWidth, LExtNote, LColFrom, LColTo) + FHeadCrumb;
-  end;
-  LHead := FHeadCache;
+  LHeadInput.Path := LPath;
+  LHeadInput.DirtyFlag := FEd.DirtyFlag;
+  LHeadInput.DirtyMark := FEd.DirtyMark;
+  LHeadInput.CursorRow := LCursorRow;
+  LHeadInput.LineCount := LLineCount;
+  LHeadInput.Width := LWidth;
+  LHeadInput.ReadOnly := FEd.ReadOnly;
+  LHeadInput.ExternalChanged := FExternalChanged;
+  LHeadInput.MultiActive := FFrameMultiActive;
+  LHeadInput.MultiCount := FEd.MultiCount;
+  LHeadInput.Wrap := FEd.WrapOn;
+  LHeadInput.Scroll := LHScroll;
+  LHeadInput.ColOff := FEd.ColOff;
+  LHeadInput.ColFrom := LColFrom;
+  LHeadInput.ColTo := LColTo;
+  LHeadInput.Crumb := FOutlineCrumbNow;
+  if FBuffers.Count > 1 then
+    LHeadInput.TabStrip := TabStripText(LWidth);
+  LHead := FHead.Text(LHeadInput);
   case FEd.DirtyFlag of
     fdsSaveFailed: ABuf.SetString(ALayout.Side.X, ALayout.Side.Y, LHead,
       ThemeStyleErr(FTheme));

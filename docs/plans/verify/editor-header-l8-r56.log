@@ -1,0 +1,47 @@
+# R56 — T3.2 L8：页头缓存下沉
+
+2026-12-16 (+0800), task/r56-editor-header-20261216
+Base: c05c2b18
+Linux x86_64, FPC 3.3.1. Counts: passed / failed / skipped.
+
+## 问题
+
+`TEditorPageCtl.Render` 每帧都要决定页头文本是否需要重算。此前这段决策由页面
+持 12 个 `FHead*` 投影字段完成（`FHeadCache/FHeadPath/FHeadCursorRow/
+FHeadLineCount/FHeadWidth/FHeadDirty/FHeadExt/FHeadReadOnly/FHeadMulti/
+FHeadWrap/FHeadScroll/FHeadColOff/FHeadCrumb`），与绘制代码交织，是 T3.2
+「按状态所有权拆」剩下的组合层状态簇之一。
+
+## 改动
+
+新增 `src/code888.tui.editor.header.pas`：
+
+| 成员 | 职责 |
+|---|---|
+| `TEditorHeaderInput` | 一帧的页头输入记录（路径/脏标记/光标行/行数/宽度/只读/外部变更/多光标/wrap/列区间/偏移/breadcrumb/标签条） |
+| `TEditorHeaderCache.Text()` | 12 项缓存键比对，命中复用上帧文本，否则重算 |
+| `TEditorHeaderCache.Note()` | 尾注拼接单源（只读 → 外部变更 → 多光标，`kEditorHeaderNoteSep` 连接） |
+
+页面侧：删 12 个 `FHead*` 字段与初始化，改为一个 `FHead: TEditorHeaderCache`；
+`Render` 里组装 `LHeadInput` 后取回文本，绘制与样式选择仍留在页面。多缓冲
+（`Count > 1`）时页面给出标签条文本，缓存对其**每帧重算**——标签条反映其它
+缓冲区的脏状态，不适合按本页输入缓存。
+
+## 验证
+
+| 项 | 结果 |
+|---|---|
+| `test_editor` | **140/0/0** |
+| `test_complete` | **26/0/0** |
+| `check-editor-structure` | PASS，`session.editor` 6521→**6482L/257M**（-39 行，方法数不变），基线已同步收紧 |
+| `check-core` | 252 capabilities / 0 missing |
+| `check-modules` | PASS（allowlist body 已重建：edges 3770→3776） |
+| `docs-check` + `check-docs-truth` | PASS |
+
+## 减量与 DoD
+
+本刀 -39 行 / 0 方法。T3.2 的 DoD「≤800 行」仍未达：剩余主要是 `Render`
+（349 行/63 字段）、`KeyOp`（303 行/12 字段）、`PaintLine`（286 行/26 字段）
+三块强耦合绘制与键路代码，不属于「数据驱动的低耦合候选」，按既有结论不机械
+拆分。下一刀候选：`PaintLine` 的命中最优计算（`FFrameHitCurInRow` 段）与
+页脚状态行组装。
