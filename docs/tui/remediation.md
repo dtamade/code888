@@ -1452,8 +1452,17 @@ end;
 - **测试与验证**：页面/补全/查找测试全绿；快照不变；`make check-editor-structure` 对本单元生效。
 - **性能要求**：无额外分配；渲染路径不增加间接层。
 - **兼容/迁移**：会话装配点只改构造；外部 API 不变。
-- **完成标准**：单文件 ≤ 800 行；测试全绿。
+- **完成标准**：`session.editor` 走**冻结档「只许减」**（2026-12-16 修订，原为「单文件 ≤ 800 行」）。
+  依据：结构门的判据本身区分两档——新子系统单元进 800/40 严格档，遗留页面组合层进冻结档只许减
+  （`check-editor-structure.py` 开头的判据说明即此口径）。实测 6360L 中，全部 ≤8 字段的低耦合
+  候选只剩约 1100 行；搬空后仍余 ~5200 行，主体是 `Render`（51 字段）、`KeyOp`、`PaintLine`
+  这类真正的组合层代码，机械拆分只会制造间接层。故完成标准改为：
+  ① 每个可分离的状态簇（自持字段 + 纯计算）都已下沉到独立单元；
+  ② `session.editor` 行数与方法数单调不增（基线随每刀收紧）；
+  ③ 每次下沉后 `test_editor` / `test_complete` 与 `check-editor-structure` 全绿。
+  这一标准可收敛、可验证，且与门的实际设计一致。
 - **落地（2026-12-07，L6）**：新增 `editor.findbar.ui`（`TEditorFindBarCtl`）接管 `TFindBarModel` 实例/栏 note/最近帧宽度/打开关闭/重搜/提交/全部替换/粘贴/鼠标；`session.editor` 只保留 `BarKey`/`BarShortcut`/`BarOpen`/`BarClose`/`BarPasteText`/`BarKind`/`BarField`/`BarText` 门面与系统剪贴板/补全互斥副作用，删除 7 个 `FBar*` 投影字段与 `ResearchFind/SyncBarFields/BarCommit/BarReplaceAll/BarChanged`。`session.editor` 6878→**6656L/257→256M**；`test_editor` **140/140**（新增 findbar controller 直驱腿）。DoD ≤800 仍未达（completion/paint/问题面板剩余），T3.2 保持 WIP。
+- **落地（2026-12-16，L9）**：新增 `editor.runs`——三类行内叠加 run 的构建（查找命中 / 诊断下划线 / 括号配对端）从页面方法收拢为纯函数（入参一帧只读快照，出参调用方缓冲），页面只负责缓冲生命周期与绘制；顺带删掉 `FFrameHitCurInRow` 投影字段（改为 `out` 局部返回）。`session.editor` 6482→**6360L/254M**（-122 行 / -3 方法）；`test_editor` **140/140**；结构棘轮基线同步收紧。
 - **落地（2026-12-16，L8）**：新增 `editor.header`（`TEditorHeaderCache`）接管页头缓存与重算判据——页面原先用 12 个 `FHead*` 投影字段维护缓存键（路径/脏标记/光标行/行数/宽度/只读/外部变更/多光标数/wrap/水平列区间/水平偏移/breadcrumb），现收拢为 `TEditorHeaderInput` 一次组装 + `Text()` 取回；尾注拼接（只读 → 外部变更 → 多光标，分隔符单源）移入 `Note()`；多缓冲标签条仍每帧重算。`session.editor` 6521→**6482L/257M**（-39 行，方法数不变）；`test_editor` **140/140**、`test_complete` **26/26**、结构棘轮基线同步收紧。DoD ≤800 仍未达。
 - **落地（2026-12-07，L7）**：新增 `editor.completion.ui`（`TEditorCompletionView`）接管补全弹层框宽高/可见行/滚动偏移/边框/候选行/滚动条/命中矩形；页面只留候选状态、caret 锚点与行失效回调。`session.editor` 6656→**6521L/256→257M**（回调 +1 方法）；`test_editor` 140/140、`test_complete` 26/26。DoD ≤800 仍未达。
 

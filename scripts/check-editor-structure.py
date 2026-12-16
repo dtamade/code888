@@ -99,10 +99,14 @@ UNITS = [
 # `editor.header`（TEditorHeaderCache，含尾注拼接单源 Note）；页面只组装一次
 # 输入记录；-39 行 / 0 方法。
 # 基线同步到 6482L/257M，之后继续只许减。
+# 2026-12-16 T3.2 L9：三类行内叠加 run（查找命中 / 诊断下划线 / 括号配对端）
+# 的构建下沉 `editor.runs`（纯函数、输出到调用方缓冲），页面只传一帧快照；
+# 顺带删掉 `FFrameHitCurInRow` 投影字段（改为局部返回）。-122 行 / -3 方法。
+# 基线同步到 6360L/254M，之后继续只许减。
 FROZEN = {
     "src/code888.tui.session.editor.pas": {
-        "max_lines": 6482,
-        "max_methods": 257,
+        "max_lines": 6360,
+        "max_methods": 254,
     },
     # 审计 R999 L0#2：两个 >800 行的纯内核单元此前完全未被结构门覆盖。
     # 它们各自是单一职责决策单源（补全+参数提示 / 查找匹配），拆开会把

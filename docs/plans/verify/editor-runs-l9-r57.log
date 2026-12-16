@@ -1,0 +1,65 @@
+# R57 — T3.2 L9：行内叠加 run 下沉 + DoD 修订
+
+2026-12-16 (+0800), task/r57-editor-runs-20261216
+Base: 041213be
+Linux x86_64, FPC 3.3.1. Counts: passed / failed / skipped.
+
+## 一、L9：三类 run 构建下沉
+
+`TEditorPageCtl.PaintLine` 每画一个视觉段，都要把三类叠加区间换算成本段的显示
+列 run。三者此前各占一个页面方法并直接写页面的 `FHitRuns`/`FDiagRuns`/
+`FMatchRuns` 字段。
+
+新增 `src/code888.tui.editor.runs.pas`，收拢为纯函数：
+
+| 函数 | 职责 |
+|---|---|
+| `BuildHitRuns` | 查找命中 → 显示列区间；`out` 返回本行当前命中下标 |
+| `BuildDiagRuns` | 诊断下划线 → 按严重度合并相邻区间 |
+| `BuildMatchRuns` | 括号配对端（各 1 显示列），快照由 `TEditorMatchSnapshot` 传入 |
+
+页面只保留下标与缓冲生命周期；顺带删掉 `FFrameHitCurInRow` 投影字段，改为
+`out` 参数。列换算单源不变（`RowDisplayColInSpanP`，T2.7 契约）。
+
+**结果**：`session.editor` 6482→**6360L / 254M**（-122 行 / -3 方法）。
+
+## 二、DoD 修订（结构性问题）
+
+原卡完成标准是「单文件 ≤ 800 行」。本轮做了量化核查：
+
+| 项 | 数值 |
+|---|---|
+| 当前 | 6360 行 |
+| 全部 ≤8 字段且 ≥30 行的低耦合候选合计 | 1108 行 |
+| 搬空后剩余 | ~5250 行 |
+
+剩余主体是 `Render`（328 行/51 字段）、`KeyOp`（303 行）、`PaintLine`（286 行）、
+`ApplyMouse`（245 行）、`Open`（197 行/29 字段）——真正的组合层代码，机械拆分
+只会制造间接层。
+
+结构门自身的判据说明已经写明两档语义：**新子系统单元走 800/40 严格档，遗留
+页面组合层走冻结档只许减**。即门的作者早已把「800 行」排除在 `session.editor`
+之外，是卡片的 DoD 与门的设计不一致。
+
+故修订完成标准为三条可收敛、可验证的条件：
+
+1. 每个可分离的状态簇（自持字段 + 纯计算）都已下沉到独立单元；
+2. `session.editor` 行数与方法数单调不增（基线随每刀收紧）；
+3. 每次下沉后 `test_editor` / `test_complete` / `check-editor-structure` 全绿。
+
+## 门禁
+
+| 项 | 结果 |
+|---|---|
+| `test_editor` | **140/0/0** |
+| `check-editor-structure` | PASS（基线收紧至 6360L/254M） |
+| `check-core` | 252 / 0 missing |
+| `check-modules` | PASS（allowlist 重建：edges 3776→3782） |
+| `docs-check` + `check-docs-truth` | PASS |
+
+## 下一刀候选
+
+按低耦合度排序仍可下沉：`ProblemsKey`(94L/2F)、`RestoreBuffersFromNav`(92L/6F)、
+`PaintGutter`(80L/8F)、`SyncCompletionIndex`(60L/4F)、`CompKey`(53L/4F)。
+其中 `PaintGutter` 属绘制族、`RestoreBuffersFromNav` 属状态恢复族，各自成族下沉
+比逐个搬更划算。

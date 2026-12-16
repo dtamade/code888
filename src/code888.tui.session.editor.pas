@@ -56,6 +56,7 @@ uses
   code888.tui.editor.completion.ui,
   code888.tui.editor,
   code888.tui.editor.header,
+  code888.tui.editor.runs,
   code888.tui.editor.options,
   code888.tui.editor.buffers,
   code888.tui.editor.gutter,        { T3.2：gutter 几何/行号纯函数（自本单元下沉） }
@@ -361,7 +362,6 @@ type
       E3-T8 起命中以列区间进入行视图（参与行缓存键），不再行后叠加。 }
     FFrameHits: PEditorFindHit;
     FFrameHitCount, FFrameHitCur: Integer;
-    FFrameHitCurInRow: Integer;             { 当前命中在本行 run 集的下标（-1 无） }
     { E3-T8 行装饰层：配色（主题派生一次）+ 开关（env 单源，构造时读一次）
       + 帧内命中/括号匹配 run 复用池（行间只扩不缩）。 }
     FDecorStyle: TTuiRowDecorStyle;
@@ -456,17 +456,12 @@ type
     { E3-T8 命中/括号 run 构建（行视图整段单位）：命中按半开字节区间与本
       视觉段求交 → 绝对显示列区间（裁剪到可见列窗），当前命中给出 run 下标；
       括号匹配只画本行的配对端（各 1 列）。 }
-    function BuildHitRuns(AP: PAnsiChar; ALen, AStartByte, AByteFrom,
-      AByteTo, AColFrom, AColOff, ABodyW: Integer): Integer;
-    function BuildMatchRuns(ALine, ALen, AByteFrom, AByteTo, AColFrom,
-      AColOff, ABodyW: Integer; AP: PAnsiChar): Integer;
+    { T3.2 L9：三类行内叠加 run 的构建移入 code888.tui.editor.runs。 }
     { T6.2 L2 诊断：位置换算回调（IInputEditor 行表；store 只收回调）+
       本视觉段诊断下划线 run 构建（字节区间 → 绝对显示列区间）。 }
     function ResolveDiagPosition(ALine, ACharacter: Integer): Int64;
     { T6.4 L1：行内 UTF-16 列 → 字节（语义 token 换算用同一单源）。 }
     function SemanticColOf(ALine, AUtf16Col: Integer): Integer;
-    function BuildDiagRuns(AP: PAnsiChar; ALen, AStartByte, AByteFrom,
-      AByteTo, AColFrom, AColOff, ABodyW: Integer): Integer;
     { T6.2 L3 问题面板：模态键路（面板开时全吞）、选中跳转、F8 循环、
       绘制（模型快照 + view 纯绘制）。 }
     function ProblemsKey(const AEv: TKeyEvent;
@@ -5636,153 +5631,9 @@ end;
 { 命中 run 构建（本视觉段）：命中集按 Start 升序二分到首个可能相交者，顺序
   扫到段止；字节区间 → 绝对显示列区间（行内绝对列，行服务按 AColOff 裁剪），
   右缘裁到可见列窗。当前命中 → FFrameHitCur 在本行 run 集里的下标（无 = -1）。 }
-function TEditorPageCtl.BuildHitRuns(AP: PAnsiChar; ALen, AStartByte, AByteFrom,
-  AByteTo, AColFrom, AColOff, ABodyW: Integer): Integer;
-var
-  LI, LEnd, LFrom, LTo, LColFrom, LColTo, LMax, LNeed: Integer;
-  LHit: PEditorFindHit;
-  LCur: Integer;
-begin
-  Result := 0;
-  FFrameHitCurInRow := -1;
-  if (FFrameHitCount <= 0) or (ALen <= 0) or (AByteTo <= AByteFrom) then
-    Exit;
-  LEnd := AStartByte + ALen;
-  LMax := AColOff + ABodyW;
-  LCur := FFrameHitCur;
-  LI := EditorFindFirstIntersectP(FFrameHits, FFrameHitCount, AStartByte);
-  while LI < FFrameHitCount do
-  begin
-    LHit := FFrameHits + LI;
-    if LHit^.Start >= LEnd then
-      Break;
-    LFrom := LHit^.Start - AStartByte;
-    if LFrom < AByteFrom then
-      LFrom := AByteFrom;
-    LTo := LHit^.Start + LHit^.Len - AStartByte;
-    if LTo > AByteTo then
-      LTo := AByteTo;
-    if LTo > LFrom then
-    begin
-      { T2.7：命中列从视觉段起算（wrap 深段不再从行首重扫）。 }
-      LColFrom := RowDisplayColInSpanP(AP, ALen, AByteFrom, AByteTo, AColFrom,
-        LFrom);
-      LColTo := RowDisplayColInSpanP(AP, ALen, AByteFrom, AByteTo, AColFrom,
-        LTo);
-      if LColFrom < 0 then
-        LColFrom := 0;
-      if LColTo > LMax then
-        LColTo := LMax;
-      if LColTo > LColFrom then
-      begin
-        LNeed := Result + 1;
-        if System.Length(FHitRuns) < LNeed then
-          System.SetLength(FHitRuns, LNeed * 2);
-        FHitRuns[Result].ColFrom := LColFrom;
-        FHitRuns[Result].ColTo := LColTo;
-        if LI = LCur then
-          FFrameHitCurInRow := Result;
-        Inc(Result);
-      end;
-    end;
-    Inc(LI);
-  end;
-end;
-
-{ 括号匹配 run：只画本行配对端（各 1 显示列）；端点在视觉段外不画。 }
-function TEditorPageCtl.BuildMatchRuns(ALine, ALen, AByteFrom, AByteTo, AColFrom,
-  AColOff, ABodyW: Integer; AP: PAnsiChar): Integer;
-var
-  LOfs, LCol, LMax: Integer;
-  LCount: Integer;
-
-  procedure AddAt(AOfs: Integer);
-  var
-    LRun: Integer;
-  begin
-    if (AOfs < AByteFrom) or (AOfs >= AByteTo) or (AOfs < 0) or (AOfs >= ALen) then
-      Exit;
-    { T2.7：括号端列同样从视觉段起算。 }
-    LCol := RowDisplayColInSpanP(AP, ALen, AByteFrom, AByteTo, AColFrom, AOfs);
-    if (LCol + 1 <= AColOff) or (LCol >= LMax) then
-      Exit;
-    LRun := LCount + 1;
-    if System.Length(FMatchRuns) < LRun then
-      System.SetLength(FMatchRuns, 2);
-    FMatchRuns[LCount].ColFrom := LCol;
-    FMatchRuns[LCount].ColTo := LCol + 1;
-    Inc(LCount);
-  end;
-
-begin
-  LCount := 0;
-  LMax := AColOff + ABodyW;
-  if FFrameMatch then
-  begin
-    if ALine = FMatchOpenRow then
-      AddAt(FMatchOpenOfs);
-    if not ((FMatchCloseRow = FMatchOpenRow) and
-      (FMatchCloseOfs = FMatchOpenOfs)) and (ALine = FMatchCloseRow) then
-      AddAt(FMatchCloseOfs);
-  end;
-  Result := LCount;
-end;
-
 { T6.2 L2：本视觉段的诊断下划线 run。store 按行窗给绝对字节区间（已裁剪、
   零宽扩 1 字节、同严重度合并）；这里只做字节 → 绝对显示列（与选区/命中
   同一 `RowDisplayColInSpanP` 单源），同严重度相邻列区间再合并。 }
-function TEditorPageCtl.BuildDiagRuns(AP: PAnsiChar; ALen, AStartByte,
-  AByteFrom, AByteTo, AColFrom, AColOff, ABodyW: Integer): Integer;
-var
-  LSpans, LI, LFrom, LTo, LColFrom, LColTo: Integer;
-  LSeverity: Byte;
-begin
-  Result := 0;
-  if (FDiagUri = '') or (FDiag = nil) or (ALen <= 0) then
-    Exit;
-  if (AByteTo <= AByteFrom) or (ABodyW <= 0) then
-    Exit;
-  LSpans := FDiag.LineSpansInto(FDiagUri, AStartByte,
-    AStartByte + ALen, FDiagSpans);
-  if LSpans <= 0 then
-    Exit;
-  for LI := 0 to LSpans - 1 do
-  begin
-    LFrom := Integer(FDiagSpans[LI].StartByte - AStartByte);
-    LTo := Integer(FDiagSpans[LI].EndByte - AStartByte);
-    if LFrom < 0 then
-      LFrom := 0;
-    if LTo > ALen then
-      LTo := ALen;
-    if LTo <= LFrom then
-      Continue;
-    { 与行服务同域：从视觉段起算的绝对显示列（续行不重扫行首）。 }
-    LColFrom := RowDisplayColInSpanP(AP, ALen, AByteFrom, AByteTo,
-      AColFrom, LFrom);
-    LColTo := RowDisplayColInSpanP(AP, ALen, AByteFrom, AByteTo,
-      AColFrom, LTo);
-    if (LColTo <= LColFrom) or (LColFrom >= AColOff + ABodyW) or
-      (LColTo <= AColOff) then
-      Continue;
-    LSeverity := Byte(Ord(FDiagSpans[LI].Severity));
-    if (Result > 0) and (FDiagRuns[Result - 1].Severity = LSeverity) and
-      (LColFrom <= FDiagRuns[Result - 1].ColTo) then
-    begin
-      if LColTo > FDiagRuns[Result - 1].ColTo then
-        FDiagRuns[Result - 1].ColTo := LColTo;
-    end
-    else
-    begin
-      if System.Length(FDiagRuns) <= Result then
-        System.SetLength(FDiagRuns, Result + 8);
-      FDiagRuns[Result].ColFrom := LColFrom;
-      FDiagRuns[Result].ColTo := LColTo;
-      FDiagRuns[Result].Severity := LSeverity;
-      Inc(Result);
-    end;
-  end;
-end;
-
 procedure TEditorPageCtl.PaintInlayOverlay(ABuf: TBuffer; ARow, ABodyX,
   ABodyW, ALine: Integer; const AView: TEditorVisualRow);
 var
@@ -5830,6 +5681,9 @@ var
   LRunN, LI, LSelStart, LSelEnd, LFrom, LTo, LCaretLocal: Integer;
   LGR: TGraphemeResult;
   LSkip: Integer;
+  { T3.2 L9：run 构建的帧输入与结果。 }
+  LHitCur, LDiagSpans: Integer;
+  LMatchSnap: TEditorMatchSnapshot;
 begin
   { 行体零拷贝视图（`editor` 行首表区间；渲染期无编辑，视图有效）——
     F19：热路径零字符串分配。 }
@@ -6005,18 +5859,29 @@ begin
     Include(LRow.Decor, rdWhitespace);
   if LRow.Lang = lgFenceLine then
     Include(LRow.Decor, rdFence);
+  { T3.2 L9：三类 run 的构建在 code888.tui.editor.runs（纯计算）。页面仍
+    拥有缓冲与其生命周期；本段只把一帧快照传进去、把结果挂到行记录上。 }
+  if System.Length(FHitRuns) < FFrameHitCount then
+    System.SetLength(FHitRuns, FFrameHitCount);
   LRow.HitCount := BuildHitRuns(LP, LLen, AStartByte, LRow.ByteFrom,
-    LRow.ByteTo, LRow.MapCol, AColOff, LBodyW);
+    LRow.ByteTo, LRow.MapCol, AColOff, LBodyW,
+    PEditorFindHit(FFrameHits), FFrameHitCount, FFrameHitCur,
+    FHitRuns, LHitCur);
+  LRow.HitCur := LHitCur;
   if LRow.HitCount > 0 then
   begin
     LRow.HitRuns := @FHitRuns[0];
-    LRow.HitCur := FFrameHitCurInRow;
     Include(LRow.Decor, rdHit);
-  end
-  else
-    LRow.HitCur := -1;
+  end;
+  LMatchSnap.Has := FFrameMatch;
+  LMatchSnap.OpenRow := FMatchOpenRow;
+  LMatchSnap.OpenOfs := FMatchOpenOfs;
+  LMatchSnap.CloseRow := FMatchCloseRow;
+  LMatchSnap.CloseOfs := FMatchCloseOfs;
+  if System.Length(FMatchRuns) < 2 then
+    System.SetLength(FMatchRuns, 2);
   LRow.MatchCount := BuildMatchRuns(ALine, LLen, LRow.ByteFrom, LRow.ByteTo,
-    LRow.MapCol, AColOff, LBodyW, LP);
+    LRow.MapCol, AColOff, LBodyW, LP, LMatchSnap, FMatchRuns);
   if LRow.MatchCount > 0 then
   begin
     LRow.MatchRuns := @FMatchRuns[0];
@@ -6024,8 +5889,21 @@ begin
   end;
   { T6.2 L2：诊断下划线以列 run 进入行缓存键（发布/清除/编辑只失效受影响
     行；不做行后叠画）。 }
-  LRow.DiagCount := BuildDiagRuns(LP, LLen, AStartByte, LRow.ByteFrom,
-    LRow.ByteTo, LRow.MapCol, AColOff, LBodyW);
+  if (FDiagUri <> '') and (FDiag <> nil) then
+    LDiagSpans := FDiag.LineSpansInto(FDiagUri, AStartByte,
+      AStartByte + LLen, FDiagSpans)
+  else
+    LDiagSpans := 0;
+  LRow.DiagCount := 0;
+  if LDiagSpans > 0 then
+  begin
+    { 输出缓冲按 span 数预留：纯函数不分配，容量不足时按条数截断。 }
+    if System.Length(FDiagRuns) < LDiagSpans then
+      System.SetLength(FDiagRuns, LDiagSpans);
+    BuildDiagRuns(LP, LLen, AStartByte, LRow.ByteFrom,
+      LRow.ByteTo, LRow.MapCol, AColOff, LBodyW,
+      FDiagSpans, FDiagRuns, LRow.DiagCount);
+  end;
   if LRow.DiagCount > 0 then
   begin
     LRow.DiagRuns := @FDiagRuns[0];
