@@ -19778,3 +19778,19 @@
   - 门禁：`make BUILD=build/r51-gate check-core check-modules docs-check check-docs-truth` RC=0（252 capabilities / 0 missing；闭包 20/0/0；docs links OK）。
 - 结论：R48/R49 封存在 Make 路径上有效覆盖；唯一绕过封存的是「Make 判定目标已最新」的复用，属预期增量边界。生产代码零改动。
 - 下一步：ROADMAP「下一刀」——目标过期但未声明依赖被改写、以及 core 状态两次采样间来回变化，各自先写失败优先用例。
+
+## R52 — nextPas/core D 组逐项裁决（合入 1 / 收口 24）
+
+- 时间：2026-12-16 13:40 至 2026-12-16 14:30（+0800）。
+- 目标：对 D 组 25 条候选逐项裁决；标准是「有确定性证据显示相对当前 main 净收益且无回归」才合入，不满足的当场归档收口。
+- 改动：
+  - 合入 `task/r15-http-peer-close-20261211`（重放到 main，冲突 `h1.writer.pas` 双方新增成员保留）→ core main `e3c0966b7e`；新增 `http.impl.h1.peerclose.pas`（135 行）+ 8 条 peer-close 用例 + 结构检查。
+  - 收口 `rd3-tls-tryread`/`rd4-imap-batch-flags`（`test_http_https_smoke` 重放 2/1/0 vs main 3/0/0，定位到 core 自身 TLS pool 探活缺陷，见 findings）；`task/r14-core-http`（作者自述无收益）。
+  - 其余 21 条经 `git cherry` 判定：11 条落地的在 `landing/r15-core-combined`（已归档）、3 条是同一组 rebase 重写、8 条是快照分支、compiler 线只落 `compiler/`。全部归档到 `archive/d-2026{r15,r16,compiler,exit888}` 四个引用后删分支。
+  - nextPas/core 工作树从主树 + compiler-remediation 收敛为**仅主树**；分支只剩 main + 4 archive + 5 snapshot + `task/compiler-remediation`。
+- 验证：
+  - peer-close（重放后）：`make -C core/tests/nextpas.core.http -C test_http_server test` **169/0/0**（8 条 peer-close 全绿，含 4 条 "default backend" 真实套接字用例）；HTTP 模块 51 套件全绿 RC=0；`check_http_structure.sh` PASS；`test_http_source_contracts` 收敛门禁 15 项通过。
+  - rd3（重放后）：`test_http_https_smoke` **2/1/0**（`accepts=1` 期望，actual 30）；main 同套件 **3/0/0**。
+  - nextPas `main` 工作树干净（`status --porcelain` 空）、`fsck --connectivity-only` 无可达性错误、`git bundle verify` 通过（311 MB 全引用包）。
+- 结论：core 主线新增一处可验证的 contract 增强；24 条候选全部裁决完毕，无悬空分支。未修项（TLS idle-pool 探活）已定位到具体函数与调用方，写入 findings 作为下一轮第一口。
+- 下一步：ROADMAP「下一刀」——core TLS idle-pool 探活失败优先修复。

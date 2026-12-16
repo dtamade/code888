@@ -6,6 +6,39 @@
 
 ---
 
+## 2026-12-16 R52 — nextPas/core 的 D 组逐项裁决（合入 1 / 收口 24）
+
+判定标准：**有确定性证据显示"相对当前 main 存在净收益且无回归"才合入**；不满足的当场收口（归档 + 删分支），不留悬空候选。
+
+| 候选 | 判定 | 证据 |
+|---|---|---|
+| **`task/r15-http-peer-close`** | **合入 `e3c0966b7e`** | 重放到 main 仅 `h1.writer.pas` 一处冲突（双方各自新增成员，合并后保留）；`test_http_server` **169/0/0**（8 条 peer-close 新用例全绿）、HTTP 模块 51 套件全绿、`check_http_structure.sh` PASS；`Landing` 分支删除 |
+| `rd3-tls-tryread` + `rd4-imap-batch-flags` | **收口** | 重放无冲突，但 `test_http_https_smoke::keep-alive reuses one TLS connection` **main 3/0/0 vs 重放 2/1/0**（accepts 期望 1、实际 30）。定位：TLS 的 pool 探活把密文当应用数据（见下「遗留 1」），是 core 自身缺陷而非 rd3 引入；但 rd3 未修它，不能算"满足门禁"。两处改动混在一起无法区分责任，逐字节回退后收口 |
+| `task/r14-core-http`（inline 优化） | 收口 | 作者自述 "no measurable end-to-end gain, experiment, not a landing candidate"，且改动未触及行为；不引入无收益 commit |
+| `task/compiler-remediation` | 收口（仅归档） | 11 个提交全部落在 `compiler/` + `tests/compiler`，验收标准是 L3 pass 计数而非 core 模块测试；并入 core main 会破坏主线可追溯性。其 **6 条 pass 新用例（unsigned_literal_mul / pointer_param_index / 等）独立于 core 侧能力**，但需要 `make rebuild-compiler` + 全量 L3 才能证明，超出本轮 |
+| compiler-generic-*（5 条） | 收口 | 3 条 `landing/*` 与 2 条 `task/*` 经 `git cherry` 证实同源（只差落地时间戳），各 2 提交；`receiver-replay` 是 `receiver` 在新 main 上的重放版本；未满足 `check-core` 前提（编译器自举）—— 先冻结 |
+| r15 其余 9 条 task | 收口（归档） | 6 条经 `git cherry` 证实 0 个未落地提交（已被 `landing/r15-core-combined` 或 main 收录）；3 个"看似独立"的（hash-integer/swiss-write-tail/interface-swap）实为**同一组 rebase 重写**（相同的 5 个提交内容，只是父链不同）。`landing/r15-core-combined` 的 11 个提交是整线唯一真实补丁集，已归档 |
+| r16 系列 5 条 + exit888 3 条 | 收口（归档） | 都是"分支指向 main、改动只在快照"的形态（各 1 个 unlanded commit = 快照提交本身）；本质是"未完成的活"而非候选补丁，保留在归档引用里 |
+
+**归档结构（4 条 `archive/d-2026*` 引用，均可用 `git bundle` 还原）：**
+
+| archive ref | 对应最初的分支集合 | 未落地提交 |
+|---|---|---|
+| `archive/d-2026r15` | r15-core-combined + 9 task | 11（整线补丁） |
+| `archive/d-2026r16` | r16-stream/http/idle/timer/alloc | 5 快照 |
+| `archive/d-2026compiler` | compiler-remediation + 4 generic | 11 + 4 |
+| `archive/d-2026exit888` | exit888-db/event/yaml | 3 快照 |
+
+**最终 nextPas/core 状态：** `main` = `e3c0966b7e`（含 peer-close），1 个 worktree，分支只剩 `main` + 4 条 archive + 5 条 snapshot + `task/compiler-remediation`（唯一保留的活跃工作线）。
+
+**遗留（下一轮，按优先级）：**
+
+1. **TLS idle-pool 探活（P0，已定位，未修）**：`core/src/nextpas.core.http.impl.tls.stream.pas` 的 `TTlsTcpStream.TryRead` 把 pool 的 borrow-time 探活交给 `InnerRuntime.TryRead`（底层 TCP）。**底层读到的是密文**，只要有 TLS 记录在途就返回 `tsiorOk`，调用方 `core/src/nextpas.core.http.impl.h1.pool.pas:245` 据此判定「对端有数据 → 丢弃连接」，keep-alive 因此每请求重连。
+   实测：rd3 候选分支上 `test_http_https_smoke::H1 HTTPS keep-alive … (accepts=1)` 报 `actual: 30`；main 是 3/0/0。**我最初把它归因于 rd3 的改动是错误的**——rd3 只改 `TryRead/TryWrite` 的返回码映射，`InnerRuntime` 委托在 main 上一直存在，所以这是 core 自身的潜在缺陷（只是 rd3 重放把它暴露出来）。已在 `findings` 中标注「待独立定位」，不混进 rd3 的判定。
+   修法需要 TLS 层提供「已解密待读字节数」的探针（`TSSLStream` 目前没有 `Peek`/`Pending` API），不能简单改成读一次再塞回去（会消费应用数据）。这是下一轮的第一口。
+2. **compiler-remediation 的 6 条新用例**：需 `make rebuild-compiler` 后在 `tests/compiler/pass` 独立跑 L3 计数，不依赖 core 合并。
+3. **archive 引用去留**：确认无需回退后删 `archive/*`、`snapshot/*`、`backup/*`，core 就只剩 `main`。
+
 ## 2026-12-16 R51 — Make 文件目标的时间戳边界（假设被证伪）
 
 - 原假设（R49 遗留，R50 的「下一刀」）：Make 的文件目标按时间戳复用，保留 mtime 的应用源码改写会在编译期漏检。
