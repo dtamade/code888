@@ -1,0 +1,63 @@
+# R51 — Make 文件目标的时间戳边界
+
+2026-12-16 (+0800), task/r51-make-timestamp-boundary-20261216
+Base: be018392 (R50, origin/main)
+Linux x86_64, GNU Make 4.4.1, FPC 3.3.1. Counts: passed / failed / skipped.
+All source mutations used disposable Makefile fixtures. No production code changed.
+
+## Question
+
+R49 closed by leaving one boundary open: "Make 直接复用文件目标时仍依据先决条件和时间戳".
+Does an application source rewrite that preserves mtime slip past the seal on a Make-driven build?
+
+## Probe 1 — external plain-make reproduction
+
+`probes/probe_make_timestamp_bypass.py` builds a disposable copy of the shipped Makefile with an
+observable compile facade. Entry changed `V = 1` to `V = 2` with the original mtime restored
+after the first link.
+
+- First make: 1 facade call, rc=0.
+- Second make: **1 facade call, rc=0** — the facade, and therefore the seal, was reached.
+- Verdict: REBUILT, not STALE. The hypothesis "Make reuses the stale binary" was falsified.
+- Reason: `$(CORE_STATE_STAMP)` depends on `FORCE_CORE_STATE`, so the stamp is touched on every
+  request; binary targets list it as a prerequisite and are therefore always considered out of date,
+  leaving the reuse decision to `compile-pas.sh` fingerprints.
+
+## Probe 2 — warm reuse
+
+`probes/probe_make_warm_reuse.py`, three consecutive makes with an unchanged tree:
+facade calls 1 → 2 → 1. The third request reached the facade again (and, in production, returns
+`SKIP` there). Make's timestamp fast path does not short-circuit the facade for these targets.
+
+## Failure-first regression
+
+`ClosureAdmissionTests.test_make_link_race_on_warm_target_rejects_and_recovers`
+(`tests/tooling/test_closure_admission.py`) drives the real Makefile with an FPC wrapper that
+rewrites the entry (restoring mtime) after a successful link.
+
+python3 tests/tooling/test_closure_admission.py -v \
+  ClosureAdmissionTests.test_make_link_race_on_warm_target_rejects_and_recovers
+
+- Against the current tree: **1/0/0**. The raced link returns non-zero with
+  `application inputs changed during compilation`, no binary is published, the retry prints 2,
+  and an unchanged third request neither links nor reaches the facade for the binary target.
+- Negative control (seal call replaced with `true` in `compile-pas.sh`, then restored):
+  **0/1/0** — `Make published a raced link` (`raced.returncode == 0`). The test is not vacuous.
+- Full suite after restoring the script: **20/0/0** (`python3 tests/tooling/test_closure_admission.py`).
+
+## Gates
+
+make BUILD=$PWD/build/r51-gate NEXTPAS_CORE=~/projects/nextPas/core \
+  check-core check-modules docs-check check-docs-truth
+
+- `check-core`: 252 checked, 0 missing.
+- `check-modules`: PASS (uses graph 6/0/0, closure admission 20/0/0 including the new case).
+- `docs-check` + `check-docs-truth`: PASS (120 relative links, docs links OK).
+
+## Conclusion
+
+The R49 boundary is narrower than recorded: for Make-driven builds the seal is reached on every
+request, and a link-time rewrite with a preserved mtime is rejected with zero publication.
+The only reuse that bypasses the seal is a file target Make considers up to date, which is the
+designed incremental behaviour (`$(BUILD)/.core-state` forces the stamp, not the source list).
+Docs `docs/testing.md` §7 were updated accordingly.

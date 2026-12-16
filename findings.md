@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-12-16 R51 — Make 文件目标的时间戳边界（假设被证伪）
+
+- 原假设（R49 遗留，R50 的「下一刀」）：Make 的文件目标按时间戳复用，保留 mtime 的应用源码改写会在编译期漏检。
+- 反证 1（外部 plain make，`probes/probe_make_timestamp_bypass.py`）：首次链接后把入口改成 `V = 2` 并恢复 mtime，下一次 make **仍调用了门面**（facade calls 1，REBUILT）。原因：`$(CORE_STATE_STAMP)` 依赖 `FORCE_CORE_STATE`，每次请求都会刷新戳，二进制目标的先决条件因此总是「更新」。
+- 反证 2（`probes/probe_make_warm_reuse.py`）：树不变连跑三次，到达门面的次数为 1 → 2 → 1，即第三次请求仍进入门面（生产环境在那里返回 `SKIP`），Make 的时间戳快径没有短路门面。
+- 回归固化：`test_make_link_race_on_warm_target_rejects_and_recovers` 用真实 Makefile + 链接后改写入口（恢复 mtime）的 FPC 环绕器断言「非零退出 + `application inputs changed` + 零发布 + 重试打印 2 + 稳定输入不再链接」。全量 20/0/0。
+- 负向对照：把 `compile-pas.sh` 的 `fingerprint --seal "$@"` 替换为 `true` 后用例变红（`Make published a raced link`），随后逐字节恢复。断言非恒真。
+- 结论：R48/R49 的封存覆盖了 Make 路径；真正绕过封存的只有 Make 判定「目标已最新」时的复用，那是增量设计的预期边界，不是缺陷。`docs/testing.md` §7 已据此收窄表述。
+- 下一处待验证边界：目标过期但**未声明**的入口外依赖被改写；以及 core 状态在两次采样之间来回变化。两者都要先写失败优先用例。
+
 ## 2026-12-16 全仓 worktree / 分支收口
 
 ### 结论

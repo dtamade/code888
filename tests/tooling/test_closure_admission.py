@@ -324,6 +324,69 @@ if first and os.environ['FIXTURE_EDIT']:
         self.assertEqual(rebuilt.returncode, 0, rebuilt.stderr)
         self.assert_core_fixture_output(binary, '2')
 
+    def make_link_race(self, core, source, path):
+        """FPC wrapper that rewrites `path` (restoring mtime) after a successful link.
+
+        Unlike recording_fpc this keeps the value check on the program, so a stale
+        reuse is observable in the binary rather than only in the link count.
+        """
+        real_fpc = shutil.which('fpc')
+        self.assertIsNotNone(real_fpc)
+        wrapper = self.root / 'compiler' / 'fpc'
+        wrapper.parent.mkdir()
+        counter = self.root / 'link-count'
+        wrapper.write_text(r'''#!/usr/bin/env python3
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+args = sys.argv[1:]
+fpc = os.environ['FIXTURE_FPC']
+if '-iV' in args:
+    os.execv(fpc, [fpc, *args])
+subprocess.run([fpc, *args], check=True)
+counter = Path(os.environ['FIXTURE_COUNTER'])
+with counter.open('a') as stream:
+    stream.write('link\n')
+if counter.read_text().count('link') == 1 and os.environ['FIXTURE_EDIT']:
+    path = Path(os.environ['FIXTURE_EDIT'])
+    old = path.stat()
+    path.write_text(path.read_text().replace(' = 1;', ' = 2;'))
+    os.utime(path, ns=(old.st_atime_ns, old.st_mtime_ns))
+''')
+        wrapper.chmod(0o755)
+        return dict(self.make_env(), PATH=str(wrapper.parent) + os.pathsep + os.environ['PATH'],
+                    NEXTPAS_CORE=str(core), FIXTURE_FPC=real_fpc,
+                    FIXTURE_COUNTER=str(counter), FIXTURE_EDIT=str(path)), counter
+
+    def test_make_link_race_on_warm_target_rejects_and_recovers(self):
+        """A same-mtime rewrite during a Make-driven link must not yield a stale binary.
+
+        The probe under test: with core stable, make links a program, an FPC wrapper
+        then rewrites the entry (restoring mtime) before make exits. If Make's file
+        target were satisfied at that instant, the next make could reuse the old
+        binary; the seal must reject the raced link and recovery must print the new value.
+        """
+        _, core, _, _, source, binary, target = self.core_source_fixture()
+        source.write_text('program app_revision; const AppRevision = 1; '
+                          'begin WriteLn(AppRevision); end.\n')
+        env, counter = self.make_link_race(core, source, source)
+        raced = self.make(target, env)
+        self.assertIn('AppRevision = 2;', source.read_text())
+        self.assertNotEqual(raced.returncode, 0, 'Make published a raced link')
+        self.assertIn('application inputs changed', raced.stderr)
+        self.assertFalse(binary.exists(), 'rejected link must not publish a binary')
+        recovered = self.make(target, dict(env, FIXTURE_EDIT=''))
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        self.assert_core_fixture_output(binary, '2')
+        self.assertEqual(counter.read_text().count('link'), 2)
+        stable = self.make(target, dict(env, FIXTURE_EDIT=''))
+        self.assertEqual(stable.returncode, 0, stable.stderr)
+        self.assertEqual(stable.stdout, '', 'unchanged inputs reuse the binary without a link')
+        self.assertEqual(counter.read_text().count('link'), 2, 'stable reuse must not re-link')
+        self.assert_core_fixture_output(binary, '2')
+
     def test_core_commit_during_compile_rejects_seal_and_recovers(self):
         repo, core, unit, _, _, binary, target = self.core_source_fixture()
         subprocess.run(['git', 'add', str(unit)], cwd=repo, check=True)

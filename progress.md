@@ -19765,3 +19765,16 @@
   - `git bundle verify keep/nextpas-refs-20261216.bundle` 通过，记录完整历史。
 - 结论：code888 单树单分支且与 origin 同步；nextPas/core 只剩 1 个主工作树 + 25 条 D 组分支。未落地工作全部可回溯。
 - 下一步：code888 推进 ROADMAP「下一刀」候选（Make 文件目标按时间戳复用的边界验证）；nextPas 的 D 组待逐项裁决，core 本地 main 的 2 个未推送提交需单独授权。
+
+## R51 — Make 文件目标的时间戳边界（假设证伪 + 回归固化）
+
+- 时间：2026-12-16 13:00 至 2026-12-16 13:35（+0800）。
+- 目标：验证 R49 遗留的「Make 按时间戳复用会漏检保留 mtime 的改写」是否成立；成立则修，不成立则用回归用例钉住真实行为。
+- 改动：`tests/tooling/test_closure_admission.py` 新增 `make_link_race` 环绕器与 `test_make_link_race_on_warm_target_rejects_and_recovers`；`probes/probe_make_timestamp_bypass.py`、`probes/probe_make_warm_reuse.py` 为两个只读探针；`docs/testing.md` §7「失败处理」「回归与恢复」据实测收窄表述；`docs/plans/ROADMAP.md` 当前轮/最近 5 刀/下一刀同步；`findings.md` 追加本轮结论。
+- 验证：
+  - plain make 探针：改写入口并恢复 mtime 后第二次 make 仍 `REBUILT`（facade calls 1），**假设不成立**；warm 探针三次请求到达门面 1→2→1。
+  - 新用例：`1/0/0`；全量 `python3 tests/tooling/test_closure_admission.py` **20/0/0**（105.8s）。
+  - 负向对照：`fingerprint --seal` 换成 `true` 后新用例 **0/1/0**（`Make published a raced link`），脚本逐字节恢复（`git diff` 为空）。
+  - 门禁：`make BUILD=build/r51-gate check-core check-modules docs-check check-docs-truth` RC=0（252 capabilities / 0 missing；闭包 20/0/0；docs links OK）。
+- 结论：R48/R49 封存在 Make 路径上有效覆盖；唯一绕过封存的是「Make 判定目标已最新」的复用，属预期增量边界。生产代码零改动。
+- 下一步：ROADMAP「下一刀」——目标过期但未声明依赖被改写、以及 core 状态两次采样间来回变化，各自先写失败优先用例。
