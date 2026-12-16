@@ -13,7 +13,7 @@
 | 候选 | 判定 | 证据 |
 |---|---|---|
 | **`task/r15-http-peer-close`** | **合入 `e3c0966b7e`** | 重放到 main 仅 `h1.writer.pas` 一处冲突（双方各自新增成员，合并后保留）；`test_http_server` **169/0/0**（8 条 peer-close 新用例全绿）、HTTP 模块 51 套件全绿、`check_http_structure.sh` PASS；`Landing` 分支删除 |
-| `rd3-tls-tryread` + `rd4-imap-batch-flags` | **收口** | 重放无冲突，但 `test_http_https_smoke::keep-alive reuses one TLS connection` **main 3/0/0 vs 重放 2/1/0**（accepts 期望 1、实际 30）。定位：TLS 的 pool 探活把密文当应用数据（见下「遗留 1」），是 core 自身缺陷而非 rd3 引入；但 rd3 未修它，不能算"满足门禁"。两处改动混在一起无法区分责任，逐字节回退后收口 |
+| `rd3-tls-tryread` + `rd4-imap-batch-flags` | **收口** | 重放无冲突，但 `test_http_https_smoke::keep-alive reuses one TLS connection` **main 3/0/0 vs 重放 2/1/0**（accepts 期望 1、实际 30）。**归因随后被推翻**（见「遗留 1」）：R53 用可重复 A/B 对照证明「TLS 探活读密文」不是缺陷，我据此写的补丁本身才是错的。rd3 重放失败的具体触发条件仍未定位，但它没有满足门禁，逐字节回退后收口是正确的 |
 | `task/r14-core-http`（inline 优化） | 收口 | 作者自述 "no measurable end-to-end gain, experiment, not a landing candidate"，且改动未触及行为；不引入无收益 commit |
 | `task/compiler-remediation` | 收口（仅归档） | 11 个提交全部落在 `compiler/` + `tests/compiler`，验收标准是 L3 pass 计数而非 core 模块测试；并入 core main 会破坏主线可追溯性。其 **6 条 pass 新用例（unsigned_literal_mul / pointer_param_index / 等）独立于 core 侧能力**，但需要 `make rebuild-compiler` + 全量 L3 才能证明，超出本轮 |
 | compiler-generic-*（5 条） | 收口 | 3 条 `landing/*` 与 2 条 `task/*` 经 `git cherry` 证实同源（只差落地时间戳），各 2 提交；`receiver-replay` 是 `receiver` 在新 main 上的重放版本；未满足 `check-core` 前提（编译器自举）—— 先冻结 |
