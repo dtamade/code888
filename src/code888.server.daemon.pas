@@ -41,6 +41,8 @@ uses
   code888.server.transport,
   code888.server.diag,
   code888.server.http,
+  code888.server.tls,
+  nextpas.core.tls.base,
   code888.server.lifecycle,
   code888.server.relay,
   nextpas.core.thread.intf,
@@ -141,6 +143,13 @@ procedure SetConnMaxWorkers(AMax: Integer);
   TAgentServer.EnsureProvider → ResolveNamedProvider 解析，坏名/缺密钥
   fail-closed 点名（与 analyze --provider 同语义）。 }
 procedure SetDaemonProviderName(const AName: string);
+
+{** @desc 启用/关闭 daemon 的 TLS 面。AHome 用于定位持久化自签证书
+    （<home>/tls/）。启用后连接在协议分流前先完成 TLS 握手。
+    ACommonName 为证书 CN；AError 非空表示启用失败（调用方应拒绝启动而不是
+    静默回退明文）。 }
+function EnableDaemonTls(const AHome, ACommonName: string;
+  out AError: string): Boolean;
 { C6：turn 执行池上限注入（与连接/帧分发池分离；0=单源帽
   CODE888_TURN_POOL_CAP（D 章 T2，与 sched TurnCaps.MaxRunning 同源）；
   正值覆盖；负值归零；
@@ -551,6 +560,11 @@ var
     ResolveNamedProvider fail-closed，不在此判。 }
   GDaemonProviderName: string = '';
 
+{ 远程面 R03：daemon TLS 面。启用后每个连接在 sniff/分流前先握手；上下文
+  进程级单值，启动期一次写入、连接期只读（与 GDaemonProviderName 同形）。
+  nil = 未启用（旧行为逐字节不变）。 }
+  GDaemonTlsContext: ISSLContext = nil;
+
 { T4 进程池注册表（daemon 三池建池单源；与 runtime TeamPoolRegistry 同形，
   server 侧独立实例：daemon 生命周期与 runtime 团队不同，不共表。
   注册表对象生命周期 = 进程（GServerPoolReg 单例）；条目生命周期 = 段
@@ -713,6 +727,25 @@ end;
 procedure SetDaemonProviderName(const AName: string);
 begin
   GDaemonProviderName := AName;
+end;
+
+function EnableDaemonTls(const AHome, ACommonName: string;
+  out AError: string): Boolean;
+var
+  LMat: TServerTlsMaterial;
+begin
+  Result := False;
+  AError := '';
+  GDaemonTlsContext := nil;
+  if not EnsureServerTlsMaterial(AHome, ACommonName, LMat, AError) then
+    Exit;
+  GDaemonTlsContext := ServerTlsContext(LMat);
+  if GDaemonTlsContext = nil then
+  begin
+    AError := 'server tls: cannot build server context from ' + ServerTlsDir(AHome);
+    Exit;
+  end;
+  Result := True;
 end;
 
 { C6：turn 执行池上限注入（0=单源帽；门测设小值复现「长 turn 堵死读帧」） }
@@ -1877,10 +1910,21 @@ procedure ServeConnDirect(AData: Pointer);
 var
   LArgs: PTConnArgs;
   LRouter: ICode888HttpHandler;
+  LTls: ITcpStream;
   LSniff: string;
 begin
   LArgs := PTConnArgs(AData);
   try
+    { 远程面 R03：启用 TLS 时先握手，之后的分流与帧处理全部在明文视图上进行，
+      与未启用时逐字节同路径。握手失败即关闭连接——不回退明文（否则远程面
+      会静默降级）。 }
+    if GDaemonTlsContext <> nil then
+    begin
+      LTls := WrapTlsServer(LArgs^.Conn, GDaemonTlsContext);
+      if LTls = nil then
+        Exit;
+      LArgs^.Conn := LTls;
+    end;
     { M14: 同端口 sniff——HTTP 走 server.http 桥接同连接服务（复用连接线程，
       无新线程）；余下走 LSP 帧。 }
     if (LArgs^.HttpRouter <> nil) and ConnSniffHttp(LArgs^.Conn, LSniff) then

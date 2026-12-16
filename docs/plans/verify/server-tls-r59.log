@@ -1,0 +1,79 @@
+# R59 — 0.3.0 远程面首件：服务端 TLS
+
+2026-12-16 (+0800), task/r59-server-tls-20261216
+Base: 4b662dc2 · core 依赖 `71c7019e30`
+Linux x86_64, FPC 3.3.1. Counts: passed / failed / skipped.
+
+## 为什么做这个
+
+`docs/remediation.md` §0.1 第 3 条把远程面的缺口写得很具体：**缺 HTTP server
+TLS 接线、设备 token 持久化/吊销、远程 PWA 认证、跨端恢复**。四项里 TLS 是最
+基础的一件——没有它，LAN/tailnet 上的 daemon 只能明文，PWA 的 service worker
+也不在安全上下文里注册。
+
+## core 侧：facade 缺一个出口
+
+`NewTlsServerTcpStream` 一直存在，但只挂在 `nextpas.core.http.impl.tls.stream`，
+不在 facade 导出。按 AGENTS.md 第 2 条（core 缺能力走反哺），在独立 worktree
+补一行：
+
+```pascal
+function NewTlsServerStream(const ATransport: ITcpStream;
+  const AContext: ISSLContext): ITcpStream;
+```
+
+落在 `nextpas.core.http.transports`，实现转调 impl（无行为变更）。已合入 core
+main：`71c7019e30`。
+
+## code888 侧：`code888.server.tls`
+
+| 成员 | 职责 |
+|---|---|
+| `EnsureServerTlsMaterial` | 首次生成自签证书，之后复用；证书与私钥均 0600 原子落盘，目录 0700 |
+| `ServerTlsContext` | 由证书材料建服务端上下文（TLS1.2/1.3，不校验客户端证书） |
+| `WrapTlsServer` | 把已 accept 的连接包成 TLS，交给既有 HTTP 服务 |
+
+`server.daemon` 接入点：`ServeConnDirect` 开头握手，成功后才进入 sniff/分流，
+之后全程在明文视图上，与未启用时逐字节同路径。**握手失败即关闭连接，不回退
+明文**——远程面静默降级比拒绝服务更糟。
+
+证书稳定性是硬要求：浏览器按证书指纹记忆例外授权，每次重生成会让用户反复
+确认，因此复用优先，只有一半（证书或私钥缺失）才重建。
+
+## 验证
+
+新增 `tests/server/test_server_tls.lpr`，**5/0/0**：
+
+1. 首次启用生成并落盘，私钥 0600、目录 0700；
+2. 再次启用复用同一证书（不重生成）；
+3. 只有一半时重建（不拿不匹配的键环起服务）；
+4. **真实 TLS 握手**：服务端线程 accept+握手+回写，客户端拨号后收到完整明文；
+5. 空 home 拒绝启用并给具名原因。
+
+负向对照：把复用分支去掉后「复用」用例变红（4/1/0），逐字节还原——断言非恒真。
+
+## 途中修的两个真问题
+
+- 测试初版用 `ThreadPool(1).Submit` 起服务线程，进程段错误（RC=139）。根因是
+  **`nextpas.core.thread.init` 必须作为 uses 第一项**，否则线程运行时未初始化。
+  这与 core 自身 https smoke 的写法一致，已按同形修正。
+- `check-modules` 报 `code888.server.tls -> nextpas.core.http.transports` 越权。
+  该门面原本只放行 `server.http`/`server.web`/`server.relay.*`。按门的设计登记
+  `server.tls`（入站面，与 `server.http` 同类，不直链 `impl.*`），并在
+  `core_denied()` 处写明理由。
+
+## 门禁
+
+| 项 | 结果 |
+|---|---|
+| `test_server_tls` | **5/0/0**（含真实握手） |
+| `check-core` | 252 / 0 missing（core `71c7019e30`） |
+| `check-modules` | PASS（allowlist 重建：edges 3793→3801） |
+| `docs-check` + `check-docs-truth` | PASS（test 计数 130→131 二进制、4390→4395 条目） |
+
+## 剩余与下一步
+
+远程面还差三项：设备 token 持久化/吊销、远程 PWA 认证、跨端恢复。TLS 落地后，
+**token 持久化+吊销**是下一件自然的事——它决定手机端能否在不重新配对的前提下
+重连，也是 PWA 认证的前置。CLI 侧还需要一个开关把 TLS 面接出来（当前只有
+`EnableDaemonTls` 入口，未接 `daemon` 子命令参数）。

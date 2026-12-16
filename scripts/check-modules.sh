@@ -335,7 +335,9 @@ core_denied() {
           case "$unit" in code888.tools.mcp.wire|code888.tools.mcp.oauth) return 1 ;; esac
           ;;
       esac
-      case "$unit" in code888.provider*|code888.auth|code888.tools.fetch|code888.server.http|code888.server.web|code888.server.relay.dial|code888.server.relay.link) return 1 ;; esac
+      # server.tls：入站面 TLS 接线（R03），与 server.http 同属入站；只用
+      # transports facade 的 NewTlsServerStream，不直链 http.impl.*。
+      case "$unit" in code888.provider*|code888.auth|code888.tools.fetch|code888.server.http|code888.server.web|code888.server.tls|code888.server.relay.dial|code888.server.relay.link) return 1 ;; esac
       return 0 ;;
     nextpas.core.git.libgit2*)
       # factory 注册归 workspace.git / runtime / worktree / session 侧持有；
