@@ -334,6 +334,37 @@ if first and os.environ['FIXTURE_EDIT']:
             self.assertEqual(result.stdout.strip(), '2',
                              'reused an accepted artifact while the unit it reads changed')
 
+    def test_partial_declared_closure_is_outside_the_fingerprint(self):
+        """Documented boundary: a declared list is trusted exactly as written.
+
+        Make always passes `-- $(call CLOSURE,<target>)`, and that list comes
+        from the uses graph (366 files for code888, includes included), so an
+        incomplete list can only originate in a hand-written direct call. Those
+        keep the established behaviour: only the named files are fingerprinted.
+        R54 covers the other end — a caller that declares nothing has its whole
+        -Fu source path fingerprinted instead.
+
+        The test pins the boundary so a later change cannot widen it by
+        accident. It is not a defect report.
+        """
+        _, core, _, _, source, binary, _ = self.core_source_fixture()
+        env, log = self.recording_fpc(core)
+        self.unit.write_text('unit code888.fixture; interface const AppRevision = 1; '
+                             'implementation end.\n')
+        source.write_text('program app_revision; uses code888.fixture; '
+                          'begin WriteLn(AppRevision); end.\n')
+        unrelated = self.root / 'src' / 'code888.version.pas'
+        first = self.compile_fixture(env, source, binary, unrelated)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assert_core_fixture_output(binary, '1')
+        old = self.unit.stat()
+        self.unit.write_text(self.unit.read_text().replace(' = 1;', ' = 2;'))
+        os.utime(self.unit, ns=(old.st_atime_ns, old.st_mtime_ns))
+        second = self.compile_fixture(env, source, binary, unrelated)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertIn('SKIP test_acp', second.stdout,
+                      'a declared list is trusted verbatim; widening it is a separate change')
+
     def test_same_include_under_different_path_rebuilds_warm_unit(self):
         _, core, _, _, source, binary, _ = self.core_source_fixture()
         env, _ = self.recording_fpc(core)

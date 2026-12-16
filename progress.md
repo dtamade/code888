@@ -19817,3 +19817,12 @@
 - 验证：新用例修复前 **0/1/0**、修复后 **1/0/0**；负向对照（`implicit=` 置空）复红；全量 `test_closure_admission.py` **21/0/0**；`make check-core check-modules docs-check check-docs-truth` RC=0。
 - 结论：该缺口关闭；显式清单漏列仍属 R49 既有契约，列为下一刀。
 - 下一步：显式声明闭包的完整性（先写失败优先用例）。
+
+## R55 — 声明清单的完整性边界
+
+- 时间：2026-12-16 19:45 至 2026-12-16 20:20（+0800）。
+- 目标：确认 R54 遗留的「声明了清单却漏列」是否在真实路径可达，再决定改不改。
+- 改动：无生产代码改动。`tests/tooling/test_closure_admission.py` 新增 `test_partial_declared_closure_is_outside_the_fingerprint`（契约记录，非缺陷）；`docs/testing.md` §7、ROADMAP、findings 同步。
+- 验证：`test_closure_admission.py` **22/0/0**；闭包实测 366 个 `.pas` + 1 个 `.inc`，覆盖全部被依赖源码。
+- 结论：该边界在 Make 路径不可达，只对手写清单成立；3 条补全方案均因误伤放弃，记录在验收日志里。
+- 下一步：回到产品主线（编辑器整改 T3.2 或按 ROADMAP §1 模块序）。
