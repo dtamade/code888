@@ -307,9 +307,11 @@ begin
   WriteLn('                   Branch a session (whole session, or from one message);');
   WriteLn('                   prints the new session id for -r');
   WriteLn('  session delete <id> --yes  Delete one session (active sessions refused; audited)');
-  WriteLn('  session gc [--dry-run] [--older-than 7d] [--max-size 1g] [--yes]');
-  WriteLn('                   Delete inactive sessions by age/total size (dry-run previews;');
-  WriteLn('                   active and unknown-age sessions are never deleted)');
+  WriteLn('  session gc <--older-than 7d | --max-size 1g> [--dry-run] [--yes]');
+  WriteLn('                   Delete inactive sessions by age/total size; at least one');
+  WriteLn('                   policy is required (a bare gc must never mean "delete');
+  WriteLn('                   everything"). Dry-run previews; active and unknown-age');
+  WriteLn('                   sessions are never deleted');
   WriteLn('  export --session <id> [--out <file>] [--raw] [--share-link]');
   WriteLn('                   Sanitized full-session export (sanitize on by default;');
   WriteLn('                   --raw disables; --share-link always refused: no relay)');

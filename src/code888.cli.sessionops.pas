@@ -2447,7 +2447,9 @@ begin
       end;
       if not ParseGcDurationSec(ARest[I + 1], V) then
       begin
-        AErr := 'invalid --older-than (use e.g. 7d/24h/30m)';
+        { 单位必须列全：用户无从猜测支持哪些（实测 100y 被拒时只给了三个示例）。
+          正值 + 单位 s/m/h/d/w；0 与其它单位仍拒（0 会让「删光」变成默认）。 }
+        AErr := 'invalid --older-than (positive number + s/m/h/d/w, e.g. 7d)';
         Exit;
       end;
       APolicy.OlderThanSec := V;
