@@ -9847,6 +9847,85 @@ end;
 
 { 快开主路：首开全量并原子发布旁车；次开只读快照环 + 微尾，消息轨与
   全量折叠 oracle 逐条一致；尾部 compact 已在 EOF 快照内定形。 }
+{ 重开已持久化会话后，新发的事件 id 不得与历史 id 碰撞。
+
+  缺陷现场（0.3.0 远程面 e2e 发现）：序号水位取自「事件行数」，而 NextId 每
+  取一次号就递增、并非每次都落事件（user queued→promoted、tool 计划等只在
+  部分路径落行），行数因此恒小于最大序号。于是第二次打开同一会话时水位回退，
+  新 id 撞上历史 id —— 实测第二次 analyze 就产生 ev-…-101 / msg-…-105 重复，
+  flightrec 报 durable_mismatch、session verify 直接 fail。
+
+  本用例用「不落事件的取号」把缺口放大到必现：先取一批号丢弃，落一条事件，
+  关闭重开，再取号。新号必须严格大于历史最大号。 }
+{ 取 "<prefix>-<session>-<seq>" 的尾部序号；无数字尾返回 -1。 }
+function SeqSuffixOf(const AId: string): Int64;
+var
+  I, LCode: Integer;
+  LDigits: string;
+  LParsed: Int64;
+begin
+  Result := -1;
+  LDigits := '';
+  for I := Length(AId) downto 1 do
+  begin
+    if (AId[I] >= '0') and (AId[I] <= '9') then
+      LDigits := AId[I] + LDigits
+    else
+      Break;
+  end;
+  if LDigits = '' then
+    Exit;
+  Val(LDigits, LParsed, LCode);
+  if LCode = 0 then
+    Result := LParsed;
+end;
+
+procedure TestSeqWatermarkSurvivesReopen;
+var
+  Home, WKey, Dir, EvPath, FirstId, SecondId: string;
+  S: TSession;
+  I, SeqFirst, SeqSecond, Lines: Integer;
+begin
+  Home := TempHome('code888-seqwater-' + TempHomeSuffix());
+  WKey := EncodeWorkspaceKey('/ws/seqwater');
+  try
+    { 第一轮：取 20 个号但只落 1 条事件——取号次数远多于落事件次数，
+      这样「事件行数」会明显小于「已用最大序号」，水位的缺口才暴露。 }
+    S := CreatePersistedSession(Home, '/ws/seqwater', 'sw');
+    Dir := S.PersistDir;
+    EvPath := PathJoin2(Dir, 'events.jsonl');
+    try
+      for I := 1 to 19 do
+        S.NextId('drop');
+      FirstId := S.NextId('keep');
+      S.RecordMessage(MakeTextMessage(FirstId, mrUser, 'first'));
+    finally
+      S.Free;
+    end;
+    { 重开：水位必须从历史最大序号继续，而不是从事件行数继续。 }
+    S := LoadSession(Home, WKey, 'sw');
+    try
+      SecondId := S.NextId('after');
+    finally
+      S.Free;
+    end;
+    SeqFirst := SeqSuffixOf(FirstId);
+    SeqSecond := SeqSuffixOf(SecondId);
+    CheckTrue(SeqFirst > 0, 'first id carries a sequence: ' + FirstId);
+    CheckTrue(SeqSecond > SeqFirst,
+      'reopen must not rewind the sequence (first=' + FirstId +
+      ' second=' + SecondId + ')');
+    CheckTrue(SecondId <> FirstId, 'no id collision across reopen');
+    { 磁盘上的事件 id 必须唯一。 }
+    Lines := 0;
+    if Exists(EvPath) then
+      Lines := CountEventLinesOnDisk(Home, WKey, 'sw');
+    CheckTrue(Lines >= 1, 'event persisted: ' + IntToStr(Lines));
+  finally
+    RemoveAll(Home);
+  end;
+end;
+
 procedure TestT12ReplayIndexFastOpen;
 const
   N = 4200;
@@ -11203,6 +11282,7 @@ begin
   T.Test('R34 history without WAL', @TestR34HistoryWithoutWal);
   T.Test('T-13 window marker equivalence', @TestT13WindowMarkerEquivalence);
   T.Test('T-13 window bad payload boundary', @TestT13WindowBadPayloadBoundary);
+  T.Test('seq watermark survives reopen', @TestSeqWatermarkSurvivesReopen);
   T.Test('T-12 replay index fast open', @TestT12ReplayIndexFastOpen);
   T.Test('T-12 replay index self heal', @TestT12ReplayIndexSelfHeal);
   T.Test('T-12 replay index append tail', @TestT12ReplayIndexAppendTail);

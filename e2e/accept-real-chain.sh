@@ -24,12 +24,28 @@ BIN=${1:-${CODE888_BIN:-$ROOT/build/bin/code888}}
 H=$(mktemp -d); chmod 0700 "$H"
 FIX=$(mktemp)
 PROOF="$H/PROOF.txt"
-trap 'rm -rf "$H" "$FIX"' EXIT HUP INT TERM
+trap 'rm -rf "$H" "$FIX" "$FIX_B"' EXIT HUP INT TERM
 
+# 夹具分两腿，覆盖 exec 的两条真实路径（此前只有一腿，且断言文面与实现
+# 脱节：脚本写「user denied: Exec」，实际拒绝来自 exec allowlist，形如
+# 「denied: command chain not allowed」）。两腿都断言，才证明放行与拦截各
+# 自生效，而不是「反正都失败了」。
+#   腿 A：`echo X > file` 含重定向，不在默认允许列表 → 结构化拒绝，且无副作用。
+#   腿 B：`pwd` 在默认允许列表 → 真实执行，工具结果成功。
 cat > "$FIX" <<EOF
 {"deltas":[
  {"kind":"tool_use_start","tool_id":"c1","tool_name":"Exec","tool_index":0},
  {"kind":"tool_use_end","tool_id":"c1","tool_name":"Exec","tool_index":0,"tool_input":"{\"command\":\"echo PROOF_OK > $PROOF\"}"},
+ {"kind":"message_end","finish_reason":"tool_calls","done":true}
+]}
+EOF
+
+FIX_B=$(mktemp)
+PROOF_B="$H/PROOF_B.txt"
+cat > "$FIX_B" <<EOF
+{"deltas":[
+ {"kind":"tool_use_start","tool_id":"c2","tool_name":"Exec","tool_index":0},
+ {"kind":"tool_use_end","tool_id":"c2","tool_name":"Exec","tool_index":0,"tool_input":"{\"command\":\"pwd\"}"},
  {"kind":"message_end","finish_reason":"tool_calls","done":true}
 ]}
 EOF
@@ -61,14 +77,25 @@ EV=$(find "$H/.code888/sessions" -path '*/cli-analyze/events.jsonl' -print -quit
 # 3. 事件轨证据：tool_use 到达、tool_result 具名拒绝（不是 unknown tool / 不是静默丢弃）
 n_use=$(grep -c '"kind":"tool_use"' "$EV" || true)
 n_res=$(grep -c '"kind":"tool_result"' "$EV" || true)
-n_deny=$(grep -c 'user denied: Exec' "$EV" || true)
+n_deny=$(grep -c 'denied: command chain not allowed' "$EV" || true)
 n_unknown=$(grep -c 'unknown tool' "$EV" || true)
-echo "accept-real-chain: evidence tool_use=$n_use tool_result=$n_res denied=$n_deny unknown=$n_unknown"
+echo "accept-real-chain: evidence tool_use=$n_use tool_result=$n_res deny_chain=$n_deny unknown=$n_unknown"
 [ "$n_use" -ge 1 ] || { echo "case 3: tool_use never reached event source"; FAIL=3; exit $FAIL; }
 [ "$n_res" -ge 1 ] || { echo "case 3: no tool_result recorded"; FAIL=3; exit $FAIL; }
-[ "$n_deny" -ge 1 ] || { echo "case 3: authorization denial not structured in events"; FAIL=3; exit $FAIL; }
+[ "$n_deny" -ge 1 ] || { echo "case 3: exec allowlist denial not structured in events"; FAIL=3; exit $FAIL; }
 [ "$n_unknown" -eq 0 ] || { echo "case 3: tool registry not wired (unknown tool)"; FAIL=3; exit $FAIL; }
-echo "accept-real-chain: ok   case 3 (tool reached authorization, denied explicitly, registry wired)"
+[ ! -f "$PROOF" ] || { echo "case 3: denied command still had a side effect"; FAIL=3; exit $FAIL; }
+echo "accept-real-chain: ok   case 3 (denied command blocked with no side effect)"
+
+# 3b. 允许列表命中：同一 Exec 工具走通，工具结果成功（证明不是「一律拒绝」）
+E_B() { env HOME="$H" CODE888_HOME="$H/.code888" CODE888_REPLAY_FIXTURE="$FIX_B" "$@"; }
+run 3b 0 "allowlisted exec runs for real" \
+  E_B "$BIN" --tools analyze --local --provider replay --model replay \
+    --profile full-access --allow exec --effort low "run pwd" || exit $FAIL
+EVB=$(find "$H/.code888/sessions" -path '*/cli-analyze/events.jsonl' -print -quit)
+n_ok=$(grep -c '"kind":"tool_result".*"ok":true' "$EVB" 2>/dev/null || true)
+echo "accept-real-chain: evidence allowed tool_result_ok=$n_ok"
+[ "$n_ok" -ge 1 ] || { echo "case 3b: allowlisted exec never reported success"; FAIL=3; exit $FAIL; }
 
 # 4. 五面一致性：events/meta/index/flightrec/journal/tool_ledger 全绿
 run 4 0 "session verify (five-face + tool ledger)" \

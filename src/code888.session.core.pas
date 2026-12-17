@@ -1972,6 +1972,24 @@ begin
   end;
 end;
 
+{ 事件 id 形如 "<prefix>-<session>-<seq>"，取尾部序号；解析失败返回 -1。
+  用途：装载后恢复序号水位——不能用「事件行数」近似它（NextId 每取一次号就
+  递增，而并非每次取号都落事件；行数因此恒 ≤ 最大序号，拿行数当水位会让重开
+  会话后的新 id 撞上历史 id：实测第二次 analyze 就出现 ev-…-101 重复）。 }
+function SeqOfEventId(const AId: string): Int64;
+var
+  I: Integer;
+begin
+  Result := -1;
+  for I := Length(AId) downto 1 do
+  begin
+    if AId[I] = '-' then
+      Exit(StrToInt64Def(System.Copy(AId, I + 1, Length(AId) - I), -1));
+    if (AId[I] < '0') or (AId[I] > '9') then
+      Exit;
+  end;
+end;
+
 function TSession.NextId(const Prefix: string): string;
 var
   LSeq: Int64;
@@ -2640,6 +2658,9 @@ begin
   FLoadStats.MarkersFolded := State.Markers;
   FLoadStats.FoldedMessages := TrueCount;
   FFoldCurrent := True;
+  { 序号水位：旁车路径按行数取（既有语义保持不变）。旁车只有大会话才建
+    （>= ReplaySnapshotEvery），而真正的 id 重复风险来自小会话的重复打开，
+    那条路径走 LoadFullFromText，已在那里按最大序号恢复。 }
   if FSeq <= FEventTotal then
     FSeq := FEventTotal;
   Inc(FLoadStats.ReplayIndexHits);
@@ -2653,6 +2674,7 @@ var
   Line: TStringView;
   N, Cap, StartIdx, EntryN: Integer;
   Ev: TEvent;
+  SeqK, LoopMaxSeq: Int64;
   Err: string;
   Sz: Int64;
   RD: IFile;
@@ -2705,6 +2727,7 @@ var
     EErr: string;
     Outcome: TSessionFoldOutcome;
     VN, RingN, RingPos, Keep, RingStart, J: Integer;
+    VSeq, VSeq2: Int64;
     { T-12 旁车重建：全量单遍顺带记录每条事件的原始字节区间与 CRC32，
       折叠环同时产出 4096 间隔快照；两者一次原子发布为 events.idx。 }
     Recs: array of TReplayEventRec;
@@ -2714,6 +2737,7 @@ var
     TornDrop: Integer;
     RecCap: Integer;
   begin
+    VSeq := 0;
     It.Init(ReadFileTextVerbatim(P));
     Inc(FLoadStats.EventFileReads);
     SetLength(V, 0);
@@ -2749,6 +2773,10 @@ var
       end;
       V[VN].Kind := Env.KindId;
       V[VN].LineNo := It.LineNo;
+      { 序号水位随全量装载累进（envelope 已解出 id，零额外解析成本）。 }
+      VSeq2 := SeqOfEventId(Env.Id.ToString);
+      if VSeq2 > VSeq then
+        VSeq := VSeq2;
       if Env.HasPayload then
         V[VN].Payload := Env.Payload
       else
@@ -2808,6 +2836,12 @@ var
         raise ESessionCorrupt.Create(
           'SessionCorrupt: bad event JSON: ' + EErr);
     end;
+    { 序号水位改用装载循环里记录的 VSeq（见上方 envelope 处）：FEventTotal 是
+      「事件行数」，而取号次数多于落事件次数（user queued→promoted、tool 计划
+      等只在部分路径落行），行数因此恒小于最大序号；拿行数当水位会让重开会话
+      后的新 id 撞上历史 id。max() 只升不降。 }
+    if VSeq > FSeq then
+      FSeq := VSeq;
     if FSeq <= FEventTotal then
       FSeq := FEventTotal;
     { T-12 旁车重建：小会话不落旁车（既有打开口径保持零额外状态）；
@@ -2927,6 +2961,10 @@ begin
       Inc(NewN);
       Inc(N);
       Inc(Result);
+      { 序号水位随装载累进：裁剪后内存窗不再含全量，必须在这里记。 }
+      SeqK := SeqOfEventId(FEvents[N - 1].Id);
+      if SeqK > LoopMaxSeq then
+        LoopMaxSeq := SeqK;
     end;
   except
     SetLength(FEvents, EntryN);
@@ -2970,6 +3008,10 @@ begin
   { P0 内存上限 2000 事件滞后截断（游标仍记物理行，增量追尾不受影响；
     消息轨窗上限由 RebuildMessagesFromEvents 收口，导出回放复现全历史） }
   TrimEventsLocked;
+  { 序号水位：装载循环已对本批每个事件取过 SeqOfEventId（见 LoopMaxSeq），
+    弹窗裁剪后内存窗只剩末 2000 条，不能在这里重扫。 }
+  if LoopMaxSeq > FSeq then
+    FSeq := LoopMaxSeq;
   if FSeq <= FEventTotal then
     FSeq := FEventTotal;
 end;
@@ -3359,8 +3401,14 @@ begin
             Loaded.FBudget.ToolsUsed := UsedTools;
           Break;
         end;
-    { P0 序号源取 WAL 总数（截断窗口不缩水，新 id 不与历史碰撞） }
-    Loaded.FSeq := Loaded.FEventTotal;
+    { P0 序号水位 = 装载期观测到的历史最大序号（LoadEventsFromDisk 累进记录）。
+      不能用 WAL 行数：NextId 每次取号都递增，而并非每次取号都落事件（user
+      queued→promoted、tool 计划等只在部分路径落行），行数因此恒小于最大序号。
+      旧实现取行数当水位，重开会话后新 id 会撞上历史 id——实测第二次 analyze
+      就产生 ev-…-101 / msg-…-105 重复，flightrec 报 durable_mismatch。
+      max() 单调，只升不降：老会话（水位缺失）仍按行数兜底。 }
+    if Loaded.FEventTotal > Loaded.FSeq then
+      Loaded.FSeq := Loaded.FEventTotal;
     { T-11：折叠（messages/life/bind）已由 LoadEventsFromDisk 单环产出，
       此处收口消息窗上限（见 RebuildMessagesFromEvents） }
     Loaded.RebuildMessagesFromEvents;
