@@ -6,6 +6,13 @@
 
 ---
 
+## 2026-12-18 R69 — workflow 的用户级可发现性（UX-23 落地）
+
+- UX-23 记的是「无用户级示例（config/provider/MCP/workflow/TUI）」。在 workflow 上的具体形态：spec 拼错字段只报 `unknown field "prompt"`，**不给合法字段**，用户只能读源码或试错。
+- 修法：两处 unknown-field 错误补允许清单（phase → `"title","detail"`；顶层 → `"name","description","phases"`）；新增 `examples/workflow-demo.json`；新增 `check_workflow.py`（21 项，含「错误必须给出合法字段名」这条正向断言）。
+- 顺带确认的既有正确行为：空目录 `list` → `no workflows` 且 rc=0；关闭时 `run` 指出 `workflow.enabled=true`；文件名与声明 name 不符在 `list` 里被点名；坏 JSON 仍出现在 list（可发现，不静默消失）。
+- 备注：本轮末宿主机被**其他会话**的构建占满（tuiDesign888/proxy888/exitproto 等），本会话未再重建 `test_workflow`；新门用真实 CLI 覆盖了同一行为。
+
 ## 2026-12-17 R68 — 首启向导的可用性缺口
 
 - `code888 init --non-interactive` 在全新 home 下落 `provider: fake`、`model: fake-model`，但收尾只写这一行——**不说明 fake 从不调用模型**。新用户按 `next:` 跑 `analyze` 得到 `fake-reply`，会误判功能正常。这与 R61「doctor 全绿但请求 400」是同一个根因的**入口侧**（配置与真实能力脱节，且无人告知）。

@@ -1,0 +1,15 @@
+{
+  "_comment": "示例 workflow。放到 <repo>/.code888/workflows/demo.json，启用 workflow.enabled = true 后运行 `code888 workflow run demo`。字段严格白名单：顶层只用 name/description/phases，phase 只用 title/detail（拼错会报 unknown field 并列出允许值）。",
+  "name": "demo",
+  "description": "Two-phase walkthrough: inspect a file, then summarise it.",
+  "phases": [
+    {
+      "title": "inspect",
+      "detail": "Read README.md and list the sections it has."
+    },
+    {
+      "title": "summarise",
+      "detail": "Write a three-bullet summary of what this project does."
+    }
+  ]
+}

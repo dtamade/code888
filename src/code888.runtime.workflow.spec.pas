@@ -53,6 +53,7 @@ const
   kWorkflowSpecInvalidJsonPrefix = 'workflow spec invalid JSON: ';
   kWorkflowSpecNotObjectText = 'workflow spec must be a JSON object';
   kWorkflowSpecUnknownFieldPrefix = 'workflow spec unknown field "';
+  kWorkflowSpecAllowedHint = '" (allowed: "name", "description", "phases")';
   kWorkflowSpecNameText =
     'workflow spec name must be a non-empty string';
   kWorkflowSpecDescriptionText =
@@ -61,6 +62,10 @@ const
     'workflow spec phases must be a non-empty array';
   kWorkflowSpecPhaseObjectPrefix = 'workflow spec phase ';
   kWorkflowSpecPhaseObjectSuffix = ' must be a JSON object';
+  { 拼错字段是这条错误最常见的成因（实测用户写 "prompt" 而非 "detail"）。
+    只报「unknown field」等于让人猜——必须同时给出合法字段，否则用户只能去
+    读源码。UX-23「无用户级示例」的另一半就是这个可发现性问题。 }
+  kWorkflowSpecPhaseAllowedHint = '" (allowed: "title", "detail")';
   kWorkflowSpecPhaseUnknownSuffix = ' unknown field "';
   kWorkflowSpecPhaseTitleSuffix = ' title must be a non-empty string';
   kWorkflowSpecPhaseDetailSuffix = ' detail must be a string';
@@ -192,7 +197,7 @@ begin
     LField := Root.ObjectKeyAt(UInt32(I)).ToString;
     if not FieldAllowed(LField) then
     begin
-      AErr := kWorkflowSpecUnknownFieldPrefix + LField + '"';
+      AErr := kWorkflowSpecUnknownFieldPrefix + LField + kWorkflowSpecAllowedHint;
       Exit;
     end;
   end;
@@ -241,7 +246,7 @@ begin
       if not PhaseFieldAllowed(LField) then
       begin
         AErr := kWorkflowSpecPhaseObjectPrefix + IntToStr(N) +
-          kWorkflowSpecPhaseUnknownSuffix + LField + '"';
+          kWorkflowSpecPhaseUnknownSuffix + LField + kWorkflowSpecPhaseAllowedHint;
         Exit;
       end;
     end;

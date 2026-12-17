@@ -1,5 +1,10 @@
 # CHANGELOG — code888
 
+## 2026-12-18 — workflow 拼错字段时给出合法字段名（R69）
+
+- workflow spec 的 `unknown field` 错误现在列出允许字段（phase：`title`/`detail`；顶层：`name`/`description`/`phases`），此前只报字段名不给正确写法。
+- 新增 `examples/workflow-demo.json` 与 `make check-workflow`（21 项：空态、关闭提示、完整往返、字段提示、文件名/name 不一致、坏 spec 可见性）。
+
 ## 2026-12-17 — 首启向导说明 fake 是冒烟档（R68）
 
 - `code888 init` 默认落 fake provider 时，现在会明确说明「从不调用模型、固定回 fake-reply」，并给出配置真实 provider 的指引（`code888 login`、四个 `*_API_KEY`、`code888 models`）。

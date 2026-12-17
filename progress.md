@@ -19859,3 +19859,16 @@
 - 验证：`make check-init` **18/18 PASS**；`check-modules` PASS；`check-cli-contract` **195/195**；docs 门 PASS。
 - 结论：新用户装完即可知道「当前是冒烟档、该怎么配真 provider」。
 - 下一步：继续扫其余无门的功能面（`workflow`、`mcp` 的端到端路径）。
+
+## R69 — workflow 用户路径 + 拼错字段可发现性（UX-23）
+
+- 时间：2026-12-18 01:00 至 01:50（+0800）。
+- 目标：按 e2e 驱动方式验证 `workflow` 的真实用户路径（改 spec → list/run/status → 落轨）。
+- 缺口：`docs/remediation.md` UX-23 记的「无用户级示例」在 workflow 上具体表现为——spec 拼错字段时只报 `unknown field "prompt"`，**不告诉用户合法字段是 `title`/`detail`**；用户只能去读源码或用试错。
+- 改动：
+  - `workflow.spec` 两处 unknown-field 错误补上允许字段清单（phase 级 `"title", "detail"`；顶层 `"name", "description", "phases"`）。
+  - 新增 `examples/workflow-demo.json`（带注释说明字段白名单与放置位置）。
+  - 新增 `scripts/check_workflow.py`（21 项：空态、关闭提示、完整往返、字段提示、文件名/name 不一致、坏 JSON 可见性），接入 `make check-workflow` 与 `accept-0.3.0.sh`。
+- 验证：`check-workflow` **21/21 PASS**、`check-init` **18/18 PASS**、`check-modules` PASS。
+- 结论：workflow 的 spec 编写从「猜」变成「错误信息直接给出合法字段」。
+- 备注：本轮末机器被其他会话的构建占满（tuiDesign888 / proxy888 / exitproto 等，非本会话进程），未再重建 `test_workflow`；workflow 行为已由新门用真实 CLI 覆盖。

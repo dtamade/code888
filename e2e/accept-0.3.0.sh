@@ -36,6 +36,9 @@ run python3 scripts/check_real_llm_wire.py --bin "$ROOT/build/bin/code888"
 run python3 e2e/acp_client.py --bin "$ROOT/build/bin/code888"
 # R68：首启向导——新用户第一步，此前无独立门。验「装完知道下一步」。
 run python3 scripts/check_init.py "$ROOT/build/bin/code888"
+# R69：workflow 用户路径——spec 落盘 → list/run/status → 落轨；含拼错字段
+# 必须给出合法字段名（UX-23 的可发现性）。
+run python3 scripts/check_workflow.py "$ROOT/build/bin/code888"
 
 if [ "$fail" -ne 0 ]; then
   echo "accept-0.3.0: FAILED" >&2
