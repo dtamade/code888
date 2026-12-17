@@ -1321,6 +1321,7 @@ check-idle-cpu: code888
 # 位置无关性与退出码分类，逐条对真机断言（45 项；量测 ~10s；零网络零落盘）。
 check-first-run-baseline: code888
 	python3 scripts/check_first_run_baseline.py --bin $(BIN_DIR)/code888
+	python3 scripts/check_first_run_baseline.py --bin $(BIN_DIR)/code888 --with-key
 
 check-onboarding: code888
 	python3 scripts/check_onboarding.py $(BIN_DIR)/code888

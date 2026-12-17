@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-18 — 基线公平化；有凭据时一步到达厂商（R75）
+
+- `check_first_run_baseline.py` 增加 `--with-key` 档：注入一把故意无效的 key，测量「一条命令能否到达厂商鉴权边界」。code888 一步 1.1–1.4s 到达 401/403，opencode/codex/dsh/grok 均未做到（opencode 忽略外部 key 仍走内置免费档，codex/dsh 起不来，grok 超时）。
+- 去掉基线给 code888 强加的 `init` 前置步骤——`analyze` 本就能在零配置下独立起跑，五家因此统一为 1 步口径。
+- `check-onboarding` 新增 2 条断言：有 env key 时不得回落 `fake-reply`、且一步到达厂商；同时把门内环境改为默认剥离 `CODE888_*`，避免调用者自带的 key 让「零配置」用例假绿。
+
 ## 2026-12-18 — 跨产品首次成功基线；消除「假成功」（R74）
 
 - 新增 `make check-first-run-baseline` / `scripts/check_first_run_baseline.py`：在隔离 HOME、零 API key 下，用同一 prompt 与超时测量 code888 与 opencode/codex/dsh/grok 的首次成功（步数、耗时、失败点）。实测：opencode 一步真返回；codex/dsh/grok 一步明确报错；code888 两步输出 `fake-reply`。

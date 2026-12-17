@@ -48,12 +48,18 @@ def fresh():
     return home
 
 
-def run(home, *args, stdin=None, timeout=120):
+def run(home, *args, stdin=None, timeout=120, env_extra=None):
     # HOME 只隔离配置文件；系统 keyring 是全局的，会带着上一轮（或用户本人）
     # 的 anthropic key 进来，让 `login` 看起来已登录、跳过 provider 提示——
     # 本门就恒过了。强制 file 后端，凭据落在 $HOME/.code888/secrets 随 HOME 消失。
-    env = dict(os.environ, HOME=home, CODE888_HOME=os.path.join(home, ".code888"),
-               CODE888_SECRETS_BACKEND="file")
+    #
+    # env 也必须隔离：调用者自带的 CODE888_*_API_KEY 会让「零配置」用例假绿。
+    # 默认剥掉所有 CODE888_*，只有用例显式要求时才注入。
+    env = {k: v for k, v in os.environ.items() if not k.startswith("CODE888_")}
+    env.update({"HOME": home, "CODE888_HOME": os.path.join(home, ".code888"),
+                "CODE888_SECRETS_BACKEND": "file"})
+    if env_extra:
+        env.update(env_extra)
     return subprocess.run([BIN, *args], capture_output=True, text=True,
                           env=env, input=stdin, timeout=timeout)
 
@@ -65,6 +71,29 @@ def has_empty_error(text):
         if s == "error:" or s.startswith("error: ") and s[len("error: "):].strip() == "":
             return True
     return False
+
+
+def case_one_step_with_env_key(home):
+    """有 env 凭据时，**一条命令**就必须到达厂商鉴权边界。
+
+    这是与四家竞品唯一可量化领先的一项（见 findings R75）：注入一把故意无效
+    的 key，code888 一步就发出真请求并拿到 401/403；其余家要么忽略 key、
+    要么要额外配置。本用例用隔离 HOME + 无效 key，断言：
+      ① 不输出 fake-reply（没有回落成假成功）
+      ② 输出里出现鉴权拒绝的迹象（说明真的发到了厂商）
+      ③ 只用了 1 步（这本身由调用次数决定）
+    """
+    import re
+    p = run(home, "analyze", "hi",
+            env_extra={"CODE888_CLAUDE_API_KEY": "sk-ant-e2e-invalid"})
+    combined = p.stdout + p.stderr
+    check("fake-reply" not in combined,
+          "an env key prevents the fake fallback", combined[:200])
+    reached = re.search(r"\b(401|403|unauthori[sz]ed|invalid[_ ]api[_ ]key|"
+                        r"authenticat)", combined, re.I)
+    check(bool(reached),
+          "an env key reaches the vendor's auth boundary in one command",
+          combined[-300:])
 
 
 def case_analyze_says_when_it_is_fake(home):
@@ -231,6 +260,7 @@ def main():
         case_isolation(home)
         case_init_guidance(home)
         case_analyze_says_when_it_is_fake(home)
+        case_one_step_with_env_key(fresh())
         case_init_persists_provider(home)
         case_login_lists_providers(home)
         case_non_tty_hint(home)

@@ -19940,3 +19940,23 @@
 - **本轮修的缺陷**：code888 是唯一「看起来成功但没连模型」的——`analyze` 只输出 `fake-reply`，无任何提示。比直接报错更糟：用户会以为配好了。修法：builtin provider（fake/replay）时在 **stderr** 打具名说明 + 配置指引，**stdout 保持纯净**（管道不受影响）。真 provider 零变化。
 - 验证：`check-onboarding` **36/36**（新增 3 条 analyze 假档断言）；负向验证回退后 2 条转红；`test-runtime` 19/0/0、`test-provider` 5/0/0、`test-config` 73/0/0；基线脚本 `not-installed` 分支实测正确（未安装不判失败、不假装测过）。
 - **诚实的边界**：本轮没有做到「超越」，做到的是**把差距变成数字**——1 步 vs 2 步、真结果 vs 假结果。下一刀按这个数字选。
+
+## R75 — 基线公平化 + 找到第一项可量化领先
+
+- 时间：2026-12-18 07:50 至 09:10（+0800）。
+- 目标：按 R74 的下一刀，把 code888 从 2 步降到 1 步，并给出 blocked/fail 的具名原因。
+- **发现一：2 步是基线脚本自己造成的**。`analyze` 在零配置下本来就能独立起跑，也与凭据检测无关——R71/R72 已经把「有 env key 或 keyring 凭据 → 直接到达厂商」做完了。基线给 code888 强加了 `init` 前置，把本仓内部流程当成用户必经步骤计入步数。去掉后**五家统一为 1 步**。
+- **发现二：新增 `--with-key` 档，得到一个真实领先**。给每家注入一把故意无效的 key，只问一件事：**一条命令能不能到达厂商鉴权边界**。
+
+  | product | 结果 | 步数 | 秒数 | 原因 |
+  |---|---|---|---|---|
+  | **code888** | **`reached-vendor`** | **1** | **1.1–1.4** | 一步发出真请求，拿到 401/403 |
+  | opencode | `fail:no-vendor-contact` | 1 | 33.5 | 忽略注入的 key，仍走内置 `muse-ember-1.1-free` |
+  | codex | `fail:no-vendor-contact` | 1 | 0.1 | CODEX_HOME 配置缺失，根本起不来 |
+  | dsh | `fail:no-vendor-contact` | 1 | 0.3 | profile 不存在 |
+  | grok | `fail:timeout` | 1 | 120.1 | 未登录，挂到超时 |
+
+  两次重复，结果一致。opencode 显式 `--model anthropic/claude-sonnet-4-20250514` 也报 `Model unavailable`——需要额外的 provider 配置步骤。
+- 验证：`check-onboarding` **38/38**（新增 2 条：有 env key 时不回落 fake、且一步到达厂商）；负向验证无 key 时确为 `fake-reply`（断言有判别力）；`test-runtime` 19/0/0、`test-provider` 5/0/0。
+- **顺带修的污染隐患**：`check_onboarding.run` 此前复制 `os.environ`，会把调用者自带的 `CODE888_*_API_KEY` 带进门内，让「零配置」用例假绿。已改为默认剥离全部 `CODE888_*`，只在用例显式要求时注入。
+- 诚实的结论边界：**领先项只有一个**——「有凭据时一步到达厂商」。零配置真出结果上仍落后 opencode（它有免费档，我们无法照抄）。

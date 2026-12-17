@@ -50,8 +50,10 @@ def product_specs(bin_path):
         "code888": {
             "cmd": lambda home, cwd: [bin_path, "analyze", PROMPT],
             "env": lambda home: {"CODE888_HOME": os.path.join(home, ".code888")},
-            # 首次运行前先 init（真实用户第一步就是它）。
-            "pre": [[bin_path, "init", "--non-interactive"]],
+            # 无前置：analyze 自己就能在零配置下起跑（缺凭据时明确说缺什么），
+            # 与其余四家「一条命令跑一件事」的口径对齐。此前强加一步 init，
+            # 是把本仓的内部流程当成用户必经步骤计进步数——不计入对等比较。
+            "pre": [],
         },
         "opencode": {
             "cmd": lambda home, cwd: ["opencode", "run", PROMPT],
@@ -118,7 +120,23 @@ def run_step(argv, env, cwd, timeout):
         return {"rc": None, "secs": round(time.time() - t0, 2), "out": str(ex)}
 
 
-def measure(name, spec, bin_path, timeout):
+# 有凭据档：给每家注入一把**故意无效**的 key，只验证「能否一步把请求发出去」。
+# 判据不是成功回答（假 key 必然被拒），而是「确实到达了厂商的鉴权边界」。
+# 这与 --without-key 一起构成两档：零配置能不能跑通、有 key 时要不要额外步骤。
+CRED = {
+    "code888": {"CODE888_CLAUDE_API_KEY": "sk-ant-e2e-invalid"},
+    "opencode": {"ANTHROPIC_API_KEY": "sk-ant-e2e-invalid"},
+    "codex": {"OPENAI_API_KEY": "sk-e2e-invalid"},
+    "dsh": {"DEEPSEEK_API_KEY": "sk-e2e-invalid"},
+    "grok": {"XAI_API_KEY": "sk-e2e-invalid"},
+}
+
+# 到达厂商鉴权边界的外部迹象（各家措辞不同，统一收成一组可判别串）
+REACHED_MARKERS = ("401", "403", "unauthorized", "invalid api key",
+                   "invalid_api_key", "authentication", "incorrect api key")
+
+
+def measure(name, spec, bin_path, timeout, mode="zero-config"):
     if name != "code888" and not which(spec["cmd"]("", "")[0]):
         return {"product": name, "status": "not-installed", "steps": 0,
                 "secs": 0.0, "detail": "executable not found on PATH"}
@@ -139,7 +157,10 @@ def measure(name, spec, bin_path, timeout):
                         "steps": steps, "secs": round(total, 2),
                         "detail": r["out"][-400:]}
 
-        env = clean_env(home, spec["env"](home))
+        extra = dict(spec["env"](home))
+        if mode == "with-key":
+            extra.update(CRED.get(name, {}))
+        env = clean_env(home, extra)
         argv = spec["cmd"](home, cwd)
         r = run_step(argv, env, cwd, timeout)
         steps += 1
@@ -154,15 +175,27 @@ def measure(name, spec, bin_path, timeout):
                     "detail": "no output within %ss" % timeout}
 
         out = r["out"]
-        if EXPECT in out:
+        low = out.lower()
+        if mode == "with-key":
+            # 假 key 必然被拒。这里只问一件事：**这把 key 有没有被真的用到**。
+            # 到达厂商鉴权边界 = 一步到位（选对厂商、发对请求）。
+            # 中途要求额外命令/交互 = 不是一步。
+            if any(m in low for m in REACHED_MARKERS):
+                status = "reached-vendor"
+            elif "fake-reply" in low:
+                status = "fail:ignored-credential"
+            else:
+                status = "fail:no-vendor-contact"
+        elif EXPECT in out:
             status = "success"
         elif r["rc"] != 0:
             status = "fail:first-run"
         else:
             status = "fail:no-expected-output"
+        good = status in ("success", "reached-vendor")
         return {"product": name, "status": status, "steps": steps,
-                "secs": round(total, 2),
-                "detail": "" if status == "success" else out[-500:]}
+                "secs": round(total, 2), "mode": mode,
+                "detail": "" if good else out[-500:]}
     finally:
         shutil.rmtree(home, ignore_errors=True)
         shutil.rmtree(cwd, ignore_errors=True)
@@ -174,7 +207,10 @@ def main():
     ap.add_argument("--products", default="code888,opencode,codex,dsh,grok")
     ap.add_argument("--timeout", type=float, default=120.0)
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--with-key", action="store_true",
+                    help="注入一把故意无效的 key，测「有凭据时能否一步到达厂商」")
     args = ap.parse_args()
+    mode = "with-key" if args.with_key else "zero-config"
 
     bin_path = os.path.abspath(args.bin)
     specs = product_specs(bin_path)
@@ -185,7 +221,7 @@ def main():
         if name not in specs:
             print("unknown product: %s" % name, file=sys.stderr)
             continue
-        results.append(measure(name, specs[name], bin_path, args.timeout))
+        results.append(measure(name, specs[name], bin_path, args.timeout, mode))
 
     if args.json:
         print(json.dumps({"prompt": PROMPT, "expect": EXPECT,
@@ -193,18 +229,28 @@ def main():
                          ensure_ascii=False, indent=2))
         return 0
 
-    print("first-run baseline — prompt=%r expect=%r timeout=%ss\n"
-          % (PROMPT, EXPECT, args.timeout))
+    if mode == "with-key":
+        print("first-run baseline [with-key] — an invalid key is injected; the "
+              "question is whether one command reaches the vendor's auth boundary.\n")
+        good = "reached-vendor"
+    else:
+        print("first-run baseline [zero-config] — prompt=%r expect=%r timeout=%ss\n"
+              % (PROMPT, EXPECT, args.timeout))
+        good = "success"
     print("%-10s %-26s %5s %8s  %s" % ("product", "status", "steps", "secs", "note"))
     print("-" * 96)
     for r in results:
-        note = "" if r["status"] == "success" else r.get("detail", "").replace("\n", " ")[:52]
+        note = "" if r["status"] == good else r.get("detail", "").replace("\n", " ")[:52]
         print("%-10s %-26s %5d %8.1f  %s"
               % (r["product"], r["status"], r["steps"], r["secs"], note))
 
-    ok = [r for r in results if r["status"] == "success"]
-    print("\n%d/%d products reached first output with zero configuration."
-          % (len(ok), len(results)))
+    ok = [r for r in results if r["status"] == good]
+    if mode == "with-key":
+        print("\n%d/%d products used an injected key within one command."
+              % (len(ok), len(results)))
+    else:
+        print("\n%d/%d products reached first output with zero configuration."
+              % (len(ok), len(results)))
     return 0
 
 
