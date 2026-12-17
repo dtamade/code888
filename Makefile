@@ -1327,6 +1327,12 @@ check-first-run-baseline: code888
 check-local-model: code888
 	python3 scripts/check_local_model.py $(BIN_DIR)/code888
 
+check-stdout-clean: code888
+	python3 scripts/check_stdout_clean.py $(BIN_DIR)/code888
+
+check-first-reply-steps: code888
+	python3 scripts/check_first_reply_steps.py $(BIN_DIR)/code888
+
 check-ollama-autostart: code888
 	python3 scripts/check_ollama_autostart.py $(BIN_DIR)/code888
 

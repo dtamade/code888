@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-18 — stdout 洁净 + 登录后立即生效（R81）
+
+- 修复：core 的 TLS 安全日志默认把 `[INFO] [OpenSSL] SSL Context created` 写入 **stdout**，污染 `analyze` 的管道输出（影响重定向到文件、`| jq`、`$(...)` 等用法）。CLI 入口现在与 TUI 同口径，只静音 Info/Debug/Trace，Warning 及以上保留。
+- 修复：零配置跑过一次 `analyze` 后按引导 `code888 login <provider>`，同一工作目录再次 `analyze` 仍返回 `fake-reply`——会话记录的 builtin provider 压过了新出现的凭据。现在会话记 builtin 且配置侧有真 provider 时使用配置；显式 `--provider` 行为不变。
+- 新增 `make check-stdout-clean`（10 项：错误/冒烟/真实回复/json 四条路径的 stdout 洁净）与 `make check-first-reply-steps`（8 项：路径 B 三步必须在同一工作目录生效，路径 A 一步出结果）。
+
 ## 2026-12-18 — ollama 已装未启动时自动拉起（R80）
 
 - 当本机 PATH 上存在 `ollama` 但 11434 未监听时，`analyze` 会自动以后台方式执行 `ollama serve`，等待端口可用后直接使用，并在 stderr 说明「已启动后台服务」及如何停止。只拉起、绝不下载或安装；存在任何凭据时不触发。

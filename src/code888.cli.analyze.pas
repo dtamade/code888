@@ -442,7 +442,15 @@ begin
   end;
   if ProvSeen then
     EffProviderName := CanonicalProviderName(ReqProvider)
-  else if Sess.ProviderName <> '' then
+  else if (Sess.ProviderName <> '') and
+    (not (IsBuiltinProviderName(Sess.ProviderName) and
+          (not IsBuiltinProviderName(ConfiguredProviderName)))) then
+    { R81：会话记录的 provider 优先——但**builtin 例外**。
+      实测用户路径：零配置跑一次 analyze（会话记下 fake）→ 按引导
+      `code888 login anthropic` → 再 analyze，仍然 fake。因为会话记录恒压过
+      新出现的凭据，而登录正是我们教用户做的事。
+      规则：只有「会话记的是 builtin、配置侧现在有真 provider」时才改用配置。
+      显式 --provider、以及会话本来记的就是真 provider 的情况，行为不变。 }
     EffProviderName := Sess.ProviderName
   else
     EffProviderName := ConfiguredProviderName;

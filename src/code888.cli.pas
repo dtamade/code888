@@ -17,7 +17,8 @@ uses
   code888.workspace.permission,
   code888.workspace.worktree,
   code888.workspace.worktree.store,
-  code888.cli.base;
+  code888.cli.base,
+  nextpas.core.tls.logging;
 
 type
   TCliCommand = code888.cli.base.TCliCommand;
@@ -404,6 +405,15 @@ var
   TuiHasTcp: Boolean;
 begin
   Cfg := nil;
+  { R81：core 的 TSecurityLog 默认 TConsoleLogger 把 `[INFO] [OpenSSL] SSL
+    Context created` 打到 **stdout**——污染 analyze 的管道输出（脚本拿到的
+    "回复"里混进一行日志，实测）。TUI 早就用 SetMinLevel(selWarning) 静音，
+    但那条注释明确写着「analyze/daemon 不受影响」，于是 CLI 一直漏着。
+
+    与 TUI 同口径，不新造日志框架：抬到 selWarning，Info/Debug/Trace 静音，
+    Warning/Error/Audit/Critical（握手失败等）仍可见。只影响终端呈现，不改
+    任何判定。 }
+  TSecurityLog.SetMinLevel(selWarning);
   { R-B60：注入面按调用隔离。config→装配的 provider 注入是进程级单值，
     旧实现无清除路径 ⇒ 同进程内上一次 RunCli 的端点/模型会泄漏给下一次
     （test-phase1 的 10 条 analyze 红即此因）。每次调用入口先复位，

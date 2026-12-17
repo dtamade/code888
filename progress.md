@@ -20056,3 +20056,42 @@
 - 基线新增 `--autostart` 档。**四档完整对比见 findings R80。**
 - 验证：`check-ollama-autostart` 11/11、`check-local-model` 11/11、`check-local-provenance` 6/6、`check-zero-config-guide` 12/12、`test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS（allowlist 已重建）。
 - **诚实结论**：自动拉起档 code888 `success` 1.0s，opencode 也 `success` 5.6s——**这是持平档，不是领先**。opencode 靠免费档无需本机模型。
+
+## R81 — 量化「到首个真实回复的步骤」并修掉两步死路
+
+- 时间：2026-12-18 17:45 至 19:30（+0800）。
+- 目标（ROADMAP 下一刀）：度量「从冒烟输出到首个真实回复所需的最少人工步骤」，据此选下一步。
+- **度量过程中发现两个真缺陷**：
+
+  一、**stdout 被日志污染**。core 的 `TSecurityLog` 默认 `TConsoleLogger` 把
+  `[INFO] [OpenSSL] SSL Context created` 打到 **stdout**。`code888 analyze ... 2>/dev/null`
+  的「回复」里混进一行日志——任何写文件、喂 `jq`、存 shell 变量的脚本都会被污染。
+  TUI 早已用 `SetMinLevel(selWarning)` 静音，但那条注释明确写着「analyze/daemon
+  不受影响」，于是 CLI 一直漏着。修法：`RunCli` 入口同样抬到 `selWarning`
+  （Info/Debug/Trace 静音，Warning 及以上保留），零 core 改动。
+
+  二、**登录后 analyze 仍走 fake**。这是更严重的一条：
+  - 零配置跑一次 `analyze` → 会话记下 `provider=fake`；
+  - 按引导 `code888 login anthropic` → 成功；
+  - 同一工作目录再 `analyze` → **仍返回 fake-reply**。
+  根因：会话记录的 provider 恒压过配置侧新出现的凭据。而登录正是我们教用户做的
+  第一步——**照引导做，拿不到结果**。修法：会话记的是 builtin、而配置侧现在有
+  真 provider 时，改用配置。显式 `--provider` 与会话本记真 provider 的情况不变。
+
+- 新增两个门：
+  - `make check-stdout-clean`（**10 项**）：错误路径 stdout 为空、冒烟路径恰好
+    `fake-reply`、真实回复恰好 `PONG`、json 输出可直接解析，且任何路径不许出现
+    `[INFO]`/`[OpenSSL]`。
+  - `make check-first-reply-steps`（**8 项**）：路径 B 三步（冒烟 → 登录 → 回复）
+    且**必须在同一工作目录内生效**；路径 A 本机模型一步出结果；负控确认显式
+    `--provider fake` 行为不变。
+- 负向验证：撤静音 → stdout 门 2 条红；回退会话判定 → 步骤门 2 条红。
+- **一次自己造成的误判**：恢复源码后忘了重建二进制，于是门用旧二进制跑出红，
+  我一度以为是逻辑问题。教训：负向验证后必须重建再复验。
+- **量化结果（本轮实测）**：code888 路径 B = **3 条命令**、路径 A（本机模型）= **1 条命令**；
+  opencode 零配置 = 1 条命令（内置免费档）。**差距是 2 条命令**，从 R80 的「走不通」
+  变成「走通但要 2 步」。
+- 四档基线见 findings R81。
+- 验证：`check-stdout-clean` 10/10、`check-first-reply-steps` 8/8、
+  `check-ollama-autostart` 11/11、`check-local-model` 11/11、`check-zero-config-guide` 12/12、
+  `check-actionability` 14/14、`test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS。

@@ -166,6 +166,7 @@ code888.cli	nextpas.core.fs	baseline	-
 code888.cli	nextpas.core.path	baseline	-
 code888.cli	nextpas.core.process.sandbox	baseline	-
 code888.cli	nextpas.core.text.conv	baseline	-
+code888.cli	nextpas.core.tls.logging	baseline	-
 code888.cli.acpops	code888.acp.host	baseline	-
 code888.cli.acpops	code888.acp.protocol	baseline	-
 code888.cli.acpops	code888.config	baseline	-
