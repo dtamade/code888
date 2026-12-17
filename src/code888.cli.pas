@@ -364,6 +364,8 @@ function RunCli(const Args: array of string): Integer;
 var
   Cmd: TCliCommand;
   SelfRescue: Boolean;
+  { doctor 同样要能跑坏配置，但它需要读配置才能诊断（见下方加载分支注释）。 }
+  DoctorRequested: Boolean;
   Rest: TCliStringArray;
   ParseRc: Integer;
   SessMode: TCliSessionMode;
@@ -427,6 +429,13 @@ begin
   ReqProvider := '';
   ProvSeen := False;
   SelfRescue := SelfRescueRequested(Args);
+  DoctorRequested := False;
+  for I := 0 to High(Args) do
+    if Args[I] = 'doctor' then
+    begin
+      DoctorRequested := True;
+      Break;
+    end;
   { LR-31: every command's --help is a terminal help request; do not enter
     config/provider/tool assembly first. }
   for I := 0 to High(Args) do
@@ -627,7 +636,7 @@ begin
         on E: EConfigError do
         begin
           WriteLn(StdErr, 'error: config: ', E.Message);
-          if SelfRescue then
+          if SelfRescue or DoctorRequested then
             Cfg := nil
           else
             Exit(3);
@@ -647,7 +656,12 @@ begin
     WriteLn(StdErr, 'error: --allow/--deny conflict on same permission class');
     Exit(1);
   end;
-  if (not SelfRescue) and (Cfg = nil) then
+  { doctor 是自救命令：配置坏了它也必须能跑。但「必须能跑」不等于「不看配置」——
+    此前 doctor 完全跳过加载，于是它看到的永远是空配置，配置里的问题（模型名
+    不存在、端点与凭据不匹配）一条都报不出来，用户只会拿到全绿然后跑不起来。
+    这里让它照常加载：加载失败时不退出、带着 Cfg=nil 继续自检，把失败本身也
+    作为自检信息。help/version 保持不加载（它们不需要，也不该被坏配置拖慢）。 }
+  if ((not SelfRescue) or DoctorRequested) and (Cfg = nil) then
   begin
     UserCfg := PathJoinN([Code888Home, 'config.toml']);
     ProjCfg := PathJoinN([GetCwd, '.code888', 'config.toml']);
@@ -677,7 +691,7 @@ begin
       end;
     end;
   end;
-  if (not SelfRescue) and (Cfg <> nil) then
+  if ((not SelfRescue) or DoctorRequested) and (Cfg <> nil) then
   begin
     { D4 项目层 denylist：自动发现链中的项目层命中禁键即错（退出码 3）。
       覆写语义需在 Validate 之前裁决：禁键命中即拒，不看合并后有效值

@@ -94,7 +94,8 @@ uses
   { C 刀：doctor 的 daemon 行——探测与投影单源复用既有纯层/拨号层。 }
   code888.cli.daemonstatus,
   code888.server.discover,
-  code888.server.udsrpc;
+  code888.server.udsrpc,
+  code888.provider.catalog;
 
 function CliSessionNotFoundText(const AMsg: string): string;
 begin
@@ -878,6 +879,8 @@ var
   LSecret: TSecrets;
   LKeyFile: string;
   LAuth: TAuthStatus;
+  LModel: string;
+  LEntry: TCatalogEntry;
 begin
   Result := nil;
   SetLength(Result, 6);
@@ -946,7 +949,7 @@ begin
   { C 刀：daemon 可达性行（**只报不拦**：daemon 可选项，本地路径可独立
     工作，故 Severe=False；不可达不抬 doctor 退出码 4）。探测与投影复用
     `code888 daemon status` 同一条路径，不新增网络代码。 }
-  SetLength(Result, 10);
+  SetLength(Result, 11);
   Result[8].Name := 'daemon status';
   Result[8].Severe := False;
   LProbe := DoctorProbeDaemon(AHome);
@@ -972,6 +975,40 @@ begin
   finally
     LSecret.Free;
   end;
+  { 配置里的模型名此前完全无人校验：doctor 只看"有没有 key"，于是配置指向
+    一个目录外的模型时自检仍报 healthy，用户要跑到 provider 端才吃 400。
+    这里补一行显式说明。注意目录命中与否**不判红**——`CatalogResolve` 的契约
+    是「未知模型 passthrough，调用方不得拒绝」，passthrough 是受支持的能力，
+    不能因为"不在内置表里"就报不健康。此行的价值是把用户看不见的事实说出来：
+    这个名字不是内置模型，能否用取决于 provider 端。 }
+  Result[10].Name := 'provider model';
+  Result[10].Severe := False;
+  LModel := '';
+  if ACfg <> nil then
+    LModel := Trim(ACfg.GetStr(kConfigKeyProviderModel, ''));
+  Result[10].Ok := True;
+  if LModel = '' then
+    Result[10].Detail := 'unset (provider default)'
+  else if (Trim(ACfg.GetStr(kConfigKeyProviderBaseURL, '')) <> '') and
+    (ConfiguredProviderName = 'fake') and
+    (Trim(ACfg.GetStr(kConfigKeyProviderKeyFile, '')) = '') then
+  begin
+    { 配置了远端端点却没有可用的 provider 凭据：名字会解析成 fake，请求带着
+      fake 的装配去打真端点，用户只会在 provider 端吃 400。这里必须说出来，
+      否则 doctor 全绿、用户一脸问号。 }
+    Result[10].Ok := False;
+    Result[10].Detail := 'provider.base_url=' +
+      Trim(ACfg.GetStr(kConfigKeyProviderBaseURL, '')) +
+      ' but no provider credential resolves (name=fake, key_file unset); ' +
+      'set CODE888_PROVIDER + a key, or point provider.key_file at one';
+  end
+  else if CatalogResolve(ConfiguredProviderName, LModel, LEntry) then
+    Result[10].Detail := 'provider=' + ConfiguredProviderName + ' model=' + LModel +
+      ' (builtin)'
+  else
+    Result[10].Detail := 'provider=' + ConfiguredProviderName + ' model=' + LModel +
+      ' is not a builtin model; it is passed through to the provider as-is. ' +
+      'Run `code888 models` for known names, or set provider.model accordingly';
 end;
 
 { P2-12 本地估算锚点纯面（cli 单模块：示例腿 1k in/1k out/0 cache 经

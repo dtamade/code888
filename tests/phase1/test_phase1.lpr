@@ -3106,7 +3106,8 @@ var
 begin
   { nil 缺省：defaults 生效值 }
   Diag := BuildDoctorDiag(ParamStr(0), '/nonexistent-home-64', '/nonexistent-cwd-64');
-  CheckEqual(10, Length(Diag), 'ten rows, no core path row');
+  { 0.3.0：新增 provider model 行（配置里的模型名此前无人校验）。 }
+  CheckEqual(11, Length(Diag), 'eleven rows, no core path row');
   CheckEqual('openai key', Diag[1].Name, 'row 2 openai');
   CheckEqual('claude key', Diag[2].Name, 'row 3 claude');
   CheckEqual('user config', Diag[3].Name, 'row 4 user config');
@@ -15097,6 +15098,46 @@ var
   HomeOld, HomeTmp: string;
   RanOk: Boolean;
 
+{ 0.3.0：doctor 的 provider model 行——此前 doctor 完全不读配置（自救命令跳过
+  加载），于是配置里指向不存在的模型时它报全绿，用户跑起来才吃 provider 400。
+  这条锁三件事：配置里的名字被读出来、目录外的名字被点名（passthrough 说明）、
+  未配置时明确说 unset 而不是假装健康。 }
+procedure TestDoctorProviderModelRow;
+var
+  CfgPath, LDetail: string;
+  Cfg: TConfig;
+  Diag: TDiagItemArray;
+begin
+  CfgPath := PathJoinN([CfgBase(), 'doctor-provider-model.toml']);
+  WriteFileText(CfgPath,
+    '[provider]' + #10 +
+    'model = "definitely-not-a-builtin-model"' + #10, PermDefault);
+  Cfg := TConfig.Create(CfgPath);
+  try
+    Diag := BuildDoctorDiag(ParamStr(0), '/nonexistent-home-64',
+      '/nonexistent-cwd-64', Cfg);
+    CheckTrue(System.Length(Diag) > 10, 'doctor exposes the provider model row');
+    CheckTrue(Diag[10].Name = 'provider model', 'row name is stable');
+    LDetail := Diag[10].Detail;
+    CheckTrue(Pos('definitely-not-a-builtin-model', LDetail) > 0,
+      'the configured name is read, not skipped: ' + LDetail);
+    CheckTrue(Pos('not a builtin model', LDetail) > 0,
+      'an off-catalog name is named explicitly: ' + LDetail);
+    CheckTrue(Pos('code888 models', LDetail) > 0,
+      'the row tells the user where to look next: ' + LDetail);
+    { passthrough 是受支持的能力：不在目录里不等于这一行为红。 }
+    CheckTrue(Diag[10].Ok, 'passthrough stays healthy');
+  finally
+    Cfg.Free;
+  end;
+  { 没有配置时明确说 unset，而不是静默 ok 无信息。 }
+  Diag := BuildDoctorDiag(ParamStr(0), '/nonexistent-home-64',
+    '/nonexistent-cwd-64');
+  CheckTrue(Diag[10].Ok, 'unset model is healthy');
+  CheckTrue(Pos('unset', Diag[10].Detail) > 0,
+    'unset is stated, not silent: ' + Diag[10].Detail);
+end;
+
 begin
   { 套件级 HOME 隔离：本套件大量用例在进程内直调 RunCli，而 RunCli 会按
     Code888Home 读用户配置(~/.code888/config.toml)与会话库；开发者本机若
@@ -15364,6 +15405,7 @@ begin
   T.Test('runtime hooks denied no fire (M10 S2)', @TestHooksDeniedNoFire);
 
   { R-B3 刀 3：config → 装配注入（失败优先 + 负控） }
+  T.Test('doctor provider model row is honest', @TestDoctorProviderModelRow);
   T.Test('RB3 apply provider config', @TestApplyProviderConfig);
   { R-B60：注入必须可清除，且不得跨 RunCli 调用存活 }
   T.Test('R-B60 provider injection clearable', @TestProviderInjectionClearable);
