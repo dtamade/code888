@@ -1319,6 +1319,9 @@ check-idle-cpu: code888
 
 # R896 — CLI 声明一致性门：`--help`/cli CONTRACT §5 声明的 --format 支持矩阵、
 # 位置无关性与退出码分类，逐条对真机断言（45 项；量测 ~10s；零网络零落盘）。
+check-onboarding: code888
+	python3 scripts/check_onboarding.py $(BIN_DIR)/code888
+
 check-mcp: code888
 	python3 scripts/check_mcp.py $(BIN_DIR)/code888
 

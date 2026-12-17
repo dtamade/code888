@@ -58,6 +58,26 @@ begin
     Result := 'false';
 end;
 
+{ 可登录 provider 的逗号拼接。**排除 builtin**（fake/replay）——它们不需要
+  且不能登录，列进「choose one」会把用户引向同一个死胡同（实测修第一版时
+  列表里就有 fake/replay）。 }
+function JoinFamilies: string;
+var
+  L: TStringArray;
+  I: Integer;
+begin
+  Result := '';
+  L := AuthKnownFamilies;
+  for I := 0 to High(L) do
+  begin
+    if (L[I] = 'fake') or (L[I] = 'replay') then
+      Continue;
+    if Result <> '' then
+      Result := Result + ', ';
+    Result := Result + L[I];
+  end;
+end;
+
 function KnownProvider(const AName: string): Boolean;
 var
   L: TStringArray;
@@ -134,7 +154,17 @@ begin
   if not platform_console_is_terminal(Fd) then
   begin
     WriteLn(StdErr, 'warning: stdin is not a TTY; API key input is visible');
-    Exit(ReadVisibleLine(ASecret));
+    { 这条路径此前只返回 False 而不设 AErr，上层于是打印 `error: `（实测新用户
+      旅程到这里看到一行空错误）。EOF/空行必须给可执行的替代路径。 }
+    if not ReadVisibleLine(ASecret) then
+    begin
+      AErr := 'auth: no API key on stdin';
+      AErr := AErr + #10 + '  pipe one:  echo $KEY | code888 login <provider> --api-key-stdin';
+      AErr := AErr + #10 + '  or export: CODE888_CLAUDE_API_KEY / CODE888_OPENAI_API_KEY / ' +
+        'CODE888_GEMINI_API_KEY / CODE888_GROK_API_KEY';
+      Exit(False);
+    end;
+    Exit(True);
   end;
   Write(APrompt);
   Flush(Output);
@@ -195,7 +225,15 @@ begin
     AProvider := AuthFamilyOf(ConfiguredProviderName);
     if (AProvider = 'fake') or (AProvider = 'replay') then
     begin
+      { 说清「要指定哪个」而不只是「要指定」：用户此时刚跑完 init，配置里是
+        fake，`login` 直接报 provider required 会把人卡死（实测新用户旅程走到
+        这里无路可走）。列出可选 provider 与用法，让这一步可自救。 }
       AErr := 'provider required (current provider is builtin: ' + AProvider + ')';
+      AErr := AErr + #10 + '  choose one: ' + JoinFamilies;
+      AErr := AErr + #10 + '  usage: code888 login <provider>';
+      AErr := AErr + #10 + '  or set CODE888_CLAUDE_API_KEY / CODE888_OPENAI_API_KEY / ' +
+        'CODE888_GEMINI_API_KEY / CODE888_GROK_API_KEY';
+      AErr := AErr + #10 + '  see: code888 auth status';
       Exit(False);
     end;
   end;
@@ -219,6 +257,16 @@ begin
     Exit(True);
   end;
   Result := ReadSecretLine('API key (input hidden): ', AKey, AErr);
+  { 读到 EOF（非交互 shell、管道里没有内容）时上层只看到空 key 并打印
+    `error: `（实测），用户完全不知道发生了什么。这里给出可执行的替代路径。 }
+  if Result and (AKey = '') then
+  begin
+    AErr := 'auth: no API key on stdin';
+    AErr := AErr + #10 + '  pipe one:  echo $KEY | code888 login <provider> --api-key-stdin';
+    AErr := AErr + #10 + '  or export: CODE888_CLAUDE_API_KEY / CODE888_OPENAI_API_KEY / ' +
+      'CODE888_GEMINI_API_KEY / CODE888_GROK_API_KEY';
+    Result := False;
+  end;
 end;
 
 function LoginWithDevice(const AProvider: string; const ASpec: TAuthSpec;

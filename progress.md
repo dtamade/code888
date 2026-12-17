@@ -19881,3 +19881,15 @@
 - 验证：`check-mcp` **19/19 PASS**，含真实子进程握手、`demo__add` 发现、`connected=yes tools=1`、以及调用腿（replay 触发 → 落到 tool_result）。
 - 结论：MCP 的进程边界已被真实 server 证明可用。
 - **发现的架构缺口（未擅自改，如实记录）**：MCP 工具无专用权限策略，全部落 `pcExec`，于是 stdio MCP 调用要过 **exec allowlist**；而 allowlist 的匹配键来自「命令主名」，MCP 的 input 是业务参数（`{"a":19,"b":23}`），解析不出命令，拒绝信息里显示的就是这段 JSON——**用户看不出该往 allowlist 里加什么**（应该是 server 的可执行路径）。这是个真实可用性缺陷，但改动涉及权限模型，按 R67 教训先记录不擅动。
+
+## R71 — 新用户旅程：从 init 到能登录（对标四家的第一道门）
+
+- 时间：2026-12-18 02:45 至 03:30（+0800）。
+- 背景：用户要求以「超越 opencode / codex / grok-build / dsh」为目标。量化后确认差距不在安装（我们同样有 `curl | sh` + 签名），而在**装完之后**。实测原始旅程：`init` → `analyze` 出 `fake-reply`；`login` → `error: provider required`（不说选哪个）；`login anthropic` → **`error: `（空消息）**。用户彻底卡死。
+- 改动（`src/code888.cli.authops.pas`）：
+  - `login` 无参数时列出可登录 provider（`anthropic, openai, gemini, grok`），并给出 usage 与环境变量替代路径；**排除 builtin 的 fake/replay**（第一版误列，会把用户引向同一个死胡同）。
+  - 非 TTY 读 key 的 EOF 路径此前 `Exit(ReadVisibleLine(...))` 不设错误，上层打印空 `error:`；现在给 `auth: no API key on stdin` + 管道/环境变量两条可执行路径。
+- 新增 `scripts/check_onboarding.py`（**25 项**），接入 `make check-onboarding` 与 `accept-0.3.0.sh`。
+- 验证：`check-onboarding` 25/25 PASS；`check-mcp` 19/19、`check-init` 18/18、`check-workflow` 21/21 全 PASS。
+- 负向验证：回退两处修复后 **7 条断言转红**，证明断言有判别力。
+- 结论：新用户现在能自己走通「init → login（知道选哪个）→ 真凭据 → auth status healthy」。

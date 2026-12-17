@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-18 — 新用户不再卡在 login（R71）
+
+- `login` 不带参数时列出可登录 provider（anthropic/openai/gemini/grok，不含 builtin 的 fake/replay），并给出 usage 与环境变量替代路径；此前只说 `provider required`，用户不知道该填什么。
+- `login <provider>` 在非 TTY 下读到 EOF 时，错误信息此前为空（打印 `error: ` 后无内容），现在说明 `auth: no API key on stdin` 并给出管道与环境变量两种做法。
+- 新增 `make check-onboarding`（25 项），接入 `accept-0.3.0.sh`；门内强制 file 凭据后端并自检隔离，防止系统 keyring 里的旧凭据让用例恒过。
+
 ## 2026-12-18 — MCP 端到端门（R70）
 
 - 新增 `e2e/mcp_demo_server.py`（最小 MCP stdio server）与 `make check-mcp`（19 项）：无配置、spawn 失败、真实子进程握手与工具发现（`demo__add`、`connected=yes tools=1`）、非法 JSON/非数组/重名、以及工具调用受 exec allowlist 约束（fail-closed）。

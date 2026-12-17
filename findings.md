@@ -6,6 +6,13 @@
 
 ---
 
+## 2026-12-18 R71 — 新用户旅程 + 一条差点恒真的门
+
+- 对标结论：code888 与四家的差距**不在安装**（同有 `curl | sh`，还多签名/SBOM），在**装完之后**。实测原始旅程三步全断：`init` 之后 `analyze` 出 `fake-reply` 却像成功；`login` 只说 `provider required` 不说选哪个；`login anthropic` 在非 TTY 下打印**空的** `error: `。
+- 修法：`login` 列出可登录 provider（排 fake/replay）+ usage + env 替代；非 TTY EOF 路径补具名错误与两条可执行替代。
+- **本仓最值钱的一条教训（污染自检）**：`scripts/check_onboarding.py` 第一版一直红在「login offers grok」——不是实现错，是我上一轮手工测试把 `sk-onboarding-test` 真写进了**系统 keyring**。`HOME` 只隔离配置文件，keyring 是全局的，于是 `login` 认为已登录、根本不进 provider 提示分支。如果当时我图省事把那条断言删掉，整份门就会变成恒绿。修法是门内强制 `CODE888_SECRETS_BACKEND=file`（凭据随 HOME 消失），**并加一条 `case_isolation`**：全新 HOME 下 `auth status` 必须 `source=none`，否则整份门无效。同时清掉了我写进真实 keyring 的测试凭据。
+- 负向验证：回退两处修复 → 7 条转红；恢复 → 25/25 绿。
+
 ## 2026-12-18 R70 — MCP 端到端 + 一个权限语义缺口
 
 - 现状：MCP 4491 行实现、两个 CLI 命令（`mcp list` / `mcp status`），但**无独立门**。已补 `scripts/check_mcp.py`（19 项）+ `e2e/mcp_demo_server.py`（最小 stdio server），接入 `make check-mcp` 与 `accept-0.3.0.sh`。

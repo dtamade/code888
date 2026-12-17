@@ -41,6 +41,8 @@ run python3 scripts/check_init.py "$ROOT/build/bin/code888"
 run python3 scripts/check_workflow.py "$ROOT/build/bin/code888"
 # R70：MCP 端到端——真实 stdio 子进程握手 + 工具发现 + 调用受 allowlist 约束。
 run python3 scripts/check_mcp.py "$ROOT/build/bin/code888"
+# R71：新用户旅程——init 自曝 fake、login 给出可选 provider、非 TTY 有替代路径。
+run python3 scripts/check_onboarding.py "$ROOT/build/bin/code888"
 
 if [ "$fail" -ne 0 ]; then
   echo "accept-0.3.0: FAILED" >&2
