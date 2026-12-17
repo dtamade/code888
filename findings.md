@@ -6,6 +6,65 @@
 
 ---
 
+## 2026-12-18 R84 — 接上真 ollama，替身边界消除，并被它打脸一次
+
+**真 ollama 装上了**（此前三轮都记「装不上」）：
+
+- `ollama.com/download/ollama-linux-amd64.tar.zst` **直链可用**（1.76 GB）；
+  GitHub releases 那条路径限流，所以 R83 那次探测失败不代表性。
+- `tar --zstd` 解包到 `~/.cache/gotmp/opencode/ollama-real/`——**不装系统服务、
+  不动 PATH**，就是一组用户目录下的文件。
+- `ollama pull tinyllama:1.1b` 拿到真模型。版本 0.40.23。
+
+**接上真 ollama 的第一分钟就暴露了一个替身永远掩盖的缺陷**：
+
+```
+code888 analyze "hi"  →  HTTP 404: model 'gpt-4o-mini' not found
+```
+
+`openai_compat` 的缺省模型名是 OpenAI 的 `gpt-4o-mini`，而本地 ollama 只认自己
+拉下来的模型名。**替身接受任何模型名，所以 R76–R83 的门一直是绿的。**
+
+这是「用替身验证」这个决定被收账的方式：它不制造假绿——它在**我们以为绿就是绿的
+地方**留了一个洞。三轮 findings 里那句「边界未消除」是有分量的，只是我当时把它当成
+免责声明写，而不是当成待办。
+
+修法：本地服务时先问 `GET /api/tags` 本机有哪些模型、用第一个；**没有模型时明确
+说「先 ollama pull 一个」**，而不是发一个注定 404 的请求。真 ollama 现在端到端跑通：
+
+```
+note: using local model server "Ollama" at http://127.0.0.1:11434/v1 ...
+  model: tinyllama:1.1b
+<真实模型输出>
+```
+
+**顺带修掉三个门自身的缺陷**，全部是真 ollama 才暴露的：
+
+1. **门把用户的二进制删了**。真模式下 `make_fake_ollama_dir` 返回二进制所在目录，
+   随后被 `rmtree` —— 我把解包好的 `ollama-real/bin` 删了两次才反应过来。
+   **门不能删它没创建的东西。**
+2. **真服务是常驻进程**，第一条腿结束不清理，后两条腿于是误报「11434 不干净」。
+   新增 `kill_started_server`，只匹配本门相关路径。
+3. **JSON 解析错位**：`"name":"x"` 与 `"name": "x"` 前缀长度不同，统一用 `I+8`
+   在带空格的那种上截出带引号的名字。这个 bug 只在替身（带空格）上可见——
+   **真 ollama 反而没暴露它**，是替身模式发现的。
+
+**降级仍然允许，但不允许沉默降级**：`ollama_provider.py` 优先真二进制，没有才用
+替身，且**开头和 PASS 行都写明**用的是哪一种。`CODE888_OLLAMA_REQUIRE_REAL=1` 时
+无真即失败——用于「本轮必须用真 ollama 验证」的场合。
+
+**四档基线（R84，local-model/autostart 两档已用真 ollama 取证）**：
+
+| 档 | code888 | opencode |
+|---|---|---|
+| zero-config | blocked 0.2s（act 3/3） | **success 5.9s** |
+| --with-key | **reached-vendor 0.9s** | no-contact 0/3 |
+| --local-model | **success 0.2s**（403B 本地，真 ollama） | success 5.4s |
+| --autostart | **success 0.3s**（真 ollama） | success 24.4s |
+
+**仍未达成「超越」**：零配置无模型这一格依旧落后。但现在四档里**三档有真证据**
+（一档领先、两档持平+速度领先），剩下一档是明确取舍而非缺陷。
+
 ## 2026-12-18 R83 — 修正一个计数口径，而不是改产品
 
 **任务**是「让有 key 的用户首轮直达，路径 B = 1 条命令」。**先测现状**，结果发现**已经做到了**：

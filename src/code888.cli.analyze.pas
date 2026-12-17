@@ -282,6 +282,7 @@ var
   RecText, ReqText: string;
   EffProviderName, ProvDriftNote: string;
   LocalNotice: string;
+  LocalModelName: string;
   LocalEp: TLocalModelEndpoint;
   EffModel, EffModelChecked, EffEffort, ModelErr, ModelEcho: string;
   SelModel, SelEffort: string;
@@ -430,17 +431,36 @@ begin
       { 走既有注入通道：本地服务是 OpenAI 兼容的，不需要第二套 provider。
         API key 给一个占位值——Ollama 等本地服务不校验，但不给会让装配层
         走「缺 key fail-closed」分支。 }
-      SetOpenAIProviderConfig(LocalEp.BaseURL, 'local', '', '');
-      SetForcedProviderName('openai_compat');
-      LocalNotice := LocalModelNotice(LocalEp);
+      { R84：必须问本机服务**它有哪些模型**。openai_compat 的缺省模型名是
+        `gpt-4o-mini`（OpenAI 的），发给真 ollama 会 404——而替身永远接受任何
+        名字，所以只有接真 ollama 才暴露。 }
+      LocalModelName := QueryLocalModelName(LocalEp);
+      if LocalModelName = '' then
+        LocalNotice := 'note: a local model server is running at ' +
+          LocalEp.BaseURL + ' but it has no models; pull one first: ' +
+          'ollama pull llama3.2'
+      else
+      begin
+        SetOpenAIProviderConfig(LocalEp.BaseURL, 'local', LocalModelName, '');
+        SetForcedProviderName('openai_compat');
+        LocalNotice := LocalModelNotice(LocalEp) + #10 + '  model: ' + LocalModelName;
+      end;
     end
     else if CanAutoStartLocalModel and TryStartLocalModel(LocalEp) then
     begin
       { R80：ollama **已装但没启动**。拉起它并明确告诉用户——我们改变了
         本机进程状态，不说等于偷偷动手。只拉起，绝不安装或下载。 }
-      SetOpenAIProviderConfig(LocalEp.BaseURL, 'local', '', '');
-      SetForcedProviderName('openai_compat');
-      LocalNotice := LocalModelStartedNotice(LocalEp);
+      LocalModelName := QueryLocalModelName(LocalEp);
+      if LocalModelName = '' then
+        LocalNotice := 'note: started "ollama serve" but it has no models; ' +
+          'pull one first: ollama pull llama3.2'
+      else
+      begin
+        SetOpenAIProviderConfig(LocalEp.BaseURL, 'local', LocalModelName, '');
+        SetForcedProviderName('openai_compat');
+        LocalNotice := LocalModelStartedNotice(LocalEp) + #10 +
+          '  model: ' + LocalModelName;
+      end;
     end;
   end;
   if ProvSeen then

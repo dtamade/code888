@@ -87,6 +87,9 @@ function CanAutoStartLocalModel: Boolean;
   启动了一个后台服务。不说就等于偷偷改用户机器上的进程状态。 }
 function LocalModelStartedNotice(const AEndpoint: TLocalModelEndpoint): string;
 
+{ R84：问本机服务要一个可用模型名。空 = 服务在但没有模型。 }
+function QueryLocalModelName(const AEndpoint: TLocalModelEndpoint): string;
+
 implementation
 
 uses
@@ -94,7 +97,8 @@ uses
   nextpas.core.fs,
   nextpas.core.os.env,
   nextpas.core.platform.process,
-  nextpas.core.platform.thread;
+  nextpas.core.platform.thread,
+  nextpas.core.text.ascii;
 
 const
   { 候选表：端口 → 展示名。只放回环地址，绝不扫别的机器。
@@ -276,6 +280,69 @@ begin
     'but not running) and using it at ' + AEndpoint.BaseURL;
   Result := Result + #10 +
     '  it keeps running after this command; stop it with: pkill -f "ollama serve"';
+end;
+
+{ R84：问本机服务「你有哪些模型」。
+
+  为什么必须有这一步：openai_compat 的缺省模型名是 `gpt-4o-mini`（OpenAI 的
+  模型）。把它发给真 ollama 得到 `404 model 'gpt-4o-mini' not found`——**替身
+  永远接受任何模型名，所以这个问题只有接真 ollama 才暴露**。
+
+  返回第一个可用模型名；空 = 服务在但没有模型（调用方应给出可执行的下一步：
+  `ollama pull <model>`），而不是发一个注定 404 的请求。 }
+function QueryLocalModelName(const AEndpoint: TLocalModelEndpoint): string;
+var
+  Conn: ITcpStream;
+  Req, Resp, Body: AnsiString;
+  Buf: array[0..4095] of Byte;
+  N, I, J, Off: Integer;
+  Text, Key: string;
+begin
+  Result := '';
+  if not AEndpoint.Found then
+    Exit('');
+  try
+    Conn := TcpConnect('127.0.0.1', AEndpoint.Port, 2000);
+    if Conn = nil then
+      Exit('');
+    Req := 'GET /api/tags HTTP/1.0'#13#10 + 'Host: 127.0.0.1'#13#10 +
+      'Accept: application/json'#13#10#13#10;
+    Conn.Write(PAnsiChar(Req)^, Length(Req));
+    Resp := '';
+    repeat
+      N := Conn.Read(Buf, SizeOf(Buf));
+      if N <= 0 then
+        Break;
+      SetLength(Body, N);
+      for I := 0 to N - 1 do
+        Body[I + 1] := AnsiChar(Buf[I]);
+      Resp := Resp + Body;
+      if Length(Resp) > 262144 then
+        Break;
+    until False;
+  except
+    Exit('');
+  end;
+  Text := string(Resp);
+  { 只做一件事：在 "name" 后面取第一个值。不解析完整 JSON——本地清单格式
+    稳定且我们只需要第一个模型名，引入完整解析器只为一个字段不值得。 }
+  { 两种 JSON 写法都要支持：真 ollama 输出 `"name":"x"`（无空格），
+    替身/部分实现输出 `"name": "x"`（有空格）。前缀长度不同，偏移必须分开算——
+    统一用 I+8 会在带空格的那种上错位一位，截出带引号的名字。 }
+  I := Pos('"name":"', Text);
+  Off := 8;
+  if I = 0 then
+  begin
+    I := Pos('"name": "', Text);
+    Off := 9;
+  end;
+  if I = 0 then
+    Exit('');
+  J := PosEx('"', Text, I + Off);
+  if J <= I then
+    Exit('');
+  Key := Copy(Text, I + Off, J - I - Off);
+  Result := Trim(Key);
 end;
 
 end.

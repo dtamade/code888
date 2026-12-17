@@ -673,6 +673,7 @@ code888.provider.local	nextpas.core.net	baseline	-
 code888.provider.local	nextpas.core.os.env	baseline	-
 code888.provider.local	nextpas.core.platform.process	baseline	-
 code888.provider.local	nextpas.core.platform.thread	baseline	-
+code888.provider.local	nextpas.core.text.ascii	baseline	-
 code888.provider.model	code888.version	baseline	-
 code888.provider.model	nextpas.core.base	baseline	-
 code888.provider.model	nextpas.core.text.conv	baseline	-

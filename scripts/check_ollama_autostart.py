@@ -31,7 +31,16 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "build/bin/code888")
-STANDIN = os.path.join(ROOT, "e2e", "ollama_standin.py")
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+import ollama_provider  # noqa: E402
+
+# R84：优先真 ollama，没有才用替身，并且**在输出里标注**。
+PROV = ollama_provider.make_provider()
+STANDIN = ollama_provider.STANDIN
+if PROV is None:
+    print("FAIL: ollama-autostart CODE888_OLLAMA_REQUIRE_REAL=1 but no real "
+          "ollama was found (set CODE888_OLLAMA_BIN or put ollama on PATH)")
+    sys.exit(93)
 PORT = 11434
 PROMPT = "Reply with exactly: PONG"
 
@@ -58,13 +67,47 @@ def port_open():
 
 
 def make_fake_ollama_dir():
-    """建一个只含 `ollama` 的目录，用于注入 PATH 前端。"""
-    d = tempfile.mkdtemp(prefix="fake-ollama-")
-    exe = os.path.join(d, "ollama")
-    with open(exe, "w", encoding="utf-8") as f:
-        f.write("#!/bin/sh\nexec %s %s \"$@\"\n" % (sys.executable, STANDIN))
-    os.chmod(exe, 0o755)
-    return d
+    """返回一个含 `ollama` 可执行文件的目录（真二进制或替身包装）。"""
+    return PROV.path_env_dir()
+
+
+def cleanup_dir(d):
+    """只清理**我们创建的**目录。
+
+    真 ollama 模式下 path_env_dir 返回的是二进制真实所在的目录——
+    删它等于删用户装的东西。这是实测踩到的破坏性 bug：门曾把解包好的
+    ollama-real/bin 整个删掉。规则：只删替身包装目录（PROV.workdir），
+    其余一律不碰。
+    """
+    if d and PROV.workdir and os.path.abspath(d) == os.path.abspath(PROV.workdir):
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def kill_started_server():
+    """杀掉**本门拉起的任何本地模型服务**（替身或真 ollama）。
+
+    真 ollama 是常驻进程，拉起后不会自己退出。每条腿结束都必须清掉，
+    否则下一条腿会发现 11434 仍被占用而误报「端口不干净」——实测踩到。
+    只匹配本门相关路径，绝不误伤用户自己起的 ollama。
+    """
+    try:
+        out = subprocess.run(["ps", "-eo", "pid,args"], capture_output=True,
+                             text=True, timeout=10).stdout
+    except Exception:
+        return
+    me = str(os.getpid())
+    for line in out.splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) != 2:
+            continue
+        pid, args = parts
+        if pid == me or "check_ollama_autostart" in args:
+            continue
+        if STANDIN in args or (PROV.is_real and PROV.path in args):
+            try:
+                os.kill(int(pid), 15)
+            except OSError:
+                pass
 
 
 def kill_standin():
@@ -136,19 +179,27 @@ def case_already_installed_not_running():
         r = analyze(env, work)
         out = r.stdout + r.stderr
 
-        check("PONG" in r.stdout,
-              "an installed-but-stopped ollama is started and answers", out[:300])
+        # 真 ollama 档不能用「必须回 PONG」判：小模型（tinyllama 等）不一定
+        # 遵循指令，那测的是模型能力而不是我们的链路。判据改为「拿到了非空的
+        # 真实回复」——替身档仍可用严格 PONG。
+        if PROV.is_real:
+            ok_reply = bool(r.stdout.strip()) and "fake-reply" not in r.stdout
+            label = "an installed-but-stopped real ollama is started and replies"
+        else:
+            ok_reply = "PONG" in r.stdout
+            label = "an installed-but-stopped ollama is started and answers"
+        check(ok_reply, label, out[:300])
         check("started" in r.stderr and "ollama serve" in r.stderr,
               "it tells the user it started a background service", r.stderr[:300])
         check("pkill" in r.stderr or "stop" in r.stderr,
               "it tells the user how to stop it", r.stderr[:300])
         check(port_open(), "the started server is actually listening")
     finally:
-        kill_standin()
+        kill_started_server()
         wait_port(gone=True)
         shutil.rmtree(home, ignore_errors=True)
         shutil.rmtree(work, ignore_errors=True)
-        shutil.rmtree(fake_dir, ignore_errors=True)
+        cleanup_dir(fake_dir)
 
 
 def case_not_installed():
@@ -170,7 +221,7 @@ def case_not_installed():
         check("no model is configured yet" in r.stderr,
               "the user still gets the three-path guide", r.stderr[:300])
     finally:
-        kill_standin()
+        kill_started_server()
         wait_port(gone=True)
         shutil.rmtree(home, ignore_errors=True)
         shutil.rmtree(work, ignore_errors=True)
@@ -196,11 +247,11 @@ def case_credential_beats_autostart():
         check("403" in out or "401" in out or "authenticat" in out.lower(),
               "the credential run went to its vendor", out[-200:])
     finally:
-        kill_standin()
+        kill_started_server()
         wait_port(gone=True)
         shutil.rmtree(home, ignore_errors=True)
         shutil.rmtree(work, ignore_errors=True)
-        shutil.rmtree(fake_dir, ignore_errors=True)
+        cleanup_dir(fake_dir)
 
 
 def main():
@@ -210,14 +261,17 @@ def main():
     if not os.path.exists(STANDIN):
         print("FAIL: ollama-autostart standin missing: %s" % STANDIN)
         return 92
+    print(PROV.banner())
     case_already_installed_not_running()
     case_not_installed()
     case_credential_beats_autostart()
+    PROV.cleanup()
     if fail:
         print("FAILED: check-ollama-autostart")
         return 1
     print("PASS: check-ollama-autostart (starts a stopped ollama and says so, "
-          "does not invent one when absent, credentials win)")
+          "does not invent one when absent, credentials win) using %s"
+          % PROV.label())
     return 0
 
 

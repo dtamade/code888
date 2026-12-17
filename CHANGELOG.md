@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-18 — 真 ollama 验证与本地模型名修复（R84）
+
+- 修复：使用本机模型服务时，此前会用 `openai_compat` 的缺省模型名（`gpt-4o-mini`）发请求，真实 ollama 返回 `404 model not found`。现在先查询 `/api/tags` 获取本机实际模型名再发请求；本机没有模型时提示先 `ollama pull <model>`。
+- 新增 `scripts/ollama_provider.py`：本地模型相关门优先使用真实 ollama，缺失时退回替身并在输出中明确标注；`CODE888_OLLAMA_REQUIRE_REAL=1` 可强制要求真实二进制。
+- 验证已用真实 ollama 0.40.23（用户目录解包，未安装系统服务）跑通 `check-local-model` 与 `check-ollama-autostart`，各 11 项全绿。
+
 ## 2026-12-18 — 修正「到首个真实回复」的计数口径（R83）
 
 - 修正度量：有 key 的用户（`--api-key-stdin` 或 `CODE888_*_API_KEY`）**第一条命令**就能拿到真实结果，无需先跑一次冒烟。此前 R82 把冒烟算成了必经步骤。

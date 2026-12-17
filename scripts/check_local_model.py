@@ -34,6 +34,15 @@ import urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "build/bin/code888")
 STUB = os.path.join(ROOT, "e2e", "ollama_stub.py")
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+import ollama_provider  # noqa: E402
+
+# R84：优先真 ollama，没有才用替身，并且**在输出里标注**。
+PROV = ollama_provider.make_provider()
+if PROV is None:
+    print("FAIL: local-model CODE888_OLLAMA_REQUIRE_REAL=1 but no real ollama "
+          "was found (set CODE888_OLLAMA_BIN or put ollama on PATH)")
+    sys.exit(93)
 
 OLLAMA_PORT = 11434
 PROMPT = "Reply with exactly: PONG"
@@ -60,9 +69,25 @@ def port_in_use(port):
 
 
 def start_stub(port=OLLAMA_PORT):
-    p = subprocess.Popen([sys.executable, STUB, str(port)],
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    for _ in range(60):
+    """起一个本地模型服务：真模式起真 ollama，否则起替身。
+
+    两者对 code888 的可见行为相同（都监听 11434 并说 OpenAI 兼容），
+    区别只在「是不是真 ollama」——由 PROV.label() 在开头与结尾写明。
+    """
+    # 替身可以指定任意端口；真 ollama 只认自己的默认端口。NEG3 要测
+    # 「非候选端口不被当成本地模型」，必须用一个能换端口的服务——
+    # 那一段用替身是**正确的**，因为它测的是白名单逻辑，与 ollama 无关。
+    if PROV.is_real and port == OLLAMA_PORT:
+        argv = [PROV.path, "serve"]
+    else:
+        argv = [sys.executable, STUB, str(port)]
+    env = dict(os.environ)
+    env.setdefault("OLLAMA_MODELS",
+                   os.environ.get("CODE888_OLLAMA_MODELS",
+                                  os.path.expanduser("~/.ollama/models")))
+    p = subprocess.Popen(argv, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, env=env)
+    for _ in range(120):
         if port_in_use(port):
             return p
         time.sleep(0.1)
@@ -116,7 +141,13 @@ def case_local_found(work):
         try:
             r = analyze(home, work)
             out = r.stdout + r.stderr
-            check("PONG" in r.stdout,
+            # 真 ollama 档不能要求精确 PONG：小模型不保证遵循指令，那测的是
+            # 模型能力而非我们的链路。判据改为「非空且不是 fake-reply」。
+            if PROV.is_real:
+                got_real = bool(r.stdout.strip()) and "fake-reply" not in r.stdout
+            else:
+                got_real = "PONG" in r.stdout
+            check(got_real,
                   "zero-config analyze returns a real reply from the local model",
                   out[:300])
             check("local model server" in r.stderr,
@@ -210,6 +241,7 @@ def main():
     if not os.path.exists(STUB):
         print("FAIL: local-model stub missing: %s" % STUB)
         return 92
+    print(PROV.banner())
     work = tempfile.mkdtemp(prefix="lm-work-")
     try:
         case_local_found(work)
@@ -218,11 +250,12 @@ def main():
         case_probe_is_loopback_only(work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    PROV.cleanup()
     if fail:
         print("FAILED: check-local-model")
         return 1
     print("PASS: check-local-model (discovery, no-server fallback, "
-          "credential precedence, loopback whitelist)")
+          "credential precedence, loopback whitelist) using %s" % PROV.label())
     return 0
 
 

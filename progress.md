@@ -20133,3 +20133,33 @@
 - 验证：`check-first-reply-steps` 19/19、`check-stdout-clean` 10/10、
   `check-onboarding` 38/38、`check-local-model` 11/11、`test-runtime` 19/0/0、
   `test-provider` 5/0/0、`check-modules` PASS。
+
+## R84 — 用真 ollama 验证，替身边界消除，并暴露一个真缺陷
+
+- 时间：2026-12-18 22:15 至 23:50（+0800）。
+- 目标（ROADMAP 下一刀）：按新资产名下载真 ollama，解包到用户目录（不装系统服务），
+  把两个本地模型门改为「有真就测真，否则替身并标注」。
+- **真 ollama 装上了**：`https://ollama.com/download/ollama-linux-amd64.tar.zst`
+  （1.76 GB，直链可用；GitHub releases 那条限流）→ `tar --zstd` 解包到
+  `~/.cache/gotmp/opencode/ollama-real/`（**不装系统服务、不动 PATH**）→
+  `ollama pull tinyllama:1.1b` 拿到真模型。版本 0.40.23。
+- 新增 `scripts/ollama_provider.py`：优先 `CODE888_OLLAMA_BIN` → PATH → 替身；
+  `CODE888_OLLAMA_REQUIRE_REAL=1` 时无真即失败。两个门开头与 PASS 行都**写明**
+  用的是哪一种（`using real ollama` / `using STAND-IN`）。
+- **真 ollama 立刻暴露一个替身永远掩盖的缺陷**：
+  `openai_compat` 的缺省模型名是 `gpt-4o-mini`（OpenAI 的），发给真 ollama 得到
+  `404 model 'gpt-4o-mini' not found`。替身接受任何名字，所以三轮门一直绿。
+  修法：本地服务时先 `GET /api/tags` 问本机有哪些模型，用第一个；**没有模型时
+  明确说「先 pull 一个」**而不是发一个注定 404 的请求。
+- 修了三个**门自身的缺陷**（都是真 ollama 才暴露的）：
+  1. `make_fake_ollama_dir` 在真模式返回二进制所在目录，随后 `rmtree` 把它**整个删了**
+     ——门不能删用户的东西。改为只删自己创建的包装目录。
+  2. 真 ollama 是常驻进程，第一条腿结束后不清理，导致后两条腿误报「端口不干净」。
+     新增 `kill_started_server`（只匹配本门相关路径）。
+  3. 解析 `/api/tags` 时 `"name":"x"` 与 `"name": "x"` 前缀长度不同，
+     统一用 `I+8` 在带空格的那种上错位一位，截出带引号的名字。
+- 另修：真 ollama 档不能用「必须回 PONG」判——小模型不保证遵循指令，那测的是模型
+  能力而非链路。真档改为「非空且非 fake-reply」，替身档仍用严格 PONG。
+- 验证：`check-local-model` 11/11 **using real ollama**、`check-ollama-autostart` 11/11
+  **using real ollama**；替身降级模式也 11/11 且明确标注；`REQUIRE_REAL` 无真时正确失败。
+- 四档基线见 findings R84。
