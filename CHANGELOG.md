@@ -1,5 +1,10 @@
 # CHANGELOG — code888
 
+## 2026-12-17 — 首启向导说明 fake 是冒烟档（R68）
+
+- `code888 init` 默认落 fake provider 时，现在会明确说明「从不调用模型、固定回 fake-reply」，并给出配置真实 provider 的指引（`code888 login`、四个 `*_API_KEY`、`code888 models`）。
+- 新增 `make check-init`（18 项）：写出配置、fake 自曝、`--skip-smoke` 零副作用、json/plain 一致、无 `--force` 逐字节不覆盖、`--force` 保留备份。
+
 ## 2026-12-17 — ACP 工具调用跨进程腿（R67）
 
 - `e2e/acp_client.py` 现能回应服务端发起的 `session/request_permission` 双向请求，并新增两条腿：批准（replay 夹具产生 WriteFile → 真实写盘 → 内容精确匹配）、拒绝（read-only 档 → 零写盘，fail-closed）。

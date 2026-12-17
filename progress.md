@@ -19849,3 +19849,13 @@
 - 结论：ACP 边界上的工具执行已证明可用；审批面的可见性取决于权限档位（workspace 档按契约信任免除）。
 - **纠错记录**：我一度把「WriteFile 在 workspace 档不弹审批」判为安全缺口，改了 `WriteCap.NeedsConfirm := True`。`test_tools` 仍 422/0/0 通过，但该改动**违背契约**（`PLAN-realuse-round13 §4.7` 明确 workspace/full-access → Trusted=true 免除工具确认），已回退。**教训写入 findings**：改权限语义前先读契约，测试全绿不代表契约允许。
 - 下一步：ACP 侧目前无遗留缺口。
+
+## R68 — 首启向导的可用性缺口（e2e 驱动）
+
+- 时间：2026-12-17 19:00 至 2026-12-17 19:40（+0800）。
+- 目标：继续按「先用真实使用路径找问题」推进主线；发现 `init`（新用户第一步）无独立门。
+- 缺口：`code888 init --non-interactive` 在全新 home 下落 `provider: fake / model: fake-model`，收尾只写这一行就转入 `next:`——**不说明 fake 是从不调用模型的冒烟档**。用户按提示跑 `analyze` 得到 `fake-reply`，会以为功能正常。这与 R61「doctor 全绿但请求 400」是同一根因的入口侧表现。
+- 改动：新增 `scripts/check_init.py`（6 组 18 项断言：写出配置、fake 自曝与指引、`--skip-smoke` 零副作用、json/plain 字段一致、无 `--force` 逐字节不覆盖、`--force` 保留备份）；`init` 收尾对 fake 档补显式说明与可执行指引（`login` / 四个 `CODE888_*_API_KEY` / `models`）；接入 `make check-init` 与 `accept-0.3.0.sh`；`docs/cli/CONTRACT.md` 补一行。
+- 验证：`make check-init` **18/18 PASS**；`check-modules` PASS；`check-cli-contract` **195/195**；docs 门 PASS。
+- 结论：新用户装完即可知道「当前是冒烟档、该怎么配真 provider」。
+- 下一步：继续扫其余无门的功能面（`workflow`、`mcp` 的端到端路径）。

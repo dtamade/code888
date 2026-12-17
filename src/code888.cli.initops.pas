@@ -568,6 +568,21 @@ begin
   begin
     WriteLn('config: ', PathCfg);
     WriteLn('provider: ', Family, ' model: ', Model, ' profile: ', Profile);
+    { fake 档是**冒烟档**，不是可用配置：它对本机返回固定 fake-reply，不连任何
+      模型。此前收尾只写「provider: fake」就转入 next，用户跑 analyze 拿到
+      fake-reply 会以为功能正常（R61 的 doctor 误报是同一个根因的另一种表现）。
+      这里必须自曝，并给出配置真实 provider 的可执行指引。 }
+    if Family = 'fake' then
+    begin
+      WriteLn;
+      WriteLn('note: the fake provider is a smoke-only default — it never calls a');
+      WriteLn('      model and always replies "fake-reply". Configure a real one:');
+      WriteLn('        code888 login                       (interactive)');
+      WriteLn('        or export CODE888_CLAUDE_API_KEY / CODE888_OPENAI_API_KEY /');
+      WriteLn('                  CODE888_GEMINI_API_KEY / CODE888_GROK_API_KEY');
+      WriteLn('        then set provider.model in ', PathCfg);
+      WriteLn('        code888 models                      (list known models)');
+    end;
     WriteLn('next:');
     WriteLn('  code888 auth status');
     WriteLn('  code888 analyze --provider ', Family, ' "hello"');

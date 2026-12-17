@@ -6,6 +6,13 @@
 
 ---
 
+## 2026-12-17 R68 — 首启向导的可用性缺口
+
+- `code888 init --non-interactive` 在全新 home 下落 `provider: fake`、`model: fake-model`，但收尾只写这一行——**不说明 fake 从不调用模型**。新用户按 `next:` 跑 `analyze` 得到 `fake-reply`，会误判功能正常。这与 R61「doctor 全绿但请求 400」是同一个根因的**入口侧**（配置与真实能力脱节，且无人告知）。
+- 修法：fake 档收尾补显式说明 + 可执行指引（`code888 login` / 四个 `CODE888_*_API_KEY` / `code888 models`），并写清要改的是哪个 config 路径。
+- 新增门 `scripts/check_init.py`（`make check-init`，18 项）：写出配置、fake 自曝与指引、`--skip-smoke` 零副作用、json/plain 字段一致、无 `--force` **逐字节不覆盖**、`--force` 保留备份。已接入 `accept-0.3.0.sh`。
+- 结论：首启路径从「能跑但会误导」变成「跑完知道下一步」。
+
 ## 2026-12-17 R66 — ACP 端到端：缺口勘察
 
 - 现状：`check-acp` **22 项全绿**（initialize/new/stream/permission/load/cancel/close/delete/lease/eof/parser-budget/input-budget/file-diffs/cancel-continue/queued/stale-text/errors），实现 2631 行（`acp.protocol` 1338 / `acp.host` 713 / `acp.replay` 418 / `acp.toolresult` 162）。
