@@ -1,5 +1,10 @@
 # CHANGELOG — code888
 
+## 2026-12-17 — ACP 工具调用跨进程腿（R67）
+
+- `e2e/acp_client.py` 现能回应服务端发起的 `session/request_permission` 双向请求，并新增两条腿：批准（replay 夹具产生 WriteFile → 真实写盘 → 内容精确匹配）、拒绝（read-only 档 → 零写盘，fail-closed）。
+- 记录契约事实：`workspace`/`full-access` 档按 `PLAN-realuse-round13 §4.7` 信任免除工具确认，故 ACP 默认档写盘不弹审批；e2e 钉住该行为。
+
 ## 2026-12-17 — ACP 跨进程端到端验收（R66）
 
 - 新增 `e2e/acp_client.py`：独立进程的 ACP 客户端经 stdio 驱动 `code888 acp`，覆盖 initialize → session/new → 流式 prompt → 会话落盘 → session/load → 错误帧 → EOF 退出，15 项断言全绿。

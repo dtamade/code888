@@ -18,7 +18,8 @@
 - 决策：e2e 客户端用 **Python** 而非 Pascal——模拟外部编辑器，跨语言才能证明协议边界真的可互操作（同语言容易共享实现假设）。provider 用 replay（确定性），真模型由既有 `check-real-llm-wire` 覆盖。
 - **落地（2026-12-17）**：新增 `e2e/acp_client.py`（独立进程 + stdio），**15 项断言全绿**，接入 `accept-0.3.0.sh`。覆盖 initialize（protocolVersion/agentInfo/loadSession 能力）→ session/new（id 形如 `acp-<uuid>`）→ session/prompt（流式 `session/update` + `stopReason=end_turn`）→ 落盘（`events.jsonl` 行数 > 0）→ session/load 往返同 id → 未知方法 `-32601` → EOF 退出码 0。
 - 负向对照：二进制不存在 **rc=91**；假二进制挂起 **rc=1**（超时被捕获，不无限等待）。断言非恒真。
-- **未覆盖（下一刀）**：工具调用 + 审批的 ACP 跨进程腿。`acp_client.py` 目前只驱动纯文本 prompt；「客户端收到 permission 请求 → 批准 → 真实写盘」这条组合尚未单独验证（进程内的 permission 流由 `check-acp` 覆盖，真实 HTTP 工具写盘由 `check_real_llm_wire` 覆盖，但两者没有在 ACP 边界上串起来）。
+- **R67 补上工具腿**：replay 夹具产生 WriteFile → ACP 跨进程真的执行 → 文件内容精确匹配（`ACP_TOOL_OK`）；read-only 档拒绝腿零写盘（fail-closed）。e2e 现 **21 项断言**。
+- **架构事实（不是缺陷）**：`workspace`/`full-access` 档按契约 `PLAN-realuse-round13 §4.7` 置 `Trusted=true`，工具 capability 确认门被**信任免除**——ACP 默认档即 workspace，故写盘不弹审批。我一度判为安全缺口去改 `WriteCap.NeedsConfirm`（`test_tools` 422/0/0 未红），但那是**违背契约**的改动，已回退；e2e 改为钉住「信任档不弹审批」这一契约行为。教训：改权限语义前先读契约，别只跑测试。
 
 ## 2026-12-16 R55 — 声明清单的完整性（边界确认，不改代码）
 

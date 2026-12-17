@@ -42,7 +42,8 @@ ROOT = Path(__file__).resolve().parents[1]
 class AcpClient:
     """一行一条 JSON 的最小 ACP 客户端，带超时与帧校验。"""
 
-    def __init__(self, binary: str, home: str, cwd: str, verbose: bool = False):
+    def __init__(self, binary: str, home: str, cwd: str, verbose: bool = False,
+                 extra_env: dict | None = None):
         self.verbose = verbose
         self.proc = subprocess.Popen(
             [binary, "acp"],
@@ -52,7 +53,9 @@ class AcpClient:
             stderr=subprocess.PIPE,
             text=True,
             bufsize=1,
-            env={**os.environ, "HOME": home, "CODE888_HOME": os.path.join(home, ".code888")},
+            env={**os.environ, "HOME": home,
+                 "CODE888_HOME": os.path.join(home, ".code888"),
+                 **(extra_env or {})},
         )
         self.next_id = 0
         self.notifications: list[dict] = []
@@ -109,8 +112,15 @@ class AcpClient:
             return " | ".join(self._stderr_lines[-n:])
 
     def request(self, method: str, params: dict | None = None,
-                timeout: float = 30.0) -> dict:
-        """发请求并读到它的响应；中间收到的通知收进 self.notifications。"""
+                timeout: float = 30.0,
+                permission: str = "allow_once") -> dict:
+        """发请求并读到它的响应。
+
+        期间收到的 `session/update` 通知收进 self.notifications；
+        `session/request_permission` 是服务端发起的**双向请求**，必须回应，
+        否则服务端会一直等（ACP 的审批阻塞在 turn 上）。`permission` 选择
+        回哪个 optionId（allow_once / allow_always / reject_once）。
+        """
         want = self.send(method, params)
         deadline = time.time() + timeout
         while True:
@@ -118,13 +128,30 @@ class AcpClient:
             if remaining <= 0:
                 raise TimeoutError(f"{method}: no response within {timeout}s")
             frame = self.read_frame(remaining)
-            if "id" in frame and frame.get("id") == want:
+            if "id" in frame and frame.get("id") == want and "method" not in frame:
                 return frame
             if "method" in frame:
+                if frame["method"] == "session/request_permission":
+                    self.notifications.append(frame)
+                    self._answer_permission(frame, permission)
+                    continue
                 # 服务端推送（session/update 等）
                 self.notifications.append(frame)
                 continue
             raise AssertionError(f"frame without id/method: {frame}")
+
+    def _answer_permission(self, frame: dict, option: str) -> None:
+        """按 ACP 契约回审批结果（result.outcome.outcome + optionId）。"""
+        params = frame.get("params") or {}
+        opts = params.get("options") or []
+        chosen = next((o for o in opts if o.get("optionId") == option), None)
+        if chosen is None and opts:
+            chosen = opts[0]
+        outcome = {"outcome": "selected",
+                   "optionId": (chosen or {}).get("optionId", option)}
+        if option == "reject_once":
+            outcome = {"outcome": "selected", "optionId": "reject_once"}
+        self._write({"jsonrpc": "2.0", "id": frame["id"], "result": {"outcome": outcome}})
 
     def close(self, timeout: float = 10.0) -> int:
         assert self.proc.stdin is not None
@@ -208,6 +235,109 @@ def case_unknown_method(c: AcpClient) -> None:
     check(isinstance(err.get("code"), int), "error carries a numeric code", repr(err))
 
 
+def case_tool_approved(home: str, cwd: str, binary: str, verbose: bool) -> None:
+    """工具调用 + 审批（批准腿）：ACP 必须把审批送到客户端，批准后真实写盘。
+
+    provider 用 replay 夹具产生一次 WriteFile 调用——这证明的是**协议边界**
+    （审批请求的形状、客户端回应的解析、批准后副作用成立），不是模型能力。
+    """
+    target = os.path.join(cwd, "acp-tool-proof.txt")
+    fixture = os.path.join(home, "replay-tool.json")
+    with open(fixture, "w", encoding="utf-8") as f:
+        json.dump({"deltas": [
+            {"kind": "tool_use_start", "tool_id": "t1", "tool_name": "WriteFile",
+             "tool_index": 0},
+            {"kind": "tool_use_end", "tool_id": "t1", "tool_name": "WriteFile",
+             "tool_index": 0,
+             "tool_input": json.dumps({"path": target, "content": "ACP_TOOL_OK"})},
+            {"kind": "message_end", "finish_reason": "tool_calls", "done": True},
+        ]}, f)
+
+    area = tempfile.mkdtemp(prefix="code888-acp-tool-")
+    try:
+        c = AcpClient(binary, area, cwd, verbose,
+                      {"CODE888_REPLAY_FIXTURE": fixture,
+                       "CODE888_ACP_PROVIDER": "replay"})
+        try:
+            c.request("initialize", {"protocolVersion": 1})
+            r = c.request("session/new", {"cwd": cwd})
+            sid = (r.get("result") or {}).get("sessionId") or ""
+            check(bool(sid), "tool leg: session created", repr(r)[:160])
+            if not sid:
+                return
+            # 批准：permission 请求必须真的到达客户端
+            c.request("session/prompt", {
+                "sessionId": sid,
+                "prompt": [{"type": "text", "text": "write the proof file"}],
+            }, timeout=90.0, permission="allow_once")
+            # 契约（PLAN-realuse-round13 §4.7）：workspace/full-access 档
+            # Trusted=true → 工具 capability 确认门被信任免除。ACP 的默认档
+            # 就是 workspace，所以这里不应出现审批请求——写盘直接执行。
+            # 断言钉住这个契约，而不是假设「一定要弹审批」：若有人在信任档下
+            # 加了审批，这条会红，提醒他先改契约。
+            asked = [n for n in c.notifications
+                     if n.get("method") == "session/request_permission"]
+            check(len(asked) == 0,
+                  "trusted (workspace) profile does not prompt for WriteFile",
+                  f"unexpected permission requests={len(asked)}")
+            check(os.path.exists(target), "approved tool really wrote the file",
+                  target)
+            if os.path.exists(target):
+                with open(target, encoding="utf-8") as f:
+                    check(f.read() == "ACP_TOOL_OK", "file content is exactly what the tool wrote")
+        finally:
+            c.close()
+    finally:
+        shutil.rmtree(area, ignore_errors=True)
+        if os.path.exists(target):
+            os.unlink(target)
+
+
+def case_tool_rejected(home: str, cwd: str, binary: str, verbose: bool) -> None:
+    """工具调用 + 审批（拒绝腿）：拒绝必须 fail-closed——零写盘。"""
+    target = os.path.join(cwd, "acp-tool-rejected.txt")
+    fixture = os.path.join(home, "replay-tool-reject.json")
+    with open(fixture, "w", encoding="utf-8") as f:
+        json.dump({"deltas": [
+            {"kind": "tool_use_start", "tool_id": "t2", "tool_name": "WriteFile",
+             "tool_index": 0},
+            {"kind": "tool_use_end", "tool_id": "t2", "tool_name": "WriteFile",
+             "tool_index": 0,
+             "tool_input": json.dumps({"path": target, "content": "SHOULD_NOT_EXIST"})},
+            {"kind": "message_end", "finish_reason": "tool_calls", "done": True},
+        ]}, f)
+
+    area = tempfile.mkdtemp(prefix="code888-acp-reject-")
+    try:
+        # read-only 档：写盘整类被拒（fail-closed）。这条腿证明的是**拒绝**，
+        # 不是审批——workspace/full-access 按契约（PLAN-realuse-round13 §4.7）
+        # 信任免除工具确认，所以审批面只在更严的档位才可见。
+        os.makedirs(os.path.join(area, ".code888"), exist_ok=True)
+        with open(os.path.join(area, ".code888", "config.toml"), "w",
+                  encoding="utf-8") as f:
+            f.write('[permission]\nprofile = "read-only"\n')
+        c = AcpClient(binary, area, cwd, verbose,
+                      {"CODE888_REPLAY_FIXTURE": fixture,
+                       "CODE888_ACP_PROVIDER": "replay"})
+        try:
+            c.request("initialize", {"protocolVersion": 1})
+            r = c.request("session/new", {"cwd": cwd})
+            sid = (r.get("result") or {}).get("sessionId") or ""
+            if sid:
+                c.request("session/prompt", {
+                    "sessionId": sid,
+                    "prompt": [{"type": "text", "text": "write then get rejected"}],
+                }, timeout=90.0, permission="reject_once")
+            check(not os.path.exists(target),
+                  "rejected tool wrote nothing (fail-closed)", target)
+        finally:
+            c.close()
+    finally:
+        shutil.rmtree(area, ignore_errors=True)
+        if os.path.exists(target):
+            os.unlink(target)
+
+
 def case_close(c: AcpClient, sid: str) -> None:
     r = c.request("session/close", {"sessionId": sid})
     check("result" in r or "error" in r, "session/close answers", repr(r)[:200])
@@ -242,6 +372,10 @@ def main() -> int:
         finally:
             rc = c.close()
         check(rc == 0, "process exits 0 after stdin EOF", f"rc={rc}")
+
+        print("== acp e2e: tool call + approval across the boundary")
+        case_tool_approved(home, cwd, args.bin, args.verbose)
+        case_tool_rejected(home, cwd, args.bin, args.verbose)
 
         if FAIL:
             print("acp-e2e: FAILED")

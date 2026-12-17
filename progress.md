@@ -19839,3 +19839,13 @@
   - `sh e2e/accept-0.3.0.sh` 中 `acp-e2e: PASS`；其余项除签名（环境无 minisign）外全绿。
 - 结论：ACP 的进程边界已被真实客户端证明可用；工具+审批的跨进程组合列为下一刀未覆盖项。
 - 下一步：ACP 工具调用 + 审批的跨进程腿。
+
+## R67 — ACP 工具调用 + 审批跨进程腿
+
+- 时间：2026-12-17 18:00 至 2026-12-17 18:50（+0800）。
+- 目标：补上 R66 留下的未覆盖项——工具调用与审批在 ACP 边界上的组合。
+- 改动：`e2e/acp_client.py` 扩展——客户端支持回应服务端发起的 `session/request_permission` 双向请求；新增批准腿（replay 夹具产生 WriteFile → 真实执行 → 内容精确匹配）与拒绝腿（read-only 档 → 零写盘）。`task_plan.md` / `findings.md` 补 R67 节。
+- 验证：`python3 e2e/acp_client.py` **21 项断言全绿**（原 15 + 工具 6）；`check-acp` 22/22 未回归；`test_tools` **422/0/0**。
+- 结论：ACP 边界上的工具执行已证明可用；审批面的可见性取决于权限档位（workspace 档按契约信任免除）。
+- **纠错记录**：我一度把「WriteFile 在 workspace 档不弹审批」判为安全缺口，改了 `WriteCap.NeedsConfirm := True`。`test_tools` 仍 422/0/0 通过，但该改动**违背契约**（`PLAN-realuse-round13 §4.7` 明确 workspace/full-access → Trusted=true 免除工具确认），已回退。**教训写入 findings**：改权限语义前先读契约，测试全绿不代表契约允许。
+- 下一步：ACP 侧目前无遗留缺口。

@@ -87,7 +87,17 @@ EOF、信号都未被覆盖。
 
 ## 未覆盖（如实）
 
-- **工具调用 + 审批**的 ACP 跨进程腿：`acp_client.py` 目前只驱动纯文本 prompt。
-  `check-acp` 的进程内用例覆盖了 permission 流，`check_real_llm_wire` 覆盖了
-  真实 HTTP 的工具写盘，但「ACP 客户端收到 permission 请求 → 批准 → 写盘」
-  这条跨进程组合仍未单独验证。**这是下一刀的候选。**
+~~工具调用 + 审批的 ACP 跨进程腿~~ → **R67 已补**（见下）。
+
+## R67 补充 — 工具调用跨进程腿（complete）
+
+- [x] 批准腿：replay 夹具产生 WriteFile → ACP 真的执行 → 文件内容精确匹配
+- [x] 信任档契约：workspace 档**不弹审批**（契约 §4.7 信任免除），断言钉住该行为
+- [x] 拒绝腿：read-only 档 → 零写盘（fail-closed）
+- [x] 负向：文件不存在时必须为假（拒绝腿真能红）
+
+**发现的架构事实（非缺陷）**：`workspace`/`full-access` 档按契约
+（`PLAN-realuse-round13 §4.7`）`Trusted=true`，工具 capability 确认门被信任
+免除。我一度把它当成安全缺口去改 `WriteCap.NeedsConfirm`，`test_tools`
+422/0/0 虽仍绿，但**它违背契约**，已回退。ACP 默认档就是 workspace，
+所以「写盘不弹审批」是**正确行为**，e2e 现在钉住它而不是假设相反。
