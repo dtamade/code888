@@ -83,6 +83,55 @@ def reached_vendor(text):
                      r"authenticat)", text, re.I) is not None
 
 
+def case_path_b_one_command():
+    """R83：有 key 的用户**第一条命令**就该拿到真实结果。
+
+    这是与 opencode 持平的形状：一条命令、零前置配置。
+    判据不是「没报错」，而是「到达厂商鉴权边界」——用一把故意无效的 key，
+    真请求必然被拒，但被拒本身就证明请求发出去了。
+
+    两个入口都要测：
+      · `--api-key-stdin`（全新 HOME，之前什么都没跑过）
+      · `CODE888_*_API_KEY` 环境变量（同样全新 HOME）
+    """
+    # 入口一：stdin 提供 key，全新 HOME
+    home, work = fresh()
+    try:
+        env0 = clean_env(home)
+        p = subprocess.run([BIN, "analyze", "--provider", "anthropic",
+                            "--api-key-stdin", "hi"],
+                           capture_output=True, text=True, env=env0, cwd=work,
+                           input="sk-ant-e2e-invalid\n", timeout=120)
+        out = (p.stdout or "") + (p.stderr or "")
+        check("stored API key" in out,
+              "[1-command] stdin key is stored by the first command", out[:240])
+        check(reached_vendor(out),
+              "[1-command] stdin key reaches the vendor on the first command",
+              out[-300:])
+        check("fake-reply" not in out,
+              "[1-command] the smoke reply never appears when a key is supplied",
+              out[:200])
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
+
+    # 入口二：环境变量，全新 HOME，不传任何 analyze 旗标
+    home, work = fresh()
+    try:
+        env = clean_env(home, {"CODE888_CLAUDE_API_KEY": "sk-ant-e2e-invalid"})
+        r = run(env, work, "analyze", "hi")
+        out = (r.stdout or "") + (r.stderr or "")
+        check(reached_vendor(out),
+              "[1-command] an env key reaches the vendor on the first command",
+              out[-300:])
+        check("fake-reply" not in out,
+              "[1-command] the smoke reply never appears with an env key",
+              out[:200])
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def case_path_b_two_commands():
     """R82 新增：路径 B 现在可以 2 条命令走通。
 
@@ -110,7 +159,7 @@ def case_path_b_two_commands():
         check(reached_vendor(out),
               "[2-step] step 2 also makes the real request", out[-300:])
         check(steps == 2,
-              "[2-step] path B costs 2 commands: smoke, then configure-and-run",
+              "[2-step] exploring first then configuring still fits in 2 commands",
               f"counted {steps}")
     finally:
         shutil.rmtree(home, ignore_errors=True)
@@ -224,6 +273,7 @@ def main():
         print("FAIL: first-reply-steps binary not executable: %s" % BIN)
         return 91
     case_path_b()
+    case_path_b_one_command()
     case_path_b_two_commands()
     case_two_step_requires_provider()
     case_path_a()
@@ -231,8 +281,8 @@ def main():
     if fail:
         print("FAILED: check-first-reply-steps")
         return 1
-    print("PASS: check-first-reply-steps (login after smoke takes effect; "
-          "configure-and-run fits in one command; local model still one)")
+    print("PASS: check-first-reply-steps (a key in hand needs one command; "
+          "smoke-then-login still works; local model still one)")
     return 0
 
 

@@ -20111,3 +20111,25 @@
 - **量化结果**：路径 B **3 → 2 条命令**。与 opencode 的差距从 2 缩小到 **1**。
 - 四档基线见 findings R82。
 - 验证：`check-first-reply-steps` 13/13、`check-stdout-clean` 10/10、`check-onboarding` 38/38、`check-ollama-autostart` 11/11、`check-local-model` 11/11、`test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS（allowlist 已重建）。
+
+## R83 — 路径 B 实际上是 1 条命令（修正 R82 的计数口径）
+
+- 时间：2026-12-18 21:15 至 22:10（+0800）。
+- 目标（ROADMAP 下一刀）：让有 key 的用户首轮就拿到真实结果，路径 B = 1 条命令。
+- **先验证现状，发现无需改产品代码**：全新 HOME，第一条命令
+  `analyze --provider anthropic --api-key-stdin "hi"` 就已 `stored` + `403`；
+  有 `CODE888_CLAUDE_API_KEY` 时同样首轮直达厂商。**R82 的「3→2」是把
+  冒烟那步算进去了**，但用户有 key 时根本不需要冒烟——那是**计数口径错**，
+  不是产品缺陷。
+- 因此本轮**不改产品代码**，只修正度量并把它钉进回归：
+  - 新增 `case_path_b_one_command`（5 项）：stdin 入口与 env 入口各一条命令到达厂商，
+    且**冒烟文本绝不出现**；
+  - 保留 `case_path_b_two_commands` 但改名，明确它测的是「先探索再配置」这条路，
+    不是有 key 用户的必由之路。
+- `check-first-reply-steps` 从 13 项扩到 **19 项**。
+- 负向验证：把 `EffProviderName` 强制为 fake → **8 条转红**（含全部 1-command 断言）。
+- **量化结果**：路径 B **1 条命令**，与 opencode **持平**。
+- 四档基线见 findings R83。
+- 验证：`check-first-reply-steps` 19/19、`check-stdout-clean` 10/10、
+  `check-onboarding` 38/38、`check-local-model` 11/11、`test-runtime` 19/0/0、
+  `test-provider` 5/0/0、`check-modules` PASS。

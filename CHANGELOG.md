@@ -1,5 +1,10 @@
 # CHANGELOG — code888
 
+## 2026-12-18 — 修正「到首个真实回复」的计数口径（R83）
+
+- 修正度量：有 key 的用户（`--api-key-stdin` 或 `CODE888_*_API_KEY`）**第一条命令**就能拿到真实结果，无需先跑一次冒烟。此前 R82 把冒烟算成了必经步骤。
+- `make check-first-reply-steps` 扩展到 19 项，新增两个入口各一条命令到达厂商、且冒烟文本绝不出现的断言。
+
 ## 2026-12-18 — analyze 一条命令完成配置与运行（R82）
 
 - `code888 analyze --provider <name> --api-key-stdin "..."` 现在会读取 stdin 上的 API key、存到与 `code888 login` 相同的存储，并在**同一轮**立即用它发出真实请求。有 key 的用户从零到真实回复所需命令数由 3 条降为 2 条。
