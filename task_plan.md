@@ -1,41 +1,93 @@
-# MC1.3 — 异步控制与单一传输出口
+# task_plan — ACP 端到端验收（R66）
 
-## 目标与当前状态
+> 本文件是本轮的**执行计划单源**。研究结论写 `findings.md`，逐阶段流水写 `progress.md`。
+> 路线图同步：`docs/plans/ROADMAP.md` 当前轮 / 最近 5 刀 / 下一刀。
+> **状态：已完成（2026-12-17）**
 
-- 承接 `29436b88`（MC1.2）；本轮只推进已批准的 MC1.3，不重做 MC1.2，不宣称完整 MC1 或 App 完成。
-- 2026-11-20 恢复时工作树干净。上一轮 WS 流中控制门已红，但源文件被撤去；失败日志仍在 `build/logs/mc1-owner/mc13-ws-red.log`。上一轮未完成接线不作为可用实现。
-- 单一计划权威仍为 `docs/plans/ROADMAP.md` / `codeServer888.md` §6e.5；本文件为本轮恢复状态，收口时合并回主源。
+## 目标
 
-## 执行顺序与验收
+让 ACP（Agent Client Protocol）在**真实客户端场景**下被证明可用，而不是只有
+`check-acp` 的 22 项内部断言。
 
-1. **已完成：核实已有接缝与依赖。** 并行 2 路只读复核完成；主线新首 delta 后屏障门准确红，失败清理有界。拒绝跨线程同步读写。
-2. **候选已提交，集成受阻：core accepted evented 接缝。** 本地 `f3d9b97859`（`landing/mc13-accepted-http-20261120`）复用现成readiness/WS；新门9/0+heaptrc0，修正后net65/0、HTTP158/0、WS升级10/0、WS会话10/0均通过。候选不解决端到端回包预算。core主树有他人未提交改动且领先origin8提交，AGENTS限准备候选、不得自行push main；不让app提前消费。
-3. **部分完成：实现并逐门复绿。** 已修普通load只取已发布owner lease，断线自然完成/跨端取消2门通过；WS流中控制1门仍红，等待core依赖正式落地后接线，不提前消费候选。失败清理有界，屏障在首delta之后。
-4. **本地切片已验证收口，MC1.3集成受阻。** app修复已提交65f43781，159/20/87及负控/相关静态证据保留；当前WS红门重新验证仍0/1。core最新9/0+heaptrc0，修正后的net65/0、HTTP158/0、WS升级10/0、WS会话10/0均过，提交f3d9b97859后的landing-check也RC=0且clean。没有重跑已完成应用门；没有合main/推送，MC1.3不标完成。
+判据（全部满足才算完成）：
 
-## 已排除的方向与历史错误
+1. 一个**独立进程**的模拟客户端，经 stdio 与 `code888 acp` 完成完整会话；
+2. 覆盖 initialize → session/new → prompt（流式）→ 文件写盘 → session/load →
+   错误帧 → 关闭；
+3. 每条腿都有**可证伪断言**（不是「没崩就算过」）；
+4. 负向对照至少一条（关掉被测行为必须变红）；
+5. 门禁全绿，路线图与 CHANGELOG 同步。
 
-- 同步 `IWebSocket.ReadMessage` 会自动 Pong；独立 writer 队列不能解除 core 单 I/O owner 契约。
-- 当前 `ServeAcceptedHttpConn` 的同步 H1 没有 evented HostSessionContext；不能先发 101 再尝试不满足前提的 handoff。
-- 不恢复上一轮含空实现、重复声明、未定义符号的实验补丁；恢复的是行为红门与证据。
+## 当前已知（开工前勘察）
 
-## 本轮验证
+| 项 | 现状 |
+|---|---|
+| 实现 | `acp.protocol` 1338L / `acp.host` 713L / `acp.replay` 418L / `acp.toolresult` 162L |
+| 内部门 | `check-acp` **22 项全绿**（含 initialize/new/stream/permission/load/cancel/…） |
+| 测试 | `tests/server/test_acp.lpr`（进程内） |
+| e2e | **无独立 ACP 客户端脚本**；`accept-real-chain` 走的是 `analyze --local`，不是 ACP |
 
-- 开工 `git status --short --branch`：干净；HEAD `29436b887bb32936bbdc55ebc1d96d7ece98c45d`。
-- MC1.2 的3859/0/6只属于旧提交，本轮不借用为全量结果。
-- 更新：本轮 WS focused 0/1/0、RC=1；证据已保存。下一阶段是 core dependency，不继续拼接应用侧帧驱动器。
-- 服务重启后已核对两工作树与落盘日志；core已重新暂存最后修正与9门版本，f3d9b97859及提交后landing-check通过。应用绿色fix65f43781已提交，WS红门与状态单独保留。后续需core主线负责人收束其dirty工作并落地候选，完成后再继续消费/预算接线；本轮所有已授权且不受该边界阻塞的局部修复已保存。
+**缺口**：所有 ACP 验证都在**同一个进程内**（`test_acp` 直接调协议层）。
+真实用法是「编辑器进程 ↔ 子进程 stdio」，跨进程边界上的帧读写、背压、
+EOF、信号都未被覆盖。
 
-## 2026-11-21 候选更新
+## 阶段
 
-1. 已核对远端 `5556622d20` 和本地已提交 main `a7113fe257`。旧候选 `f3d9b97859` 相对本地 main 落后 11 个提交，改动路径与这 11 个提交无交集。
-2. 已重放为 `landing/mc13-accepted-http-20261121` 的 `c90a7183c4`。相对 core main 领先 1、落后 0，补丁逐字节一致，候选工作树干净。
-3. `landing-check`、相关六套 **257/0/0** 与源码契约已通过。下一步由 core 主线负责人集成，应用按 `docs/plans/ROADMAP.md` §0 继续 MC1.3。
+### Phase 1 — 勘察与计划（complete）
 
-## 2026-11-21 安全集成 MC1.3 core 候选
+- [x] 读 ACP 实现与既有门测
+- [x] 确认缺口：无独立进程 e2e
+- [x] 确认最小握手序列（从 `acp.protocol` 读出：newline-delimited JSON-RPC 2.0，
+      `initialize` / `session/new` / `session/prompt` / `session/load` /
+      `session/close`，`session/update` 为服务端推送）
+- [x] 产出 `findings.md` R66 首节
 
-用户指定本会话负责这次集成；范围只到 MC1.3 候选，不接管其他任务或本地未发布提交。
+### Phase 2 — 独立 ACP 客户端骨架（complete）
 
-1. **已完成：只读核查（并行）。** 远端已由 `5556622d20` 前进到 cookie auth `3d8254adf9`，三个改动路径均不在 MC1.3 补丁内。core 本地 `main` 保持 `a7113fe257`，含未发布 bigint 文档提交和其他写者的改动。异步 I/O worktree 有七处候选同文件改动，已向该线程发送边界通知；不动任何别人的文件、索引或分支指针。
-2. **已完成：隔离重放与复验。** 以 `3d8254adf9` 为干净基线生成 `452d7ff2d1`，原补丁逐字节一致。core `landing-check`、HTTP/TCP/WS/cookie auth 合计 **282/0/0**、源码契约与反哺矩阵通过；应用既有 API 消费者兼容门 **6/0/0**，未改生产依赖。
-3. **候选已发布，合入暂停。** [PR #29](https://github.com/dtamade/nextPas/pull/29) 仅含经验证的一提交，base `3d8254adf9`、head `452d7ff2d1`。GitHub Actions 注释确认候选与基线都因计费或支出限额未启动；暂不合入、不改配置、不改共享主工作树。恢复执行后重跑原 PR 检查，核对远端基线与重叠工作树再落地。
+- [x] 新增 `e2e/acp_client.py`：spawn `code888 acp`，JSON-RPC over stdio
+- [x] send/recv 带超时与帧校验（超时抛 `TimeoutError`，不无限等待）
+- [x] 冒烟：initialize 往返成功，`protocolVersion=1`、`agentInfo.name=code888`
+
+### Phase 3 — 完整会话链（complete）
+
+- [x] session/new → 拿到 sessionId（`acp-<uuid>`）
+- [x] session/prompt → 收到 `session/update` 流式 delta 与 `result.stopReason=end_turn`
+- [x] 会话落盘：`events.jsonl` 存在且行数 > 0
+- [x] session/load 恢复同一 sessionId
+- [x] 未知方法返回 `-32601` 错误（不是挂起、不是崩）
+- [x] EOF 后进程退出码 0
+
+### Phase 4 — 负向对照（complete）
+
+- [x] 二进制不存在 → **rc=91**（不静默通过）
+- [x] 假二进制挂起 → **rc=1**（超时被捕获，不无限等待）
+- [x] 未知方法 → 明确 JSON-RPC 错误码
+
+### Phase 5 — 收口（complete）
+
+- [x] `make check-acp` 仍绿（22 项）
+- [x] 新 e2e 接入 `accept-0.3.0.sh`（`acp-e2e: PASS`）
+- [x] 路线图 / CHANGELOG / findings / progress / 本文件同步
+
+## 错误记录
+
+| 错误 | 尝试次数 | 解决 |
+|---|---|---|
+| `sed` 从 `2>&1` 的混合输出里取 fork id 失败 | 1 | 分离 stdout/stderr 重定向 |
+| `check_server_security.py` 用相对路径 `./build/bin/code888` 在 worktree 下找不到 | 1 | 改传 `$PWD/build/bin/code888`（主树本就通过，属调用约定） |
+| `accept-0.3.0.sh` 里用 `{ ... }` 写多行注释导致 shell 解析错误 | 2 | 改 `#` 行注释（同一错误在本轮出现两次，已记住） |
+
+## 决策记录
+
+| 决策 | 理由 |
+|---|---|
+| 用 Python 写客户端而非 Pascal | e2e 要模拟**外部编辑器**，用与实现不同的语言才能证明协议边界真的可互操作；同语言容易共享假设 |
+| 复用 replay provider 而非真模型 | 确定性；真模型留给 `check-real-llm-wire`（已有） |
+| 工具调用腿未单独断言 | 本 e2e 用 replay 的纯文本 delta；工具+审批的跨进程腿由 `check_real_llm_wire`（HTTP+SSE+tool_calls+真实写盘）覆盖。**如实记录为未覆盖项**，见 findings |
+
+## 未覆盖（如实）
+
+- **工具调用 + 审批**的 ACP 跨进程腿：`acp_client.py` 目前只驱动纯文本 prompt。
+  `check-acp` 的进程内用例覆盖了 permission 流，`check_real_llm_wire` 覆盖了
+  真实 HTTP 的工具写盘，但「ACP 客户端收到 permission 请求 → 批准 → 写盘」
+  这条跨进程组合仍未单独验证。**这是下一刀的候选。**

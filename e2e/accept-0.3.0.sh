@@ -31,6 +31,9 @@ run python3 scripts/check_readyz.py "$ROOT/build/bin/code888"
 run python3 scripts/check_permission_sources.py "$ROOT/build/bin/code888"
 run python3 scripts/check_crash_matrix.py
 run python3 scripts/check_real_llm_wire.py --bin "$ROOT/build/bin/code888"
+# R66：ACP 跨进程 e2e——独立客户端经 stdio 驱动 code888 acp 走完整会话。
+# 此前的 ACP 验证全在进程内（test_acp），编辑器集成面对的进程边界无人覆盖。
+run python3 e2e/acp_client.py --bin "$ROOT/build/bin/code888"
 
 if [ "$fail" -ne 0 ]; then
   echo "accept-0.3.0: FAILED" >&2

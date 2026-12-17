@@ -19826,3 +19826,16 @@
 - 验证：`test_closure_admission.py` **22/0/0**；闭包实测 366 个 `.pas` + 1 个 `.inc`，覆盖全部被依赖源码。
 - 结论：该边界在 Make 路径不可达，只对手写清单成立；3 条补全方案均因误伤放弃，记录在验收日志里。
 - 下一步：回到产品主线（编辑器整改 T3.2 或按 ROADMAP §1 模块序）。
+
+## R66 — ACP 跨进程端到端
+
+- 时间：2026-12-17 17:00 至 2026-12-17 17:55（+0800）。
+- 目标：把 ACP 从「进程内 22 项断言」提升到「独立进程经 stdio 的完整会话」，并按 plan 文件跟踪。
+- 改动：新增 `e2e/acp_client.py`（Python 独立客户端，JSON-RPC over stdio，带超时/帧校验）；`e2e/accept-0.3.0.sh` 接入该门；`task_plan.md` 重写为本轮执行计划；`findings.md` 补 R66 勘察与落地；本轮完成后续更新 ROADMAP / CHANGELOG。
+- 验证：
+  - `python3 e2e/acp_client.py` **15/15 PASS**（initialize / session-new / 流式 prompt / 落盘 / load / 错误帧 / EOF 退出码）。
+  - 负控：二进制不存在 **rc=91**、假二进制挂起 **rc=1**。
+  - `make check-acp` **22/22 仍绿**（未回归）。
+  - `sh e2e/accept-0.3.0.sh` 中 `acp-e2e: PASS`；其余项除签名（环境无 minisign）外全绿。
+- 结论：ACP 的进程边界已被真实客户端证明可用；工具+审批的跨进程组合列为下一刀未覆盖项。
+- 下一步：ACP 工具调用 + 审批的跨进程腿。

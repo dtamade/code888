@@ -6,6 +6,20 @@
 
 ---
 
+## 2026-12-17 R66 — ACP 端到端：缺口勘察
+
+- 现状：`check-acp` **22 项全绿**（initialize/new/stream/permission/load/cancel/close/delete/lease/eof/parser-budget/input-budget/file-diffs/cancel-continue/queued/stale-text/errors），实现 2631 行（`acp.protocol` 1338 / `acp.host` 713 / `acp.replay` 418 / `acp.toolresult` 162）。
+- **缺口**：全部 ACP 验证都在**同一进程内**（`test_acp` 直接调协议层）。真实用法是「编辑器进程 ↔ `code888 acp` 子进程」的 stdio 边界，跨进程的帧读写、背压、EOF、退出码、信号都未被覆盖。
+- 同理，`accept-real-chain` 走的是 `analyze --local`，**不是 ACP**——它证明的是 CLI 单轮链路，不是编辑器链路。
+- 协议契约（从 `acp.protocol` 读出，用于构造客户端）：
+  - 传输 = **newline-delimited JSON**，JSON-RPC 2.0；
+  - `initialize` 响应含 `protocolVersion=1`、`agentCapabilities.loadSession=true`、`sessionCapabilities.{resume,close,delete}`、`agentInfo.{name,version}`；
+  - 方法集：`session/new` / `session/prompt` / `session/load` / `session/resume` / `session/cancel` / `session/close` / `session/delete`；`session/update` 是服务端推送通知。
+- 决策：e2e 客户端用 **Python** 而非 Pascal——模拟外部编辑器，跨语言才能证明协议边界真的可互操作（同语言容易共享实现假设）。provider 用 replay（确定性），真模型由既有 `check-real-llm-wire` 覆盖。
+- **落地（2026-12-17）**：新增 `e2e/acp_client.py`（独立进程 + stdio），**15 项断言全绿**，接入 `accept-0.3.0.sh`。覆盖 initialize（protocolVersion/agentInfo/loadSession 能力）→ session/new（id 形如 `acp-<uuid>`）→ session/prompt（流式 `session/update` + `stopReason=end_turn`）→ 落盘（`events.jsonl` 行数 > 0）→ session/load 往返同 id → 未知方法 `-32601` → EOF 退出码 0。
+- 负向对照：二进制不存在 **rc=91**；假二进制挂起 **rc=1**（超时被捕获，不无限等待）。断言非恒真。
+- **未覆盖（下一刀）**：工具调用 + 审批的 ACP 跨进程腿。`acp_client.py` 目前只驱动纯文本 prompt；「客户端收到 permission 请求 → 批准 → 真实写盘」这条组合尚未单独验证（进程内的 permission 流由 `check-acp` 覆盖，真实 HTTP 工具写盘由 `check_real_llm_wire` 覆盖，但两者没有在 ACP 边界上串起来）。
+
 ## 2026-12-16 R55 — 声明清单的完整性（边界确认，不改代码）
 
 - 结论：Make 路径的清单恒由 `dep-closure.sh` 从 uses 图生成（code888：366 个 `.pas` + 1 个 `.inc`，全覆盖被依赖源码），「清单漏列真实依赖」在 Make 路径**不可达**；只有手写 `--` 清单直调才成立。
