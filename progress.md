@@ -19906,3 +19906,17 @@
 - 负向验证：回退 doctor 兜底 + init 写 provider.name → 对应 2 条断言转红，其余不动。
 - 教训：`case_doctor_sees_stored_key` 第一版复用已登录的 HOME，导致「没写 key 应 warn」恒假——**又一次顺序污染**，已改为独立 HOME。
 - 契约同步：仓库自带的 `T-25 docs key table` / `spec count` 断言在新增键后立刻变红，强制补了 user-guide 键表行与 `docs/config/CONTRACT.md` 行。
+
+## R73 — 真链路门：先证明它绿，再把 flaky 变成可诊断
+
+- 时间：2026-12-18 05:00 至 06:10（+0800）。
+- 起点纠错：R72 末尾我写「`check_real_llm_wire` 用本地 mock 只证明装配逻辑」——**这是错的**。读脚本后确认它做的是真 HTTP POST `/v1/chat/completions`（Bearer+JSON）→ 真 SSE → 真 tool_calls → WriteFile 真写盘读回，还有 3 条负控。先跑一遍确认状态：**全绿**（POS + NEG1/2/3）。
+- 过程中遇到 `daemon shutdown rc=-9`（3 腿全红）。用外部观测（gdb 抓栈）定位到主线程在 `WaitQuiescent`、另一线程在 `platform_fs_write_atomic → fsync`；实测 fsync 仅 15ms，**不是磁盘慢**。同机同二进制反复测量，关停耗时在 **0.01s–8s** 间大幅波动，出现在**其他会话把机器压满时**（load 20+）。8 次连续重跑全绿。
+- 判定：产品侧关停没有稳定缺陷，**偶发来自机器负载**；但门的报错只有 `rc=-9`，无法区分「超时」与「崩溃」，也无法区分「真卡死」与「被抢 CPU」。
+- 改动（只动门，不动产品代码）：
+  - `check_server_e2e.wait_exit` 超时时记录 **超时瞬间的 R/D 线程数 + loadavg1**（`proc_live_threads`：0 = 真卡死，>0 = 还在跑或被饿）。
+  - 新增 `drain_stderr`，断言失败时带 daemon stderr 尾部。
+  - `check_real_llm_wire` 4 条腿的 PASS 信息都带上**实测关停耗时**，绿的时候也看得到趋势。
+  - 修 `--bin` 默认值：此前是相对路径 `build/bin/code888`，脚本在临时 cwd 下执行会 `FileNotFoundError`（与我 R69/R70 修过的同一类缺陷）。现为基于脚本位置的绝对路径，并去掉硬编码的 `/home/dtamade/...` 兜底。
+- 验证：`check-real-llm-wire` 4/4 绿，耗时 0.0–0.6s；**从其他 cwd 用默认 `--bin` 跑也绿**；`check-server-e2e` 全绿（确认改共享脚本没波及）。
+- 负向验证：构造卡死样本（`sleep 60`）→ 报 `live threads=0 (stuck)`；构造忙样本（CPU 忙循环）→ 报 `live threads=1 (still working)`。两向都断言过。

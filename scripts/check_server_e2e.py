@@ -200,14 +200,70 @@ def run_stdio(tools: bool, with_config: bool) -> tuple[int, str]:
         shutil.rmtree(home, ignore_errors=True)
 
 
+LAST_EXIT_DIAG = ""
+
+
+def proc_live_threads(pid: int) -> int:
+    """进程当前可运行/运行中的线程数（Linux /proc）。
+
+    关停超时可能是两种完全不同的故障：产品真卡死（线程都在等，CPU 静默），
+    或机器被别的负载压满（线程在跑但被抢不到 CPU）。只看 rc=-9 分不出这两种，
+    于是每次偶发都要重新复现。用「快结束时还有多少线程处于 R 态」把它们分开。
+    非 Linux / 读不到返回 -1（结论未知，不当作健康）。
+    """
+    try:
+        n = 0
+        for tid in os.listdir("/proc/%d/task" % pid):
+            try:
+                with open("/proc/%d/task/%s/stat" % (pid, tid), encoding="utf-8") as f:
+                    parts = f.read().rsplit(")", 1)[-1].split()
+                if parts and parts[0] in ("R", "D"):
+                    n += 1
+            except OSError:
+                continue
+        return n
+    except OSError:
+        return -1
+
+
 def wait_exit(p, timeout: float = 10.0) -> int:
     """等 daemon 退出；超时就杀掉并返回 -9，避免单个失败检查中断矩阵。"""
     try:
         return p.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
+        likely_stuck = proc_live_threads(p.pid)
+        try:
+            with open("/proc/loadavg", encoding="utf-8") as f:
+                load1 = f.read().split()[0]
+        except OSError:
+            load1 = "?"
         p.kill()
         p.wait(timeout=5)
+        global LAST_EXIT_DIAG
+        LAST_EXIT_DIAG = ("timed out after %.0fs; live threads at timeout=%s, "
+                          "loadavg1=%s (0 live threads = stuck, "
+                          ">0 = still working or starved)" % (timeout, likely_stuck, load1))
         return -9
+
+
+def drain_stderr(p, limit: int = 600) -> str:
+    """取子进程 stderr 的尾部（进程须已退出）。
+
+    只报 `rc=-9` 分不清「关停超时」与「进程崩溃」；把 daemon 自己的最后几行
+    带上，偶发失败的诊断成本从「重新复现」降到「读报错」。
+    """
+    if p is None or p.stderr is None:
+        return ""
+    try:
+        raw = p.stderr.read()
+    except Exception:
+        return ""
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", "replace")
+    lines = [l.rstrip() for l in (raw or "").splitlines() if l.strip()]
+    if not lines:
+        return ""
+    return " | ".join(lines[-3:])[:limit]
 
 
 def wait_sock(sockpath: str, timeout: float = SOCK_WAIT) -> bool:

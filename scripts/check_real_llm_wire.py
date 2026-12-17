@@ -45,8 +45,10 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
+# 脚本在临时 cwd 下执行，默认 --bin 必须是绝对路径
+_ROOT = os.path.dirname(_HERE)
 for _p in (_HERE, os.path.join(os.getcwd(), "scripts"),
-           "/home/dtamade/projects/code888/scripts"):
+           os.path.join(_ROOT, "scripts")):
     if os.path.exists(os.path.join(_p, "check_server_e2e.py")):
         sys.path.insert(0, _p)
         break
@@ -206,8 +208,19 @@ def _leg(bin_path, tag, sse_factory, approve, expect_http, expect_write):
         time.sleep(0.3)
         c.rpc("code888/control/shutdown")
         c.close(); c = None
-        rc = E.wait_exit(p); p = None
-        assert rc == 0, f"daemon shutdown rc={rc}"
+        # 关停耗时实测在 0.01s–8s 间波动（同机同二进制，见 findings R73）：
+        # 只报 rc=-9 无法区分「超时」与「崩溃」。这里给出真实耗时与 daemon
+        # stderr 尾部，让下一次偶发失败自带证据，而不是只给一个 -9。
+        t_shut = time.time()
+        rc = E.wait_exit(p)
+        shut_s = time.time() - t_shut
+        tail = E.drain_stderr(p)
+        p = None
+        assert rc == 0, (
+            "daemon shutdown rc=%s after %.1fs (limit 10s)%s%s"
+            % (rc, shut_s,
+               ("; " + E.LAST_EXIT_DIAG) if rc == -9 and E.LAST_EXIT_DIAG else "",
+               (": " + tail) if tail else ""))
 
         # 正向：真 HTTP 请求确实到达 + wire 形状正确 + 真写盘读回
         if expect_http:
@@ -226,11 +239,12 @@ def _leg(bin_path, tag, sse_factory, approve, expect_http, expect_write):
             assert exists, "PROOF.txt NOT written (real wire leg failed)"
             assert content == PROOF_CONTENT, f"PROOF content wrong: {content!r}"
             return True, (f"{len(log)} real HTTP requests, Bearer+JSON wire OK, "
-                          f"WriteFile really wrote '{content}', shutdown rc=0")
+                          f"WriteFile really wrote '{content}', "
+                          f"shutdown rc=0 in {shut_s:.1f}s")
         assert not exists, \
             f"PROOF.txt must NOT be written ({tag}); content={content!r}"
         return True, (f"PROOF absent (fail-closed), {len(log)} HTTP requests, "
-                      f"shutdown rc=0")
+                      f"shutdown rc=0 in {shut_s:.1f}s")
     except AssertionError as ex:
         return False, str(ex)
     finally:
@@ -287,9 +301,15 @@ def _leg_no_key(bin_path):
         assert not log, \
             f"no-key leg must NOT send any HTTP request, got {len(log)}"
         c.rpc("code888/control/shutdown"); c.close(); c = None
-        rc = E.wait_exit(p); p = None
-        assert rc == 0, f"shutdown rc={rc}"
-        return True, "no-key -> fail-closed at turn, zero HTTP requests, shutdown rc=0"
+        t_shut = time.time()
+        rc = E.wait_exit(p)
+        shut_s = time.time() - t_shut
+        tail = E.drain_stderr(p)
+        p = None
+        assert rc == 0, ("shutdown rc=%s after %.1fs (limit 10s)%s"
+                         % (rc, shut_s, (": " + tail) if tail else ""))
+        return True, ("no-key -> fail-closed at turn, zero HTTP requests, "
+                      "shutdown rc=0 in %.1fs" % shut_s)
     except AssertionError as ex:
         return False, str(ex)
     finally:
@@ -335,6 +355,7 @@ def run(bin_path: str) -> int:
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--bin", default="build/bin/code888")
+    ap.add_argument("--bin",
+                    default=os.path.join(_ROOT, "build", "bin", "code888"))
     a = ap.parse_args()
     sys.exit(run(a.bin))
