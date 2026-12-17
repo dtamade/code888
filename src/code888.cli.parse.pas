@@ -1220,6 +1220,19 @@ begin
         Rest[I - 2] := Positional[I];
       Exit;
     end;
+    if (PCount >= 2) and (Positional[1] = 'fork') then
+    begin
+      { 0.3.0：session fork <id> [--title <t>] [--message <msg-id>]
+        TUI 早已支持在消息节点上 fork（session.nodemodal 经 ForkSessionEx），
+        但 CLI 一直没有对应入口——同一能力在一个界面能用、另一个不能用。
+        这里补上：不指定 --message 时从会话末尾 fork（= 完整副本另起一支）。 }
+      Cmd := ccSessionFork;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
     if (PCount >= 2) and (Positional[1] = 'gc') then
     begin
       { P02：session gc [--dry-run] [--older-than D] [--max-size S] [--yes]。 }

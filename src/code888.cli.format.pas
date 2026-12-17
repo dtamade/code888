@@ -303,6 +303,9 @@ begin
   WriteLn('                   --repair-plan: dry-run safe repairs; --apply: write (backups first)');
   WriteLn('  session migrate --session <id> [--write]  Add session_format=1 to a legacy');
   WriteLn('                   session meta (dry-run default; future formats refused)');
+  WriteLn('  session fork <id> [--title <t>] [--message <msg-id>]');
+  WriteLn('                   Branch a session (whole session, or from one message);');
+  WriteLn('                   prints the new session id for -r');
   WriteLn('  session delete <id> --yes  Delete one session (active sessions refused; audited)');
   WriteLn('  session gc [--dry-run] [--older-than 7d] [--max-size 1g] [--yes]');
   WriteLn('                   Delete inactive sessions by age/total size (dry-run previews;');

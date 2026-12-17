@@ -51,6 +51,10 @@ function CliSessionVerify(const ARest: array of string;
   默认 dry-run，--write 才落盘）。 }
 function CliSessionMigrate(const ARest: array of string;
   const Fmt: string): Integer;
+{ 0.3.0：`session fork <id> [--title <t>] [--message <msg-id>]`
+  （整会复制或从指定消息分支；打印新会话 id 供 -r 接续）。
+  退出码：0 成功；1 用法/源会话缺失；2 运行时失败。 }
+function CliSessionFork(const ARest: array of string): Integer;
 { P02：`session delete <id> --yes`（破坏性确认；跨 workspace 按 id 删除；
   活跃租约（.session.lock）持有者拒绝；原子目录删除 + 索引清理 + 0600 审计）。
   退出码：0 全删；1 用法/未知会话/缺 --yes；2 活跃或删除失败。 }
@@ -2210,6 +2214,132 @@ begin
     Exit;
   end;
   Result := True;
+end;
+
+{ 0.3.0：`session fork <id> [--title <t>] [--message <msg-id>]`。
+  TUI 早已能在消息节点上 fork（session.nodemodal 经 ForkSessionEx），CLI 一直
+  没有入口——同一能力一键可用、一命令不可用。此入口补齐：
+    · 省略 --message：从会话末尾 fork（完整副本另起一支）；
+    · 指定 --message：从该消息处分叉（等价 TUI 的节点 fork）；
+    · --title 省略时由 ForkSessionEx 生成默认标题（"<原标题> (fork)"）。
+  输出新会话 id（供 -r 直接接续）；跨 workspace 按 id 查找（与 delete 同口径）。
+  退出码：0 成功；1 用法/找不到源会话；2 运行时失败。 }
+function CliSessionFork(const ARest: array of string): Integer;
+var
+  Id, Title, MsgId, Home, W, NewId: string;
+  WKeys: TStringArray;
+  I, Rc: Integer;
+  Src: TSession;
+  Forked: TSession;
+begin
+  Id := '';
+  Title := '';
+  MsgId := '';
+  I := 0;
+  while I <= High(ARest) do
+  begin
+    if ARest[I] = '--title' then
+    begin
+      Inc(I);
+      if I > High(ARest) then
+      begin
+        WriteLn(StdErr, 'error: session fork: --title needs a value');
+        Exit(1);
+      end;
+      Title := ARest[I];
+    end
+    else if ARest[I] = '--message' then
+    begin
+      Inc(I);
+      if I > High(ARest) then
+      begin
+        WriteLn(StdErr, 'error: session fork: --message needs a value');
+        Exit(1);
+      end;
+      MsgId := ARest[I];
+    end
+    else if (Length(ARest[I]) > 0) and (ARest[I][1] = '-') then
+    begin
+      WriteLn(StdErr, 'error: session fork: unknown option: ', ARest[I]);
+      Exit(1);
+    end
+    else if Id = '' then
+      Id := ARest[I]
+    else
+    begin
+      WriteLn(StdErr, 'error: session fork accepts one session id');
+      Exit(1);
+    end;
+    Inc(I);
+  end;
+  if Id = '' then
+  begin
+    WriteLn(StdErr, 'error: session fork: missing session id');
+    Exit(1);
+  end;
+  if not IsValidSessionId(Id) then
+  begin
+    WriteLn(StdErr, 'error: session fork: invalid session id: ', Id);
+    Exit(1);
+  end;
+  Home := Code888Home;
+  WKeys := FindSessionWorkspaces(Home, Id);
+  if Length(WKeys) = 0 then
+  begin
+    WriteLn(StdErr, CliSessionNotFoundText(Id));
+    Exit(1);
+  end;
+  { 跨 workspace 重名时按第一个可打开的源会话分叉（与 delete 的遍历口径同形）。 }
+  Rc := 2;
+  for I := 0 to High(WKeys) do
+  begin
+    W := WKeys[I];
+    Src := nil;
+    Forked := nil;
+    try
+      try
+        Src := LoadSession(Home, W, Id);
+      except
+        on E: ESessionError do
+        begin
+          Continue;
+        end;
+      end;
+      { ForkSessionEx 的 AMessageId 是分支点，必填：省略 --message 时取末条
+        消息 id（= 整会另起一支）。空会话没有消息可分支，直接报用法错。 }
+      if MsgId = '' then
+      begin
+        if Src.MessageCount <= 0 then
+        begin
+          WriteLn(StdErr, 'error: session fork: ', Id,
+            ' has no messages to fork from');
+          Exit(1);
+        end;
+        MsgId := Src.GetMessage(Src.MessageCount - 1).Id;
+      end;
+      Forked := ForkSessionEx(Home, Id, MsgId, Title);
+      if Forked = nil then
+      begin
+        WriteLn(StdErr, 'error: session fork failed: ', Id);
+        Continue;
+      end;
+      NewId := Forked.Id;
+      WriteLn('forked ', Id, ' -> ', NewId);
+      if Title <> '' then
+        WriteLn('title: ', Title);
+      { Exit 不会保留 Result——返回码必须显式写 Result（裸 Exit 会交出未定义值，
+        实测 rc=255）。 }
+      Result := 0;
+      Exit;
+    except
+      on E: Exception do
+      begin
+        WriteLn(StdErr, 'error: session fork: ', E.Message);
+        Continue;
+      end;
+    end;
+  end;
+  Result := Rc;
 end;
 
 function CliSessionDelete(const ARest: array of string): Integer;

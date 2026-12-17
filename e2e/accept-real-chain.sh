@@ -114,5 +114,24 @@ run 6 0 "export sanitized after real chain" \
   E "$BIN" export --session cli-analyze || exit $FAIL
 case "$LAST_OUT" in *'"sanitized":true'*) ;; *) echo "case 6: export shape"; FAIL=6; exit $FAIL;; esac
 
-echo "accept-real-chain: PASS (6/6 — replay stream, tool authorization event source, five-face verify, deterministic replay, export)"
+# 7. CLI fork 面：整会分支可用，且分支自身干净（0.3.0 新增；TUI 早有节点
+#    fork，CLI 此前无入口，同一能力两界面不一致）
+E "$BIN" session fork cli-analyze > "$H/fork.out" 2>"$H/fork.err" || {
+  echo "case 7: session fork failed: $(cat "$H/fork.out")"; FAIL=7; exit $FAIL; }
+NEWID=$(sed -n 's/^forked .* -> \(.*\)$/\1/p' "$H/fork.out" | head -1)
+[ -n "$NEWID" ] || { echo "case 7: fork printed no new id"; FAIL=7; exit $FAIL; }
+run 7 0 "forked session verifies clean" \
+  E "$BIN" session verify --session "$NEWID" || exit $FAIL
+case "$LAST_OUT" in
+  *"ok=TRUE"*"errors=0"*) ;;
+  *) echo "case 7: forked session not clean: $LAST_OUT"; FAIL=7; exit $FAIL;;
+esac
+# 多次 fork 必须产生不同 id（F1e 单调 id 的前提下，重复 fork 不得互相覆盖）
+E "$BIN" session fork cli-analyze > "$H/fork2.out" 2>"$H/fork2.err" || { echo "case 7: second fork failed"; FAIL=7; exit $FAIL; }
+NEWID2=$(sed -n 's/^forked .* -> \(.*\)$/\1/p' "$H/fork2.out" | head -1)
+[ -n "$NEWID2" ] && [ "$NEWID2" != "$NEWID" ] || {
+  echo "case 7: repeated fork reused an id ($NEWID vs $NEWID2)"; FAIL=7; exit $FAIL; }
+echo "accept-real-chain: ok   case 7 (cli fork branches and stays clean)"
+
+echo "accept-real-chain: PASS (7/7 — replay stream, tool authorization event source, five-face verify, deterministic replay, export)"
 exit 0

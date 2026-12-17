@@ -99,6 +99,8 @@ EXIT_CASES = [
     (("session", "migrate", "--session", "no-such-session-x"), 1, "未知会话"),
     (("session", "delete"), 1, "用法错误：session delete 缺 id"),
     (("session", "delete", "no-such-session-x", "--yes"), 1, "未知会话"),
+    (("session", "fork"), 1, "用法错误：session fork 缺 id"),
+    (("session", "fork", "no-such-session-x"), 1, "session fork 未知会话"),
     (("session", "gc"), 1, "用法错误：session gc 缺策略"),
     (("session", "gc", "--older-than", "7d"), 1, "session gc 缺 --yes"),
     (("session", "gc", "--older-than", "bogus"), 1, "session gc 坏时长"),

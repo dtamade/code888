@@ -30,6 +30,7 @@ type TCliCommand = (
   ccSessionRewind, ccSessionRecover, ccSessionReplay, ccSessionVerify,
   ccSessionMigrate,                 // code888 session migrate（LR-44）
   ccSessionDelete,                  // code888 session delete（P02）
+  ccSessionFork,                    // code888 session fork（0.3.0）
   ccSessionGc,                      // code888 session gc（P02）
   ccExport,                         // code888 export
   ccWorktreeList, ccWorktreeCreate,  // code888 worktree list / create
@@ -80,6 +81,7 @@ procedure PrintHelp;
 | `code888 config schema` | **真跑（LR-41）**：`BuildCliConfigSchema` 的机器可读出口（键/类型/边界/枚举/互斥/显式缺省）；`--format plain|json`；`jsonl`/多余参数 → **1**；输出与 `docs/config/KEYS.md` 同源（`make check-config-docs`）。 |
 | `code888 config migrate [--path <f>] [--dry-run\|--write]` | **真跑（LR-44）**：缺失 `schema_version` 时补 1；默认 dry-run，`--write` 先写 `<f>.bak` 0600 再写回；文件缺失/读写失败 → **2**；坏 TOML → **3**；`--write` 与 `--dry-run` 互斥 → **1**；未知键计数不擅自删除。 |
 | `code888 session migrate --session <id> [--write]` | **真跑（LR-44）**：旧档 meta 补 `session_format=1`（`FlushPersist` 单源重写）；未来格式拒绝 → **2**；缺 `--session`/未知选项 → **1**；会话不存在 → **1**；`--format plain\|json`。 |
+| `code888 session fork <id> [--title <t>] [--message <msg-id>]` | **真跑（0.3.0）**：缺 id/多 id/未知选项/选项缺值 → **1**；非法/未知 id → **1**；源会话无消息且未指定 `--message` → **1**；成功打印 `forked <src> -> <new>` → **0**，新会话可直接 `-r` 接续。省略 `--message` 时以末条消息为分支点（整会另起一支）；`--title` 省略由 `ForkSessionEx` 生成默认标题。TUI 早已支持节点 fork（`session.nodemodal`），本入口补齐 CLI 侧同一能力。 |
 | `code888 session delete <id> --yes` | **真跑（P02）**：缺 id/多 id/未知选项/重复 `--yes` → **1**；缺 `--yes` → **1**（零改动）；非法/未知 id → **1**；跨 workspace 按 id 删除，活跃 `.session.lock` 租约持有者 → **2**（零改动）；成功原子删目录（含 checkpoints）+ 索引清理 + 0600 审计，打印 `deleted <id> (<bytes> bytes)` → **0**；仅 `--format plain`（其它 → **1**）。 |
 | `code888 session gc [--dry-run] [--older-than D] [--max-size S] [--yes]` | **真跑（P02）**：无策略/未知选项/坏时长或容量/重复旗标 → **1**；非 `--dry-run` 缺 `--yes` → **1**（零改动）；`--dry-run` 打印 `would delete …`/汇总且零写盘零审计 → **0**；`--older-than` 用 `updated_at` 年龄（`s/m/h/d/w`，`>=` 命中），`--max-size` 从最旧删到上限（`k/m/g`，1k=1024）；活跃租约与未知年龄永不删，上限不可达打印 warning；执行输出 `gc: deleted=…`，部分失败 → **2**；仅 `--format plain`。 |
 | `code888 errors list` | **真跑（LR-45）**：稳定错误目录（code/scope/retryable/JSON-RPC/HTTP/message/action）；`--format plain\|json`；缺子命令/多余参数/jsonl → **1**；与 `docs/errors.md` 同源（`make check-error-catalog`）。 |
