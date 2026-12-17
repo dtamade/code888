@@ -67,6 +67,23 @@ def has_empty_error(text):
     return False
 
 
+def case_analyze_says_when_it_is_fake(home):
+    """零配置跑 analyze 必须说明「这不是模型回答」。
+
+    四家里只有本仓在零配置下会输出一段看起来正常的文本（fake-reply）；
+    不说明的话它就是假成功——比直接报错更糟，用户会以为自己配好了。
+    """
+    p = run(home, "analyze", "hello")
+    combined = p.stdout + p.stderr
+    check("note:" in p.stderr and "builtin" in p.stderr,
+          "analyze names the builtin provider on stderr", p.stderr[:240])
+    check("login" in p.stderr,
+          "analyze says how to configure a real provider", p.stderr[:240])
+    # stdout 必须纯净：脚本/管道只该拿到模型文本。
+    check("note:" not in p.stdout,
+          "analyze keeps stdout clean for pipes", p.stdout[:160])
+
+
 def case_init_guidance(home):
     p = run(home, "init", "--non-interactive")
     out = p.stdout + p.stderr
@@ -213,6 +230,7 @@ def main():
     try:
         case_isolation(home)
         case_init_guidance(home)
+        case_analyze_says_when_it_is_fake(home)
         case_init_persists_provider(home)
         case_login_lists_providers(home)
         case_non_tty_hint(home)

@@ -1,5 +1,10 @@
 # CHANGELOG — code888
 
+## 2026-12-18 — 跨产品首次成功基线；消除「假成功」（R74）
+
+- 新增 `make check-first-run-baseline` / `scripts/check_first_run_baseline.py`：在隔离 HOME、零 API key 下，用同一 prompt 与超时测量 code888 与 opencode/codex/dsh/grok 的首次成功（步数、耗时、失败点）。实测：opencode 一步真返回；codex/dsh/grok 一步明确报错；code888 两步输出 `fake-reply`。
+- `analyze` 在使用内置 provider（fake/replay）时，于 **stderr** 说明「它不连接任何模型、回复是固定文本」并给出配置命令；stdout 保持纯净。此前零配置下只输出 `fake-reply`，用户会误以为已连上模型。
+
 ## 2026-12-18 — 真链路门可诊断 + 关停耗时可见（R73）
 
 - `check-real-llm-wire` 的 4 条腿现在都报告实测 daemon 关停耗时，绿灯时也能看出趋势。

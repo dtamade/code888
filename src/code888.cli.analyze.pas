@@ -144,6 +144,27 @@ end;
   跨连接暖加载无效），再同连接 `turn/run`；会话消解纯本地零写，FindRecent
   只读；成功不写本地 store，真相归 daemon；回退仅缺席/不可达/未知，
   其余硬错按码退出，永不静默回退）。 }
+{ R74：builtin provider 判定——fake/replay 不连任何服务，回的是固定文本。
+  零配置首次运行时它会让用户以为模型答复了（四家里只有本仓产出这种假成功）。 }
+function IsBuiltinProviderName(const AName: string): Boolean;
+var
+  L: string;
+begin
+  L := CanonicalProviderFamily(AName);
+  Result := (L = 'fake') or (L = 'replay');
+end;
+
+function CliBuiltinProviderNotice(const AName: string): string;
+var
+  L: string;
+begin
+  L := CanonicalProviderFamily(AName);
+  Result := 'note: provider "' + AName + '" is the builtin ' + L +
+    ' provider — it does not contact any model; this reply is fixed text.';
+  Result := Result + #10 + '  to use a real model: code888 login <provider>' +
+    ' (anthropic | openai | gemini | grok), then code888 init';
+end;
+
 function CliAnalyzeRpcAttempt(const APrompt: string; ASessMode: TCliSessionMode;
   const ASessId: string): Integer;
 var
@@ -551,6 +572,13 @@ begin
       except
       end;
       Rt.RunTurnText(Prompt);
+      { R74：builtin provider（fake/replay）**不是能用的模型**：它对本机回固定
+        文本、不连任何服务。只输出 `fake-reply` 会让用户以为是模型回答（实测：
+        这正是本仓零配置首次成功的唯一失败点，四家里只有我们产出假成功）。
+        在结果**之前**打一行具名提示到 stderr，stdout 保持纯净（管道/脚本不受
+        影响）。只在 builtin 时出现，真 provider 零变化。 }
+      if IsBuiltinProviderName(EffProviderName) then
+        WriteLn(StdErr, CliBuiltinProviderNotice(EffProviderName));
       if Fmt = 'plain' then
       begin
         if Sess.MessageCount > 0 then

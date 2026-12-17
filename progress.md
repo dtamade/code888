@@ -19920,3 +19920,23 @@
   - 修 `--bin` 默认值：此前是相对路径 `build/bin/code888`，脚本在临时 cwd 下执行会 `FileNotFoundError`（与我 R69/R70 修过的同一类缺陷）。现为基于脚本位置的绝对路径，并去掉硬编码的 `/home/dtamade/...` 兜底。
 - 验证：`check-real-llm-wire` 4/4 绿，耗时 0.0–0.6s；**从其他 cwd 用默认 `--bin` 跑也绿**；`check-server-e2e` 全绿（确认改共享脚本没波及）。
 - 负向验证：构造卡死样本（`sleep 60`）→ 报 `live threads=0 (stuck)`；构造忙样本（CPU 忙循环）→ 报 `live threads=1 (still working)`。两向都断言过。
+
+## R74 — 跨产品首次成功基线（第一次真正的正面对比）
+
+- 时间：2026-12-18 06:20 至 07:40（+0800）。
+- 背景：此前「超越四家」是口头判断，**从未测量**。本机四家 CLI 全部已安装（opencode v2.5.1 / codex 0.166.0-alpha.1 / dsh 0.3.0-rc.1 / grok 1.0.112），可以直接实测。
+- 新增 `scripts/check_first_run_baseline.py`（`make check-first-run-baseline`）：同一全新 HOME、同一工作目录、同一 prompt（`Reply with exactly: PONG`）、同一超时、**零 API key**，测「步数 / 墙钟秒数 / 结果」。
+- **实测结论（3 次重复，稳定）**：
+
+  | product | 结果 | 步数 | 秒数 |
+  |---|---|---|---|
+  | code888 | `fail:no-expected-output`（`fake-reply`） | 2 | 1.2–7.3 |
+  | **opencode** | **`success`（返回 PONG）** | **1** | **8–24** |
+  | codex | `fail:first-run`（配置缺失） | 1 | 0.1 |
+  | dsh | `fail:first-run`（profile 不存在） | 1 | 0.3 |
+  | grok | `fail:first-run`（未登录） | 1 | 0.5–5 |
+
+  **四家里只有 opencode 零配置跑通。** 根因：opencode 内置 `FREE_MODELS = {gpt-5-nano, grok-code, big-pickle}`（`price: 0`），默认走 `big-pickle`。
+- **本轮修的缺陷**：code888 是唯一「看起来成功但没连模型」的——`analyze` 只输出 `fake-reply`，无任何提示。比直接报错更糟：用户会以为配好了。修法：builtin provider（fake/replay）时在 **stderr** 打具名说明 + 配置指引，**stdout 保持纯净**（管道不受影响）。真 provider 零变化。
+- 验证：`check-onboarding` **36/36**（新增 3 条 analyze 假档断言）；负向验证回退后 2 条转红；`test-runtime` 19/0/0、`test-provider` 5/0/0、`test-config` 73/0/0；基线脚本 `not-installed` 分支实测正确（未安装不判失败、不假装测过）。
+- **诚实的边界**：本轮没有做到「超越」，做到的是**把差距变成数字**——1 步 vs 2 步、真结果 vs 假结果。下一刀按这个数字选。
