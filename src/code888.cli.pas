@@ -86,6 +86,14 @@ const
   csmSessionId = code888.cli.base.csmSessionId;
 
 function BuildCliConfigSchema: TConfigSchema;
+function StoreApiKeyFromStdin(const AProvider: string;
+  out AErr: string): Boolean;
+
+{ Args 里是否出现了某个命令词（跳过旗标与它们的值不必要——命令词是裸位置参数）。
+  用于在 ParseCliCommand 之前的参数扫描里判断「这条命令是不是 X」。 }
+function ArgsHaveCommand(const AArgs: array of string;
+  const ACommand: string): Boolean;
+
 function RunCli(const Args: array of string): Integer;
 procedure PrintHelp;
 function ParseCliCommand(const Args: array of string; out Cmd: TCliCommand;
@@ -157,7 +165,56 @@ uses
   code888.tui.terminal.runtime,
   code888.cli.workflow,
   code888.cli.serverops,
-  code888.cli.worktreeops;
+  code888.cli.worktreeops,
+  code888.auth,
+  code888.secrets;
+
+function ArgsHaveCommand(const AArgs: array of string;
+  const ACommand: string): Boolean;
+var
+  J: Integer;
+begin
+  for J := 0 to High(AArgs) do
+    if AArgs[J] = ACommand then
+      Exit(True);
+  Result := False;
+end;
+
+{ R82：从 stdin 读一行 API key 并存到与 `code888 login` 相同的存储。
+  空行/EOF 都算失败并给出可执行原因——不能静默存一个空 key。 }
+function StoreApiKeyFromStdin(const AProvider: string;
+  out AErr: string): Boolean;
+var
+  Key: string;
+  Sec: TSecrets;
+  Status: TAuthStatus;
+begin
+  AErr := '';
+  Key := '';
+  try
+    ReadLn(Key);
+  except
+    AErr := '--api-key-stdin: could not read a line from stdin';
+    Exit(False);
+  end;
+  Key := Trim(Key);
+  if Key = '' then
+  begin
+    AErr := '--api-key-stdin: no API key on stdin';
+    AErr := AErr + #10 + '  pipe one: echo $KEY | code888 analyze --provider ' +
+      AProvider + ' --api-key-stdin "hi"';
+    Exit(False);
+  end;
+  Sec := TSecrets.Create('');
+  try
+    Result := AuthStoreApiKey(Sec, AProvider, Key, Status, AErr);
+    if Result then
+      WriteLn(StdErr, 'note: stored API key for ', AProvider,
+        ' (', AuthSourceName(Status.Source), ')');
+  finally
+    Sec.Free;
+  end;
+end;
 
 function BuildCliConfigSchema: TConfigSchema;
 begin
@@ -394,6 +451,8 @@ var
   ReqProvider: string;
   ProvSeen: Boolean;
   LProviderFromCfg: string;
+  ApiKeyStdin: Boolean;
+  ProviderSwitchJustified: Boolean;
   ReqModel, ReqEffort: string;
   LTuiResumeId: string;
   ModelSeen, EffortSeen: Boolean;
@@ -440,6 +499,8 @@ begin
   ReqSandbox := '';
   ReqProvider := '';
   ProvSeen := False;
+  ApiKeyStdin := False;
+  ProviderSwitchJustified := False;
   SelfRescue := SelfRescueRequested(Args);
   DoctorRequested := False;
   for I := 0 to High(Args) do
@@ -576,6 +637,20 @@ begin
         Exit(1);
       end;
       ReqSandbox := Args[I];
+    end
+    else if (A = '--api-key-stdin') and ArgsHaveCommand(Args, 'analyze') then
+    begin
+      { R82：让 `analyze --provider X --api-key-stdin` 一条命令完成「配置 + 跑」。
+        用户已经有 key，却要先 login 再 analyze（实测 3 条命令），而 opencode
+        一条就出结果。这里读完 key、存好、再照常用它跑本轮——不新增存储路径，
+        复用 AuthStoreApiKey（与 `code888 login` 同一条）。
+
+        注意两件实测踩到的坑：
+         · **不能用 `Cmd = ccAnalyze` 判断**：本循环在 ParseCliCommand 之前
+           执行，Cmd 此时尚未赋值，条件恒假（把功能整个吞掉）；
+         · 只有 analyze 在顶层消费它——login / init 有各自的子命令解析，
+           在这里截走会让它们收不到这个参数（实测打断过 login）。 }
+      ApiKeyStdin := True;
     end
     else if A = '--provider' then
     begin
@@ -994,6 +1069,40 @@ begin
       ReqProvider := LProviderFromCfg;
     end;
   end;
+  { R82：`analyze --provider X --api-key-stdin` —— 一条命令完成「配置 + 跑」。
+
+    读一行 key、按与 `code888 login` 完全相同的路径存下（AuthStoreApiKey），
+    然后照常跑本轮。这样「有 key 的用户从零到真实回复」从 3 条命令降到 2 条
+    （首轮冒烟 + 这一条），与 opencode 的差距从 2 缩小到 1。
+
+    限定条件：
+     · 只支持 analyze（其余命令没有「本轮」可继续的意义）；
+     · 必须配合 --provider（否则不知道存到哪家）；
+     · key 只从 stdin 读，不出现在 argv（避免进 ps/shell 历史）。 }
+  if ApiKeyStdin then
+  begin
+    if Cmd <> ccAnalyze then
+    begin
+      WriteLn(StdErr, 'error: --api-key-stdin is only supported by analyze here; ' +
+        'use `code888 login`');
+      Exit(1);
+    end;
+    if not ProvSeen then
+    begin
+      WriteLn(StdErr, 'error: --api-key-stdin requires --provider <name>');
+      WriteLn(StdErr, '  e.g. code888 analyze --provider anthropic --api-key-stdin "hi"');
+      Exit(1);
+    end;
+    if not StoreApiKeyFromStdin(ReqProvider, ErrModel) then
+    begin
+      WriteLn(StdErr, 'error: ', ErrModel);
+      Exit(1);
+    end;
+    { 会话记录可能还钉在 fake（首轮冒烟留下的）。刚刚用户**在本次命令里**
+      提供了凭据，这正是"配置改变"的正当理由，让会话漂移检查放行。 }
+    SetForcedProviderName(CanonicalProviderName(ReqProvider));
+    ProviderSwitchJustified := True;
+  end;
   case Cmd of
     ccNone, ccHelp:
       begin
@@ -1060,7 +1169,7 @@ begin
       Exit(CliAnalyze(Rest, SessMode, SessId, Cfg, Fmt, ToolsWanted,
         AllowCls, DenyCls, ReqProfile, ReqSandbox, ReqProvider,
         ProvSeen, ProfileParsed, LocalWanted, ExplicitConfig,
-        ReqModel, ReqEffort));
+        ReqModel, ReqEffort, ProviderSwitchJustified));
     ccServerLsp:
       Exit(CliServerLsp(Rest, Cfg, LspStdio, ToolsWanted));
     ccServerDaemon:

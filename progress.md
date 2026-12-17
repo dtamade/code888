@@ -20095,3 +20095,19 @@
 - 验证：`check-stdout-clean` 10/10、`check-first-reply-steps` 8/8、
   `check-ollama-autostart` 11/11、`check-local-model` 11/11、`check-zero-config-guide` 12/12、
   `check-actionability` 14/14、`test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS。
+
+## R82 — 路径 B 从 3 条命令压到 2 条
+
+- 时间：2026-12-18 19:35 至 21:10（+0800）。
+- 目标（ROADMAP 下一刀）：让 `analyze` 接受 `--api-key-stdin`，一条命令完成「配置 + 跑」。
+- 改动：`analyze --provider X --api-key-stdin "..."` 读一行 key → 复用 `AuthStoreApiKey`（与 `code888 login` 同一条存储）→ 立刻用它在**同一轮**发真请求。
+- **两个实测踩到的坑，都值得记**：
+  1. **不能用 `Cmd = ccAnalyze` 判断**。顶层参数扫描循环在 `ParseCliCommand` **之前**执行，此时 `Cmd` 尚未赋值，条件恒假，功能被整个吞掉。改用 `ArgsHaveCommand(Args, 'analyze')`（扫原始参数）。
+  2. **不能无条件消费 `--api-key-stdin`**。第一版把条件去掉后，`login --api-key-stdin` 被截走、直接报错——`login`/`init` 有各自的子命令解析，顶层截走会让它们收不到。
+- 另修：`--api-key-stdin` 场景下会话记录可能仍钉在 fake（首轮冒烟留下的），新增 `ProviderSwitchJustified` 放行本次漂移检查——理由是用户**在本次命令里**提供了凭据，这正是「配置改变」的正当理由。
+- 新增断言（`check-first-reply-steps` 从 8 项扩到 **13 项**）：2 步走通、第 2 步同时存 key 且发真请求、不带 `--provider` 时必须拒绝并说明。
+- 负向验证：关闭消费分支 → 4 条断言转红。
+- **一次低级但真实的失误**：查这个 bug 时用 `cp` 恢复备份，把带调试输出的版本覆盖回去，导致 `aks=FALSE` 的旧输出误导了我两轮。恢复后必须重新确认当前文件状态，而不是沿用上一次的观测。
+- **量化结果**：路径 B **3 → 2 条命令**。与 opencode 的差距从 2 缩小到 **1**。
+- 四档基线见 findings R82。
+- 验证：`check-first-reply-steps` 13/13、`check-stdout-clean` 10/10、`check-onboarding` 38/38、`check-ollama-autostart` 11/11、`check-local-model` 11/11、`test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS（allowlist 已重建）。

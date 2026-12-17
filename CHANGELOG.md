@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-18 — analyze 一条命令完成配置与运行（R82）
+
+- `code888 analyze --provider <name> --api-key-stdin "..."` 现在会读取 stdin 上的 API key、存到与 `code888 login` 相同的存储，并在**同一轮**立即用它发出真实请求。有 key 的用户从零到真实回复所需命令数由 3 条降为 2 条。
+- 未指定 `--provider` 时明确拒绝并给出用法；`login --api-key-stdin` 等子命令行为不变。
+- `make check-first-reply-steps` 扩展到 13 项，覆盖两步入门的完整路径与负向用法。
+
 ## 2026-12-18 — stdout 洁净 + 登录后立即生效（R81）
 
 - 修复：core 的 TLS 安全日志默认把 `[INFO] [OpenSSL] SSL Context created` 写入 **stdout**，污染 `analyze` 的管道输出（影响重定向到文件、`| jq`、`$(...)` 等用法）。CLI 入口现在与 TUI 同口径，只静音 Info/Debug/Trace，Warning 及以上保留。

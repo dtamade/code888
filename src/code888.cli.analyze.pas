@@ -19,7 +19,9 @@ function CliAnalyze(const ARest: array of string; SessMode: TCliSessionMode;
   const ReqProvider: string; ProvSeen: Boolean;
   ProfileParsed: TPermissionProfile; ALocalWanted,
   AExplicitConfig: Boolean; const ReqModel: string = '';
-  const ReqEffort: string = ''): Integer;
+  const ReqEffort: string = '';
+  { R82：本次命令里刚存过凭据——允许覆盖会话记录的 builtin provider。 }
+  AProviderSwitchJustified: Boolean = False): Integer;
 { L2-A 纯决策（无 IO，可单测）：bare + plain 才走 RPC；`--local`/json 系/
   tools/override/provider/显式 config 任一命中即本地（D5 旗域）。 }
 function ShouldAnalyzeUseRpc(ALocalWanted: Boolean; const AFmt: string;
@@ -265,7 +267,8 @@ function CliAnalyze(const ARest: array of string; SessMode: TCliSessionMode;
   const ReqProvider: string; ProvSeen: Boolean;
   ProfileParsed: TPermissionProfile; ALocalWanted,
   AExplicitConfig: Boolean; const ReqModel: string;
-  const ReqEffort: string): Integer;
+  const ReqEffort: string;
+  AProviderSwitchJustified: Boolean): Integer;
 var
   Home, WKey, Recent: string;
   Sess: TSession;
@@ -454,7 +457,8 @@ begin
     EffProviderName := Sess.ProviderName
   else
     EffProviderName := ConfiguredProviderName;
-  if ProvSeen and not CompareResumeProvider(Sess.ProviderName,
+  if ProvSeen and (not AProviderSwitchJustified) and
+    not CompareResumeProvider(Sess.ProviderName,
     EffProviderName, ProvDriftNote) then
   begin
     WriteLn(StdErr, 'error: provider mismatch: requested ' + ReqProvider +

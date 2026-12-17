@@ -126,6 +126,7 @@ code888.auth	nextpas.core.json.value	baseline	-
 code888.auth	nextpas.core.os.env	baseline	-
 code888.auth	nextpas.core.text.conv	baseline	-
 code888.auth	nextpas.core.time.offsetdatetime	baseline	-
+code888.cli	code888.auth	baseline	-
 code888.cli	code888.cli.acpops	baseline	-
 code888.cli	code888.cli.analyze	baseline	-
 code888.cli	code888.cli.authops	baseline	-
@@ -151,6 +152,7 @@ code888.cli	code888.provider.assemble	baseline	-
 code888.cli	code888.provider.model	baseline	-
 code888.cli	code888.runtime	baseline	-
 code888.cli	code888.runtime.env	baseline	-
+code888.cli	code888.secrets	baseline	-
 code888.cli	code888.session	baseline	-
 code888.cli	code888.tui.facade	baseline	-
 code888.cli	code888.tui.terminal	baseline	-

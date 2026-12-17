@@ -83,6 +83,59 @@ def reached_vendor(text):
                      r"authenticat)", text, re.I) is not None
 
 
+def case_path_b_two_commands():
+    """R82 新增：路径 B 现在可以 2 条命令走通。
+
+    第一条 `analyze` 拿冒烟输出 + 引导；第二条
+    `analyze --provider X --api-key-stdin` 同时完成「存 key」与「发真请求」。
+    这比先 login 再 analyze（3 条）少一步，是 R82 的核心收益。
+    """
+    home, work = fresh()
+    steps = 0
+    try:
+        env0 = clean_env(home)
+        r1 = run(env0, work, "analyze", "hi")
+        steps += 1
+        check(r1.stdout.strip() == "fake-reply",
+              "[2-step] step 1 gives the smoke reply", repr(r1.stdout[:120]))
+
+        p = subprocess.run([BIN, "analyze", "--provider", "anthropic",
+                            "--api-key-stdin", "hi"],
+                           capture_output=True, text=True, env=env0, cwd=work,
+                           input="sk-ant-e2e-invalid\n", timeout=120)
+        steps += 1
+        out = (p.stdout or "") + (p.stderr or "")
+        check("stored API key" in out,
+              "[2-step] step 2 stores the key in the same command", out[:240])
+        check(reached_vendor(out),
+              "[2-step] step 2 also makes the real request", out[-300:])
+        check(steps == 2,
+              "[2-step] path B costs 2 commands: smoke, then configure-and-run",
+              f"counted {steps}")
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def case_two_step_requires_provider():
+    """负控：不带 --provider 时必须拒绝并说明，不能静默猜一家。"""
+    home, work = fresh()
+    try:
+        p = subprocess.run([BIN, "analyze", "--api-key-stdin", "hi"],
+                           capture_output=True, text=True,
+                           env=clean_env(home), cwd=work,
+                           input="sk-e2e\n", timeout=60)
+        out = (p.stdout or "") + (p.stderr or "")
+        check(p.returncode != 0,
+              "[2-step] --api-key-stdin without --provider is refused",
+              out[:200])
+        check("requires --provider" in out,
+              "[2-step] the refusal says what is missing", out[:240])
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def case_path_b():
     """路径 B：冒烟 → login → 再 analyze。共 2 步，且必须到达厂商。
 
@@ -171,13 +224,15 @@ def main():
         print("FAIL: first-reply-steps binary not executable: %s" % BIN)
         return 91
     case_path_b()
+    case_path_b_two_commands()
+    case_two_step_requires_provider()
     case_path_a()
     case_explicit_provider_still_wins()
     if fail:
         print("FAILED: check-first-reply-steps")
         return 1
-    print("PASS: check-first-reply-steps (login after smoke now actually "
-          "takes effect; local model still one command)")
+    print("PASS: check-first-reply-steps (login after smoke takes effect; "
+          "configure-and-run fits in one command; local model still one)")
     return 0
 
 
