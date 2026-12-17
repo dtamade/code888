@@ -6,6 +6,18 @@
 
 ---
 
+## 2026-12-18 R72 — init 配真 provider 的四个断点
+
+一、**探针指错目标**：`init` 用 `TcpConnect('1.1.1.1', 443)` 判「有没有网络」。本机实测 `1.1.1.1:443` 不通而 `api.anthropic.com:443` 通——用户真正要连的是后者。修法：`AuthApiHost(family)` 给各 provider 的 API 主机，按所选 family 探测；内置 provider 返回 `''` 视为可达。
+
+二、**拒绝太晚**：判网络在选完 provider+权限档+模型之后，失败即退出且零落盘。已前移到选完 provider 之后。
+
+三、**配置表达不了 provider**：`provider.name` 这个键此前**不存在**（schema 里只有 model/effort/base_url/key_file/stream）。于是 `init` 无法记录「我选了 anthropic」，下次运行只能靠 `--provider`/env，否则回落 fake。实测：init 配 anthropic + 写 key 之后，`doctor` 仍报 `claude key not set`、`models` 仍默认 fake。修法：新增 `provider.name`（+1 键），init 写入，分发前统一注入，**并入项目层禁键**（与 base_url 同级风险：项目层改它即可把凭据引向别家）。
+
+四、**doctor 误报**：只看 `GetEnv`。与 R61「doctor 不读它该诊断的配置」同类，这次是「不读凭据」。改用装配层同一 `StoredProviderKey`，正反两向都验（没配 → warn，配了 → ok）。
+
+复用自检：这是**第三次**踩到「顺序污染」——`case_doctor_sees_stored_key` 复用已登录 HOME，使「没写 key 应 warn」恒假。规则落定：**凡断言涉及「状态从无到有」，必须用独立 HOME**，不能复用前面用例的夹具。
+
 ## 2026-12-18 R71 — 新用户旅程 + 一条差点恒真的门
 
 - 对标结论：code888 与四家的差距**不在安装**（同有 `curl | sh`，还多签名/SBOM），在**装完之后**。实测原始旅程三步全断：`init` 之后 `analyze` 出 `fake-reply` 却像成功；`login` 只说 `provider required` 不说选哪个；`login anthropic` 在非 TTY 下打印**空的** `error: `。

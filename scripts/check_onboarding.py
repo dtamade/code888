@@ -144,6 +144,67 @@ def case_isolation(home):
           "fresh HOME starts with no stored credential (isolation holds)", line[:200])
 
 
+def case_doctor_sees_stored_key(_shared_home):
+    """doctor 的判据必须与装配层一致：写了凭据就 ok，没写就 warn。
+
+    两向都钉住，且用**独立 HOME**——复用 case_login_works 的那个 home 会让
+    「没写 key 时应 warn」恒假（前面已经登录过），这类顺序污染最容易让门变成
+    半恒真。
+    """
+    home = fresh()
+    try:
+        d1 = run(home, "doctor")
+        line = next((l for l in d1.stdout.splitlines() if "claude key" in l), "")
+        check(line.startswith("warn"), "doctor warns when no claude key is stored", line[:200])
+
+        p = run(home, "login", "anthropic", "--api-key-stdin", stdin="sk-doctor-test\n")
+        check(p.returncode == 0, "login stores a key for the doctor case", f"rc={p.returncode}")
+
+        d2 = run(home, "doctor")
+        line2 = next((l for l in d2.stdout.splitlines() if "claude key" in l), "")
+        check(line2.startswith("ok"),
+              "doctor sees a stored key instead of only the env var", line2[:200])
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def case_doctor_failure_lines_are_actionable(home):
+    d = run(home, "doctor")
+    for line in d.stdout.splitlines():
+        s = line.strip()
+        if s.startswith("warn:") and "key" in s:
+            check("login" in s or "CODE888_" in s,
+                  "doctor warning names a way to fix it", s[:200])
+
+
+def case_init_persists_provider(home):
+    """`init` 必须把所选 provider 写进配置，否则下次运行认不出它。
+
+    用非交互 + --api-key-stdin（门里没有 TTY）；交互档的同一写入路径由
+    ConfigText 单源覆盖。
+    """
+    home2 = fresh()
+    try:
+        p = run(home2, "init", "--non-interactive", "--provider", "anthropic",
+                "--api-key-stdin", "--skip-smoke", stdin="sk-init-test\n")
+        out = p.stdout + p.stderr
+        check(p.returncode == 0, "init with a real provider succeeds", f"rc={p.returncode} {out[:200]}")
+        cfg = os.path.join(home2, ".code888", "config.toml")
+        text = open(cfg, encoding="utf-8").read() if os.path.exists(cfg) else ""
+        check('provider.name = "anthropic"' in text,
+              "init persists the chosen provider", text[:240])
+
+        # 关键：后续命令不传 --provider，也要认出 anthropic。
+        m = run(home2, "models")
+        rows = [l for l in m.stdout.splitlines() if l.startswith("anthropic")]
+        check(bool(rows), "a later run picks the configured provider without --provider",
+              m.stdout.splitlines()[0][:120] if m.stdout else "")
+        check(any(r.rstrip().endswith("true") or "\ttrue" in r for r in rows),
+              "the configured provider offers a default model", (rows[0][:160] if rows else ""))
+    finally:
+        shutil.rmtree(home2, ignore_errors=True)
+
+
 def main():
     if not os.access(BIN, os.X_OK):
         print(f"FAIL: onboarding binary not executable: {BIN}")
@@ -152,9 +213,12 @@ def main():
     try:
         case_isolation(home)
         case_init_guidance(home)
+        case_init_persists_provider(home)
         case_login_lists_providers(home)
         case_non_tty_hint(home)
         case_login_works(home)
+        case_doctor_sees_stored_key(home)
+        case_doctor_failure_lines_are_actionable(home)
         case_no_empty_errors(home)
     finally:
         shutil.rmtree(home, ignore_errors=True)

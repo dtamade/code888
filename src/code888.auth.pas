@@ -86,6 +86,11 @@ const
 { Canonical auth family; unknown names return lower-case/trimmed input. }
 function AuthFamilyOf(const AName: string): string;
 function AuthSpecFor(const AName: string): TAuthSpec;
+{ 该 provider 的 API 主机（无 scheme，用于连通性探测）。
+  与各 provider 模块的默认 BaseURL 一致，是「用户真正要连的那个主机」的单源：
+  探测 1.1.1.1 之类的第三方地址会把「API 可达但 CF DNS 被挡」的网络误判成离线。
+  '' = 未知/内置 provider（无需网络）。 }
+function AuthApiHost(const AName: string): string;
 function AuthKnownFamilies: TStringArray;
 function AuthKnownProviders: TStringArray;
 function AuthSourceName(ASource: TAuthSource): string;
@@ -193,6 +198,22 @@ begin
   if (L = 'openai_compat') or (L = 'openai_responses') then
     Exit('openai');
   Result := L;
+end;
+
+function AuthApiHost(const AName: string): string;
+var
+  LFamily: string;
+begin
+  LFamily := AuthFamilyOf(AName);
+  if LFamily = 'anthropic' then
+    Exit('api.anthropic.com');
+  if LFamily = 'openai' then
+    Exit('api.openai.com');
+  if LFamily = 'gemini' then
+    Exit('generativelanguage.googleapis.com');
+  if LFamily = 'grok' then
+    Exit('api.x.ai');
+  Result := '';
 end;
 
 function StrArrayOf(const AValues: array of string): TStringArray;

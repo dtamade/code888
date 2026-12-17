@@ -889,14 +889,19 @@ begin
   Result[0].Severe := True;
   if not Result[0].Ok then
     Result[0].Detail := 'running binary not found: ' + AExePath;
+  { R72：doctor 是诊断工具，判据必须和装配层一致——只查环境变量会把
+    「init/login 写进 keyring 或 0600 文件」的凭据误报成未配置（实测）。
+    StoredProviderKey 就是装配层用的同一条钥匙查找路径。 }
   Result[1].Name := 'openai key';
-  Result[1].Ok := GetEnv('CODE888_OPENAI_API_KEY') <> '';
+  Result[1].Ok := (GetEnv('CODE888_OPENAI_API_KEY') <> '') or
+    (StoredProviderKey('CODE888_OPENAI_API_KEY') <> '');
   if not Result[1].Ok then
-    Result[1].Detail := 'CODE888_OPENAI_API_KEY not set (fake provider ok)';
+    Result[1].Detail := 'CODE888_OPENAI_API_KEY not set (run `code888 login openai`; fake provider ok)';
   Result[2].Name := 'claude key';
-  Result[2].Ok := GetEnv('CODE888_CLAUDE_API_KEY') <> '';
+  Result[2].Ok := (GetEnv('CODE888_CLAUDE_API_KEY') <> '') or
+    (StoredProviderKey('CODE888_CLAUDE_API_KEY') <> '');
   if not Result[2].Ok then
-    Result[2].Detail := 'CODE888_CLAUDE_API_KEY not set (fake provider ok)';
+    Result[2].Detail := 'CODE888_CLAUDE_API_KEY not set (run `code888 login anthropic`; fake provider ok)';
   Result[3].Name := 'user config';
   Result[3].Ok := FileExists(PathJoinN([AHome, 'config.toml']));
   if not Result[3].Ok then

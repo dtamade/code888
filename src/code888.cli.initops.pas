@@ -151,6 +151,9 @@ end;
 function ConfigText(const AProvider, AModel, AProfile: string): string;
 begin
   Result := 'schema_version = 1' + #10 +
+    { provider.name 是「我选了哪家」的唯一持久化位置：没有它，后续运行只能
+      从 --provider/环境变量猜，用户 init 配好的 anthropic 会被静默丢弃。 }
+    'provider.name = "' + TomlQuote(AProvider) + '"' + #10 +
     'provider.model = "' + TomlQuote(AModel) + '"' + #10 +
     'permission.profile = "' + TomlQuote(AProfile) + '"' + #10;
 end;
@@ -293,12 +296,19 @@ begin
   Result := False;
 end;
 
-function ProbeNetwork: Boolean;
+function ProbeNetwork(const AHost: string): Boolean;
 var
   LConn: ITcpStream;
+  LHost: string;
 begin
+  LHost := Trim(AHost);
+  { AHost = '' 表示内置 provider（fake/replay），不需要网络——按可达处理，
+    不要因为「不知道探哪里」就判死（旧实现硬编码 1.1.1.1:443，在 Cloudflare
+    DNS 被挡但 API 可达的网络下会把真 provider 误判成离线）。 }
+  if LHost = '' then
+    Exit(True);
   try
-    LConn := TcpConnect('1.1.1.1', 443, 2000);
+    LConn := TcpConnect(LHost, 443, 2000);
     Result := LConn <> nil;
   except
     Result := False;
@@ -426,6 +436,19 @@ begin
     end;
   end;
   Family := AuthFamilyOf(Provider);
+  { 网络检查放在**选完 provider 之后、后续交互之前**：旧实现等用户选完
+    provider + 权限档 + 模型（三次交互）才拒绝，且什么都不落盘，白走一遍。
+    这里先判可达性，不可达就立刻给出替代路径并退出。 }
+  if (Family <> 'fake') and (Family <> 'replay') and
+    (not Probe.NonInteractive) and (not Opts.Offline) and
+    (not ProbeNetwork(AuthApiHost(Family))) then
+  begin
+    WriteLn(StdErr, 'error: init: cannot reach ', AuthApiHost(Family),
+      ':443 (provider ', Family, ')');
+    WriteLn(StdErr, '  alternatives: --provider fake (smoke only), ',
+      '--offline, or set the key and run `code888 login ', Family, '`');
+    Exit(2);
+  end;
   Profile := Trim(Probe.Profile);
   if Profile = '' then
   begin
@@ -466,15 +489,6 @@ begin
   begin
     WriteLn(StdErr, 'error: init: no model for provider ', Family);
     Exit(1);
-  end;
-  if (Decision = idCreateReal) and (not Opts.SkipSmoke) then
-  begin
-    if (not Probe.NonInteractive) and (not Opts.Offline) and
-      (not ProbeNetwork) then
-    begin
-      WriteLn(StdErr, 'error: init: provider login needs network; use --provider fake or --offline');
-      Exit(2);
-    end;
   end;
   if Decision = idCreateReal then
   begin

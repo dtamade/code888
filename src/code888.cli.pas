@@ -392,6 +392,7 @@ var
   ReqProfile, ReqSandbox: string;
   ReqProvider: string;
   ProvSeen: Boolean;
+  LProviderFromCfg: string;
   ReqModel, ReqEffort: string;
   LTuiResumeId: string;
   ModelSeen, EffortSeen: Boolean;
@@ -970,6 +971,18 @@ begin
   begin
     WriteLn(StdErr, 'error: completion takes a single shell (bash|zsh)');
     Exit(1);
+  end;
+  { R72：--provider 缺省时统一用配置里的 provider.name，覆盖所有子命令
+    （此前只有 TUI 分支设过，analyze/workflow run 等仍回落到 fake）。
+    显式 --provider 永远优先。 }
+  if (not ProvSeen) and (Cfg <> nil) then
+  begin
+    LProviderFromCfg := Trim(Cfg.GetStr(kConfigKeyProviderName));
+    if LProviderFromCfg <> '' then
+    begin
+      SetForcedProviderName(LProviderFromCfg);
+      ReqProvider := LProviderFromCfg;
+    end;
   end;
   case Cmd of
     ccNone, ccHelp:

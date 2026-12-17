@@ -215,6 +215,7 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 | 键 | 类型 | 缺省 | 钳制/枚举 | env |
 |---|---|---|---|---|
 | `provider.model` | str | `""` | 任意模型名；空 = provider 缺省 | `CODE888_PROVIDER__MODEL` |
+| `provider.name` | str | `""` | 所选 provider 名（R72，`init` 写入）；空 = `--provider` > env > `fake`；禁项目层 | `CODE888_PROVIDER__NAME` |
 | `provider.effort` | str | `""` | `""\|low\|medium\|high` | `CODE888_PROVIDER__EFFORT` |
 | `provider.base_url` | str | `""` | OpenAI 兼容端点 base URL（R-B3） | `CODE888_PROVIDER__BASE_URL` |
 | `provider.key_file` | str | `""` | key 文件路径（只存路径、0600、禁项目层） | `CODE888_PROVIDER__KEY_FILE` |

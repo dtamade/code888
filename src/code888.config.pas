@@ -36,6 +36,10 @@ const
     key_file 只存路径不存密钥，且禁项目层覆盖（防恶意项目改密钥路径）。 }
   kConfigKeyProviderBaseURL = 'provider.base_url';
   kConfigKeyProviderKeyFile = 'provider.key_file';
+  { R72：所选 provider 名。此前配置文件无此键，provider 只能来自 --provider
+    或环境变量——用户跑完 `init` 配好 anthropic + 凭据，下次运行又回落到
+    fake（实测 login 仍报 builtin: fake、doctor 仍说 claude key 未设置）。 }
+  kConfigKeyProviderName = 'provider.name';
   kConfigKeyProviderStream = 'provider.stream';
   kConfigKeyContextProjectInstructions = 'context.project_instructions';
   kConfigKeyContextMaxBytes = 'context.max_bytes';
@@ -418,6 +422,9 @@ begin
     (K = 'tools.sandbox_writable') or (K = 'model.small_provider') or
     (K = 'hooks.tool_gate') or (K = 'hooks.trusted_sources') or
     (K = 'provider.key_file') or
+    { R72：provider.name 与 base_url 同类——项目层改它就能把请求引到别的
+      family（从而把 key 发到别家）。用户层可写，项目层禁止。 }
+    (K = 'provider.name') or
     { H14（2026-11-26 全仓审查）：**端点与密钥路径同等敏感**。只禁 key_file
       而放行 base_url，等于「防住密钥被指走、却允许把密钥发到任意端点」——
       恶意仓库把 base_url 指向自己即可拿到用户 0600 key_file 里的 API key
@@ -1168,6 +1175,8 @@ begin
     'OpenAI 兼容端点 base URL（如 https://host/v1）；空 = 沿 env/缺省。');
   AddStr(kConfigKeyProviderKeyFile, '',
     'API key 文件路径（只存路径，不存密钥；须 0600，禁项目层覆盖）。');
+  AddStr(kConfigKeyProviderName, '',
+    '所选 provider 名（anthropic/openai/gemini/grok…）；空 = 沿 --provider/环境变量/缺省。');
   AddStr(kConfigKeyProviderStream, '',
     '活流出站开关（1=开）；空 = 沿 env/缺省。');
   SetEnum(kConfigKeyProviderStream, ['', '0', '1']);

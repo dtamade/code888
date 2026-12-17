@@ -19893,3 +19893,16 @@
 - 验证：`check-onboarding` 25/25 PASS；`check-mcp` 19/19、`check-init` 18/18、`check-workflow` 21/21 全 PASS。
 - 负向验证：回退两处修复后 **7 条断言转红**，证明断言有判别力。
 - 结论：新用户现在能自己走通「init → login（知道选哪个）→ 真凭据 → auth status healthy」。
+
+## R72 — init 交互档真的配得上真 provider（网络探针 + provider 持久化）
+
+- 时间：2026-12-18 03:35 至 04:50（+0800）。
+- 目标：把「假成功」变成「要么真配成功，要么明确说没配成」。
+- **缺陷一（探针指错目标）**：`ProbeNetwork` 硬编码 `1.1.1.1:443`。实测本机 1.1.1.1:443 **不通**、`api.anthropic.com:443` **通**，于是 `init` 选 anthropic 被判「无网络」直接退出。修法：auth 层新增 `AuthApiHost` 给出各 family 的 API 主机，`init` 按所选 provider 探测；`''`（fake/replay）= 不需要网络，按可达处理。
+- **缺陷二（拒绝太晚）**：检查在三次交互（provider / 权限档 / 模型）之后才执行，失败时零落盘。已前移到选完 provider 之后，且错误信息给出主机、family 与三条替代路径。
+- **缺陷三（配置表达不了 provider）**：配置里根本没有 `provider.name` 键，provider 只能来自 `--provider`/env。用户 `init` 配好 anthropic + 凭据，下次运行仍回落到 fake（实测 `doctor` 说 claude key 未设置）。修法：新增 `provider.name`（schema 34 → 35 键），`init` 写入，CLI 在命令分发前统一注入（`--provider` 永远优先），并加入**项目层禁键**（与 base_url 同类：项目层改它即可把凭据引向别家）。
+- **缺陷四（doctor 误报）**：doctor 只看环境变量，写了 keyring/0600 文件的凭据一律报未配置。改为用装配层同一条 `StoredProviderKey` 兜底，并给出 `code888 login <provider>` 这一可执行下一步。
+- 验证：`check-onboarding` **33/33**（新增 init 持久化、doctor 正反两向）；`check-mcp` 19/19、`check-init` 18/18、`check-workflow` 21/21；`test_config` 73/0/0、`test_init` 6/0/0、`test_auth` 7/0/0、`test_provider` 5/0/0；docs 门 PASS。
+- 负向验证：回退 doctor 兜底 + init 写 provider.name → 对应 2 条断言转红，其余不动。
+- 教训：`case_doctor_sees_stored_key` 第一版复用已登录的 HOME，导致「没写 key 应 warn」恒假——**又一次顺序污染**，已改为独立 HOME。
+- 契约同步：仓库自带的 `T-25 docs key table` / `spec count` 断言在新增键后立刻变红，强制补了 user-guide 键表行与 `docs/config/CONTRACT.md` 行。

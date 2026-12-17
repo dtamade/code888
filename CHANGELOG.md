@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-18 — init 真能配好 provider（R72）
+
+- 交互档 `init` 的网络判定此前硬编码探测 `1.1.1.1:443`：该地址不通而 provider API 可达的网络下，选真 provider 会被误判「无网络」直接退出。现按所选 provider 探测其 API 主机，且检查前移到选完 provider 之后（此前要交互三次才拒绝，且不落盘）。
+- 新增配置键 `provider.name`（`init` 自动写入，`--provider` 优先，禁项目层覆盖）。此前配置无法记录所选 provider，导致 init 配好的真 provider 在下次运行被静默丢弃、回落到 fake。
+- `doctor` 判断 provider 凭据时改用装配层同一查找路径，不再只认环境变量；未配置时提示 `code888 login <provider>`。
+
 ## 2026-12-18 — 新用户不再卡在 login（R71）
 
 - `login` 不带参数时列出可登录 provider（anthropic/openai/gemini/grok，不含 builtin 的 fake/replay），并给出 usage 与环境变量替代路径；此前只说 `provider required`，用户不知道该填什么。

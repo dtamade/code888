@@ -2161,7 +2161,9 @@ end;
 
 procedure TestT25KeyTable;
 const
-  kExpected = 34;
+  { R72：+provider.name（34 → 35）。所选 provider 名必须持久化，否则 init
+    配好的真 provider 在下次运行会被静默丢弃。 }
+  kExpected = 35;
 var
   Specs: TConfigKeySpecArray;
   Schema: TConfigSchema;
@@ -2365,7 +2367,7 @@ begin
   CheckTrue(FileExists(kContract), 'config CONTRACT exists');
   Keys := T25DocKeys(kDoc,
     '<!-- code888:config-keys:begin -->', '<!-- code888:config-keys:end -->');
-  CheckEqual(34, Length(Keys), 'user-guide key table has 34 T-25 keys');
+  CheckEqual(35, Length(Keys), 'user-guide key table has 35 T-25 keys');
   Specs := ExtendedConfigKeySpecs;
   for I := 0 to High(Specs) do
   begin

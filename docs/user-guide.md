@@ -106,11 +106,13 @@ git --version && make --version
 - **真 provider 链路（R-B1，2026-11-10）**：`openai_compat` / `openai_responses` / `anthropic` / `gemini` / `grok` 走真 HTTP 出站 + 真 SSE 解析，密钥经 `CODE888_*_API_KEY`；`CODE888_OPENAI_BASE_URL`（及 `CODE888_CLAUDE_BASE_URL` / `CODE888_GEMINI_BASE_URL` / `CODE888_GROK_BASE_URL`）可覆写服务地址，`CODE888_OPENAI_STREAM=1` 开活流出站。本地 mock LLM server 已证明「真 HTTP POST `/v1/chat/completions`（Bearer + JSON）→ 真 SSE `tool_calls` → 工具真写盘」全链路（`scripts/check_real_llm_wire.py`，零公网零真 key）。换真厂地址 + 真 key 即生产路径；换前的诚实状态见 `docs/ARCHITECTURE-BENCHMARK.md` §7。
 - **一次配好、下次自动用（R-B3，2026-11-10）**：把端点写进用户级 `$CODE888_HOME/config.toml`（默认 `~/.code888/config.toml`），**密钥只存单独文件（0600）、配置只存路径**（借 codex `env_key` / opencode `auth.json` 的「配置/凭据分离」共识），此后**无需 export 任何 env** 即可跑真 LLM：
   ```toml
+  provider.name = "anthropic"        # 所选 provider（init 自动写入；R72）
   provider.base_url = "https://your-endpoint/v1"
   provider.key_file = "/home/you/.code888/provider.key"   # chmod 600
   provider.model = "your-model"
   provider.stream = "1"
   ```
+  `provider.name` 记录「我选了哪家」，`code888 init` 会自动写入；缺省时回落 `--provider` > 环境变量 > `fake`。该键**禁项目层覆盖**（与 `base_url` 同类：项目层改它就能把请求与凭据引向别家）。
   `provider.key_file` 权限非 0600 → 启动 `error: config: provider.key_file must be 0600` 退出 3、零网络请求；文件缺席/空同样具名拒（fail-closed，不静默吞）。该键**禁项目层覆盖**（防项目把密钥路径指走）。零配置时显式 `--provider openai_compat` 仍按「缺 key」fail-closed，不带 `--provider` 才 fake 兜底——旧行为零变。端到端门 `scripts/check_provider_config_wire.py`（`FULL=1 make check-provider-config-wire`）：POS 零 env 自动装配 + NEG1 0644 拒 + NEG2 缺配置 fail-closed，全用本地 mock、零公网零真 key。规划单源见 `docs/plans/PLAN-0.2-provider-config.md`。
 - **工具默认关闭**（analyze / server 均以 `--tools` 打开）；Exec 为受控例外，须白名单（配置语境），默认空 = 全拒。
 
@@ -259,6 +261,7 @@ env overlay 白名单按同一张表放行。来源优先级：env（`CODE888_` 
 | 键 | 类型 | 默认 | 说明 |
 |---|---|---|---|
 | `provider.model` | str | `""` | 默认模型；空 = 由 provider 缺省决定 |
+| `provider.name` | str | `""` | 所选 provider 名（`init` 自动写入）；空 = `--provider` > 环境变量 > `fake`；禁项目层覆盖 |
 | `provider.effort` | str | `""` | 推理强度；`low`/`medium`/`high`，空 = 缺省 |
 | `provider.base_url` | str | `""` | OpenAI 兼容端点 base URL（R-B3）；空 = 沿 env/缺省 |
 | `provider.key_file` | str | `""` | API key 文件路径，只存路径不存密钥、须 0600、禁项目层覆盖（R-B3） |
