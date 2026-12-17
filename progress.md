@@ -20163,3 +20163,33 @@
 - 验证：`check-local-model` 11/11 **using real ollama**、`check-ollama-autostart` 11/11
   **using real ollama**；替身降级模式也 11/11 且明确标注；`REQUIRE_REAL` 无真时正确失败。
 - 四档基线见 findings R84。
+
+## R85 — 共享本机已有登录身份（opt-in）+ opencode 免费档触顶
+
+- 时间：2026-12-19 00:00 至 01:40（+0800）。
+- 目标（ROADMAP 下一刀）：先调研四家如何复用本机已有登录身份，再决定是否写代码。
+- **调研结论（实读源码 + 实读本机文件）**：
+
+  | 家 | 存储 | 格式 | 外部可读 |
+  |---|---|---|---|
+  | codex | `$CODEX_HOME/auth.json` | `{"auth_mode":…,"OPENAI_API_KEY":"…","tokens":…}` | ✅ |
+  | grok | `~/.grok/auth.json`（0600） | 顶层 `https://auth.x.ai::<uuid>` → `key`/`expires_at`/`auth_mode:oidc` | ✅ |
+  | opencode | 已迁进 **SQLite `credential` 表** | 私有表结构 | ❌ 不做（等于逆向） |
+  | dsh | 仅 `DEEPSEEK_API_KEY` | 无持久化 | — |
+
+- 实现 `code888.provider.sharedauth`（**默认关闭**，`CODE888_SHARE_LOCAL_AUTH=1` 开启）：
+  零配置、无本机模型、无自有凭据时，读 codex 的 `OPENAI_API_KEY` 跑本轮。
+- **安全边界（比功能更重要）**：只读、**不落盘**（不进我们自己的 keyring/文件）、
+  只用于本轮、stderr **点名来源**并给出 opt-out 方式；坏 JSON/空 key 静默回落。
+- grok 路径**明确不做**：grok 装配只认 `CODE888_GROK_API_KEY`，没有注入口。
+  找到却不生效比找不到更糟，所以跳过而不是假装支持。
+- 新增 `make check-shared-auth`（**14 项**）：默认关闭、开启后可用、来源点名、
+  不落盘、源文件逐字节不变、缺文件/坏 JSON/空 key 静默回落。
+- 负向验证：改成默认开启 → 2 条断言转红。
+- **一个外部事实改变了结论的性质**：本轮四档基线里 **opencode 全部失败**，
+  错误是 `Free usage limit reached. Connect a provider or subscribe to OpenCode Go`。
+  手工复现确认。**免费档不是无限供给**——R74–R84 里「零配置落后」的对比基准
+  在额度耗尽后不再成立，opencode 同样需要用户配 provider。
+- 验证：`check-shared-auth` 14/14、`check-first-reply-steps` 19/19、
+  `check-stdout-clean` 10/10、`check-onboarding` 38/38、`test-runtime` 19/0/0、
+  `test-provider` 5/0/0、`check-modules` PASS。

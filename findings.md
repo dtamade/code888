@@ -6,6 +6,58 @@
 
 ---
 
+## 2026-12-19 R85 — 共享身份（opt-in），以及一个把对比基准掀翻的外部事实
+
+### 调研：四家的本机身份
+
+| 家 | 存储 | 格式 | 外部可读 |
+|---|---|---|---|
+| codex | `$CODEX_HOME/auth.json` | `auth_mode` 显式记录认证方式 + `OPENAI_API_KEY` + `tokens` | ✅ |
+| grok | `~/.grok/auth.json`（0600） | 顶层 `https://auth.x.ai::<uuid>`，条目内 `key` / `refresh_token` / `expires_at` / `auth_mode:oidc`；官方语义是 OAuth 优先于 `XAI_API_KEY` | ✅ |
+| opencode | **SQLite `credential` 表**（已从 auth.json 迁移） | 私有表结构 | ❌ 读它等于逆向 |
+| dsh | 仅环境变量 | 无持久化 | — |
+
+本机实测：codex 与 grok 都是 0600 明文；opencode 的旧 `auth.json` 是 **0644**（迁移遗留）。
+
+### 实现与边界
+
+`CODE888_SHARE_LOCAL_AUTH=1` 时，零配置、无本机模型、无自有凭据的情况下，读 codex 的
+`OPENAI_API_KEY` 跑本轮。**默认关闭**——跨工具读身份文件，即使文件明文，也越过了用户
+对「这个工具会碰哪些数据」的预期。给开关，不给默认值。
+
+四条硬边界：**只读**、**不落盘**（一次性内存使用，不进我们的 keyring）、**只用于本轮**、
+**stderr 点名来源**并给出 opt-out。
+
+grok 路径**明确不做**：grok 的装配只认 `CODE888_GROK_API_KEY`，没有注入口。要支持它得先
+给 provider 层加注入通道——那是独立改动。**找到却不生效，比找不到更糟**，所以跳过。
+
+### 一个把对比基准掀翻的外部事实
+
+本轮四档基线里 **opencode 全部失败**：
+
+```
+Error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go
+  to keep going, or switch models.
+```
+
+手工复现确认。
+
+这件事的意义超出本轮：**R74–R84 里「opencode 零配置 success」的基准，是建立在
+有额度余量的免费档上的**。额度耗尽后，opencode 和我们一样需要用户配置 provider。
+
+所以「零配置落后」这个结论必须改写为更准确的形式：
+
+> 在 free tier 有余量时，opencode 零配置可用；余量耗尽后它同样 blocked，
+> 且它的失败信息（`Free usage limit reached`，act 0/3）**不如我们的三路径引导**。
+
+这不是说我们已经超越——**它说明对比基准本身是随时间变化的**，而我一直把它当成常量。
+以后每次基线都要记录对方的实际状态（包括 `Free usage limit reached`），而不是假设它一直可用。
+
+### 门（14 项）
+
+默认关闭 / 开启后可用（本地 mock 做终点，验证凭据真的被用上）/ 来源点名 / 不落盘 /
+源文件逐字节不变 / 缺文件·坏 JSON·空 key 静默回落。负向验证：改成默认开启 → 2 条转红。
+
 ## 2026-12-18 R84 — 接上真 ollama，替身边界消除，并被它打脸一次
 
 **真 ollama 装上了**（此前三轮都记「装不上」）：

@@ -71,7 +71,8 @@ uses
   nextpas.core.json.value,
   code888.server.discover,
   code888.server.udsrpc,
-  code888.provider.local;
+  code888.provider.local,
+  code888.provider.sharedauth;
 
 { L2-A 内点：RPC 回退哨兵（退出码域 0..5 外，永不漏到进程退出码）。 }
 const
@@ -283,6 +284,7 @@ var
   EffProviderName, ProvDriftNote: string;
   LocalNotice: string;
   LocalModelName: string;
+  SharedCred: TSharedCredential;
   LocalEp: TLocalModelEndpoint;
   EffModel, EffModelChecked, EffEffort, ModelErr, ModelEcho: string;
   SelModel, SelEffort: string;
@@ -445,6 +447,18 @@ begin
         SetForcedProviderName('openai_compat');
         LocalNotice := LocalModelNotice(LocalEp) + #10 + '  model: ' + LocalModelName;
       end;
+    end
+    else if FindSharedCredential(SharedCred) and SharedCred.Found then
+    begin
+      { R85：用户开启了共享（CODE888_SHARE_LOCAL_AUTH=1 / --share-local-auth），
+        而本机已有别家的登录身份。**只读、只用于本轮、不落盘**。
+        必须说明来源——否则等于偷偷借用了别人的身份。 }
+      if SharedCred.ProviderName = 'openai_compat' then
+        SetOpenAIProviderConfig('', SharedCred.Credential, '', '')
+      else if SharedCred.ProviderName = 'grok' then
+        SetOpenAIProviderConfig('', '', '', '');
+      SetForcedProviderName(CanonicalProviderName(SharedCred.ProviderName));
+      LocalNotice := SharedCredentialNotice(SharedCred);
     end
     else if CanAutoStartLocalModel and TryStartLocalModel(LocalEp) then
     begin

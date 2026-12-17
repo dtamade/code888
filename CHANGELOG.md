@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-19 — 借用本机已有登录身份（opt-in，R85）
+
+- 新增 `code888.provider.sharedauth`：设置 `CODE888_SHARE_LOCAL_AUTH=1` 后，在没有自有凭据、也没有本机模型时，可以借用本机 codex（`$CODEX_HOME/auth.json`）已存的 API key 完成本轮请求。**默认关闭**；只读、不复制到 code888 的凭据存储、仅用于当轮，并在 stderr 说明来源与退出方式。
+- 调研结论：grok 的凭据同样可读但其装配仅认环境变量，本轮不做；opencode 已迁入 SQLite，不做；dsh 无本地身份。
+- 新增 `make check-shared-auth`（14 项）：默认关闭、开启后生效、来源说明、不落盘、源文件不变、缺失/损坏/空值静默回落。
+
 ## 2026-12-18 — 真 ollama 验证与本地模型名修复（R84）
 
 - 修复：使用本机模型服务时，此前会用 `openai_compat` 的缺省模型名（`gpt-4o-mini`）发请求，真实 ollama 返回 `404 model not found`。现在先查询 `/api/tags` 获取本机实际模型名再发请求；本机没有模型时提示先 `ollama pull <model>`。

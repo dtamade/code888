@@ -191,6 +191,7 @@ code888.cli.analyze	code888.provider.assemble	baseline	-
 code888.cli.analyze	code888.provider.local	baseline	-
 code888.cli.analyze	code888.provider.model	baseline	-
 code888.cli.analyze	code888.provider.routing	baseline	-
+code888.cli.analyze	code888.provider.sharedauth	baseline	-
 code888.cli.analyze	code888.runtime	baseline	-
 code888.cli.analyze	code888.runtime.env	baseline	-
 code888.cli.analyze	code888.runtime.journal	baseline	-
@@ -749,6 +750,14 @@ code888.provider.sampling	code888.protocol	baseline	-
 code888.provider.sampling	code888.provider.retry	baseline	-
 code888.provider.sampling	code888.provider.types	baseline	-
 code888.provider.sampling	nextpas.core.base	baseline	-
+code888.provider.sharedauth	nextpas.core.base	baseline	-
+code888.provider.sharedauth	nextpas.core.fs	baseline	-
+code888.provider.sharedauth	nextpas.core.json	baseline	-
+code888.provider.sharedauth	nextpas.core.json.parser	baseline	-
+code888.provider.sharedauth	nextpas.core.json.types	baseline	-
+code888.provider.sharedauth	nextpas.core.json.value	baseline	-
+code888.provider.sharedauth	nextpas.core.os.env	baseline	-
+code888.provider.sharedauth	nextpas.core.path	baseline	-
 code888.provider.sse	nextpas.core.http.sse	baseline	-
 code888.provider.sse	nextpas.core.text.conv	baseline	-
 code888.provider.transport	nextpas.core.base	baseline	-

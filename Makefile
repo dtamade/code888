@@ -1327,6 +1327,9 @@ check-first-run-baseline: code888
 check-local-model: code888
 	python3 scripts/check_local_model.py $(BIN_DIR)/code888
 
+check-shared-auth: code888
+	python3 scripts/check_shared_auth.py $(BIN_DIR)/code888
+
 check-stdout-clean: code888
 	python3 scripts/check_stdout_clean.py $(BIN_DIR)/code888
 
