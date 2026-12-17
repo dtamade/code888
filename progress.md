@@ -20013,3 +20013,28 @@
 - 负向验证：回退成旧单行提示 → 3 条断言转红（B/C 可执行性断言仍绿，因为它们测的是命令本身，分层正确）。
 - 三档完整对比：见 findings R78。
 - 验证：`check-zero-config-guide` 12/12、`check-local-provenance` 6/6、`check-local-model` 11/11、`check-onboarding` 38/38、`test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS。
+
+## R79 — 失败可操作性评分：把「会说人话」变成数字
+
+- 时间：2026-12-18 14:15 至 15:50（+0800）。
+- 目标（ROADMAP 下一刀）：给基线加「失败可操作性」评分，让这一项从判断变成可比较数字。
+- 新增 `scripts/actionability.py`（评分模块）+ `scripts/actionability_selftest.py`（**14 项自测**），接入基线输出与 JSON。
+- **三个维度**（各自独立、可观察）：`names_missing` 点名缺什么 / `gives_command` 给出可执行命令 / `explains_why` 说明为什么。满分 3。
+- **实测评分（三档，真实输出）**：
+
+  | 产品 | zero-config | --with-key | --local-model |
+  |---|---|---|---|
+  | code888 | **3/3** | —（reached-vendor） | —（success） |
+  | opencode | —（success） | **0/3** | —（success） |
+  | grok | **3/3** | —（timeout） | 3/3 |
+  | dsh | 2/3 | 2/3 | 2/3 |
+  | codex | 1/3 | 1/3 | 1/3 |
+
+- **诚实结论：这是并列，不是领先。** 零配置档 code888 与 grok 并列 3/3。grok 的 `grok login --device-code` + "Not signed in" + "To authenticate without a browser" 三个维度都齐全。
+- **一个真发现**：`--with-key` 档 opencode 得 **0/3**——它忽略注入的 key，只报一个无上下文的 `Error:`，既不说缺什么也不给命令。这是零分的实证。
+- **自测抓到的两个启发式缺陷**（都不该靠人工观察放过）：
+  1. dsh 的 `create it with 'dsh plugin --profile run add <package>'` 起初被判「无命令」——命令写在句子中间。
+  2. `Try: code888 init` 起初也被漏——冒号分隔未被覆盖。
+  两处都已修，自测 14/14。
+- 修了一处会误导的呈现：并列时原本按字母排序，code888 恰好第一，容易被读成「第一」。现改为明确 `best: tie at 3/3 between code888, grok`。
+- 验证：`check-actionability` 14/14、`check-zero-config-guide` 12/12、`test-runtime` 19/0/0、`test-provider` 5/0/0。

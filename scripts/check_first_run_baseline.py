@@ -38,6 +38,12 @@ import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+try:
+    from actionability import score_failure_output
+except ImportError:  # 脚本被单独拷走时也不该崩
+    def score_failure_output(_text):
+        return 0, {}
 
 # 一次「有意义输出」的最小 prompt：让模型必须回一个确定串，
 # 这样"成功"可判定，而不是只要不报错就算过。
@@ -263,9 +269,17 @@ def measure(name, spec, bin_path, timeout, mode="zero-config"):
             else:
                 status = "fail:no-expected-output"
         good = status in ("success", "reached-vendor", "blocked:no-model-configured")
-        return {"product": name, "status": status, "steps": steps,
-                "secs": round(total, 2), "mode": mode,
-                "detail": "" if good else out[-500:]}
+        rec = {"product": name, "status": status, "steps": steps,
+               "secs": round(total, 2), "mode": mode,
+               "detail": "" if good else out[-500:]}
+        # R79：失败可操作性评分（0-3）。凡**没有真出结果**的都参与评分——
+        # 包括 blocked（我们自己的状态）：blocked 只是"失败可操作"的一种
+        # 已验证形态，不带分数就无法与别家比较。评分读产品自己打印的文本。
+        if status != "success" and status != "reached-vendor":
+            score, parts = score_failure_output(out)
+            rec["actionability"] = score
+            rec["actionability_parts"] = parts
+        return rec
     finally:
         shutil.rmtree(home, ignore_errors=True)
         shutil.rmtree(cwd, ignore_errors=True)
@@ -347,8 +361,9 @@ def main():
         print("first-run baseline [zero-config] — prompt=%r expect=%r timeout=%ss\n"
               % (PROMPT, EXPECT, args.timeout))
         good = "success"
-    print("%-10s %-26s %5s %8s  %s" % ("product", "status", "steps", "secs", "note"))
-    print("-" * 96)
+    print("%-10s %-26s %5s %8s %5s  %s"
+          % ("product", "status", "steps", "secs", "act", "note"))
+    print("-" * 102)
     for r in results:
         if r["status"] == good:
             note = ""
@@ -356,8 +371,28 @@ def main():
             note = "(actionable: three runnable paths shown)"
         else:
             note = r.get("detail", "").replace("\n", " ")[:52]
-        print("%-10s %-26s %5d %8.1f  %s"
-              % (r["product"], r["status"], r["steps"], r["secs"], note))
+        act = r.get("actionability")
+        act_s = "-" if act is None else "%d/3" % act
+        print("%-10s %-26s %5d %8.1f %5s  %s"
+              % (r["product"], r["status"], r["steps"], r["secs"], act_s, note))
+
+    # R79：失败可操作性 —— 失败时有没有告诉用户下一步做什么
+    scored = [r for r in results if r.get("actionability") is not None]
+    if scored:
+        best = max(r["actionability"] for r in scored)
+        top = [r["product"] for r in scored if r["actionability"] == best]
+        print("\nfailure actionability (0-3: names what is missing / gives a "
+              "runnable command / explains why):")
+        for r in sorted(scored, key=lambda x: -x["actionability"]):
+            parts = r.get("actionability_parts") or {}
+            flags = "".join("Y" if parts.get(k) else "-"
+                            for k in ("names_missing", "gives_command", "explains_why"))
+            print("  %-10s %d/3  [%s]" % (r["product"], r["actionability"], flags))
+        if len(top) == 1:
+            print("  best: %s (%d/3)" % (top[0], best))
+        else:
+            print("  best: tie at %d/3 between %s"
+                  % (best, ", ".join(sorted(top))))
 
     ok = [r for r in results if r["status"] == good]
     if mode == "with-key":

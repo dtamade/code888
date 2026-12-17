@@ -1333,6 +1333,9 @@ check-local-provenance: code888
 check-zero-config-guide: code888
 	python3 scripts/check_zero_config_guide.py $(BIN_DIR)/code888
 
+check-actionability: 
+	@python3 scripts/actionability_selftest.py
+
 check-onboarding: code888
 	python3 scripts/check_onboarding.py $(BIN_DIR)/code888
 
