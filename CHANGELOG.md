@@ -1,5 +1,10 @@
 # CHANGELOG — code888
 
+## 2026-12-19 — 基线记录对手失败原因与测量时间（R86）
+
+- `check_first_run_baseline.py` 现在为每次失败记录原因（额度耗尽 / 未登录 / 配置缺失 / 地域限制 / 限流 / 网络 / 超时 / 未知）与 ISO8601 测量时间，表格新增 `reason` 列，`--json` 同步输出。汇总行提示外部状态会变化。
+- 新增 `make check-rival-state`（9 项自测），用四家真实报错逐字验证分类正确、无关文本不误判、优先级正确。
+
 ## 2026-12-19 — 借用本机已有登录身份（opt-in，R85）
 
 - 新增 `code888.provider.sharedauth`：设置 `CODE888_SHARE_LOCAL_AUTH=1` 后，在没有自有凭据、也没有本机模型时，可以借用本机 codex（`$CODEX_HOME/auth.json`）已存的 API key 完成本轮请求。**默认关闭**；只读、不复制到 code888 的凭据存储、仅用于当轮，并在 stderr 说明来源与退出方式。

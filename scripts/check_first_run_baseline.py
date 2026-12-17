@@ -188,6 +188,43 @@ REACHED_MARKERS = ("401", "403", "unauthorized", "invalid api key",
                    "invalid_api_key", "authentication", "incorrect api key")
 
 
+# R86：竞品失败**原因**分类。R85 证明竞品可用性会随时间变化（opencode 免费档
+# 触顶），而基线此前只记 success/fail——把一次结果当成永久事实。
+# 现在每条失败都带上原因，配合 --json 里的时间戳，让对比自带前提。
+REASON_PATTERNS = (
+    # 顺序有意义：先判最有解释力的（额度/未登录），再判配置/环境。
+    ("quota-exhausted", (
+        "free usage limit reached", "usage limit", "quota", "out of credits",
+        "insufficient quota", "billing", "subscribe to")),
+    ("not-signed-in", (
+        "not signed in", "not logged in", "sign in", "authenticate",
+        "login required", "unauthenticated")),
+    ("config-missing", (
+        "does not exist", "not inside a trusted directory", "no such file",
+        "profile \"", "config missing", "not configured", "missing")),
+    # 地域限制是独立原因：它既不是额度也不是配置，重试与改配置都无效。
+    ("geo-blocked", ("not available in your country", "not supported in your",
+                     "region", "geo-restricted")),
+    ("rate-limited", ("rate limit", "too many requests", "429")),
+    ("network", ("connection refused", "timed out", "timeout", "dns",
+                 "could not connect", "network")),
+)
+
+
+def classify_failure(text):
+    """把一段失败输出归到一个原因上。无法归类时返回 'unknown'。
+
+    只看**产品自己打印的文本**。这条分类的价值不在准确率多高，而在于它让
+    「对方今天为什么不能用」成为一个被记录的事实，而不是我脑子里的印象。
+    """
+    low = (text or "").lower()
+    for reason, needles in REASON_PATTERNS:
+        for n in needles:
+            if n in low:
+                return reason
+    return "unknown"
+
+
 GUIDE_MARKERS = (
     "ollama",                 # 路径 A：本机模型
     "code888 login",          # 路径 B：已有凭据
@@ -242,8 +279,10 @@ def measure(name, spec, bin_path, timeout, mode="zero-config", fake_dir=None):
                     "secs": 0.0, "detail": r["out"]}
         if r["timed_out"]:
             return {"product": name, "status": "fail:timeout", "steps": steps,
-                    "secs": round(total, 2),
-                    "detail": "no output within %ss" % timeout}
+                    "secs": round(total, 2), "mode": mode,
+                    "detail": "no output within %ss" % timeout,
+                    "reason": "timeout",
+                    "measured_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
 
         out = r["out"]
         low = out.lower()
@@ -257,6 +296,9 @@ def measure(name, spec, bin_path, timeout, mode="zero-config", fake_dir=None):
                 status = "fail:ignored-credential"
             else:
                 status = "fail:no-vendor-contact"
+            # opencode 在 with-key 档的真实原因是「忽略注入的 key，仍走自带模型」，
+            # 而它的报错是额度耗尽。两者都该被记录——分类器看到的是完整 out。
+
         elif EXPECT in out:
             status = "success"
         elif r["rc"] != 0:
@@ -274,6 +316,11 @@ def measure(name, spec, bin_path, timeout, mode="zero-config", fake_dir=None):
         rec = {"product": name, "status": status, "steps": steps,
                "secs": round(total, 2), "mode": mode,
                "detail": "" if good else out[-500:]}
+        # R86：失败原因 + 时间戳。成功也记时间，因为「什么时候测的」同样重要。
+        rec["measured_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        if not good:
+            # 超时没有文本可分类，但它本身就是一个明确原因。
+            rec["reason"] = "timeout" if r.get("timed_out") else classify_failure(out)
         # R79：失败可操作性评分（0-3）。凡**没有真出结果**的都参与评分——
         # 包括 blocked（我们自己的状态）：blocked 只是"失败可操作"的一种
         # 已验证形态，不带分数就无法与别家比较。评分读产品自己打印的文本。
@@ -397,9 +444,9 @@ def main():
         print("first-run baseline [zero-config] — prompt=%r expect=%r timeout=%ss\n"
               % (PROMPT, EXPECT, args.timeout))
         good = "success"
-    print("%-10s %-26s %5s %8s %5s  %s"
-          % ("product", "status", "steps", "secs", "act", "note"))
-    print("-" * 102)
+    print("%-10s %-26s %5s %8s %5s %-16s  %s"
+          % ("product", "status", "steps", "secs", "act", "reason", "note"))
+    print("-" * 122)
     for r in results:
         if r["status"] == good:
             note = ""
@@ -409,8 +456,11 @@ def main():
             note = r.get("detail", "").replace("\n", " ")[:52]
         act = r.get("actionability")
         act_s = "-" if act is None else "%d/3" % act
-        print("%-10s %-26s %5d %8.1f %5s  %s"
-              % (r["product"], r["status"], r["steps"], r["secs"], act_s, note))
+        reason = r.get("reason", "-") if r["status"] not in (
+            "success", "reached-vendor") else "-"
+        print("%-10s %-26s %5d %8.1f %5s %-16s  %s"
+              % (r["product"], r["status"], r["steps"], r["secs"], act_s,
+                 reason, note))
 
     # R79：失败可操作性 —— 失败时有没有告诉用户下一步做什么
     scored = [r for r in results if r.get("actionability") is not None]
@@ -429,6 +479,10 @@ def main():
         else:
             print("  best: tie at %d/3 between %s"
                   % (best, ", ".join(sorted(top))))
+
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    print("\nmeasured at %s (external state changes; re-measure before "
+          "concluding anything)" % stamp)
 
     ok = [r for r in results if r["status"] == good]
     if mode == "with-key":

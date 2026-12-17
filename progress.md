@@ -20193,3 +20193,34 @@
 - 验证：`check-shared-auth` 14/14、`check-first-reply-steps` 19/19、
   `check-stdout-clean` 10/10、`check-onboarding` 38/38、`test-runtime` 19/0/0、
   `test-provider` 5/0/0、`check-modules` PASS。
+
+## R86 — 基线记录「对方为什么失败」
+
+- 时间：2026-12-19 01:45 至 03:10（+0800）。
+- 目标（ROADMAP 下一刀）：给基线加对手状态列，记录失败原因与时间戳。
+- 背景：R85 发现 opencode 免费档触顶，而基线只记 `success`/`fail`——把一次结果
+  当成永久事实，十几轮里我一直这样用。
+- 改动（只动度量，不动产品代码）：
+  - `classify_failure`：把失败文本归到 `quota-exhausted` / `not-signed-in` /
+    `config-missing` / `geo-blocked` / `rate-limited` / `network` / `timeout` / `unknown`；
+  - 每条记录带 `measured_at`（ISO8601），成功也带——「什么时候测的」同样重要；
+  - 表格新增 `reason` 列；汇总行打印测量时间与「外部状态会变，下结论前请重测」；
+  - `--json` 同步输出 `reason` 与 `measured_at`，供其他工具消费。
+- 新增 `scripts/rival_state_selftest.py`（**9 项**，`make check-rival-state`）：
+  用四家的**真实报错逐字摘录**做样本，断言分类正确；`PONG`、空串、无关文本必须
+  归 `unknown`；额度与登录同时出现时额度优先。
+- 过程中发现并修掉两个度量缺陷：
+  1. `timeout` 走提前 return，绕过了新增字段（JSON 里 `reason` 与 `measured_at` 都是 null）；
+  2. opencode 在 `--with-key` 档的真实原因是 **`This model is not available in your
+     country`**（地域限制），此前被归成 `unknown`。新增 `geo-blocked` 分类。
+- **四档实测（R86，带原因与时间戳）**：
+
+  | 档 | code888 | opencode | codex | dsh | grok |
+  |---|---|---|---|---|---|
+  | zero-config | blocked 0.7s (3/3) | fail·quota-exhausted (0/3) | fail·config-missing (1/3) | fail·config-missing (2/3) | fail·not-signed-in (3/3) |
+  | --with-key | **reached-vendor 1.1s** | fail·geo-blocked (0/3) | fail·config-missing | fail·config-missing | fail·timeout |
+  | --local-model | **success 0.5s** | fail·quota-exhausted | fail·config-missing | fail·config-missing | fail·not-signed-in |
+  | --autostart | **success 0.6s** | fail·quota-exhausted | fail·config-missing | fail·config-missing | fail·not-signed-in |
+
+- 验证：`check-rival-state` 9/9、`check-shared-auth` 14/14、`check-first-reply-steps` 19/19、
+  `check-stdout-clean` 10/10、`test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS。

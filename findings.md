@@ -6,6 +6,44 @@
 
 ---
 
+## 2026-12-19 R86 — 让基线记住「对方为什么不能用」
+
+**动机**：R85 发现 opencode 免费档触顶，而基线只记 `success`/`fail`。这意味着我
+十几轮里反复引用的「opencode 零配置 success」，其实是**那段时间的额度状态**，
+不是产品的常属性。把一次测量当永久事实，是对比里最容易犯、也最难自查的错误。
+
+**改动**：失败归因（`quota-exhausted` / `not-signed-in` / `config-missing` /
+`geo-blocked` / `rate-limited` / `network` / `timeout` / `unknown`）+ 每条记录的
+`measured_at`。表格多一列 `reason`，汇总行打印测量时间并提示「下结论前请重测」。
+
+**过程中修掉两个度量缺陷**——都只有真正跑出来才看得见：
+
+1. `timeout` 走提前 `return`，绕过了新增字段，JSON 里 `reason`/`measured_at` 都是 null。
+   **新字段必须覆盖每一条退出路径**，否则它看起来存在、实际只在一部分情况生效。
+2. opencode 在 `--with-key` 档的真实报错是 `This model is not available in your
+   country`——**地域限制**。我原来的分类器把它归到 `unknown`。补了 `geo-blocked`。
+
+**四档实测（带原因）**：
+
+| 档 | code888 | opencode | codex | dsh | grok |
+|---|---|---|---|---|---|
+| zero-config | blocked 0.7s **(act 3/3)** | fail·quota-exhausted **(0/3)** | fail·config-missing (1/3) | fail·config-missing (2/3) | fail·not-signed-in (3/3) |
+| --with-key | **reached-vendor 1.1s** | fail·geo-blocked (0/3) | fail·config-missing | fail·config-missing | fail·timeout |
+| --local-model | **success 0.5s** | fail·quota-exhausted | fail·config-missing | fail·config-missing | fail·not-signed-in |
+| --autostart | **success 0.6s** | fail·quota-exhausted | fail·config-missing | fail·config-missing | fail·not-signed-in |
+
+**现在能说的和不能说的**：
+
+- **能说**：在当前机器、当前时刻，四档里 code888 三档可用（两档 success、一档
+  reached-vendor），其余四家**四档全部不可用**，且各有明确原因。
+- **不能说**：这等于「超越」。三家失败的原因是**它们没被配置**（codex/dsh/grok）
+  或**额度/地域限制**（opencode）——不是它们「做不好」。把「对手没准备好」算成
+  「我们更强」，就是又一次把环境状态当产品能力。
+- **可辩护的那一条**：`--with-key` 档，四家都没能在一条命令内到达厂商鉴权边界，
+  而 code888 做到了。这是唯一一项**在同一输入下**的对比。
+
+**仍未达成超越**。
+
 ## 2026-12-19 R85 — 共享身份（opt-in），以及一个把对比基准掀翻的外部事实
 
 ### 调研：四家的本机身份
