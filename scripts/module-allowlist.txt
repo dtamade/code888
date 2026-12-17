@@ -185,6 +185,7 @@ code888.cli.analyze	code888.config	baseline	-
 code888.cli.analyze	code888.protocol	baseline	-
 code888.cli.analyze	code888.provider	baseline	-
 code888.cli.analyze	code888.provider.assemble	baseline	-
+code888.cli.analyze	code888.provider.local	baseline	-
 code888.cli.analyze	code888.provider.model	baseline	-
 code888.cli.analyze	code888.provider.routing	baseline	-
 code888.cli.analyze	code888.runtime	baseline	-
@@ -663,6 +664,8 @@ code888.provider.http	nextpas.core.text.builder	baseline	-
 code888.provider.http	nextpas.core.text.conv	baseline	-
 code888.provider.http	nextpas.core.text.view	baseline	-
 code888.provider.http	nextpas.core.time	baseline	-
+code888.provider.local	nextpas.core.base	baseline	-
+code888.provider.local	nextpas.core.net	baseline	-
 code888.provider.model	code888.version	baseline	-
 code888.provider.model	nextpas.core.base	baseline	-
 code888.provider.model	nextpas.core.text.conv	baseline	-

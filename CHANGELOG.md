@@ -1,5 +1,12 @@
 # CHANGELOG — code888
 
+## 2026-12-18 — 零配置本地模型自动发现（R76）
+
+- 新增 `code888.provider.local`：探测本机回环上的 Ollama (11434) / llama.cpp (8080) / LM Studio (1234) / vLLM (8000)，命中则以 OpenAI 兼容方式直接使用（300ms 超时、失败即视为不存在）。
+- `analyze` 在没有任何凭据、没有 `--provider`、会话未记录 provider 时启用本地发现，并在 stderr 说明正在使用本机模型。凭据优先，本地服务不会劫持已配置的厂商。
+- 新增 `make check-local-model`（11 项，4 条腿：发现并使用、无服务时回落 fake、凭据优先、候选表为白名单而非端口扫描）。
+- 基线新增 `--local-model` 档：code888 在零配置下 1 步返回真实回复（与 opencode 持平），无本机模型时仍如实判 fail。
+
 ## 2026-12-18 — 基线公平化；有凭据时一步到达厂商（R75）
 
 - `check_first_run_baseline.py` 增加 `--with-key` 档：注入一把故意无效的 key，测量「一条命令能否到达厂商鉴权边界」。code888 一步 1.1–1.4s 到达 401/403，opencode/codex/dsh/grok 均未做到（opencode 忽略外部 key 仍走内置免费档，codex/dsh 起不来，grok 超时）。

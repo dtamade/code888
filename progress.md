@@ -19960,3 +19960,23 @@
 - 验证：`check-onboarding` **38/38**（新增 2 条：有 env key 时不回落 fake、且一步到达厂商）；负向验证无 key 时确为 `fake-reply`（断言有判别力）；`test-runtime` 19/0/0、`test-provider` 5/0/0。
 - **顺带修的污染隐患**：`check_onboarding.run` 此前复制 `os.environ`，会把调用者自带的 `CODE888_*_API_KEY` 带进门内，让「零配置」用例假绿。已改为默认剥离全部 `CODE888_*`，只在用例显式要求时注入。
 - 诚实的结论边界：**领先项只有一个**——「有凭据时一步到达厂商」。零配置真出结果上仍落后 opencode（它有免费档，我们无法照抄）。
+
+## R76 — 零配置本地模型自动发现（零配置档从 fail 变 success）
+
+- 时间：2026-12-18 09:20 至 11:05（+0800）。
+- 目标：按 R75 的下一刀，实现零配置下本地模型自动发现，让基线零配置档从 `fail` 变 `success`。
+- 设计：新增 `code888.provider.local`（纯探测单元，零 IO 在 `ConfiguredProviderName` 之外）。探测表是**回环白名单**（Ollama 11434 / llama.cpp 8080 / LM Studio 1234 / vLLM 8000），超时 300ms，失败即「不存在」，不报错不重试。命中时走既有 `SetOpenAIProviderConfig` 注入（Ollama 本身是 OpenAI 兼容的，不需要第二套 provider）。
+- **接入条件严格**：只在「无 `--provider`、无会话记录、无任何凭据」时探测——凭据优先是既有契约，本地发现只填「本来要回落 fake」那个空隙。
+- **基线实测（3 次重复）**：
+
+  | 档 | code888 | opencode | codex/dsh/grok |
+  |---|---|---|---|
+  | 零配置（无本地服务） | fail（如实） | success | fail |
+  | **本地模型档** | **success** 4.2–13.3s | success 8.2–13.5s | fail |
+
+  零配置档在**有本机模型时**达到 success，与 opencode 持平；无本机模型时仍如实 fail，不虚报。
+- 新增 `make check-local-model`（**11 项**，4 条腿）：POS 发现并使用；NEG1 无服务回落 fake 不报错；NEG2 **凭据优先，不被本地服务劫持**；NEG3 候选表是白名单不是端口扫描（11435 上的服务不被当成本地模型）。
+- 负向验证：把 `DetectLocalModel` 短路后，POS 腿的 **4 条断言全红**，NEG 腿保持绿——判别力只在该判别的地方。
+- 验证：`check-local-model` 11/11、`check-onboarding` 38/38、`test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS（新单元已登记 allowlist）。
+- **诚实边界**：本机没有真实 Ollama，验证用的是按 Ollama 公开 API 形状写的本地 stub（`e2e/ollama_stub.py`）。本门证明的是「code888 能发现并使用本机 OpenAI 兼容服务」，**不是**「与某个具体 Ollama 版本兼容」。
+- 顺带证实的一个真实差异：opencode 在本地模型档**看不到**本机服务（仍走它的免费档），这是「数据不出机」这条差异的实测依据。

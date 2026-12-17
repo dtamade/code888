@@ -1322,6 +1322,10 @@ check-idle-cpu: code888
 check-first-run-baseline: code888
 	python3 scripts/check_first_run_baseline.py --bin $(BIN_DIR)/code888
 	python3 scripts/check_first_run_baseline.py --bin $(BIN_DIR)/code888 --with-key
+	python3 scripts/check_first_run_baseline.py --bin $(BIN_DIR)/code888 --local-model
+
+check-local-model: code888
+	python3 scripts/check_local_model.py $(BIN_DIR)/code888
 
 check-onboarding: code888
 	python3 scripts/check_onboarding.py $(BIN_DIR)/code888

@@ -68,7 +68,8 @@ uses
   nextpas.core.json.types,
   nextpas.core.json.value,
   code888.server.discover,
-  code888.server.udsrpc;
+  code888.server.udsrpc,
+  code888.provider.local;
 
 { L2-A 内点：RPC 回退哨兵（退出码域 0..5 外，永不漏到进程退出码）。 }
 const
@@ -255,6 +256,8 @@ var
   RecProfileN, RecModeN, ARecText, AReqText, ANoteText: string;
   RecText, ReqText: string;
   EffProviderName, ProvDriftNote: string;
+  LocalNotice: string;
+  LocalEp: TLocalModelEndpoint;
   EffModel, EffModelChecked, EffEffort, ModelErr, ModelEcho: string;
   SelModel, SelEffort: string;
   LConfigModel, LConfigEffort, LRecModel, LRecEffort: string;
@@ -389,6 +392,24 @@ begin
     end;
   end;
   NotifyUnfinishedTurns(Sess);
+  { R76：零配置时先看本机有没有在跑的模型服务（Ollama / llama.cpp / LM Studio）。
+    只在**没有任何凭据**时参与决策——凭据优先是既有契约，本地发现只是
+    在「本来要回落到 fake」的那个空隙里换成一个真能用的东西。
+    探测失败 = 不存在，静默继续走 fake，不报错。 }
+  LocalNotice := '';
+  if (not ProvSeen) and (Sess.ProviderName = '') and
+    (ConfiguredProviderName = 'fake') then
+  begin
+    if DetectLocalModel(LocalEp) then
+    begin
+      { 走既有注入通道：本地服务是 OpenAI 兼容的，不需要第二套 provider。
+        API key 给一个占位值——Ollama 等本地服务不校验，但不给会让装配层
+        走「缺 key fail-closed」分支。 }
+      SetOpenAIProviderConfig(LocalEp.BaseURL, 'local', '', '');
+      SetForcedProviderName('openai_compat');
+      LocalNotice := LocalModelNotice(LocalEp);
+    end;
+  end;
   if ProvSeen then
     EffProviderName := CanonicalProviderName(ReqProvider)
   else if Sess.ProviderName <> '' then
@@ -572,6 +593,10 @@ begin
       except
       end;
       Rt.RunTurnText(Prompt);
+      { R76：主动说明正在用本机模型——否则用户会以为连了云端。
+        与 R74 的 fake 提示同形：说清楚来源，stdout 不动。 }
+      if LocalNotice <> '' then
+        WriteLn(StdErr, LocalNotice);
       { R74：builtin provider（fake/replay）**不是能用的模型**：它对本机回固定
         文本、不连任何服务。只输出 `fake-reply` 会让用户以为是模型回答（实测：
         这正是本仓零配置首次成功的唯一失败点，四家里只有我们产出假成功）。

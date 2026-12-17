@@ -31,6 +31,7 @@ import argparse
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -77,6 +78,48 @@ def product_specs(bin_path):
             "pre": [],
         },
     }
+
+
+OLLAMA_PORT = 11434
+
+
+def port_open(port):
+    s = socket.socket()
+    s.settimeout(0.3)
+    try:
+        return s.connect_ex(("127.0.0.1", port)) == 0
+    finally:
+        s.close()
+
+
+def start_local_stub():
+    """起 Ollama 形状的本机服务；已有人占用该端口时明确报错而不是悄悄跳过。"""
+    if port_open(OLLAMA_PORT):
+        print("error: port %d already in use; cannot run the local-model rung"
+              % OLLAMA_PORT, file=sys.stderr)
+        return None
+    stub = os.path.join(ROOT, "e2e", "ollama_stub.py")
+    if not os.path.exists(stub):
+        print("error: missing %s" % stub, file=sys.stderr)
+        return None
+    p = subprocess.Popen([sys.executable, stub, str(OLLAMA_PORT)],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(80):
+        if port_open(OLLAMA_PORT):
+            return p
+        time.sleep(0.1)
+    p.kill()
+    return None
+
+
+def stop_local_stub(p):
+    if p is None:
+        return
+    p.kill()
+    try:
+        p.wait(timeout=5)
+    except Exception:
+        pass
 
 
 def which(exe):
@@ -209,12 +252,21 @@ def main():
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--with-key", action="store_true",
                     help="注入一把故意无效的 key，测「有凭据时能否一步到达厂商」")
+    ap.add_argument("--local-model", action="store_true",
+                    help="起一个本机 Ollama 形状的模型服务，测零配置能否真出结果")
     args = ap.parse_args()
-    mode = "with-key" if args.with_key else "zero-config"
+    mode = ("with-key" if args.with_key else
+            "local-model" if args.local_model else "zero-config")
 
     bin_path = os.path.abspath(args.bin)
     specs = product_specs(bin_path)
     wanted = [p.strip() for p in args.products.split(",") if p.strip()]
+
+    stub = None
+    if mode == "local-model":
+        # 起一个 Ollama 形状的本地服务：零配置档从「有免费档才能跑通」
+        # 变成「本机有模型就能跑通」，这是不花钱的那条路。
+        stub = start_local_stub()
 
     results = []
     for name in wanted:
@@ -222,6 +274,9 @@ def main():
             print("unknown product: %s" % name, file=sys.stderr)
             continue
         results.append(measure(name, specs[name], bin_path, args.timeout, mode))
+
+    if stub is not None:
+        stop_local_stub(stub)
 
     if args.json:
         print(json.dumps({"prompt": PROMPT, "expect": EXPECT,
@@ -233,6 +288,10 @@ def main():
         print("first-run baseline [with-key] — an invalid key is injected; the "
               "question is whether one command reaches the vendor's auth boundary.\n")
         good = "reached-vendor"
+    elif mode == "local-model":
+        print("first-run baseline [local-model] — an Ollama-shaped server is "
+              "listening on 127.0.0.1:%d; no API key, no config.\n" % OLLAMA_PORT)
+        good = "success"
     else:
         print("first-run baseline [zero-config] — prompt=%r expect=%r timeout=%ss\n"
               % (PROMPT, EXPECT, args.timeout))
@@ -247,6 +306,9 @@ def main():
     ok = [r for r in results if r["status"] == good]
     if mode == "with-key":
         print("\n%d/%d products used an injected key within one command."
+              % (len(ok), len(results)))
+    elif mode == "local-model":
+        print("\n%d/%d products produced a real reply from the local server."
               % (len(ok), len(results)))
     else:
         print("\n%d/%d products reached first output with zero configuration."
