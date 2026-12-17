@@ -1,5 +1,10 @@
 # CHANGELOG — code888
 
+## 2026-12-18 — MCP 端到端门（R70）
+
+- 新增 `e2e/mcp_demo_server.py`（最小 MCP stdio server）与 `make check-mcp`（19 项）：无配置、spawn 失败、真实子进程握手与工具发现（`demo__add`、`connected=yes tools=1`）、非法 JSON/非数组/重名、以及工具调用受 exec allowlist 约束（fail-closed）。
+- 已知不足（已记录，未改）：MCP 工具沿用 Exec 权限类，allowlist 匹配键取自命令主名，而 MCP 输入是业务参数，拒绝信息显示成 JSON 片段，用户无法据此补白名单。
+
 ## 2026-12-18 — workflow 拼错字段时给出合法字段名（R69）
 
 - workflow spec 的 `unknown field` 错误现在列出允许字段（phase：`title`/`detail`；顶层：`name`/`description`/`phases`），此前只报字段名不给正确写法。

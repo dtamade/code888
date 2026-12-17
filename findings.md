@@ -6,6 +6,13 @@
 
 ---
 
+## 2026-12-18 R70 — MCP 端到端 + 一个权限语义缺口
+
+- 现状：MCP 4491 行实现、两个 CLI 命令（`mcp list` / `mcp status`），但**无独立门**。已补 `scripts/check_mcp.py`（19 项）+ `e2e/mcp_demo_server.py`（最小 stdio server），接入 `make check-mcp` 与 `accept-0.3.0.sh`。
+- 已验正确行为：无配置时 `status`/`list` 明确说「没有」且 rc=0；命令不存在 → `state=dead` + `executable not found`；真实 server → `connected=yes tools=1` 且 `mcp list` 出 `demo__add`；`mcp.servers` 非法 JSON / 非数组 / 重名 都具名报错。
+- **发现的缺口（未修，记录待裁决）**：MCP 工具没有专用权限策略，全部落 `pcExec`（stdio server 是本机进程，这样归类本身合理），于是调用要过 **exec allowlist**。但 allowlist 的匹配键是「命令主名」，而 MCP 工具的 input 是业务参数（`{"a":19,"b":23}`）——`ExecInputCandidate` 解析不出 `command`，回退成整段 JSON，最终拒绝信息为 `command not in allowlist: {a:19,b:23}`。**用户看不出该加什么**（应是 server 的可执行路径）。
+- 修法方向（下次）：给 MCP 工具一个独立策略，按 **server 名 + 可执行路径** 判定，而不是复用 Exec 的命令白名单；或在 `StrategyExec` 里对 `mcp__*`/`<server>__<tool>` 形态取 server 的 command 作为 principal。**先定契约再改**（R67 的教训）。
+
 ## 2026-12-18 R69 — workflow 的用户级可发现性（UX-23 落地）
 
 - UX-23 记的是「无用户级示例（config/provider/MCP/workflow/TUI）」。在 workflow 上的具体形态：spec 拼错字段只报 `unknown field "prompt"`，**不给合法字段**，用户只能读源码或试错。

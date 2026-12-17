@@ -19872,3 +19872,12 @@
 - 验证：`check-workflow` **21/21 PASS**、`check-init` **18/18 PASS**、`check-modules` PASS。
 - 结论：workflow 的 spec 编写从「猜」变成「错误信息直接给出合法字段」。
 - 备注：本轮末机器被其他会话的构建占满（tuiDesign888 / proxy888 / exitproto 等，非本会话进程），未再重建 `test_workflow`；workflow 行为已由新门用真实 CLI 覆盖。
+
+## R70 — MCP 端到端（真实 stdio 子进程）
+
+- 时间：2026-12-18 01:55 至 02:40（+0800）。
+- 目标：`mcp` 只有进程内断言，补「真实 server 子进程 + 真实 CLI」的端到端门。
+- 改动：新增 `e2e/mcp_demo_server.py`（最小 MCP stdio server：initialize / tools/list / tools/call，真算 a+b）与 `scripts/check_mcp.py`（19 项），接入 `make check-mcp` 与 `accept-0.3.0.sh`。
+- 验证：`check-mcp` **19/19 PASS**，含真实子进程握手、`demo__add` 发现、`connected=yes tools=1`、以及调用腿（replay 触发 → 落到 tool_result）。
+- 结论：MCP 的进程边界已被真实 server 证明可用。
+- **发现的架构缺口（未擅自改，如实记录）**：MCP 工具无专用权限策略，全部落 `pcExec`，于是 stdio MCP 调用要过 **exec allowlist**；而 allowlist 的匹配键来自「命令主名」，MCP 的 input 是业务参数（`{"a":19,"b":23}`），解析不出命令，拒绝信息里显示的就是这段 JSON——**用户看不出该往 allowlist 里加什么**（应该是 server 的可执行路径）。这是个真实可用性缺陷，但改动涉及权限模型，按 R67 教训先记录不擅动。

@@ -39,6 +39,8 @@ run python3 scripts/check_init.py "$ROOT/build/bin/code888"
 # R69：workflow 用户路径——spec 落盘 → list/run/status → 落轨；含拼错字段
 # 必须给出合法字段名（UX-23 的可发现性）。
 run python3 scripts/check_workflow.py "$ROOT/build/bin/code888"
+# R70：MCP 端到端——真实 stdio 子进程握手 + 工具发现 + 调用受 allowlist 约束。
+run python3 scripts/check_mcp.py "$ROOT/build/bin/code888"
 
 if [ "$fail" -ne 0 ]; then
   echo "accept-0.3.0: FAILED" >&2
