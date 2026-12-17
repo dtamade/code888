@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-18 — 本地模型来源与网络字节可测量（R77）
+
+- 新增 `make check-local-provenance`（6 项）：从**服务端**证明请求确实到达本机模型、调用的是 `/v1/chat/completions`，并按进程 socket 归属证明**除回环外没有任何出站连接**；带负控（有凭据时会看到外网，证明判据能翻面）。
+- 基线 `--local-model` 档开始记录 `source_requests` / `completion_calls` / `local_resp_bytes`，把「数据不出机」变成数字（实测：2 请求、1 次补全、327 字节）。
+- 真 Ollama 在本机无法安装（github.com 不可达，ollama.com 下载页指向 GitHub releases），验证仍使用 Ollama 协议形状的 stub。
+
 ## 2026-12-18 — 零配置本地模型自动发现（R76）
 
 - 新增 `code888.provider.local`：探测本机回环上的 Ollama (11434) / llama.cpp (8080) / LM Studio (1234) / vLLM (8000)，命中则以 OpenAI 兼容方式直接使用（300ms 超时、失败即视为不存在）。

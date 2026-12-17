@@ -92,7 +92,7 @@ def port_open(port):
         s.close()
 
 
-def start_local_stub():
+def start_local_stub(log_path=None):
     """起 Ollama 形状的本机服务；已有人占用该端口时明确报错而不是悄悄跳过。"""
     if port_open(OLLAMA_PORT):
         print("error: port %d already in use; cannot run the local-model rung"
@@ -102,8 +102,11 @@ def start_local_stub():
     if not os.path.exists(stub):
         print("error: missing %s" % stub, file=sys.stderr)
         return None
-    p = subprocess.Popen([sys.executable, stub, str(OLLAMA_PORT)],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    argv = [sys.executable, stub, str(OLLAMA_PORT)]
+    if log_path:
+        argv.append(log_path)
+    p = subprocess.Popen(argv, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
     for _ in range(80):
         if port_open(OLLAMA_PORT):
             return p
@@ -263,10 +266,12 @@ def main():
     wanted = [p.strip() for p in args.products.split(",") if p.strip()]
 
     stub = None
+    stub_log = os.path.join(tempfile.mkdtemp(prefix="frb-log-"), "requests.log")
     if mode == "local-model":
         # 起一个 Ollama 形状的本地服务：零配置档从「有免费档才能跑通」
         # 变成「本机有模型就能跑通」，这是不花钱的那条路。
-        stub = start_local_stub()
+        open(stub_log, "w").close()
+        stub = start_local_stub(stub_log)
 
     results = []
     for name in wanted:
@@ -277,6 +282,28 @@ def main():
 
     if stub is not None:
         stop_local_stub(stub)
+
+    if mode == "local-model":
+        # 来源证据：请求是**服务端**记录的，不依赖客户端采样
+        # （本地请求几十毫秒就结束，采样会漏）。字节数用来把
+        # 「数据不出机」说成一个数字而不是一句话。
+        calls = []
+        resp_bytes = 0
+        try:
+            for line in open(stub_log, encoding="utf-8"):
+                parts = line.split()
+                if len(parts) >= 2 and parts[0] != "RESP":
+                    calls.append((parts[0], parts[1]))
+                if len(parts) >= 4 and parts[0] == "RESP":
+                    resp_bytes += int(parts[3])
+        except OSError:
+            pass
+        for r in results:
+            if r["product"] == "code888":
+                r["source_requests"] = len(calls)
+                r["completion_calls"] = sum(
+                    1 for _, pth in calls if "chat/completions" in pth)
+                r["local_resp_bytes"] = resp_bytes
 
     if args.json:
         print(json.dumps({"prompt": PROMPT, "expect": EXPECT,
@@ -308,6 +335,13 @@ def main():
         print("\n%d/%d products used an injected key within one command."
               % (len(ok), len(results)))
     elif mode == "local-model":
+        c8 = next((r for r in results if r["product"] == "code888"), None)
+        if c8 and c8.get("source_requests") is not None:
+            print("\ncode888 provenance: %d request(s) reached the local server, "
+                  "%d of them the completion endpoint, %d response bytes served "
+                  "locally."
+                  % (c8["source_requests"], c8["completion_calls"],
+                     c8["local_resp_bytes"]))
         print("\n%d/%d products produced a real reply from the local server."
               % (len(ok), len(results)))
     else:

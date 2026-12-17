@@ -6,6 +6,39 @@
 
 ---
 
+## 2026-12-18 R77 — 「数据不出机」从一句话变成一个数字（以及一次真 Ollama 受阻）
+
+**受阻（要写清楚）**：本机 `github.com` 不可达；`ollama.com` 的 install.sh 与 `/download/*` 都指向 GitHub releases，所以**真 Ollama 装不上**；真推理模型还要下载权重，同样不可行。本轮验证仍用 `e2e/ollama_stub.py`。**门证明的是「能发现并使用本机 OpenAI 兼容服务」，不是「与某个 Ollama 版本兼容」**——这条区别不因本轮而消失。
+
+**「数据不出机」现在是数字**（`make check-local-provenance`，6 项）：
+
+| 断言 | 证据类型 |
+|---|---|
+| 回复来自本机模型 | 服务端侧请求计数（不依赖客户端采样） |
+| 调用的是 `/v1/chat/completions` | 服务端记录的请求路径 |
+| 回环外零出站连接 | 按进程 socket inode 过滤的 `/proc/net/tcp` 快照 |
+| 判据能翻面 | **负控**：带凭据跑 → 检测到外网端点 |
+
+基线 `--local-model` 档输出：`2 requests, 1 completion, 327 bytes served locally`。
+
+**本轮最有价值的一条教训**：采样器第一版直接扫 `/proc/net/tcp`，那是**全系统**连接表。它读到的是机器上其他进程的流量，于是报出 `1.12.12.12:443`、`104.18.11.66:443` 等一堆「code888 在打外网」——**完全错误**。修法是先按 `/proc/<pid>/fd` 的 socket inode 建白名单，再只认这些行。
+
+这与 R73 的教训是一对：
+- R73：**零信号 ≠ 健康**（没看到日志不代表没发生）；
+- R77：**看到信号 ≠ 是你的**（看到了日志不代表来自被测对象）。
+
+两边都指向同一件事：**证物必须有归属**，否则零和多都是噪声。
+
+**三档对比（R77 实测，可复现）**：
+
+| 档 | code888 | opencode | codex | dsh | grok |
+|---|---|---|---|---|---|
+| zero-config | fail（如实） | **success** | fail | fail | fail |
+| --with-key | **reached-vendor 1.0s** | no-contact | no-contact | no-contact | timeout |
+| --local-model | **success 0.5s** + 327B 本地 | success 5.3s | fail | fail | fail |
+
+**仍未达成「超越」**：零配置无本地模型时依旧落后 opencode。已有的是两个可量化领先（凭据一步到位、本地模型自动发现且零外网）与一个持平档。
+
 ## 2026-12-18 R76 — 零配置本地模型发现：零配置档第一次达到 success
 
 **问题**：opencode 领先的唯一原因是内置免费档，那要付费，不能照抄。但「零配置就能看到真结果」还有一条不花钱的路：**用户本机可能已经在跑模型**（Ollama / llama.cpp / LM Studio / vLLM 都提供 OpenAI 兼容端点）。此前这些服务对 code888 完全不可见。

@@ -21,16 +21,35 @@ MODEL = "local-test-model"
 REPLY = "PONG"
 
 
+# 请求计数：供门从**服务端**证明「请求真的到了本机模型」。
+# 比客户端采样可靠——本地请求几十毫秒就结束，采样会漏。
+# 追加写入 $OLLAMA_STUB_LOG（若设），门据此做跨进程断言。
+REQUESTS = []
+LOG_PATH = sys.argv[2] if len(sys.argv) > 2 else None
+
+
+def record(method, path, req_bytes=0, resp_bytes=0):
+    REQUESTS.append((method, path))
+    if not LOG_PATH:
+        return
+    try:
+        with open(LOG_PATH, "a", encoding="utf-8") as f:
+            f.write("%s %s %d %d\n" % (method, path, req_bytes, resp_bytes))
+    except OSError:
+        pass
+
+
 class H(BaseHTTPRequestHandler):
     def _send(self, code, payload):
         body = json.dumps(payload).encode()
+        record("RESP", self.path, 0, len(body))
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
-    def do_GET(self):
+    def _dispatch_get(self):
         if self.path.startswith("/api/tags"):
             self._send(200, {"models": [{"name": MODEL, "model": MODEL}]})
         elif self.path.startswith("/v1/models"):
@@ -39,7 +58,12 @@ class H(BaseHTTPRequestHandler):
         else:
             self._send(404, {"error": "not found"})
 
+    def do_GET(self):
+        record("GET", self.path)
+        self._dispatch_get()
+
     def do_POST(self):
+        record("POST", self.path)
         n = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(n) if n else b"{}"
         try:

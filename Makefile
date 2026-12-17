@@ -1327,6 +1327,9 @@ check-first-run-baseline: code888
 check-local-model: code888
 	python3 scripts/check_local_model.py $(BIN_DIR)/code888
 
+check-local-provenance: code888
+	python3 scripts/check_local_provenance.py $(BIN_DIR)/code888
+
 check-onboarding: code888
 	python3 scripts/check_onboarding.py $(BIN_DIR)/code888
 

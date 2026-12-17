@@ -19980,3 +19980,18 @@
 - 验证：`check-local-model` 11/11、`check-onboarding` 38/38、`test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS（新单元已登记 allowlist）。
 - **诚实边界**：本机没有真实 Ollama，验证用的是按 Ollama 公开 API 形状写的本地 stub（`e2e/ollama_stub.py`）。本门证明的是「code888 能发现并使用本机 OpenAI 兼容服务」，**不是**「与某个具体 Ollama 版本兼容」。
 - 顺带证实的一个真实差异：opencode 在本地模型档**看不到**本机服务（仍走它的免费档），这是「数据不出机」这条差异的实测依据。
+
+## R77 — 本地模型来源与网络字节：把「数据不出机」变成数字
+
+- 时间：2026-12-18 11:10 至 12:40（+0800）。
+- 目标（ROADMAP 下一刀）：给 `--local-model` 档加来源与网络字节断言；尽量用真实 Ollama 验证。
+- **受阻并已确认**：本机 `github.com` 不通，`ollama.com` 的安装脚本与下载页都指向 GitHub releases，因此**真 Ollama 装不上**。真推理模型还需要权重下载，同样受限。本轮仍用 `e2e/ollama_stub.py`（按 Ollama 公开 API 形状）。
+- 新增 `scripts/check_local_provenance.py`（`make check-local-provenance`，**6 项**）：
+  - 请求**确实到达**本机服务（**服务端**侧计数，不是客户端采样）；
+  - 到达的是 `/v1/chat/completions`（provider 补全接口），不是探活；
+  - **除回环外零出站连接**；
+  - **负控**：带凭据跑 → 检测器确实看到外网连接（证明判据能翻面，不是恒真）。
+- **过程中修掉一个自己造的假证据**：采样器第一版直接扫 `/proc/net/tcp`，那是**全系统**表，读到的是机器上其他进程的流量，于是误报 code888 打开了外网。改为先按 `/proc/<pid>/fd` 的 socket inode 建白名单再过滤。**证物必须来自被测对象**。
+- 基线 `--local-model` 档现在记录来源与字节：`2 requests, 1 completion, 327 bytes served locally`；JSON 也带 `source_requests` / `completion_calls` / `local_resp_bytes`。
+- 三档完整对比（本次提交前实测）：见 findings R77。
+- 验证：`check-local-provenance` 6/6（连跑 3 次稳定）、`check-local-model` 11/11、`check-onboarding` 38/38、`test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS。
