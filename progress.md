@@ -19995,3 +19995,21 @@
 - 基线 `--local-model` 档现在记录来源与字节：`2 requests, 1 completion, 327 bytes served locally`；JSON 也带 `source_requests` / `completion_calls` / `local_resp_bytes`。
 - 三档完整对比（本次提交前实测）：见 findings R77。
 - 验证：`check-local-provenance` 6/6（连跑 3 次稳定）、`check-local-model` 11/11、`check-onboarding` 38/38、`test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS。
+
+## R78 — 零配置档从 fail 变 blocked：失败可操作
+
+- 时间：2026-12-18 12:45 至 14:10（+0800）。
+- 目标（ROADMAP 下一刀）：零配置时一次说清全部可行路径，使该档从 `fail` 变 `blocked:<具名原因>`。
+- **先修一个卫生问题**：主仓 `build/bin/code888` 是 12 月 17 日的旧二进制——R74–R77 的改动都只在 worktree 内构建过。源码有修复但主仓二进制没重建，直接跑会看到过时行为。已在本轮重建。
+- 改动（`src/code888.cli.analyze.pas`）：`CliBuiltinProviderNotice` 从一行建议扩成三条路径：
+  - **A. 本机跑模型**（免费、数据不出机）：`ollama serve` + `code888 analyze`（自动检测，无需 key）
+  - **B. 已有厂商 key**：`code888 login anthropic` / `echo $KEY | ... --api-key-stdin` / `export CODE888_CLAUDE_API_KEY=...`
+  - **C. 引导式设置**：`code888 init`（标注需要 TTY）+ `code888 init --non-interactive`（无 TTY 替代）
+  - 末行：`code888 auth status`
+- 新增 `make check-zero-config-guide`（**12 项**）：不只断言三条路径都被提到，而是**照抄每条命令实际执行**——B 真的登录成功、C 真的在无 TTY 下跑通、A 起本机服务后提示真的消失。另断言 stdout 保持纯净（仅 `fake-reply`）。
+- **发现并修掉路径 C 原本不可照做**：提示写 `code888 init`，但无 TTY 时直接报 `init requires a TTY`——用户试了才知道没用。已补 `--non-interactive` 替代并标注 TTY 前提。
+- 基线新增 `blocked:` 状态（`actionable_guide`）：零配置跑不出真回复本是我们不做免费档的**产品定位**，不是缺陷；判据是失败必须可操作。零配置档由 `fail:no-expected-output` → **`blocked:no-model-configured`**。
+- 判据判别力单测（5/5）：旧单行提示 → False；只有一条路径 → False；三条齐全 → True；`WARNING: proceeding` 这类无关输出 → False。
+- 负向验证：回退成旧单行提示 → 3 条断言转红（B/C 可执行性断言仍绿，因为它们测的是命令本身，分层正确）。
+- 三档完整对比：见 findings R78。
+- 验证：`check-zero-config-guide` 12/12、`check-local-provenance` 6/6、`check-local-model` 11/11、`check-onboarding` 38/38、`test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS。

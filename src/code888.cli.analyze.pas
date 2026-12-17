@@ -155,6 +155,18 @@ begin
   Result := (L = 'fake') or (L = 'replay');
 end;
 
+{ R78：零配置时一次说清**全部**可行路径，而不是只提登录。
+
+  实测对比（R74–R77 基线）：opencode 零配置有内置免费档能真出结果；我们不做
+  免费档（要付费），所以零配置下 fake 这条路必须**可操作**——用户看完提示就
+  能挑一条照做，而不是只知道「该配东西」。
+
+  三条路径覆盖三种真实处境：
+    A. 本机已经/愿意跑模型（不花钱、数据不出机）
+    B. 已有某家厂商的 key（绝大多数有账号的人）
+    C. 想用交互式向导（不想记命令的人）
+
+  每条都给可直接粘贴的命令。只在 builtin provider 时输出。 }
 function CliBuiltinProviderNotice(const AName: string): string;
 var
   L: string;
@@ -162,8 +174,18 @@ begin
   L := CanonicalProviderFamily(AName);
   Result := 'note: provider "' + AName + '" is the builtin ' + L +
     ' provider — it does not contact any model; this reply is fixed text.';
-  Result := Result + #10 + '  to use a real model: code888 login <provider>' +
-    ' (anthropic | openai | gemini | grok), then code888 init';
+  Result := Result + #10 + 'no model is configured yet. three ways to get real replies:';
+  Result := Result + #10 + '  A. run a model on this machine (free, stays local):';
+  Result := Result + #10 + '       ollama serve';
+  Result := Result + #10 + '       code888 analyze "hello"     # auto-detected, no key needed';
+  Result := Result + #10 + '  B. use a provider you already have a key for:';
+  Result := Result + #10 + '       code888 login anthropic     # or openai | gemini | grok';
+  Result := Result + #10 + '       echo $KEY | code888 login anthropic --api-key-stdin';
+  Result := Result + #10 + '       export CODE888_CLAUDE_API_KEY=...';
+  Result := Result + #10 + '  C. let the guided setup pick for you:';
+  Result := Result + #10 + '       code888 init               # interactive (needs a TTY)';
+  Result := Result + #10 + '       code888 init --non-interactive   # no TTY: writes a smoke config';
+  Result := Result + #10 + 'check what is configured: code888 auth status';
 end;
 
 function CliAnalyzeRpcAttempt(const APrompt: string; ASessMode: TCliSessionMode;

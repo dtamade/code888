@@ -182,6 +182,23 @@ REACHED_MARKERS = ("401", "403", "unauthorized", "invalid api key",
                    "invalid_api_key", "authentication", "incorrect api key")
 
 
+GUIDE_MARKERS = (
+    "ollama",                 # 路径 A：本机模型
+    "code888 login",          # 路径 B：已有凭据
+    "code888 init",           # 路径 C：向导
+)
+
+
+def actionable_guide(text):
+    """失败是否**可操作**：三条可行路径都给出，且各自带命令。
+
+    只看有没有提到命令是不够的——还要它们确实出现在同一条引导里，
+    否则任何含 "code888 login" 的无关报错都会被误判为「可操作」。
+    """
+    low = text.lower()
+    return all(m.lower() in low for m in GUIDE_MARKERS)
+
+
 def measure(name, spec, bin_path, timeout, mode="zero-config"):
     if name != "code888" and not which(spec["cmd"]("", "")[0]):
         return {"product": name, "status": "not-installed", "steps": 0,
@@ -237,8 +254,15 @@ def measure(name, spec, bin_path, timeout, mode="zero-config"):
         elif r["rc"] != 0:
             status = "fail:first-run"
         else:
-            status = "fail:no-expected-output"
-        good = status in ("success", "reached-vendor")
+            # R78：零配置跑不出真回复是**产品定位**（我们不做免费档），不是
+            # 缺陷——前提是失败必须**可操作**。判据：提示里给出三条完整路径
+            # 且每条都写了可执行命令。达到就给 blocked:<原因>，否则仍是 fail。
+            # 这个区分很重要：fail 说「它坏了」，blocked 说「它明确告诉你缺什么」。
+            if actionable_guide(out):
+                status = "blocked:no-model-configured"
+            else:
+                status = "fail:no-expected-output"
+        good = status in ("success", "reached-vendor", "blocked:no-model-configured")
         return {"product": name, "status": status, "steps": steps,
                 "secs": round(total, 2), "mode": mode,
                 "detail": "" if good else out[-500:]}
@@ -326,7 +350,12 @@ def main():
     print("%-10s %-26s %5s %8s  %s" % ("product", "status", "steps", "secs", "note"))
     print("-" * 96)
     for r in results:
-        note = "" if r["status"] == good else r.get("detail", "").replace("\n", " ")[:52]
+        if r["status"] == good:
+            note = ""
+        elif r["status"].startswith("blocked:"):
+            note = "(actionable: three runnable paths shown)"
+        else:
+            note = r.get("detail", "").replace("\n", " ")[:52]
         print("%-10s %-26s %5d %8.1f  %s"
               % (r["product"], r["status"], r["steps"], r["secs"], note))
 

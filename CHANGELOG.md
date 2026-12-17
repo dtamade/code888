@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-18 — 零配置失败可操作，基线新增 blocked 状态（R78）
+
+- `analyze` 在使用内置 provider 时，提示扩展为三条完整路径：本机跑模型（`ollama serve`，免费且数据不出机）、使用已有厂商 key（`login` / 管道 / 环境变量）、引导式设置（`init`，并标明需要 TTY 及无 TTY 的 `--non-interactive` 替代）。每条都给出可直接执行的命令。
+- 新增 `make check-zero-config-guide`（12 项）：照抄每条建议命令实际执行，确保提示里的命令真的能跑（由此发现并修正了 `init` 在无 TTY 下的死路）。
+- 基线新增 `blocked:<原因>` 状态：零配置不产出真实回复是产品定位而非缺陷，前提是失败必须可操作。该档由 `fail:no-expected-output` 变为 `blocked:no-model-configured`。
+
 ## 2026-12-18 — 本地模型来源与网络字节可测量（R77）
 
 - 新增 `make check-local-provenance`（6 项）：从**服务端**证明请求确实到达本机模型、调用的是 `/v1/chat/completions`，并按进程 socket 归属证明**除回环外没有任何出站连接**；带负控（有凭据时会看到外网，证明判据能翻面）。

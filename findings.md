@@ -6,6 +6,47 @@
 
 ---
 
+## 2026-12-18 R78 — 零配置档：从「诚实失败」到「可操作失败」
+
+**这一档的正确目标不是「也成功」**。opencode 零配置能真出结果是因为内置免费档，那要付费，我们不做。所以零配置无本地模型时，正确目标是**失败可操作**：用户看完提示就能挑一条路照做。
+
+**改动**：`analyze` 的 builtin 提示从一行扩展到三条路径，每条带可直接粘贴的命令：
+
+```
+A. run a model on this machine (free, stays local):
+     ollama serve
+     code888 analyze "hello"     # auto-detected, no key needed
+B. use a provider you already have a key for:
+     code888 login anthropic     # or openai | gemini | grok
+     echo $KEY | code888 login anthropic --api-key-stdin
+     export CODE888_CLAUDE_API_KEY=...
+C. let the guided setup pick for you:
+     code888 init               # interactive (needs a TTY)
+     code888 init --non-interactive   # no TTY: writes a smoke config
+```
+
+**门的设计（R78 最有价值的部分）**：`check-zero-config-guide` 不检查文案写得好不好，而是**照抄每条命令实际执行**。这立刻抓到一个真问题：路径 C 原本只写 `code888 init`，但无 TTY 时报 `init requires a TTY`——**一条建议用户运行、实际会失败的提示，比不给提示更糟**。已补非交互替代。
+
+**基线状态语义**：新增 `blocked:<原因>`。区分很重要：
+- `fail` = 它坏了；
+- `blocked` = 它明确告诉你缺什么、怎么补。
+
+零配置档：`fail:no-expected-output` → **`blocked:no-model-configured`**。
+
+**判据必须能区分**（否则 blocked 只是 fail 改名）：`actionable_guide` 要求三条路径关键词同时出现。单测 5/5：旧单行 → False，只有一条 → False，`WARNING: proceeding` 这类无关输出 → False，三条齐全 → True。
+
+**三档对比（R78 实测）**：
+
+| 档 | code888 | opencode | codex | dsh | grok |
+|---|---|---|---|---|---|
+| zero-config | **blocked**（唯一带可操作指引的失败） | success | fail | fail | fail |
+| --with-key | **reached-vendor 1.1s** | no-contact | no-contact | no-contact | timeout |
+| --local-model | **success 0.1s** + 327B 本地 | success 5.9s | fail | fail | fail |
+
+**一个值得记的产品判断**：四家里三家是 `fail`、一家是 `success`、只有我们是 `blocked`。这不是「更差」也不是「更好」——是不同的产品定位。但**可操作失败**确实比三家竞品的裸报错对用户更有用（codex 的 `WARNING: ... CODEX_HOME ... does not exist` 和 dsh 的栈回溯都不告诉用户「下一步跑什么」）。
+
+**仍未达成「超越」**：零配置真出结果一项我们仍不做。
+
 ## 2026-12-18 R77 — 「数据不出机」从一句话变成一个数字（以及一次真 Ollama 受阻）
 
 **受阻（要写清楚）**：本机 `github.com` 不可达；`ollama.com` 的 install.sh 与 `/download/*` 都指向 GitHub releases，所以**真 Ollama 装不上**；真推理模型还要下载权重，同样不可行。本轮验证仍用 `e2e/ollama_stub.py`。**门证明的是「能发现并使用本机 OpenAI 兼容服务」，不是「与某个 Ollama 版本兼容」**——这条区别不因本轮而消失。
