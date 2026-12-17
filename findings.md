@@ -6,6 +6,31 @@
 
 ---
 
+## 2026-12-18 R80 — ollama 已装未启动时自动拉起（以及一条记录更正）
+
+**更正 R77**：R77 写「本机 github 不可达」，该结论当时成立，**现已不成立**（github.com 返回 200）。但真 ollama **仍然装不上**，原因换了一个：ollama v0.40.23 的 Linux 资产已改为 `ollama-linux-amd64.tar.zst`，而官方 install.sh 与 `/download/*` 仍在取 `.tgz`，因此 404。这是上游资产命名变更，不是网络问题。**结论相同，理由不同**——记录必须分清这两者，否则下次排查会找错方向。
+
+**新能力**：发现「ollama 在 PATH 上但 11434 空着」，用 `nohup <ollama> serve >/dev/null 2>&1 &` 拉起，轮询到端口可用，然后**明确告知用户**我们启动了后台服务并给出停止命令。
+
+**严格边界**：只拉起、**绝不下载或安装**；只走 `ollama serve` 不传参数；失败不报错不影响原路径。不说就等于偷偷改用户机器的进程状态。
+
+**修掉一个 spawn 死路**：先用 `platform_process_spawn_opts` 自己 fork，返回 `rc=110`（`FillChar` 清零使 `ChildStdin` 变成 fd 0，父进程 stdin 被塞给子进程）。改用 shell 后台启动——这既绕开 detach/僵尸/信号的复杂度，也正是这类服务的标准启动方式。**自己拼底层进程参数的成本高于收益。**
+
+**四档完整对比（R80 实测）**：
+
+| 档 | code888 | opencode | codex | dsh | grok |
+|---|---|---|---|---|---|
+| zero-config | blocked 0.3s（act 3/3） | **success 6.4s** | fail | fail | fail |
+| --with-key | **reached-vendor 0.9s** | no-contact 0/3 | no-contact | no-contact | timeout |
+| --local-model | **success 1.0s** | success 5.4s | fail | fail | fail |
+| --autostart | **success 1.0s** | success 5.6s | fail | fail | fail |
+
+**必须写准**：`--autostart` 是**持平档**——opencode 靠免费档不需要本机模型也能成功。我们在这一档的优势只有速度（1.0s vs 5.6s）与「数据不出机」，不是「能不能成功」。
+
+**门的三条腿**（11 项）：已装未启动 → 拉起 + 真 PONG + 说明 + 停止命令；未装 → 不虚报、仍给三路径引导；**有凭据时不得拉起**（凭据优先不被本地服务劫持）。负向验证：短路拉起 → POS 4 条全红、NEG 全绿。
+
+**仍未达成「超越」**：零配置无本机模型时依旧 `blocked` 而 opencode `success`。现有三档领先（凭据一步到位、本地模型、自动拉起——后两者是速度与隐私领先而非成功率领先）、一档落后。
+
 ## 2026-12-18 R79 — 失败可操作性评分：一个中性的、可辩护的数字
 
 **动机**：R78 让零配置失败给出三条可执行路径，但当时代价只有一句话——「我们比三家更会说人话」。这是判断，不是测量。评分把它变成数字。

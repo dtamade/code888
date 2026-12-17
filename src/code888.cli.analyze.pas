@@ -430,6 +430,14 @@ begin
       SetOpenAIProviderConfig(LocalEp.BaseURL, 'local', '', '');
       SetForcedProviderName('openai_compat');
       LocalNotice := LocalModelNotice(LocalEp);
+    end
+    else if CanAutoStartLocalModel and TryStartLocalModel(LocalEp) then
+    begin
+      { R80：ollama **已装但没启动**。拉起它并明确告诉用户——我们改变了
+        本机进程状态，不说等于偷偷动手。只拉起，绝不安装或下载。 }
+      SetOpenAIProviderConfig(LocalEp.BaseURL, 'local', '', '');
+      SetForcedProviderName('openai_compat');
+      LocalNotice := LocalModelStartedNotice(LocalEp);
     end;
   end;
   if ProvSeen then

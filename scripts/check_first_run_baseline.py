@@ -205,7 +205,7 @@ def actionable_guide(text):
     return all(m.lower() in low for m in GUIDE_MARKERS)
 
 
-def measure(name, spec, bin_path, timeout, mode="zero-config"):
+def measure(name, spec, bin_path, timeout, mode="zero-config", fake_dir=None):
     if name != "code888" and not which(spec["cmd"]("", "")[0]):
         return {"product": name, "status": "not-installed", "steps": 0,
                 "secs": 0.0, "detail": "executable not found on PATH"}
@@ -229,6 +229,8 @@ def measure(name, spec, bin_path, timeout, mode="zero-config"):
         extra = dict(spec["env"](home))
         if mode == "with-key":
             extra.update(CRED.get(name, {}))
+        if mode == "autostart" and name == "code888":
+            extra["PATH"] = fake_dir + ":" + os.environ.get("PATH", "")
         env = clean_env(home, extra)
         argv = spec["cmd"](home, cwd)
         r = run_step(argv, env, cwd, timeout)
@@ -295,16 +297,29 @@ def main():
                     help="注入一把故意无效的 key，测「有凭据时能否一步到达厂商」")
     ap.add_argument("--local-model", action="store_true",
                     help="起一个本机 Ollama 形状的模型服务，测零配置能否真出结果")
+    ap.add_argument("--autostart", action="store_true",
+                    help="模拟「ollama 已装但未启动」，测能否自动拉起并真出结果")
     args = ap.parse_args()
     mode = ("with-key" if args.with_key else
-            "local-model" if args.local_model else "zero-config")
+            "local-model" if args.local_model else
+            "autostart" if args.autostart else "zero-config")
 
     bin_path = os.path.abspath(args.bin)
     specs = product_specs(bin_path)
     wanted = [p.strip() for p in args.products.split(",") if p.strip()]
 
     stub = None
+    fake_dir = None
     stub_log = os.path.join(tempfile.mkdtemp(prefix="frb-log-"), "requests.log")
+    if mode == "autostart":
+        # 只放一个名为 ollama 的可执行替身到 PATH 前端：11434 保持空闲，
+        # 模拟「装了但没 ollama serve」。
+        fake_dir = tempfile.mkdtemp(prefix="frb-fake-ollama-")
+        exe = os.path.join(fake_dir, "ollama")
+        with open(exe, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\nexec %s %s \"$@\"\n"
+                    % (sys.executable, os.path.join(ROOT, "e2e", "ollama_standin.py")))
+        os.chmod(exe, 0o755)
     if mode == "local-model":
         # 起一个 Ollama 形状的本地服务：零配置档从「有免费档才能跑通」
         # 变成「本机有模型就能跑通」，这是不花钱的那条路。
@@ -316,10 +331,27 @@ def main():
         if name not in specs:
             print("unknown product: %s" % name, file=sys.stderr)
             continue
-        results.append(measure(name, specs[name], bin_path, args.timeout, mode))
+        results.append(measure(name, specs[name], bin_path, args.timeout, mode,
+                               fake_dir))
 
     if stub is not None:
         stop_local_stub(stub)
+    if fake_dir is not None:
+        # 拉起的是后台进程，必须清掉，否则会污染后续档与宿主机
+        try:
+            out = subprocess.run(["ps", "-eo", "pid,args"], capture_output=True,
+                                 text=True, timeout=10).stdout
+        except Exception:
+            out = ""
+        for line in out.splitlines():
+            parts = line.strip().split(None, 1)
+            if len(parts) == 2 and "ollama_standin.py" in parts[1] \
+                    and "check_first_run_baseline" not in parts[1]:
+                try:
+                    os.kill(int(parts[0]), 15)
+                except OSError:
+                    pass
+        shutil.rmtree(fake_dir, ignore_errors=True)
 
     if mode == "local-model":
         # 来源证据：请求是**服务端**记录的，不依赖客户端采样
@@ -353,6 +385,10 @@ def main():
         print("first-run baseline [with-key] — an invalid key is injected; the "
               "question is whether one command reaches the vendor's auth boundary.\n")
         good = "reached-vendor"
+    elif mode == "autostart":
+        print("first-run baseline [autostart] — \"ollama\" is on PATH but not "
+              "running; the question is whether one command brings it up.\n")
+        good = "success"
     elif mode == "local-model":
         print("first-run baseline [local-model] — an Ollama-shaped server is "
               "listening on 127.0.0.1:%d; no API key, no config.\n" % OLLAMA_PORT)

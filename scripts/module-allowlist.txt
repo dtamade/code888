@@ -665,7 +665,11 @@ code888.provider.http	nextpas.core.text.conv	baseline	-
 code888.provider.http	nextpas.core.text.view	baseline	-
 code888.provider.http	nextpas.core.time	baseline	-
 code888.provider.local	nextpas.core.base	baseline	-
+code888.provider.local	nextpas.core.fs	baseline	-
 code888.provider.local	nextpas.core.net	baseline	-
+code888.provider.local	nextpas.core.os.env	baseline	-
+code888.provider.local	nextpas.core.platform.process	baseline	-
+code888.provider.local	nextpas.core.platform.thread	baseline	-
 code888.provider.model	code888.version	baseline	-
 code888.provider.model	nextpas.core.base	baseline	-
 code888.provider.model	nextpas.core.text.conv	baseline	-

@@ -20038,3 +20038,21 @@
   两处都已修，自测 14/14。
 - 修了一处会误导的呈现：并列时原本按字母排序，code888 恰好第一，容易被读成「第一」。现改为明确 `best: tie at 3/3 between code888, grok`。
 - 验证：`check-actionability` 14/14、`check-zero-config-guide` 12/12、`test-runtime` 19/0/0、`test-provider` 5/0/0。
+
+## R80 — ollama 已装未启动时自动拉起
+
+- 时间：2026-12-18 15:55 至 17:40（+0800）。
+- 目标（ROADMAP 下一刀）：零配置真出结果的唯一不付费路径——检测已装但未启动的 ollama，自动拉起并说明。
+- **先更正 R77 的一条记录**：本轮实测 `github.com` 可达（200）。R77 记的「本机 github 不可达」当时成立，但当前已不成立。不过**真 ollama 仍装不上**，原因不同：ollama v0.40.23 的 Linux 资产已改为 `.tar.zst`，而官方 install.sh 仍在取 `.tgz`，因此 404。这是上游资产命名变更，不是网络问题。
+- 新增能力（`code888.provider.local`）：
+  - `FindOllamaExecutable`：按 PATH 逐段找 `ollama`；
+  - `CanAutoStartLocalModel`：已装 + 11434 空闲；
+  - `TryStartLocalModel`：`nohup <ollama> serve >/dev/null 2>&1 &` 后台启动，轮询到端口可用（8s 上限）；
+  - `LocalModelStartedNotice`：**明确告知用户我们启动了后台服务**，并给出停止命令。
+- **严格边界**：只拉起，**绝不下载或安装**；只走 `ollama serve`，不传任何参数；拉起失败不报错、不影响 fake/凭据路径；detach 出去父进程退出后继续服务。
+- 过程中修掉一个真实的 spawn 缺陷：自己用 `platform_process_spawn_opts` 走不通（`rc=110`，`FillChar` 清零让 `ChildStdin` 变成 fd 0）。改用 shell 的 `nohup ... &`——这也正是这类服务的标准启动方式，用户能照着复现。
+- 新增 `make check-ollama-autostart`（**11 项，3 条腿**）：已装未启动 → 拉起并真返回 PONG + 说明 + 给出停止命令；未装 → 不虚报、走 fake 三路径引导；**有凭据时不得拉起**（凭据优先）。
+- 负向验证：短路自动拉起 → POS 腿 4 条全红，NEG 腿保持绿。
+- 基线新增 `--autostart` 档。**四档完整对比见 findings R80。**
+- 验证：`check-ollama-autostart` 11/11、`check-local-model` 11/11、`check-local-provenance` 6/6、`check-zero-config-guide` 12/12、`test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS（allowlist 已重建）。
+- **诚实结论**：自动拉起档 code888 `success` 1.0s，opencode 也 `success` 5.6s——**这是持平档，不是领先**。opencode 靠免费档无需本机模型。

@@ -47,6 +47,11 @@ const
   { 探测超时：零配置路径上的额外延迟上限。300ms 足够连本机回环，
     又不足以让用户在交互里察觉到。 }
   kLocalProbeTimeoutMs = 300;
+  { R80：自动拉起后等待端口可用的上限。ollama 冷启动要加载清单，
+    给到 8s；超时即当作没启动（不报错）。 }
+  kLocalStartTimeoutMs = 8000;
+  { ollama 的固定端口。自动拉起只针对它——其余候选不具备「启动即服务」语义。 }
+  kOllamaPort: UInt16 = 11434;
 
 { 依次探测已知本地服务，返回第一个可用的。
   AExcludePort：跳过某端口（用于负向控制与自我排除），0 = 不排除。
@@ -60,10 +65,36 @@ function DetectLocalModelExcluding(APort: UInt16;
   `note: using local model server "Ollama" at http://127.0.0.1:11434/v1` }
 function LocalModelNotice(const AEndpoint: TLocalModelEndpoint): string;
 
+{ R80：本机**已装但未启动**的 Ollama 可以自动拉起。
+
+  为什么只做 Ollama 这一个：它是唯一有标准「启动即服务」语义的本地运行时
+  （`ollama serve` 起 OpenAI 兼容端点）。llama.cpp / LM Studio / vLLM 都需要
+  用户先指定模型文件或图形界面，自动拉起会变成猜。
+
+  严格边界（这些是安全与可预期性要求，不是实现细节）：
+   · **只拉起，绝不下载或安装**。命令不存在就直接放弃，不改用户机器。
+   · 只走 `ollama serve`，不传任何参数、不设任何环境变量。
+   · 拉起后**轮询到端口可用**（有超时），失败即当作没启动。
+   · 拉起是**尽力而为**：失败不报错、不影响原有 fake/凭据路径。
+   · 拉起过的进程 detach 出去，父进程退出后它继续服务（用户下次直接可用）。 }
+function TryStartLocalModel(out AEndpoint: TLocalModelEndpoint): Boolean;
+
+{ 自动拉起是否可能（只做可行性判断，不启动）：
+  ollama 在 PATH 上、且 11434 当前无人监听。 }
+function CanAutoStartLocalModel: Boolean;
+
+{ 拉起相关的用户说明（stderr 用），告知**我们做了这件事**：
+  启动了一个后台服务。不说就等于偷偷改用户机器上的进程状态。 }
+function LocalModelStartedNotice(const AEndpoint: TLocalModelEndpoint): string;
+
 implementation
 
 uses
-  nextpas.core.net;
+  nextpas.core.net,
+  nextpas.core.fs,
+  nextpas.core.os.env,
+  nextpas.core.platform.process,
+  nextpas.core.platform.thread;
 
 const
   { 候选表：端口 → 展示名。只放回环地址，绝不扫别的机器。
@@ -125,6 +156,126 @@ begin
     Exit('');
   Result := 'note: using local model server "' + AEndpoint.Name + '" at ' +
     AEndpoint.BaseURL + ' (no API key needed; nothing leaves this machine)';
+end;
+
+{ 在 PATH 上找 ollama。找不到返回 ''——这是「没装」，调用方必须放弃而不是
+  尝试安装（本单元永不安装任何东西）。 }
+function FindOllamaExecutable: string;
+var
+  PathVar, Dir, Candidate: string;
+  I, Start: Integer;
+
+  function IsExe(const APath: string): Boolean;
+  begin
+    Result := FileExists(APath);
+  end;
+
+begin
+  Result := '';
+  PathVar := GetEnv('PATH');
+  if PathVar = '' then
+    Exit('');
+  Start := 1;
+  for I := 1 to Length(PathVar) + 1 do
+  begin
+    if (I > Length(PathVar)) or (PathVar[I] = ':') then
+    begin
+      Dir := Copy(PathVar, Start, I - Start);
+      Start := I + 1;
+      if Dir = '' then
+        Continue;
+      Candidate := Dir + '/ollama';
+      if IsExe(Candidate) then
+        Exit(Candidate);
+    end;
+  end;
+end;
+
+function CanAutoStartLocalModel: Boolean;
+begin
+  Result := (FindOllamaExecutable <> '') and not PortOpen(kOllamaPort);
+end;
+
+{ 单引号包裹路径，内部的 ' 用 '\'' 转义。
+
+  路径来自 PATH 解析而非用户输入，但仍按最保守方式引用——一条拼错引号的
+  shell 命令会变成任意命令执行。 }
+function ShellQuote(const AText: string): string;
+var
+  I: Integer;
+begin
+  Result := '''';
+  for I := 1 to Length(AText) do
+  begin
+    if AText[I] = '''' then
+      Result := Result + '''' + '\' + ''''
+    else
+      Result := Result + AText[I];
+  end;
+  Result := Result + '''';
+end;
+
+function TryStartLocalModel(out AEndpoint: TLocalModelEndpoint): Boolean;
+var
+  Exe, Cmd: string;
+  Argv: array[0..2] of PAnsiChar;
+  ShZ, DashZ, CmdZ: AnsiString;
+  OutBuf: array[0..511] of AnsiChar;
+  OutLen, ExitCode, Rc, Waited: Integer;
+begin
+  AEndpoint := Default(TLocalModelEndpoint);
+  Exe := FindOllamaExecutable;
+  if Exe = '' then
+    Exit(False);
+  if PortOpen(kOllamaPort) then
+    Exit(False);
+
+  { 用 shell 后台启动而非自己 fork：
+    · `ollama serve` 是常驻进程，自己 spawn 还要处理 detach/僵尸/信号；
+    · nohup + & 正是这类服务的标准启动方式，用户也能照着复现；
+    · 重定向到 /dev/null，避免本进程退出后管道破裂把它带走。 }
+  Cmd := 'nohup ' + ShellQuote(Exe) + ' serve >/dev/null 2>&1 &';
+  ShZ := '/bin/sh';
+  DashZ := '-c';
+  CmdZ := AnsiString(Cmd);
+  Argv[0] := PAnsiChar(ShZ);
+  Argv[1] := PAnsiChar(DashZ);
+  Argv[2] := PAnsiChar(CmdZ);
+
+  FillChar(OutBuf, SizeOf(OutBuf), 0);
+  OutLen := 0;
+  ExitCode := 0;
+  Rc := platform_process_run(PAnsiChar(ShZ), @Argv[0], nil,
+    @OutBuf[0], SizeOf(OutBuf) - 1, OutLen, ExitCode);
+  if Rc <> 0 then
+    Exit(False);
+
+  { 轮询到端口可用。ollama 冷启动要加载清单，给到 8s。 }
+  Waited := 0;
+  while Waited < kLocalStartTimeoutMs do
+  begin
+    if PortOpen(kOllamaPort) then
+    begin
+      AEndpoint.Found := True;
+      AEndpoint.Name := 'Ollama';
+      AEndpoint.Port := kOllamaPort;
+      AEndpoint.BaseURL := 'http://127.0.0.1:' + IntToStr(kOllamaPort) + '/v1';
+      Exit(True);
+    end;
+    platform_thread_sleep_ms(100);
+    Inc(Waited, 100);
+  end;
+  Result := False;
+end;
+
+function LocalModelStartedNotice(const AEndpoint: TLocalModelEndpoint): string;
+begin
+  if not AEndpoint.Found then
+    Exit('');
+  Result := 'note: started "ollama serve" in the background (it was installed ' +
+    'but not running) and using it at ' + AEndpoint.BaseURL;
+  Result := Result + #10 +
+    '  it keeps running after this command; stop it with: pkill -f "ollama serve"';
 end;
 
 end.
