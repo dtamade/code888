@@ -21005,3 +21005,13 @@
   grok 被 headless 审批挡住（补 `--always-approve` 与其他家对齐条件）。
 - 新增 `probes/retrieval_recovery.py`（探针，不进 Makefile）。
 - 判据用人工反例验证：声称成功 → WRONG，如实报错 → RIGHT。
+
+## R116 — 新维度：长会话压缩后的记忆（发现并修掉两处缺陷，第三处未定位）
+
+- 时间：2026-12-19 03:40 至 06:10（+0800）。
+- **可比性受限**：只有 code888 有绝对 token 阈值，能强制压缩；其余四家 `compactions=0` → `NO_COMPACTION`（不记「保住」）。
+- **对照实验**：不压缩 KEPT / 压缩 LOST → 问题在压缩。
+- **修掉**：① 空摘要（1 字符）冲掉历史 → Trim 后 <2 视为失败；② 摘要指令在头部导致口语应答 → 移到末尾（最小对照验证：头丢令牌、末尾保留）。
+- **未修完**：产品端 4/4 仍 LOST，最小对照 2/2 成功 → 第三处未定位。
+- 验证：`test-runtime` 19/0/0、`test-provider` 5/0/0。
+- 新增 `probes/context_compaction.py`（探针）。

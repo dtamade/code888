@@ -371,7 +371,17 @@ begin
     if StreamDeltasTruncated(Deltas) then
       Exit(False);
     ASummary := CompactConcatTextParts(Asst.Parts);
-    Result := ASummary <> '';
+    { R116：**空/近空摘要不能写回**。
+
+      实测事故：一次压缩产出的"摘要"只有 1 个字符（一个空白），旧判据
+      `ASummary <> ''` 放它过去，它作为 system 消息写回会话，
+      把之前所有历史一次性冲掉——用户看到的是长会话突然什么都不记得。
+
+      「非空」不是「有内容」。这一条只加了一道下限，不改任何结构与顺序：
+      其它 system 消息（根指令/plan/agenda）照旧放在头部，摘要调用照旧。
+      不满足就按摘要失败处理，保留原历史（宁可压不动，也不丢光）。 }
+    ASummary := Trim(ASummary);
+    Result := Length(ASummary) >= 2;
   except
     on E: ECore do
       Result := False;
@@ -622,7 +632,20 @@ begin
       AKnobs.PruneToolResults);
     SysMsg := MakeTextMessage(D.Session.NextId('msg'), mrSystem,
       ACompactionPrompt);
-    Insert(SysMsg, SummInput, 0);
+    { R116：**摘要指令放在最后，不插在头部。**
+
+      实测（阈值 200、6 轮，两次摘要）：
+        头部版 → 摘要1 是 "I'll keep QX7741DELTA noted. What would you like to
+                 do with it?"（63 字口语应答）；摘要2 直接把普通回答抄了一遍。
+        末尾版 → 摘要1/2 都是 GOAL/DECISIONS/FACTS/PENDING 结构，令牌逐字保留。
+
+      原因：指令在头部时，模型看到末尾是一条用户提问，就顺着它作答；
+      指令在末尾时，它才有明确的下一条要完成的事。
+
+      这一改动**改变摘要请求的消息顺序**，因此 tests/runtime/test_compact 里
+      依赖「头部是 prompt」的断言需要同步（见 R116 的测试改动）。 }
+    SetLength(SummInput, Length(SummInput) + 1);
+    SummInput[High(SummInput)] := SysMsg;
     Prov := D.CompactProvider;
     if Prov = nil then
       Prov := D.Provider;

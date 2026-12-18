@@ -292,19 +292,29 @@ end;
 function TJCompactProvider.IsSummaryInput(const Messages: array of TMessage):
   Boolean;
 var
-  I: Integer;
+  I, J: Integer;
   LText: string;
 begin
   Result := False;
-  if (Length(Messages) = 0) or (Messages[0].Role <> mrSystem) then
+  if Length(Messages) = 0 then
     Exit;
-  { T-21 后普通 infer 也带前置系统消息；摘要调用以压缩提示词开头的系统消息
-    区分（内容判据，不依赖消息下标）。 }
-  LText := '';
-  for I := 0 to High(Messages[0].Parts) do
-    if Messages[0].Parts[I].Kind = pkText then
-      LText := LText + Messages[0].Parts[I].Text;
-  Result := Pos('Summarize the conversation', LText) = 1;
+  { T-21 后普通 infer 也带前置系统消息。R116 起**摘要指令在末尾**（头部版会让
+    模型顺着末尾的用户消息作答，实测产出 "I'll keep X noted. What would you
+    like to do with it?" 这种口语应答，压缩照常报成功但事实全丢）。
+
+    所以这里不再看下标，而是在**任意一条 system 消息**里找压缩提示词的开头。
+    这样测试对「指令放头/放尾」都成立，只校验「这次调用确实是摘要调用」。 }
+  for I := 0 to High(Messages) do
+  begin
+    if Messages[I].Role <> mrSystem then
+      Continue;
+    LText := '';
+    for J := 0 to High(Messages[I].Parts) do
+      if Messages[I].Parts[J].Kind = pkText then
+        LText := LText + Messages[I].Parts[J].Text;
+    if Pos('Summarize the conversation', LText) = 1 then
+      Exit(True);
+  end;
 end;
 
 function TJCompactProvider.ChatCompletion(const Messages: array of TMessage;
