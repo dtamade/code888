@@ -20960,3 +20960,21 @@
   「测不到」不写成「做不到」——**这一维暂不计入领先**。
 - 验证：`test-tools` 424/0/0、`test-runtime` 19/0/0、`test-provider` 5/0/0、
   `check-repo-retrieval` 5/5、docs PASS。
+
+## R113 — 真模型驱动五家检索：5/5，这一维是速度
+
+- 时间：2026-12-18 22:20 至 23:15（+0800）。
+- 目标：用真模型把 R112 开的检索维度测到底。
+- **先修缺陷才能测**：
+  - `--model` 从未下发到 provider（回显 ≠ 实际）。新增 `make check-model-forward`（2 项），
+    负向验证报 `got 'gpt-4o-mini'`（与 404 同因）。
+  - 探针自身两处 bug：`{home}` 未作用于 argv；dsh 工具痕迹判据太窄。
+- **模型**：本机 magpie 网关 `http://127.0.0.1:3425/v1`，
+  `raccoon/sn-deepseek-v4-1-flash-1017`（回环无需 key）。
+- **负控决定成败**：问不存在的符号时模型会编路径 → 改用隔离题
+  （文件改名 + 随机串 `neonNeedleQ7xv` + 固定第 42 行 + 删除原符号）。
+- **结果**：五家全部答对（5/5）→ **这一维是速度，不是能力领先**，账本已改写。
+- 更正：`qwen2.5:0.5b` 下五家 0/5（含 code888 自身 tool_use=0）——那是模型问题。
+- **未验证**：`test-runtime` / `test-tools` 因 core main 被他人改动
+  （`nextpas.core.json.parser.pas` 编译失败）本轮回退，**不计为通过**。
+- 通过：`check-model-forward` 2/2、`check-repo-retrieval` 5/5。

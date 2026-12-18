@@ -26,6 +26,7 @@
 「支持」这两种协议对外的服务端角色。
 """
 import json
+import os
 import sys
 import threading
 import urllib.request
@@ -108,6 +109,14 @@ class H(BaseHTTPRequestHandler):
             self._send(404, {"error": {"message": "adapter: not found"}})
 
     def do_POST(self):
+        # R113：把到来的请求落一行到日志文件，否则「对手有没有真的走转接层」
+        # 只能靠猜（此前 log 只在启动时打一行，之后全静默）。
+        try:
+            with open(os.environ.get("ADAPTER_LOG", "/tmp/protocol_adapter.requests"),
+                      "a", encoding="utf-8") as lf:
+                lf.write("POST %s\n" % self.path)
+        except OSError:
+            pass
         n = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(n) if n else b"{}"
         try:

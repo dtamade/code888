@@ -1333,6 +1333,9 @@ check-provider-precedence: code888
 check-keyring-cost: code888
 	python3 scripts/check_keyring_cost.py $(BIN_DIR)/code888
 
+check-model-forward: code888
+	python3 scripts/check_model_forward.py $(BIN_DIR)/code888
+
 check-repo-retrieval: code888
 	python3 scripts/check_repo_retrieval.py $(BIN_DIR)/code888
 

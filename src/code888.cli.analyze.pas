@@ -543,6 +543,17 @@ begin
   try
     try
       MainProv := ResolveNamedProvider(EffProviderName);
+      { R113：**把选中的模型真正下发**。
+
+        此前 `--model` 只被校验、只被回显，从未落到 provider 上——也就是说
+        「你选了模型」这件事在请求里根本没发生，适配器一直用它自己的缺省值
+        （openai 族 = gpt-4o-mini）。接真端点时这不是小问题：模型名错了就
+        404；而回显还写着用户选的名字，**界面与事实不一致**。
+
+        走既有单源 `ApplyProviderSelection`（provider.pas 的 T-23 选择面），
+        不另写一套探测；无选择面的 fake/replay 返回 False，不编造。 }
+      if EffModelChecked <> '' then
+        ApplyProviderSelection(MainProv, EffModelChecked, EffEffort);
       Rt.SetProvider(MainProv);
       { 回显真实生效模型（显式 > 适配器实例 > 族缺省；fake 等无选择面
         走族缺省，不编造实例值）。 }
