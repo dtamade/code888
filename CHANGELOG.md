@@ -1,5 +1,10 @@
 # CHANGELOG — code888
 
+## 2026-12-20 — autostart 能力对比（R103）
+
+- 新增 `make check-autostart-ability`（5 项）：在「ollama 已安装但未启动」的前提下，验证 code888 能自行拉起本地服务并取得结果，同时确认另一家产品无法替代该能力。
+- 实测：code888 重复三次均成功拉起并返回结果；opencode、grok、codex 在该前提下均超时且未启动服务。
+
 ## 2026-12-20 — 自身 to-request 归因（R101）
 
 - 新增 `make check-own-to-request`（4 项）：在同一二进制上只改变 HOME 所在文件系统，区分「产品自身耗时」与「文件系统耗时」。

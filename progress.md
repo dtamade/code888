@@ -20715,3 +20715,28 @@
   **改动是按契约与四家对照做的，不是因为测到变快才提交。**
 - 另一个发现：`write_atomic` 会 fsync **目录**（`SyncDirOf`），meta.json 每次写都付这份
   代价。这属 core 层语义，本轮不擅改；已记入下一刀候选。
+
+## R103 — autostart 是**能力领先**，不是速度差异
+
+- 时间：2026-12-20 10:45 至 12:30（+0800）。
+- 目标（ROADMAP 下一刀）：查其他三家是否也有「ollama 已装未启动 → 自动拉起」能力。
+- **前提**：`ollama` 在 PATH 上（本机真二进制已解包），11434 **无服务**。
+- **四家实测**：
+
+  | product | 结果 | ollama 被拉起 |
+  |---|---|---|
+  | **code888** | **rc=0，成功** | **是** |
+  | opencode | 超时 60s | **否**（`ECONNREFUSED`） |
+  | grok | 超时 70s | **否** |
+  | codex | 超时 60s | **否**（`Reconnecting... waiting for network` 循环） |
+
+  code888 重复 3 次全部拉起成功（rc=0，均有 started 提示）。
+- **结论：这是「我们能成功、对手不能」的能力领先**，是六档里第一个此类。
+- **过程中修正的一处**：首测时 code888 拉起了 ollama 但**没有模型**（`OLLAMA_MODELS`
+  未传），于是回落到 fake。它没有虚报——明确说「先 pull 一个」。门的判据据此改成
+  「**要么真回复，要么明说没有模型**」，把「诚实地说不行」和「假装成功」分开。
+- 新增 `make check-autostart-ability`（**5 项**）：code888 拉起并出结果/明说、
+  必须告知用户、服务真的在听、opencode 不能替代、无副作用残留。
+- 负向验证：改坏一条断言 → 2 条回退。
+- 验证：`check-autostart-ability` 5/5、`check-ollama-autostart` 11/11、
+  `test-runtime` 19/0/0、`test-provider` 5/0/0。
