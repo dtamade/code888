@@ -1921,8 +1921,18 @@ R113 先用 `qwen2.5:0.5b` 试，结果 **0/5，包括 code888 自己**（`tool_
 差点又把「小模型不会用」记成「对手没有」。负控和这次更正，是同一件事的两面：
 **结论要经得起「如果反过来会怎样」的追问。**
 
-### 本轮未能跑完的验证
+### 被 core 并发编辑挡住、后来又跑通的验证
 
-`test-runtime` / `test-tools` 需要编译 `nextpas.core`，而 core 的 main 上有人正在改
-（`nextpas.core.json.parser.pas` 当前编译报 `Identifier not found "LInStr"`）。
-**我不碰别人的工作树**，所以这两项本轮**未验证**，如实记录，不计为通过。
+`test-runtime` / `test-tools` 需要编译 `nextpas.core`，中途因 core main 被他人并发
+编辑而连续 3 次报 `core inputs changed during compilation`（构建指纹保护生效）。
+
+**我不碰别人的工作树**，只等它稳定后重试，最终全部通过：
+
+- `test-runtime` **19/0/0**
+- `test-provider` **5/0/0**
+- `test-tools` **424/0/0**
+- `check-model-forward` **2/2**
+- `check-repo-retrieval` **5/5**
+
+记录这一点是因为：**「跑不过」和「跑起来失败」是两回事**。前三次是前者，
+不该当成产品问题；最后一次才是产品证据。

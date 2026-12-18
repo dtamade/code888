@@ -20975,6 +20975,6 @@
   （文件改名 + 随机串 `neonNeedleQ7xv` + 固定第 42 行 + 删除原符号）。
 - **结果**：五家全部答对（5/5）→ **这一维是速度，不是能力领先**，账本已改写。
 - 更正：`qwen2.5:0.5b` 下五家 0/5（含 code888 自身 tool_use=0）——那是模型问题。
-- **未验证**：`test-runtime` / `test-tools` 因 core main 被他人改动
-  （`nextpas.core.json.parser.pas` 编译失败）本轮回退，**不计为通过**。
-- 通过：`check-model-forward` 2/2、`check-repo-retrieval` 5/5。
+- 曾被 core 并发编辑挡住 3 次（`core inputs changed during compilation`），
+  等其稳定后重试，**全部跑通**：`test-runtime` 19/0/0、`test-provider` 5/0/0、
+  `test-tools` 424/0/0、`check-model-forward` 2/2、`check-repo-retrieval` 5/5。
