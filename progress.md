@@ -20519,3 +20519,42 @@
   **状态结论不变**（仍是 reached-vendor / success）。
 - 验证：`check-provider-precedence` 5/5、`check-keyring-cost` 3/3、
   `test-provider` 252/0/0。
+
+## R96 — grok 打通：四家对手**全部**进入同输入对比
+
+- 时间：2026-12-19 21:05 至 23:00（+0800）。
+- 目标（ROADMAP 下一刀）：查 grok 有没有无浏览器的完成路径。
+- **找到了**：grok 的文档明确写着凭据优先级第 1 条是 **`[model.<name>] api_key`**
+  （高于 session token 与 `XAI_API_KEY`）。配合同一段的 `base_url` 指向本地端点：
+
+  ```toml
+  [model.mock]
+  model = "local-test-model"
+  base_url = "http://127.0.0.1:18080/v1"
+  name = "mock"
+  api_key = "sk-mock-injected"
+  context_window = 128000
+  ```
+
+  调用时必须 `grok --model mock`，否则它仍走默认模型（默认模型无凭据 → 登录提示）。
+- **踩过的两个坑**：
+  1. 第一版把 `base_url` 写进 `[model.mock.endpoint]` 子表 —— 请求根本没发出
+     （正确写法是直接放在 `[model.mock]` 下，见 05-configuration.md）；
+  2. 忘了 `--model mock`，于是仍然卡在登录。
+- **同输入档现在五家全部成功**：
+
+  | product | status | secs |
+  |---|---|---|
+  | **code888** | **success** | **0.4–0.8** |
+  | opencode | success | 2.1–2.8 |
+  | dsh | success | 2.9–5.5 |
+  | **grok** | **success** | **10.9–11.5** |
+  | codex | success | 11.2–12.3 |
+
+  **这是整个项目第一次四家对手全部进入同输入对比**，且 code888 仍然最快
+  （比 grok/codex 快约 15–30×，比 opencode/dsh 快 3–7×）。
+- `check-same-input` 扩到 **12 项**：新增 grok 必须成功、且 code888 比它快。
+- 负向验证：把断言改为不可能满足 → 该条独立转红。
+- 六档全景见 findings R96。
+- 验证：`check-same-input` 12/12、`check-provider-precedence` 5/5、
+  `check-keyring-cost` 3/3、`test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS。

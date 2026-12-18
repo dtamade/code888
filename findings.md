@@ -6,6 +6,72 @@
 
 ---
 
+## 2026-12-19 R96 — grok 打通：四家对手第一次全部进入同输入
+
+### 无浏览器的路径确实存在
+
+我此前把 grok 记成「结构性不可测（登录阻塞）」。**那是错的。** 它文档的凭据优先级第 1 条就是：
+
+> **Per-model `api_key` or `env_key`** — set under `[model.<name>]` in `config.toml`.
+> Wins whenever present.
+
+配上同段的 `base_url`：
+
+```toml
+[model.mock]
+model = "local-test-model"
+base_url = "http://127.0.0.1:18080/v1"
+name = "mock"
+api_key = "sk-mock-injected"
+context_window = 128000
+```
+
+调用 `grok --model mock -p "..."` —— 无需任何登录，直接发出 chat/completions 并返回 PONG。
+
+### 同输入档：五家全部成功
+
+| product | status | secs |
+|---|---|---|
+| **code888** | **success** | **0.4–0.8** |
+| opencode | success | 2.1–2.8 |
+| dsh | success | 2.9–5.5 |
+| **grok** | **success** | **10.9–11.5** |
+| codex | success | 11.2–12.3 |
+
+**这是整个项目第一次把四家对手全部放进同一个输入。** 此前每一轮的「同输入」都缺一家，
+而那家恰好总被写成「不可测」——现在它测出来了，并且是最慢的两家之一。
+
+### 两个坑（都是我读文档不够细）
+
+1. 第一版把 `base_url` 放进 `[model.mock.endpoint]` 子表，请求**根本没发出**。
+   正确写法在 `05-configuration.md` 里、直接放在 `[model.mock]` 下。
+2. 忘了 `--model mock`，于是它仍用默认模型、仍然提示登录。**配置写对了不等于用上了。**
+
+### 对「结构性不可测」这个结论的更正
+
+R89–R95 我反复写「grok 结构性不可测 / 环境限制」。现在看：**不是环境限制，是我没找到正确配置。**
+
+这已经是第四次同类更正（R88 门删用户文件、R89 对手没配≠做不到、R94 没查清记成发现、
+R96 不可测其实是没找对方法）。它们的共同点是同一句话：
+
+> **「测不到」是我的状态，不是对象的状态。**
+
+以后写「不可测」时，必须写明**我试过哪些路径**——否则那个词只是在掩盖我没做完功课。
+
+### 六档现状
+
+| 档 | code888 | 最好的对手 | 结论 |
+|---|---|---|---|
+| zero-config | blocked (act 3/3) | opencode success | 落后（定位） |
+| --local-sources | reached-vendor 1.0–1.3 | dsh 2.6–3.6（并列） | 并列，速度领先 |
+| --with-key | reached-vendor 1.0 | dsh 2.6–3.6（并列） | 并列，速度领先 |
+| --local-model | success 0.5 | opencode 2.1（并列） | 并列，速度领先 |
+| --autostart | success 0.5 | opencode 4.8 | 领先（速度） |
+| **--same-input** | **success 0.4** | **四家全 success，最快 2.1** | **领先（四家全成功，我们最快）** |
+
+**仍未达成「超越四家」**：`--same-input` 是唯一「四家全部进入且我们第一」的档，
+其余是并列或落后。但这一档的重量变了——**它现在覆盖四家，而不是两三家。**
+
 ## 2026-12-19 R95 — 「配置 vs env」的裁决：不是冲突，是我没查清
 
 R94 我记录了一个「与假设相反」的发现：用户 `config.toml` 的 `provider.base_url`

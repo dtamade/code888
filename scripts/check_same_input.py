@@ -173,6 +173,27 @@ def run_dsh(home, work, timeout=180):
     return r, round(time.time() - t0, 2)
 
 
+def write_grok_config(home):
+    """R96：grok 的无浏览器路径——`[model.<name>] api_key` 优先级最高。"""
+    d = os.path.join(home, ".grok")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    with open(os.path.join(d, "config.toml"), "w", encoding="utf-8") as f:
+        f.write('[model.mock]\n'
+                'model = "local-test-model"\n'
+                'base_url = "http://127.0.0.1:%d/v1"\n'
+                'name = "mock"\n'
+                'api_key = "sk-mock-injected"\n'
+                'context_window = 128000\n' % MOCK_PORT)
+
+
+def run_grok(home, work, timeout=180):
+    t0 = time.time()
+    r = subprocess.run(["grok", "--model", "mock", "-p", PROMPT],
+                       capture_output=True, text=True, env=base_env(home),
+                       cwd=work, timeout=timeout, stdin=subprocess.DEVNULL)
+    return r, round(time.time() - t0, 2)
+
+
 def run_codex(home, work, timeout=180):
     env = base_env(home)
     env["CODEX_HOME"] = os.path.join(home, ".codex")
@@ -190,7 +211,7 @@ def main():
     if port_open(MOCK_PORT):
         print("FAIL: same-input port %d already in use" % MOCK_PORT)
         return 92
-    rivals = [r for r in ("codex", "opencode", "dsh") if shutil.which(r)]
+    rivals = [r for r in ("codex", "opencode", "dsh", "grok") if shutil.which(r)]
     if not rivals:
         print("SKIP: same-input — neither codex nor opencode is installed, so "
               "there is no rival to put on the same footing")
@@ -258,6 +279,22 @@ def main():
                 shutil.rmtree(home, ignore_errors=True)
                 shutil.rmtree(work, ignore_errors=True)
 
+        # --- grok（R96 加入）---
+        gk_secs = None
+        if "grok" in rivals:
+            home, work = fresh()
+            try:
+                write_grok_config(home)
+                r, secs = run_grok(home, work)
+                out = (r.stdout or "") + (r.stderr or "")
+                check("PONG" in out,
+                      "grok succeeds against the same mock "
+                      "(browser-free path via [model.*] api_key)", out[-300:])
+                gk_secs = secs
+            finally:
+                shutil.rmtree(home, ignore_errors=True)
+                shutil.rmtree(work, ignore_errors=True)
+
         # --- 请求真的到了同一个 mock ---
         reqs = [l.split() for l in open(log, encoding="utf-8").read().splitlines()
                 if l.strip()]
@@ -289,6 +326,12 @@ def main():
                   % (c888_secs, dsh_secs),
                   "" if c888_secs < dsh_secs else
                   "code888 %.2fs >= dsh %.2fs" % (c888_secs, dsh_secs))
+        if gk_secs is not None:
+            check(c888_secs < gk_secs,
+                  "and faster than grok too (%.1fs vs %.1fs)"
+                  % (c888_secs, gk_secs),
+                  "" if c888_secs < gk_secs else
+                  "code888 %.2fs >= grok %.2fs" % (c888_secs, gk_secs))
     finally:
         stop(mock)
     if fail:

@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-19 — grok 接入同输入，四家对手全部可比（R96）
+
+- 确认 grok 存在无浏览器路径：`config.toml` 中 `[model.<name>] api_key` 为其凭据最高优先级，配合同段 `base_url` 可指向本地兼容端点，无需登录。
+- `--same-input` 档现覆盖全部四家对手且全部成功：code888 0.4–0.8s、opencode 2.1–2.8s、dsh 2.9–5.5s、grok 10.9–11.5s、codex 11.2–12.3s。
+- `make check-same-input` 扩展到 12 项，新增 grok 必须成功且 code888 更快的断言。
+
 ## 2026-12-19 — 明确 provider 端点的两个环境变量入口（R95）
 
 - 契约新增 §R95：`CODE888_PROVIDER__BASE_URL` 属于 config 层链的 env overlay（覆盖文件值）；`CODE888_OPENAI_BASE_URL` 属于装配注入（被 `provider.base_url` 覆盖）。两者层级不同、都保留。

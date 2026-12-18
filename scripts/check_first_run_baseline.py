@@ -86,7 +86,8 @@ def product_specs(bin_path):
             "pre": [],
         },
         "grok": {
-            "cmd": lambda home, cwd: ["grok", "-p", PROMPT],
+            # R96：`--model mock` 匹配 config.toml 里的 `[model.mock]`。
+            "cmd": lambda home, cwd: ["grok", "--model", "mock", "-p", PROMPT],
             "env": lambda home: {},
             "pre": [],
         },
@@ -145,11 +146,24 @@ def configure_rival_for_mock(name, home, port):
         # （POST /v1/messages），端点由 DEEPSEEK_BASE_URL 指定。
         # headless profile 是它的非交互入口（实读 --help + 实测）。
         return True
+    if name == "grok":
+        # R96：grok 的**无浏览器**路径——`[model.<name>] api_key` 是最高优先级
+        # （文档 Auth Precedence 第 1 条），配合同一段里的 `base_url` 指向本地端点。
+        # 实测：无需任何登录，直接发出 chat/completions 并拿到回复。
+        # 注意 `grok --model <name>` 必须显式指定，否则它仍走默认模型。
+        d = os.path.join(home, ".grok")
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        with open(os.path.join(d, "config.toml"), "w", encoding="utf-8") as f:
+            f.write('[model.mock]\n'
+                    'model = "local-test-model"\n'
+                    'base_url = "http://127.0.0.1:%d/v1"\n'
+                    'name = "mock"\n'
+                    'api_key = "sk-mock-injected"\n'
+                    'context_window = 128000\n' % port)
+        return True
     if name == "code888":
         # code888 用环境变量（与它的 openai_compat 语义一致）。
         return True
-    # opencode / dsh / grok：本轮还没有验证过的「指向本地端点」配置法。
-    # **不猜**——猜出来的配置会让对比看起来成立而实际不是同一输入。
     return False
 
 
@@ -414,7 +428,7 @@ def measure(name, spec, bin_path, timeout, mode="zero-config", fake_dir=None,
                     "http://127.0.0.1:%d/v1" % MOCK_PORT)
             else:
                 extra.update(CRED.get(name, {}))
-                if name in ("codex", "opencode", "dsh"):
+                if name in ("codex", "opencode", "dsh", "grok"):
                     configure_rival_for_mock(name, home, MOCK_PORT)
                 if name == "dsh":
                     extra["DEEPSEEK_BASE_URL"] = (
