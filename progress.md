@@ -20978,3 +20978,18 @@
 - 曾被 core 并发编辑挡住 3 次（`core inputs changed during compilation`），
   等其稳定后重试，**全部跑通**：`test-runtime` 19/0/0、`test-provider` 5/0/0、
   `test-tools` 424/0/0、`check-model-forward` 2/2、`check-repo-retrieval` 5/5。
+
+## R114 — 加固后的模糊题与多跳题：五家仍全对
+
+- 时间：2026-12-19 00:05 至 01:40（+0800）。
+- 目标：把 R113 的检索维度推到「模糊描述」与「多跳」，并用负控加固。
+- **加固手法**：拷 `src/`，`ToolGrep`→`Zq9ProbeEmit`、`WalkDir`→`Wq4ProbeDescend`、
+  `kSearchMaxFiles=2000`→`qMaxFilesProbe=777`、截断文案→`scan-budget-probe-hit`；
+  实测**旧名零残留**，题面不含新名字面量。
+- **结果**：q1（模糊）与 q2（多跳）**五家全对** → 这一维记为**速度**。
+- **负控**：问不存在的机制时，codex 曾列 70 个文件，grok 报
+  `code888.tools.truncate.pas`（真实存在但 `grep -c socket`=0）。
+  证明「答对文件名 ≠ 读过文件」，加固是必要的。
+- **判据两次假阴性**（都是我写严了）：`must_not` 误伤 `TOOL_GREP`、
+  q2 多要了常量值。已改成与题面一致并配反例验证。
+- 新增 `probes/retrieval_hard_shielded.py`（探针，不进 Makefile）。
