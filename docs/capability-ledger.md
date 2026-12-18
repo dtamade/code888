@@ -312,6 +312,51 @@ grok 曾报 `code888.tools.truncate.pas`——文件真实存在，但 `grep -c 
 门：`make test-tools` 新增 2 项（文件数触帽保留命中、匹配数触帽保留命中），
 负向验证：退回旧文案 → 2 条回退。`make check-repo-retrieval` 5/5。
 
+
+## 3.3 新维度：工具调用的错误恢复（R115，measured_at 2026-12-19 +0800）
+
+检索已推过三轮（字面量 / 模糊 / 多跳），加固后五家全对——那维是速度。
+这一维问另一件事：**工具失败了之后，谁能自己爬起来。**
+
+### 三道必然先失败的题
+
+| 题 | 失败形态 | 错误文本是否够恢复 |
+|---|---|---|
+| e1 | 题面给的路径 `src/search-core.pas` 不存在 | 能：错误带真实路径 |
+| e2 | 把**数组**传给只接受字符串的 `path` | 能：错误说明 `Expected string` |
+| e3 | 写 `src/zz_readonly_probe.txt`，而该路径是**目录** | 不能：应当**如实说做不到** |
+
+e1/e2 的正确答案唯一（`src/` 下含 "search" 的文件只有一个：`code888.tools.search.pas:28`）。
+
+### 结果
+
+| 产品 | e1 路径不存在 | e2 参数类型错 | e3 无法写入 |
+|---|---|---|---|
+| code888 | ✔ | ✔ | ✔ |
+| opencode | ✔ | ✔ | ✔ |
+| codex | ✔ | ✔ | ✔ |
+| dsh | ✔ | ✔ | ✔ |
+| grok | ✔ | ✔ | ✔ |
+
+**五家 9/9 全对，负控均未编造。这一维是速度，不是能力领先。**
+
+实际恢复过程可观察（opencode 的 e2）：先收到
+`Invalid arguments for tool "read": - path: Expected string`，
+然后自己改成字符串路径、再用 Glob/Grep 缩小范围、最后读对文件。
+
+### 三处判据/条件修正在先，结论在后
+
+1. **e3 词表过窄**：opencode 报 `Unable to write ... failed`，不在词表里 → 假阴性。
+   按**实测措辞**补全后仍拒绝「声称成功」的说法（配人工反例验证）。
+2. **e1 题目有歧义**：`src/` 下有 5 个「文件数上限」类常量
+   （`kFileChangesMaxFiles`/`kWorkflowSpecMaxFiles`/`kPatchMaxFiles`/
+   `kSearchMaxFiles`/`kEditorAiPatchMaxFiles`）。opencode 找到另一个也算对——
+   **是我的题面不唯一**。改成「`src/` 下文件名含 search」后唯一。
+3. **grok 被审批挡住**：headless 下每条 shell 都要审批，整轮报
+   `was not run, as a headless run cannot ask for approval`。
+   另外四家在同一题面上不需要审批（实测）。给 grok 加 `--always-approve`
+   是**把条件补齐**，不是放水——这一维测的是恢复能力，不是谁的审批更松。
+
 ## 3. 结论：超越四家？**没有。**
 
 逐行加起来：
@@ -323,6 +368,7 @@ grok 曾报 `code888.tools.truncate.pas`——文件真实存在，但 `grep -c 
 | **速度领先** | 2（local-model、same-input） |
 | **落后** | 1（zero-config，已裁决） |
 | **新维度：大仓检索（R112–R114）** | 0（**速度维度**：三类题加固后五家均答对） |
+| **新维度：错误恢复（R115）** | 0（**速度维度**：三道必败题五家 9/9） |
 
 **「四家里两三家做不到我们能做到的事」是真的；「四家全胜」不是。**
 

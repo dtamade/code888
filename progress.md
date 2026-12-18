@@ -20995,3 +20995,13 @@
 - 新增 `probes/retrieval_hard_shielded.py`（探针，不进 Makefile）。
 - 验证：`test-runtime` 19/0/0（首跑被 core 并发编辑挡住，重试通过）、
   `test-provider` 5/0/0、`check-model-forward` 2/2、`check-repo-retrieval` 5/5、docs PASS。
+
+## R115 — 新维度：工具调用的错误恢复（五家 9/9，速度）
+
+- 时间：2026-12-19 01:50 至 03:30（+0800）。
+- 三道必败题：e1 路径不存在、e2 参数类型错、e3 写入位置是目录（只能如实说做不到）。
+- **结果**：五家 e1/e2/e3 全对（9/9），负控均未编造 → **速度，不是能力领先**。
+- **三处修正先于结论**：e3 词表缺 `Unable to write`、e1 题面有 5 个歧义常量、
+  grok 被 headless 审批挡住（补 `--always-approve` 与其他家对齐条件）。
+- 新增 `probes/retrieval_recovery.py`（探针，不进 Makefile）。
+- 判据用人工反例验证：声称成功 → WRONG，如实报错 → RIGHT。

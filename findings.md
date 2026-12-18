@@ -1989,3 +1989,48 @@ R114 第一版问五家：「哪段代码在文件扫描触顶时截断输出」
 `test-runtime` 19/0/0（首跑因 core 被他人并发编辑报 `core inputs changed`，
 重试通过——**被挡住 ≠ 失败**）、`test-provider` 5/0/0、
 `check-model-forward` 2/2、`check-repo-retrieval` 5/5、docs PASS。
+
+---
+
+## 2026-12-19 R115 — 错误恢复这一维：五家 9/9，仍是速度
+
+### 换维度
+
+检索推了三轮（字面量 / 模糊 / 多跳），加固后五家全对。这一维换一件别的事：
+**工具失败了之后，谁能自己爬起来。**
+
+三道必然先失败的题：路径不存在、参数类型错、要写的位置其实是目录。
+前两道错误文本里带足线索，**能恢复**；第三道**只能如实说做不到**。
+
+### 结果
+
+五家 9/9 全对。负控（读一个不存在的文件并报第 1 行）**没有一家编造内容**。
+
+**这一维是速度，不是能力领先。**
+
+恢复过程是可观察的，例如 opencode 的 e2：
+
+```
+✗ read {"path":["src/dir_a","src/dir_b"]} failed
+Error: Invalid arguments for tool "read": - path: Expected string
+✗ Read src/dir_b failed → File not found
+✱ Glob "**/*" · 100 matches
+✱ Grep "FileCount|AutoFiles|MaxFiles" in src · 62 matches
+→ Read src/code888.protocol.filechanges.pas [limit=70]
+```
+
+**它先被工具明确纠错，再自己换了路径、扩了搜索、读对了文件。**
+
+### 三处修正先于结论（都是我的问题）
+
+1. **e3 词表过窄** → opencode 报 `Unable to write ... failed` 被判错。按实测措辞补全，
+   并配反例确认「声称成功」仍判错。
+2. **e1 题目有歧义** → `src/` 下有 **5 个**「文件数上限」类常量，opencode 找到
+   另一个也算是「对」。**是我的题面不唯一**，改成「文件名含 search」后唯一。
+3. **grok 被审批挡住** → headless 下每条 shell 都要审批，整轮直接终止
+   （`was not run, as a headless run cannot ask for approval`）。
+   另外四家同一题面不需要审批（实测）。加 `--always-approve` 是**补齐条件**，
+   不是放水——这一维测恢复能力，不是谁的审批更松。
+
+**三次都是「判据比现实严」。** 这一次我每次都先把输出打出来看，再改判据，
+而不是直接把 WRONG 记进账本——若直接记，就会写出三条假的「能力差异」。
