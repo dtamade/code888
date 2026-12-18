@@ -439,9 +439,34 @@ begin
 end;
 
 function ConfiguredProviderName: string;
+  { R94：密钥环查询会起子进程（Linux 上是 secret-tool），而**失败**的那几家
+    要等一次超时才轮到下一家。实测：只给了 CODE888_OPENAI_API_KEY 时，
+    前三家 anthropic/gemini/grok 都要先查一遍 keyring，analyze 因此多花
+    1–2 秒（1.4–2.0s vs 8ms）。
+
+    修法：**先扫全部环境变量**（纯内存、零成本），一家都没配时才回退到
+    keyring 探测。语义不变——env 本来就优先于存储凭据。 }
 begin
   if GForcedProviderName <> '' then
     Exit(GForcedProviderName);
+
+  { 第一遍：只看环境变量与其注入值（纯内存、零子进程），保持既有优先级
+    anthropic > gemini > grok > openai（契约 P6 T-P6，不可改序）。 }
+  if GetEnv('CODE888_CLAUDE_API_KEY') <> '' then
+    Exit('anthropic');
+  if GetEnv('CODE888_GEMINI_API_KEY') <> '' then
+    Exit('gemini');
+  if GetEnv('CODE888_GROK_API_KEY') <> '' then
+    Exit('grok');
+  if (GInjected and (GInjectAPIKey <> '')) or
+    (GetEnv('CODE888_OPENAI_API_KEY') <> '') then
+  begin
+    if LowerCase(GetEnv('CODE888_PROVIDER')) = 'openai_responses' then
+      Exit('openai_responses');
+    Exit('openai_compat');
+  end;
+
+  { 第二遍：环境变量全空，才按同一顺序去问存储（可能起子进程）。 }
   if ConfigEnv('CODE888_CLAUDE_API_KEY') <> '' then
     Exit('anthropic');
   if ConfigEnv('CODE888_GEMINI_API_KEY') <> '' then

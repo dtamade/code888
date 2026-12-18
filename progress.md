@@ -20462,3 +20462,34 @@
   入口身份」，**不是**逐家 profile 出来的因果链。后者需要工具，本环境没有。
 - 验证：`check-mechanism` 6/6、`check-latency-attribution` 10/10、
   `test-runtime` 19/0/0、`test-provider` 5/0/0。
+
+## R94 — 628 页错误拆解；修掉 keyring 重复探测；一个配置优先级发现
+
+- 时间：2026-12-19 16:35 至 19:00（+0800）。
+- 目标（ROADMAP 下一刀）：用 `LD_DEBUG=statistics` 拆 628 页错误，削减可优化项。
+- **拆解结果**：
+  - glibc 动态链接总计 **70,091 cycles（约 23ms）**，其中 relocation 2.6%、加载对象 24.2%；
+  - `--version` 599 页错误、`help` 601、`doctor` 626、`analyze` 703。
+    **628 里约 95% 是程序加载本身**，code888 自身初始化只多 27 页。
+  - 所以「削减页错误」的空间很小——**这部分不是可优化项**。
+- **真正的浪费在别处**：`analyze` 只用一个 provider，却要查 **6 次** keyring
+  （anthropic/gemini/grok 各一次，最后才轮到自己）。每次约 21ms 起子进程，
+  失败的那几家还要等超时。
+- **修复**：`ConfiguredProviderName` 改为**两遍扫描**——先扫全部环境变量（纯内存），
+  都没配才回退到存储探测。语义不变（env 本就优先于存储）。
+  **实测：with-key 场景 6 次 → 0 次；零配置场景仍探测（2 次，行为保持）。**
+- **过程中犯的一个错**：第一版把 openai 提到了最前面，破坏了既有优先级契约
+  （anthropic > gemini > grok > openai）。`test-provider` 立刻报 2 条红，已修正为
+  「顺序不变，只分两遍」。
+- **一个真实的配置优先级发现**：本轮排查中 `analyze` 一直打到 `hy4free` 模型，
+  原因是**用户级 `~/.code888/config.toml` 的 `provider.base_url`/`model` 覆盖了
+  环境变量**。这与我的假设（env 优先）相反。用隔离 HOME 后恢复正常（190–220ms，
+  与 R92 的 0.194s 吻合）。**这条不擅自改**——优先级契约需要单独裁决。
+- 另：中途我给 `TSecrets.KeyringAvailable` 加缓存时引入了**自死锁**
+  （持锁调用 `StoreOrFallback`，后者又取同一把锁），进程卡死到被 SIGKILL。
+  后确认 core 的 `Available` 只判 `FTool <> ''`、不起子进程，**缓存本身无必要**，
+  已整体回退。
+- 新增 `make check-keyring-cost`（**3 项**）：env 凭据 → 0 次 keyring；无 env →
+  仍探测。判别力已验证（none 8 次 / openai 0 次）。
+- 验证：`check-keyring-cost` 3/3、`check-mechanism` 6/6、`check-latency-attribution` 10/10、
+  `test-runtime` 19/0/0、`test-provider` **252/0/0**、`check-modules` PASS。

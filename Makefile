@@ -1327,6 +1327,9 @@ check-first-run-baseline: code888
 check-local-model: code888
 	python3 scripts/check_local_model.py $(BIN_DIR)/code888
 
+check-keyring-cost: code888
+	python3 scripts/check_keyring_cost.py $(BIN_DIR)/code888
+
 check-mechanism: code888
 	python3 scripts/check_mechanism.py $(BIN_DIR)/code888
 

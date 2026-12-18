@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-19 — 环境变量凭据不再触发重复 keyring 探测（R94）
+
+- `ConfiguredProviderName` 改为两遍扫描：先查全部环境变量（纯内存），均未配置时才回退到存储探测。既有优先级顺序与语义保持不变。
+- 实测：提供 `CODE888_OPENAI_API_KEY` 时，密钥环子进程调用由 6 次降为 0 次；未提供任何环境变量时行为不变。
+- 新增 `make check-keyring-cost`（3 项）锁定该行为。另经 `LD_DEBUG=statistics` 确认启动页错误中约 95% 来自程序加载本身，属不可优化部分。
+
 ## 2026-12-19 — 启动期工作量机制（R93）
 
 - 新增 `make check-mechanism`（6 项）：用内核记账（页错误数、CPU ticks）量化四家的启动成本，并读取可执行文件头判定入口类型。

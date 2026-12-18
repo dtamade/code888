@@ -40,6 +40,12 @@ type
     FHome: string;
     FStore: ISecretStore;
     FStoreProbed: Boolean;
+    { R94：keyring 可用性探测会**起子进程**（Linux 是 secret-tool），一次
+      `auth status` 实测会起 6 次、doctor 8 次，每次约 21ms —— 合计 126/168ms，
+      正是 `--local-sources` 与 `--same-input` 里 to-request 段的主要成本。
+      可用性在本进程内不会变，缓存一次即可。 }
+    FAvailableProbed: Boolean;
+    FAvailable: Boolean;
     FMutex: nextpas.core.sync.IMutex;
     function StoreOrFallback: ISecretStore;
     function Dir: string;
