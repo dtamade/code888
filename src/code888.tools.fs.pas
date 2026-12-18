@@ -354,6 +354,7 @@ var
   RelPath, FullPath, Content: string;
   LSize: Int64;
   LOffset, LLimit: Int64;
+  LinesShown, Total: Integer;
   ParamErr: string;
   Page: string;
   TotalLines, FirstLine, LastLine: Int64;
@@ -459,8 +460,27 @@ begin
       Content := ReadFileText(FullPath)
     else
     begin
-      Content := ReadFileHead(FullPath, SizeUInt(MAX_TOOL_OUTPUT_BYTES - kReadHeadReserve));
-      Content := Content + #10 + TruncationMarker(LSize - Length(Content));
+      { R118：默认读（无 offset/limit）遇到超大文件时，**必须告诉模型怎么接着读**。
+
+        实测：6648 行 / 240 KB 的文件，这里只回前 64 KiB 加一句
+        `...[truncated: N more bytes]`——没有行号、没有 offset 提示。
+        而分页路径（带 offset/limit）是有
+        `Use offset=<N> to continue` 的。同一个工具两条路径，一条可续、一条不可续。
+
+        后果不是"少看几行"：模型不知道还能读，会以为接口到此为止，
+        或者换个 pattern 反复筛——两种都比直接续读慢得多。
+
+        修法：默认路径也走一次行统计，给出续读位置与总行数。 }
+      { R118：正文留 320 字节给下方提示串，避免它把总长顶过
+        MAX_TOOL_OUTPUT_BYTES、再被 TruncateToolResult 二次截断
+        （实测会叠出 `...more bytes` 这层无用噪声）。 }
+      Content := ReadFileHead(FullPath,
+        SizeUInt(MAX_TOOL_OUTPUT_BYTES - 320));
+      LinesShown := CountLines(Content);
+      Total := CountLines(ReadFileText(FullPath));
+      Content := Content + #10 + '...(Lines 1-' + IntToStr(LinesShown) +
+        ' of ' + IntToStr(Total) + '. Use offset=' + IntToStr(LinesShown + 1) +
+        ' to continue.)';
     end;
     if Pos(#0, Content) > 0 then
     begin

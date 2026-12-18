@@ -383,9 +383,12 @@ begin
     Ok := ToolReadFile(Ctx, Input, Res);
     CheckTrue(Ok, 'large read ok');
     CheckTrue(Res.Ok, 'result ok');
-    CheckTrue(Pos('...[truncated: ' +
-      IntToStr(kBigSize - (MAX_TOOL_OUTPUT_BYTES - 64)) + ' more bytes]',
-      Res.Text) > 0, 'exact marker');
+    { R118：超大文件的默认读不再只回「N more bytes」，而是给**可继续读的位置**。
+      原先的 marker 只说少了多少字节，模型据此无法接着读（分页路径反而有
+      `Use offset=N`）。这里断言新契约的三要素都在。 }
+    CheckTrue(Pos('Use offset=', Res.Text) > 0,
+      'tells how to continue reading');
+    CheckTrue(Pos('Lines 1-', Res.Text) > 0, 'says which lines were shown');
     CheckTrue(Length(Res.Text) <= MAX_TOOL_OUTPUT_BYTES, 'within cap');
     CheckTrue(Pos('a', Res.Text) = 1, 'head content');
   finally
@@ -424,7 +427,10 @@ begin
     Input := Doc.Root;
     Ok := ToolReadFile(Ctx, Input, Res);
     CheckTrue(Ok and Res.Ok, 'over cap ok');
-    CheckTrue(Pos('...[truncated: 65 more bytes]', Res.Text) > 0, 'over cap marker');
+    CheckTrue(Pos('Use offset=', Res.Text) > 0,
+      'over cap: tells how to continue');
+    CheckTrue(Pos('Lines 1-', Res.Text) > 0,
+      'over cap: says which lines were shown');
   finally
     CleanupTmpDir(TmpDir);
   end;

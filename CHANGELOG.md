@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-19 — 修大文件默认读不可续（R118）
+
+- `ReadFile` 在无 `offset`/`limit` 且文件超 64 KiB 时，现返回 `Lines 1-N of M. Use offset=N+1 to continue.`，与分页路径的续读提示同口径；此前只有 `N more bytes`，模型无法接着读。
+- 提示串预留 320 字节，避免被二次截断叠出无用标记。
+- 新增 `probes/truncation_matrix.py`；`test-tools` 424/0/0（B12 两条断言同步）。
+
 ## 2026-12-19 — 压缩摘要改用 user 角色放末尾（R117）
 
 - 抓包确认根因：core 编码器的 system「单条首发」使挪到末尾的 system 指令仍被提到索引 0，模型因此续写对话而非产出摘要。

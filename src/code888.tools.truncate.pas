@@ -12,6 +12,9 @@ uses
 
 procedure TruncateToolResult(var AResult: TToolResult);
 function TruncationMarker(const AOmitted: Integer): string;
+{ R118：POSIX 行数（'\n' 计数 + 末尾无换行补一）。导出给 ReadFile 的默认路径
+  报「已显示到第几行 / 共几行」，与分页路径的续读提示同一口径。 }
+function CountLines(const S: string): Integer;
 
 { T4 换行单源（thin re-export：本单元零实现，全部委托 `shared.text`；
   normalize/convert 方向再由 `shared.text` 转发 core `text.newlines`）。

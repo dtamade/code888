@@ -32,8 +32,10 @@ import threading
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-UPSTREAM = "http://127.0.0.1:11434"
-MODEL = "qwen2.5:0.5b"
+# R118：允许环境覆盖，否则只能对接本机 ollama 的固定模型。
+# 这样同一个转接层也能把 dsh/codex 接到记录代理或其它兼容端点。
+UPSTREAM = os.environ.get("ADAPTER_UPSTREAM", "http://127.0.0.1:11434")
+MODEL = os.environ.get("ADAPTER_MODEL", "qwen2.5:0.5b")
 
 
 def call_chat(messages):
