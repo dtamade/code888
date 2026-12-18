@@ -20635,3 +20635,34 @@
   code888 零出站；两者的耗时分别报告（磁盘 vs tmpfs）。
 - 验证：`check-zero-config-tradeoff` 5/5、`check-dsh-attribution` 6/6、
   `test-runtime` 19/0/0、`test-provider` 5/0/0。
+
+## R100 — 零配置档裁决：不存在零配置本地来源，写进契约并停止计为待改进
+
+- 时间：2026-12-20 05:05 至 06:30（+0800）。
+- 目标（ROADMAP 下一刀）：查全新机器上是否存在任何零配置可用的合法本地来源；
+  没有就写成契约并停止计数。
+- **现场核查结果（本机）**：
+
+  | 探查点 | 结果 |
+  |---|---|
+  | `~/.cache/{huggingface,lm-studio,llama.cpp,gpt4all,vllm}` | 全不存在 |
+  | `~/.lmstudio` / `~/.ollama/models` | 不存在（只有 `cache/model-recommendations.json`） |
+  | 系统包管理器中的 ollama/llama 模型包 | 无 |
+  | 本机推理服务（llama-server/vllm/lms/koboldcpp/localai） | 无 |
+  | 全盘 >100MB 的 `.gguf`/`.safetensors` | **无**（最大 11MB，是词表文件） |
+
+  **结论：不存在。模型权重必须由用户主动获取。**
+- **产出 `docs/zero-config-decision.md`**：把裁决固定下来——不做内置免费档，
+  理由是①免费档在远端（R99 实测 4 个外网连接，与「数据不出机」冲突）、
+  ②额度会耗尽（R85 实测 opencode 出现过 `Free usage limit reached`）、
+  ③「零配置出结果」已在四种情境下被满足（R90）。并附「不再做的探索」证据表
+  与「若将来要改必须先改契约」的约束。
+- **新增 `make check-zero-config-contract`（11 项）**：
+  - 现场核查空机器确实无本地来源（若某天变了，本门失败并提醒重审契约）；
+  - 空机器 → `blocked` + 三条可执行路径，干净停止不崩；
+  - **同一个二进制**在有凭据时首轮直达厂商 → 证明 `blocked` 是机器的状态，
+    不是产品缺陷。
+- 负向验证：改坏一条断言 → 2 条回退。
+- 验证：`check-zero-config-contract` 11/11、`check-zero-config-guide` 12/12、
+  `test-runtime` 19/0/0、`test-provider` 5/0/0。
+- **ROADMAP 处理**：零配置档从「待改进项」移出，改为「已裁决的定位」。

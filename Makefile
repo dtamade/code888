@@ -1333,6 +1333,9 @@ check-provider-precedence: code888
 check-keyring-cost: code888
 	python3 scripts/check_keyring_cost.py $(BIN_DIR)/code888
 
+check-zero-config-contract: code888
+	python3 scripts/check_zero_config_contract.py $(BIN_DIR)/code888
+
 check-zero-config-tradeoff: code888
 	python3 scripts/check_zero_config_tradeoff.py $(BIN_DIR)/code888
 
