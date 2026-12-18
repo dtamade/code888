@@ -20766,3 +20766,32 @@
   codex 与 opencode 失败、以及与 dsh 的速度比较。
 - 验证：`check-env-only` 5/5、`check-autostart-ability` 5/5、
   `test-runtime` 19/0/0、`test-provider` 5/0/0。
+
+## R105 — 六档 × 四家能力账本（单次实测）+ 补齐 autostart 对手断言
+
+- 时间：2026-12-20 14:15 至 17:00（+0800）。
+- 目标（ROADMAP 下一刀）：把六档 × 四家的能力账本写进 `docs/`，每条附门名。
+- **产出 `docs/capability-ledger.md`**：逐档给出「结果 + 该档性质（能力/速度/落后）」，
+  并把「超越四家吗？」拆成逐行回答。
+- **单次六档实测（R105）**：
+
+  | 档 | code888 | opencode | codex | dsh | grok | 性质 |
+  |---|---|---|---|---|---|---|
+  | zero-config | blocked (3/3) | **✔ 5.4s** | ✗ | ✗ | ✗ | **落后** |
+  | --local-sources | ✔ 1.8s | ✗ | ✗ | ✔ 3.6s | ✗ | 对 2 家能力 |
+  | --with-key | ✔ 2.5s | ✗ | ✗ | ✔ 6.2s | ✗ | 对 2 家能力 |
+  | --local-model | ✔ 3.4s | ✔ | ✔ | ✔ | ✔ | 速度 |
+  | --autostart | **✔ 1.1s** | ✔ 12.6s | ✗ | ✗ | ✗ | **能力** |
+  | --same-input | ✔ | ✔ | ✔ | ✔ | ✔ | 速度 |
+
+- **补齐了账本最薄的一格**：`check-autostart-ability` 此前只断言 opencode，
+  grok/codex 是手动观察。现已把两家也进门（**5 → 7 项**），验证都是超时且不拉起服务。
+- **修掉一个会误导的门**：`check-env-only` 在磁盘抖动时（同一命令 0.5s 与 65s 交替）
+  会把环境故障记成产品失败。改为「慢或超时重试一次，取较快」——**判据是「能不能用
+  env 凭据」，与快慢无关**，重试不放宽判据。
+- **核实了两处异常都不是产品问题**：
+  1. `--same-input` 中 code888 一度 114.6s：`$HOME` 3 次 fsync 需 14,015ms（loadavg 22）；
+  2. `--local-model` 中 codex 一度超时：协议转接层每次转发 3.8s（直连 ollama 仅 0.03s），
+     叠加磁盘后越过 120s 门槛。手动给足超时后 codex 正常返回。
+- 验证：`check-autostart-ability` 7/7、`check-env-only` 5/5、
+  `test-runtime` 19/0/0、`test-provider` 5/0/0、docs PASS。

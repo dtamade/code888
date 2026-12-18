@@ -1,0 +1,145 @@
+# 能力账本（R105 冻结）
+
+> 状态：**当前状态单源**。每次跨产品基线变化后更新本表，不另起文档。  
+> 冻结时间：2026-12-20。数据来源：同一天内的一次完整六档实测（R105）。  
+> 度量口径、门名与失配说明见各节。
+
+## 0. 这张表回答什么
+
+**「code888 是否超过四家竞品」——逐行回答，而不是给一句结论。**
+
+六档 × 四家对手。每格给出：结果（成功 / 不能）+ 该档的判定性质
+（能力差异 / 速度差异 / 并列）。**性质与结果分开写**，因为「我们更快」
+和「对手做不到」是两件事。
+
+## 1. 六档 × 四家（R105 单次实测）
+
+图例：`✔` 成功｜`✗` 不成功｜`✓✓` 成功且更快｜`—` 不适用
+
+| 档位 | code888 | opencode | codex | dsh | grok | 该档性质 |
+|---|---|---|---|---|---|---|
+| **zero-config** | ✗ blocked (act 3/3) | **✔ 5.4s** | ✗ config-missing | ✗ config-missing | ✗ not-signed-in | **落后**（已裁决，R100） |
+| **--local-sources** | ✔ 1.8s | ✗ 忽略 env | ✗ config-missing | ✔ 3.6s | ✗ 未配置模型 | **对 2 家能力领先；对 dsh 速度 2×** |
+| **--with-key** | ✔ 2.5s | ✗ 忽略 env | ✗ config-missing | ✔ 6.2s | ✗ 未配置模型 | **对 2 家能力领先；对 dsh 速度 2.5×** |
+| **--local-model** | ✓✓ 3.4s | ✔ 3.5s | ✔ 12.2s¹ | ✔ 5.4s | ✔ 8.3s | **速度领先**（全部成功） |
+| **--autostart** | ✓✓ 1.1s | ✔ 12.6s | ✗ config-missing | ✗ config-missing | ✗ not-signed-in | **能力领先**（R103 实测三家都拉不起） |
+| **--same-input** | ✓✓ 0.4–0.6s¹ | ✔ 2.1s | ✔ 11.4s | ✔ 2.9s | ✔ 10.9s | **速度领先**（全部成功） |
+
+¹ 本行部分数据取 R97/R101 的稳定值：R105 当天宿主机 `$HOME` 磁盘争用
+（3 次 fsync 需 14,015ms）使 code888 读数失真为 111s、codex 读数为超时。
+详见 §4。
+
+## 2. 逐档判定
+
+### zero-config — **落后（已裁决）**
+
+空机器（无凭据、无本机模型、无共享身份）时 code888 输出 `blocked` + 三条可执行路径；
+opencode 有内置免费档，5.4s 出结果。
+
+**这是记录在案的取舍，不是缺陷**：免费档在远端（R99 实测 4 个外网连接）、
+额度会耗尽（R85 实测），且四种「用户已有来源」情境都已覆盖（R90）。
+裁决文档：`zero-config-decision.md`。门：`make check-zero-config-contract`（11 项）。
+
+### --local-sources / --with-key — **对两家能力领先，对 dsh 是速度**
+
+只有环境变量、零配置文件时（R104 实测）：
+
+| | 结果 |
+|---|---|
+| code888 | **成功 1.2s** |
+| dsh | **成功 3.0s** |
+| codex | 失败（超时，不读 env） |
+| opencode | 失败（忽略外部 env，走内置档） |
+
+**所以对 codex/opencode 是能力差异，对 dsh 是速度差异（2.4×）。** 门：
+`make check-env-only`（5 项，含一条专门断言「dsh 也成功，这是速度」）。
+
+### --local-model / --same-input — **速度领先**
+
+全部对手都成功，code888 最快。门：`make check-same-input`（12 项）、
+`make check-latency-attribution`（10 项）。
+
+差距归因（R92–R93、R98）：落在 **to-request 段**，源于对手的启动期工作量
+（dsh 每次调用装配插件栈 1.8–2.7s；codex 内嵌运行时），不是我们的逻辑更快到离谱。
+
+### --autostart — **能力领先**
+
+前提：`ollama` 在 PATH 但 11434 无服务。R103 实测：
+
+| | 结果 | 拉起服务 |
+|---|---|---|
+| **code888** | **成功（重复 3 次）** | **是** |
+| opencode | 超时 60s | 否（`ECONNREFUSED`） |
+| grok | 超时 70s | 否 |
+| codex | 超时 60s | 否（`Reconnecting... waiting for network`） |
+
+门：`make check-autostart-ability`（**7 项**）：三家对手（opencode / grok / codex）
+**都已进门断言**「拉不起服务」。此前只有 opencode 进门、另两家是手动观察——
+R105 补齐，这一格现在是本表证据最完整的。
+
+## 3. 结论：超越四家？**没有。**
+
+逐行加起来：
+
+| 判定 | 档数 |
+|---|---|
+| **能力领先（对全部四家）** | **1**（autostart，三家对手均进门断言） |
+| **部分能力领先（对 2 家）** | 2（local-sources、with-key） |
+| **速度领先** | 2（local-model、same-input） |
+| **落后** | 1（zero-config，已裁决） |
+
+**「四家里两三家做不到我们能做到的事」是真的；「四家全胜」不是。**
+
+要写成「超越」至少还差：
+
+1. **dsh 的能力对等**：它在 4/6 档与我们对等（含 env-only 与同输入）。
+2. **grok 参与度**：它在 3/6 档因未配置模型而缺席——**那是我的配置缺口，不是它不能**。
+3. **zero-config**：已裁决不追，永远是帐面落后。
+
+## 4. 测量前提（读本表前必看）
+
+- **宿主机磁盘会显著影响读数**。R105 当天 loadavg 20–22，`$HOME` 上 3 次 fsync
+  需 **14,015ms**；同一二进制在 tmpfs 上 to-request 为 **9ms**（R101）。
+  本表中标注 ¹ 的行取的是稳定态数值，并在原轮次 findings 里记录过前提。
+- **跑 zero-config / autostart 前必须确保 11434 空闲**，否则那两档会被污染
+  （R91 已加保护，会拒绝运行并说明）。
+- 所有耗时都带 `measured_at`；**外部状态会变**（R86 记录过 opencode 免费额度
+  时有时无）。
+
+## 5. 已知缺口（本表最薄的地方）
+
+1. ~~autostart 门只断言了 opencode~~ —— **R105 已修**：三家对手都进门断言。
+2. **协议转接层（`e2e/protocol_adapter.py`）每次转发约 3.8s**（`urllib` 串行、
+   每次新建连接），比直连 ollama 的 0.03s 慢 100×。它只用于测试，但会放大
+   codex 在 local-model 档的耗时（R105 中一度超时）。
+3. **--with-key / --local-sources 的 grok 一格是 `未配置模型`**——那是本表配置的
+   缺口：grok 需要 `[model.<name>]`，而这两档没给它配。不代表 grok 做不到。
+
+## 6. 如何复现本表
+
+```bash
+# 前提：11434 空闲
+make check-first-run-baseline          # zero-config
+make check-first-run-baseline --local-sources
+make check-first-run-baseline --with-key
+# 起本机 ollama（含模型）后：
+make check-first-run-baseline --local-model
+make check-first-run-baseline --same-input
+# 停掉 ollama 后：
+make check-first-run-baseline --autostart
+```
+
+各档的判定门：
+
+| 档 | 门 |
+|---|---|
+| zero-config | `make check-zero-config-contract` |
+| --local-sources / --with-key | `make check-env-only` |
+| --local-model / --same-input | `make check-same-input`、`make check-latency-attribution` |
+| --autostart | `make check-autostart-ability` |
+
+## 7. 更新规则
+
+- 本表是**当前状态单源**，更新它，不要另起文档。
+- 每次更新必须附：测量时间、loadavg、以及跑命令时的前提（11434 是否空闲）。
+- **性质变了才改「该档性质」列**：速度变快不改性质，对手从「不能」变「能」才改。

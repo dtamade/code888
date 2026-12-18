@@ -126,6 +126,28 @@ def run_code888(path_dir, timeout=120):
         shutil.rmtree(work, ignore_errors=True)
 
 
+def _write_grok_cfg(home):
+    d = os.path.join(home, ".grok")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    with open(os.path.join(d, "config.toml"), "w", encoding="utf-8") as f:
+        f.write('[model.local]\nmodel = "qwen2.5:0.5b"\n'
+                'base_url = "http://127.0.0.1:%d/v1"\nname = "local"\n'
+                'api_key = "sk-x"\ncontext_window = 128000\n' % PORT)
+
+
+def _write_codex_cfg(home):
+    d = os.path.join(home, ".codex")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    with open(os.path.join(d, "config.toml"), "w", encoding="utf-8") as f:
+        f.write('model_provider = "o"\nmodel = "qwen2.5:0.5b"\n'
+                '[model_providers.o]\nname = "o"\n'
+                'base_url = "http://127.0.0.1:%d/v1"\nwire_api = "responses"\n'
+                % PORT)
+    import json as _j
+    with open(os.path.join(d, "auth.json"), "w", encoding="utf-8") as f:
+        _j.dump({"OPENAI_API_KEY": "sk-x"}, f)
+
+
 def run_opencode(path_dir, timeout=90):
     """对照：opencode 在同一前提下能否拉起 ollama。"""
     home = tempfile.mkdtemp(prefix="aso-")
@@ -204,6 +226,43 @@ def main():
             except subprocess.TimeoutExpired:
                 check(True, "opencode cannot substitute for it (it timed out "
                             "without starting the server)")
+        # ④ grok 与 codex 同样做不到（R103 是手动观察，这里补成断言）
+        for name, argv, env_extra in (
+            ("grok", ["grok", "--model", "local", "-p", PROMPT],
+             lambda home: _write_grok_cfg(home)),
+            ("codex", ["codex", "exec", "--skip-git-repo-check", PROMPT],
+             lambda home: _write_codex_cfg(home)),
+        ):
+            if shutil.which(name) is None:
+                continue
+            stop_ollama()
+            home = tempfile.mkdtemp(prefix="as-%s-" % name)
+            work = tempfile.mkdtemp(prefix="asw-%s-" % name)
+            try:
+                env_extra(home)
+                env = {k: v for k, v in os.environ.items()
+                       if not k.startswith("CODE888_")}
+                env["HOME"] = home
+                env["PATH"] = path_dir + ":" + env.get("PATH", "/usr/bin:/bin")
+                if name == "codex":
+                    env["CODEX_HOME"] = os.path.join(home, ".codex")
+                try:
+                    r = subprocess.run(argv, capture_output=True, text=True,
+                                       env=env, cwd=work, timeout=40,
+                                       stdin=subprocess.DEVNULL)
+                    out = ((r.stdout or "") + (r.stderr or "")).lower()
+                    ok = any(l.strip() == "pong" for l in out.splitlines()) \
+                        and "econnrefused" not in out
+                    check(not ok,
+                          f"{name} also cannot bring the server up on its own",
+                          out[-160:])
+                except subprocess.TimeoutExpired:
+                    check(True, f"{name} also cannot bring the server up on its "
+                                f"own (timed out without starting it)")
+            finally:
+                shutil.rmtree(home, ignore_errors=True)
+                shutil.rmtree(work, ignore_errors=True)
+
         if oc_failed:
             check(not port_open(),
                   "and nothing started a server as a side effect")

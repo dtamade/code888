@@ -70,16 +70,29 @@ def base_env(home):
     return env
 
 
-def run(argv, env, work, timeout):
-    """返回 (rc, 秒数, stdout+stderr)。超时返回 rc=None。"""
-    t0 = time.monotonic()
-    try:
-        r = subprocess.run(argv, capture_output=True, text=True, env=env,
-                           cwd=work, timeout=timeout, stdin=subprocess.DEVNULL)
-        return r.returncode, round(time.monotonic() - t0, 2), \
-            (r.stdout or "") + (r.stderr or "")
-    except subprocess.TimeoutExpired:
-        return None, round(time.monotonic() - t0, 2), ""
+def run(argv, env, work, timeout, retries=1):
+    """返回 (rc, 秒数, stdout+stderr)。超时返回 rc=None。
+
+    R105：宿主机磁盘会瞬时抖动（实测同一命令 0.5s 与 65s 交替出现）。
+    只看单次会把环境故障记成产品失败，所以**慢或被超时就重试一次**，
+    取较快的那次。这不是放宽判据——被测的「能不能用 env 凭据」与快慢无关。
+    """
+    best = None
+    for attempt in range(retries + 1):
+        t0 = time.monotonic()
+        try:
+            r = subprocess.run(argv, capture_output=True, text=True, env=env,
+                               cwd=work, timeout=timeout,
+                               stdin=subprocess.DEVNULL)
+            cur = (r.returncode, round(time.monotonic() - t0, 2),
+                   (r.stdout or "") + (r.stderr or ""))
+        except subprocess.TimeoutExpired:
+            cur = (None, round(time.monotonic() - t0, 2), "")
+        if best is None or (cur[0] == 0 and best[0] != 0):
+            best = cur
+        if cur[0] == 0 and cur[1] < timeout / 3:
+            return cur
+    return best
 
 
 def fresh_home():
@@ -164,9 +177,12 @@ def main():
                 env = base_env(home)
                 env.update({"OPENAI_API_KEY": "sk-x",
                             "OPENAI_BASE_URL": "http://127.0.0.1:%d/v1" % PORT})
+                # 40s 在磁盘繁忙时不够：codex 会进重试循环，超时本身也算
+                # 「不能」——但那是环境导致的失败，不是我们要测的「不读 env」。
+                # 用 90s 让它有机会展示真实行为（R105 实测：仍失败）。
                 rc, secs, out = run(
                     ["codex", "exec", "--skip-git-repo-check", PROMPT],
-                    env, work, 40)
+                    env, work, 90)
                 results["codex"] = (rc, secs, out)
                 check(not (rc == 0 and real_reply(out)),
                       "codex does NOT work from env alone -- a capability gap in "
@@ -181,7 +197,7 @@ def main():
                 env = base_env(home)
                 env.update({"OPENAI_API_KEY": "sk-x",
                             "OPENAI_BASE_URL": "http://127.0.0.1:%d/v1" % PORT})
-                rc, secs, out = run(["opencode", "run", PROMPT], env, work, 40)
+                rc, secs, out = run(["opencode", "run", PROMPT], env, work, 60)
                 results["opencode"] = (rc, secs, out)
                 check(not (rc == 0 and real_reply(out)),
                       "opencode does NOT use the external env key -- a capability "
