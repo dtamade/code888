@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-20 — 零配置档取舍量化（R99）
+
+- 新增 `make check-zero-config-tradeoff`（5 项）：用连接时间线拆解零配置路径，记录各产品的出站行为与耗时。
+- 实测：opencode 的免费档在远端，需建立外网连接（0.9–1.6s 开始），端到端 5.8–11.3s，共 4 个外网连接；code888 同场景零外部连接，自身耗时约 0.010s。
+- 排查中出现的 18–28 秒经 `/proc/<pid>/wchan` 确认为宿主机 ext4 日志争用（`jbd2_log_wait_commit`），非产品开销；门内已分开报告磁盘与 tmpfs 两种测量。
+
 ## 2026-12-20 — dsh 耗时归因（R98）
 
 - 新增 `make check-dsh-attribution`（6 项）：拆解 dsh 的解释器启动、profile 装配与首个请求到达时间，并如实报告多次运行的抖动区间。
