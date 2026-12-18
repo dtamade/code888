@@ -20323,3 +20323,39 @@
   以及 code888 比 dsh 快。
 - 验证：`check-same-input` 10/10、`check-rival-state` 9/9、`check-shared-auth` 14/14、
   `check-local-model` 11/11、`test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS。
+
+## R90 — 零配置档拆成两半：有本地产源 vs 真空机器
+
+- 时间：2026-12-19 08:25 至 10:10（+0800）。
+- 目标（ROADMAP 下一刀）：让零配置档在有本地产源时记 success 而非 blocked。
+- **先查明现状**：env 凭据、已存凭据、本机模型、共享身份 —— 这四种**本来就都在首轮生效**。
+  零配置档的 `blocked` 只在**真的什么都没有**时出现，那是正确行为（我们不做免费档）。
+- 所以本轮的产出是**把这一格拆成两半并各自断言**，而不是改产品逻辑：
+  - 新增 `make check-local-sources`（**13 项**）：① env 凭据 ② login 存的凭据
+    ③ 本机模型 ④ opt-in 共享身份 —— 四条**都必须首轮生效**；⑤ 空机器 → blocked
+    且给出三条可行路径。
+  - 基线新增 `--local-sources` 档：机器上已有 env 凭据时首轮能否用上（判据是
+    到达厂商鉴权边界，因为 key 故意无效）。
+- **六档完整实测**：
+
+  | 档 | code888 | opencode | codex | dsh | grok |
+  |---|---|---|---|---|---|
+  | zero-config（真空） | blocked 0.2s (3/3) | **success 5.5s** | fail·config | fail·config | fail·not-signed-in |
+  | **--local-sources** | **reached-vendor 1.3s** | fail·geo-blocked | fail·config | **reached-vendor 2.9s** | timeout |
+  | --with-key | **reached-vendor 2.8s** | fail·geo-blocked | fail·config | **reached-vendor 3.8s** | timeout |
+  | --local-model | **success 0.2s** | success 5.1s | fail·config | fail·config | fail·not-signed-in |
+  | --autostart | **success 0.5s** | success 5.0s | fail·config | fail·config | fail·not-signed-in |
+  | --same-input | **success 0.6s** | success 2.1s | success 12.2s | success 2.1s | timeout |
+
+- **两条必须写的观察**：
+  1. **`--local-sources` 与 `--with-key` 中 dsh 与 code888 并列**（都 reached-vendor）。
+     此前我把这两档写成 code888 独占，现在明确是并列——对手被配置后也能做到。
+  2. **opencode 的免费额度本轮恢复了**（zero-config 又是 success）。这正是 R86
+     所说「外部状态会变」：上一轮 quota-exhausted，这一轮 success。
+- **grok 的最终结论**：文档说 `XAI_API_KEY` 是回退（无 session token 时用），
+  但实测 120s 零请求零输出 —— **它需要先完成一次登录流程，本环境无法自动化**。
+  这是**结构性不可测**，不再作为沉默缺口；基线里它固定显示 `fail·timeout`。
+- 修掉一个测试顺序缺陷：`check-local-sources` 的「空机器」用例起初在本机模型
+  stub 仍在跑时执行，于是测的仍是「有本机模型」——**顺序错会让断言恒假**。
+- 验证：`check-local-sources` 13/13、`check-same-input` 10/10、`check-rival-state` 9/9、
+  `test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS。

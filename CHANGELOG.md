@@ -1,5 +1,12 @@
 # CHANGELOG — code888
 
+## 2026-12-19 — 零配置拆成「有本地产源」与「真空机器」两档（R90）
+
+- 新增 `make check-local-sources`（13 项）：环境变量凭据、`login` 存储的凭据、运行中的本机模型、opt-in 共享身份，四者在首轮 `analyze` 都必须生效；真空机器则给出三条可行路径。
+- 基线新增 `--local-sources` 档：机器上已有凭据时，首轮是否用上它。
+- 记录两处纠正：`--with-key` 与 `--local-sources` 两档中 dsh 均与 code888 并列（此前误记为独占）；opencode 免费额度已恢复，说明该结论需带时间戳。
+- grok 确认为结构性不可测（干净 HOME 下 120 秒零请求，阻塞于首次登录流程），基线固定记录为超时，不再视为沉默缺口。
+
 ## 2026-12-19 — dsh 接入同输入对比（R89）
 
 - `--same-input` 档现在把 dsh 也配置到同一个本地 mock：`dsh --from-default-profile headless --profile <name>` + `DEEPSEEK_BASE_URL`，其协议为 Anthropic Messages，本地 mock 已补齐 `/v1/messages`（普通与 SSE）。

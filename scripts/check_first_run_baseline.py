@@ -345,7 +345,12 @@ def measure(name, spec, bin_path, timeout, mode="zero-config", fake_dir=None):
                         "detail": r["out"][-400:]}
 
         extra = dict(spec["env"](home))
-        if mode == "with-key":
+        if mode == "with-key" or mode == "local-sources":
+            extra.update(CRED.get(name, {}))
+        if mode == "local-sources":
+            # R90：机器上**已经有一把凭据**（最常见的真实处境：用户 export 过
+            # 或 login 过）。此时首轮就该用上它，而不是回落到冒烟文本。
+            # 这是零配置档的另一半语义——此前基线只测了「完全空白」。
             extra.update(CRED.get(name, {}))
         if mode == "same-input":
             # 同一输入：给每家配好本地 mock + 一把 key，然后问「能不能出结果」。
@@ -384,7 +389,7 @@ def measure(name, spec, bin_path, timeout, mode="zero-config", fake_dir=None):
 
         out = r["out"]
         low = out.lower()
-        if mode == "with-key":
+        if mode in ("with-key", "local-sources"):
             # 假 key 必然被拒。这里只问一件事：**这把 key 有没有被真的用到**。
             # 到达厂商鉴权边界 = 一步到位（选对厂商、发对请求）。
             # 中途要求额外命令/交互 = 不是一步。
@@ -446,11 +451,14 @@ def main():
                     help="模拟「ollama 已装但未启动」，测能否自动拉起并真出结果")
     ap.add_argument("--same-input", action="store_true",
                     help="把竞品也配到本地 mock（同一输入），测能力而非配置状态")
+    ap.add_argument("--local-sources", action="store_true",
+                    help="零配置但机器上已有凭据（env key），测首轮能否用上")
     args = ap.parse_args()
     mode = ("with-key" if args.with_key else
             "local-model" if args.local_model else
             "autostart" if args.autostart else
-            "same-input" if args.same_input else "zero-config")
+            "same-input" if args.same_input else
+            "local-sources" if args.local_sources else "zero-config")
 
     bin_path = os.path.abspath(args.bin)
     specs = product_specs(bin_path)
@@ -537,6 +545,12 @@ def main():
     if mode == "with-key":
         print("first-run baseline [with-key] — an invalid key is injected; the "
               "question is whether one command reaches the vendor's auth boundary.\n")
+        good = "reached-vendor"
+    elif mode == "local-sources":
+        print("first-run baseline [local-sources] -- the machine already holds a "
+              "credential (env key); the question is whether the first turn uses "
+              "it. The key is deliberately invalid, so reaching the vendor's "
+              "auth boundary (a 401/403) is the pass condition, not a reply.\n")
         good = "reached-vendor"
     elif mode == "same-input":
         print("first-run baseline [same-input] -- every product is pointed at the "
