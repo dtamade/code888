@@ -20740,3 +20740,29 @@
 - 负向验证：改坏一条断言 → 2 条回退。
 - 验证：`check-autostart-ability` 5/5、`check-ollama-autostart` 11/11、
   `test-runtime` 19/0/0、`test-provider` 5/0/0。
+
+## R104 — 只有环境变量时：对 codex/opencode 是能力差异，对 dsh 是速度
+
+- 时间：2026-12-20 12:35 至 14:10（+0800）。
+- 目标（ROADMAP 下一刀）：查 `--local-sources`/`--with-key` 两档在「只有 env、无配置文件」
+  前提下，其他三家能否也一步到位。
+- **前提**：零配置文件，只有一个 `*_API_KEY` + 一个 `*_BASE_URL`。
+- **实测（端点可用）**：
+
+  | product | 结果 | 耗时 |
+  |---|---|---|
+  | **code888** | **成功** | **1.2s** |
+  | **dsh** | **成功** | **3.0s** |
+  | codex | **失败**（超时） | 40s |
+  | opencode | **失败**（忽略 env，报地域限制） | 3.2s |
+
+- **结论分两层**（必须分开说）：
+  - 对 **codex / opencode**：**能力差异**——它们在这个前提下拿不到结果；
+  - 对 **dsh**：**速度差异**（1.2s vs 3.0s，约 2.4×），它**也成功了**。
+- **一个差点误判的地方**：codex 的输出里有 `PONG`，但那是**用户输入的回显**
+  （`^PONG$` 计数为 0）。判据必须用「逐行等于 PONG」，不能用子串 grep——
+  R103 也踩过同一个坑。
+- 新增 `make check-env-only`（**5 项**）：code888 成功、dsh 也成功（**明确写成速度**）、
+  codex 与 opencode 失败、以及与 dsh 的速度比较。
+- 验证：`check-env-only` 5/5、`check-autostart-ability` 5/5、
+  `test-runtime` 19/0/0、`test-provider` 5/0/0。

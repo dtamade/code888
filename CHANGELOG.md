@@ -1,5 +1,10 @@
 # CHANGELOG — code888
 
+## 2026-12-20 — 仅有环境变量时的能力对比（R104）
+
+- 新增 `make check-env-only`（5 项）：在无任何配置文件、仅提供 `*_API_KEY` 与 `*_BASE_URL` 的前提下，验证各产品能否解析凭据并取得回复。
+- 实测：code888 1.2s 成功、dsh 3.0s 成功、codex 超时失败、opencode 忽略外部密钥而失败。因此该前提对 codex/opencode 属能力差异，对 dsh 仅为速度差异（约 2.4 倍），门内分别断言。
+
 ## 2026-12-20 — autostart 能力对比（R103）
 
 - 新增 `make check-autostart-ability`（5 项）：在「ollama 已安装但未启动」的前提下，验证 code888 能自行拉起本地服务并取得结果，同时确认另一家产品无法替代该能力。
