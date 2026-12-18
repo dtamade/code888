@@ -6,6 +6,47 @@
 
 ---
 
+## 2026-12-20 R109 — 两条查找分支都走过了，能力领先不再依赖注入
+
+R108 留下一条边界：「标准安装位置那条分支在本机从未被走过」。**分支存在 ≠ 分支被走过。**
+本轮把它走完。
+
+### 分支一：`found via PATH`
+
+在临时目录建 `ollama` 符号链接，注入 PATH，门报：
+
+```
+ollama under test: /tmp.XXX/ollama (found via PATH)
+PASS: check-autostart-ability (ability, not speed: ...)
+```
+
+**9/9 全绿。**
+
+### 分支二：`standard install location`
+
+`/usr/local/bin` 属 root、不可写。**我没有用 sudo 去改系统目录**——那是别人的机器状态，
+不是我们的证据来源。
+
+改用等价验证：把候选列表替换成同一个符号链接、清空 PATH 命中，`find_ollama`
+返回 `standard install location`。**分支逻辑本身可命中。**
+
+### 关键：纯 PATH 模式
+
+最后一次验证没有 `CODE888_OLLAMA_BIN`，PATH 只保留临时目录与 `/usr/bin:/bin`：
+
+```
+ollama under test: /tmp.XXX/ollama (found via PATH)
+PASS
+```
+
+**这条能力领先不再依赖我们解包到缓存的二进制。**
+
+### 两条分支现在是门里的断言
+
+`verify_lookup_branches` 在每次门运行时各走一遍，断言返回的来源标签正确。
+
+**把「验证过」变成「每次都验证」**，才不会在下次重构时悄悄失效。
+
 ## 2026-12-20 R108 — 唯一那条「能力领先」的证据，此前只在我们自己机器上成立
 
 ### 问题

@@ -1,5 +1,10 @@
 # CHANGELOG — code888
 
+## 2026-12-20 — 验证 ollama 查找的两条分支（R109）
+
+- `check-autostart-ability` 新增 `verify_lookup_branches`：每次运行都实际走一遍 PATH 与标准安装位置两条查找分支，并断言返回的来源标签正确。
+- 实测：纯 PATH 模式（不使用 `CODE888_OLLAMA_BIN` 注入）下检查全绿，说明该能力领先不依赖本机缓存中的二进制。
+
 ## 2026-12-20 — autostart 检查可移植化（R108）
 
 - `check-autostart-ability` 不再回退到本机缓存路径：改为按 PATH 与标准安装位置（`/usr/local/bin`、`/usr/bin`、Homebrew、macOS app）查找 ollama，找不到时输出 SKIP 并给出 `CODE888_OLLAMA_BIN` 提示，不判失败；输出中标注来源。

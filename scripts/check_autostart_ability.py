@@ -194,6 +194,57 @@ def run_opencode(path_dir, timeout=90):
         shutil.rmtree(work, ignore_errors=True)
 
 
+def verify_lookup_branches():
+    """R109：`find_ollama` 的每条分支都要被**真的走过**，不能只存在于代码里。
+
+    R108 的账本写着「标准安装位置那条分支在本机从未被走过」。分支存在不等于
+    分支生效——这里用临时符号链接把两条分支各跑一遍：
+      · PATH 分支：建一个只含 `ollama` 链接的目录，注入 PATH
+      · 标准位置分支：把候选列表替换成同一个链接，并清空 PATH 里的命中
+    两条都必须返回期望的来源标签。
+    """
+    ollama, src = find_ollama()
+    if ollama is None:
+        check(False, "lookup branches: no ollama to build the test from")
+        return
+    d = tempfile.mkdtemp(prefix="lookup-")
+    try:
+        link = os.path.join(d, "ollama")
+        os.symlink(ollama, link)
+
+        # 分支一：PATH
+        saved_path = os.environ.get("PATH", "")
+        saved_env = os.environ.pop("CODE888_OLLAMA_BIN", None)
+        try:
+            os.environ["PATH"] = d + ":" + saved_path
+            got, got_src = find_ollama()
+            check(got_src == "PATH",
+                  "the PATH branch really resolves (found via PATH)", got_src)
+        finally:
+            os.environ["PATH"] = saved_path
+            if saved_env is not None:
+                os.environ["CODE888_OLLAMA_BIN"] = saved_env
+
+        # 分支二：标准安装位置
+        global OLLAMA_SEARCH
+        saved_search = OLLAMA_SEARCH
+        saved_path = os.environ.get("PATH", "")
+        saved_env = os.environ.pop("CODE888_OLLAMA_BIN", None)
+        try:
+            OLLAMA_SEARCH = [link]
+            os.environ["PATH"] = "/usr/bin:/bin"
+            got, got_src = find_ollama()
+            check(got_src == "standard install location",
+                  "the standard-location branch really resolves too", got_src)
+        finally:
+            OLLAMA_SEARCH = saved_search
+            os.environ["PATH"] = saved_path
+            if saved_env is not None:
+                os.environ["CODE888_OLLAMA_BIN"] = saved_env
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def main():
     if not os.access(BIN, os.X_OK):
         print("FAIL: autostart-ability binary not executable: %s" % BIN)
@@ -207,6 +258,8 @@ def main():
               "installed' is not a property of code888)")
         return 0
     print("ollama under test: %s (found via %s)\n" % (ollama, source))
+
+    verify_lookup_branches()
 
     stop_ollama()
     if port_open():

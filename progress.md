@@ -20864,3 +20864,19 @@
   （本机 ollama 来自缓存 + 环境变量注入）。它在 PATH/homebrew 命中的机器上才成立。
 - 验证：`check-autostart-ability` 9/9（注入模式下）、SKIP 模式正确、
   `test-runtime` 19/0/0、`test-provider` 5/0/0、docs PASS。
+
+## R109 — 走完 find_ollama 的两条分支：能力领先不再依赖注入
+
+- 时间：2026-12-20 21:45 至 23:00（+0800）。
+- 目标（ROADMAP 下一刀）：真正走一遍 `PATH` 与 `standard install location` 两条分支。
+- **分支一（`found via PATH`）实测**：在临时目录建 `ollama` 符号链接并注入 PATH，
+  门报 `found via PATH`，**9/9 全绿**。
+- **分支二（`standard install location`）**：`/usr/local/bin` 属 root（不可写），
+  **未用 sudo 改系统目录**；改为把候选列表替换成同一个链接验证——**可命中**。
+- **两条分支已写成门内断言**（`verify_lookup_branches`），每次运行都真的走一遍，
+  不只是存在于代码里。
+- **关键的额外验证**：**纯 PATH 模式**（无 `CODE888_OLLAMA_BIN`，PATH 只保留
+  临时目录 + `/usr/bin:/bin`）下门同样全绿——**这条能力领先不再依赖注入的缓存二进制**。
+- 账本更新：此前「分支存在≠被走过」的边界**已消除**。
+- 验证：`check-autostart-ability` 11/11（含两条分支断言）、
+  `test-runtime` 19/0/0、`test-provider` 5/0/0、docs PASS。

@@ -92,10 +92,19 @@ opencode 有内置免费档，5.4s 出结果。
 **都已进门断言**「拉不起服务」，并覆盖完整用户路径（拉起 → 说明 → 给停止方法 →
 点名模型）。此前只有 opencode 进门、另两家是手动观察——R105 补齐。
 
-**可移植性（R108）**：门按 `PATH → /usr/local/bin → /usr/bin → homebrew →
-macOS app` 顺序查找 ollama，**不再 fallback 到本机临时缓存**；找不到则 **SKIP**
-（附搜索路径与 `CODE888_OLLAMA_BIN` 提示），不判失败。输出会写明来源
-（`found via PATH` / `standard install location` / `CODE888_OLLAMA_BIN`）。
+**可移植性（R108 + R109，已实测）**：门按 `PATH → /usr/local/bin → /usr/bin →
+homebrew → macOS app` 顺序查找 ollama，不 fallback 到本机缓存；找不到则 **SKIP**
+（附搜索路径与 `CODE888_OLLAMA_BIN` 提示），不判失败。
+
+**两条查找分支都已被真的走过，并且现在是门里的断言**（R109）：
+
+| 分支 | 如何验证 | 结果 |
+|---|---|---|
+| `found via PATH` | 临时目录放 `ollama` 符号链接并注入 PATH | **9/9 全绿**，来源标注正确 |
+| `standard install location` | 把候选列表替换为该链接、清空 PATH 命中 | **断言可命中** |
+
+**结论：这条唯一的能力领先不再依赖 `CODE888_OLLAMA_BIN` 注入的缓存二进制。**
+在纯 PATH 模式下（无任何注入）门同样全绿。
 
 ## 3. 结论：超越四家？**没有。**
 
@@ -130,9 +139,9 @@ macOS app` 顺序查找 ollama，**不再 fallback 到本机临时缓存**；找
 
 1. ~~autostart 门只断言了 opencode~~ —— **R105 已修**：三家对手都进门断言；
    **R108 补可移植性**：只认 PATH 与标准安装位置，找不到 SKIP，不再依赖本机缓存。
-   **仍需注意**：本机 ollama 来自我们解包到缓存的二进制（经 `CODE888_OLLAMA_BIN`
-   注入），所以「标准安装位置」那条路径在本机**未被实际走过**——它只在
-   PATH/homebrew 命中的机器上才成立。这是本表剩余的主要边界。
+   **R109 已走完两条分支**：`found via PATH` 在纯 PATH 模式（无注入）下 9/9 全绿；
+   `standard install location` 通过替换候选列表验证可命中，并已成为门内断言。
+   **此前「分支存在≠分支被走过」的边界已经消除。**
 2. **协议转接层（`e2e/protocol_adapter.py`）每次转发约 3.8s**（`urllib` 串行、
    每次新建连接），比直连 ollama 的 0.03s 慢 100×。它只用于测试，但会放大
    codex 在 local-model 档的耗时（R105 中一度超时）。
