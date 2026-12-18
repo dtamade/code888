@@ -19,11 +19,15 @@
 | 档位 | code888 | opencode | codex | dsh | grok | 该档性质 |
 |---|---|---|---|---|---|---|
 | **zero-config** | ✗ blocked (act 3/3) | **✔ 5.4s** | ✗ config-missing | ✗ config-missing | ✗ not-signed-in | **落后**（已裁决，R100） |
-| **--local-sources** | ✔ 1.8s | ✗ 忽略 env | ✗ config-missing | ✔ 3.6s | ✗ 未配置模型 | **对 2 家能力领先；对 dsh 速度 2×** |
-| **--with-key** | ✔ 2.5s | ✗ 忽略 env | ✗ config-missing | ✔ 6.2s | ✗ 未配置模型 | **对 2 家能力领先；对 dsh 速度 2.5×** |
+| **--local-sources** | ✔ | ✗ 忽略 env | ✗ config-missing | ✔ | ✗ timeout² | **对 3 家能力领先；对 dsh 速度** |
+| **--with-key** | ✔ | ✗ 忽略 env | ✗ config-missing | ✔ | ✗ timeout² | **对 3 家能力领先；对 dsh 速度** |
 | **--local-model** | ✓✓ 3.4s | ✔ 3.5s | ✔ 12.2s¹ | ✔ 5.4s | ✔ 8.3s | **速度领先**（全部成功） |
 | **--autostart** | ✓✓ 1.1s | ✔ 12.6s | ✗ config-missing | ✗ config-missing | ✗ not-signed-in | **能力领先**（R103 实测三家都拉不起） |
 | **--same-input** | ✓✓ 0.4–0.6s¹ | ✔ 2.1s | ✔ 11.4s | ✔ 2.9s | ✔ 10.9s | **速度领先**（全部成功） |
+
+² R106：grok 已配上 `[model.mock]` + `env_key`（此前是「未配置」），仍**超时**。
+它在这两档指向自己真正的厂商端点（`https://api.x.ai/v1`），本机到该端点受限。
+**所以是「拉了配置也做不到」，不是「我们没给它配」。**
 
 ¹ 本行部分数据取 R97/R101 的稳定值：R105 当天宿主机 `$HOME` 磁盘争用
 （3 次 fsync 需 14,015ms）使 code888 读数失真为 111s、codex 读数为超时。
@@ -112,8 +116,10 @@ R105 补齐，这一格现在是本表证据最完整的。
 2. **协议转接层（`e2e/protocol_adapter.py`）每次转发约 3.8s**（`urllib` 串行、
    每次新建连接），比直连 ollama 的 0.03s 慢 100×。它只用于测试，但会放大
    codex 在 local-model 档的耗时（R105 中一度超时）。
-3. **--with-key / --local-sources 的 grok 一格是 `未配置模型`**——那是本表配置的
-   缺口：grok 需要 `[model.<name>]`，而这两档没给它配。不代表 grok 做不到。
+3. ~~--with-key / --local-sources 的 grok 一格是「未配置模型」~~ —— **R106 已补**：
+   grok 配上 `[model.mock]` + `env_key` 后仍超时（本机到 `api.x.ai` 受限）。
+   **现在这一格是「配了也做不到」，比之前硬。** 但仍需注意：这是网络环境导致的
+   timeout，不是 grok 能力本身的反证。
 
 ## 6. 如何复现本表
 

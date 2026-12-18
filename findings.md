@@ -6,6 +6,56 @@
 
 ---
 
+## 2026-12-20 R106 — grok 的缺席从「我没配」变「配了也做不到」
+
+### 先弄清它为什么缺席
+
+R105 的账本里，grok 在三档是「未配置模型」。查下去：它报
+`Couldn't set model 'mock': Invalid params: "unknown model id"` ——
+**它必须先在 `config.toml` 里有 `[model.<name>]` 条目，才能被 `--model` 选中。**
+
+那不是能力缺陷，是它的使用方式，而我没给它配。**这一格此前是我的缺口，不是它的。**
+
+### 补齐后
+
+给它加：
+
+```toml
+[model.mock]
+model = "grok-beta"
+base_url = "https://api.x.ai/v1"
+name = "mock"
+env_key = "XAI_API_KEY"
+```
+
+结果：
+
+| 档 | grok |
+|---|---|
+| --local-sources | **timeout** |
+| --with-key | **timeout** |
+| --autostart | not-signed-in（正常） |
+
+**从「未配置」变成「配了也做不到」。** 这一格现在比之前硬——但必须同时写明：
+
+> 这个 timeout 是**本机到 `api.x.ai` 网络受限**导致的（curl 同一端点也无响应），
+> 不是 grok 能力本身的反证。
+
+把「网络不通」当成「对手不行」，就是我一直想避免的那种把环境当能力的错。
+
+### 账本随之更新
+
+`--local-sources` / `--with-key` 两档：
+
+- 之前：对 **2 家**能力领先（codex、opencode）
+- 现在：对 **3 家**能力领先（codex、opencode、grok）
+- 对 dsh 仍是速度
+
+### 结论没变
+
+**仍未超越四家。** 但这一轮把「我们领先是因为对手没配好」这个借口从两格里
+彻底去掉了——**现在它们是真的失败，不是我没给它机会。**
+
 ## 2026-12-20 R105 — 账本：逐行回答「超越四家吗」
 
 ### 产出

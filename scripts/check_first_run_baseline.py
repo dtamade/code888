@@ -471,10 +471,25 @@ def measure(name, spec, bin_path, timeout, mode="zero-config", fake_dir=None,
             # R91：把 opencode 也指向本机 ollama —— 这一档从「谁被配置了」
             # 变成「谁能用上本机模型」。
             configure_rival_for_local("opencode", home)
-        if mode == "local-sources":
-            # R90：机器上**已经有一把凭据**（最常见的真实处境：用户 export 过
-            # 或 login 过）。此时首轮就该用上它，而不是回落到冒烟文本。
-            # 这是零配置档的另一半语义——此前基线只测了「完全空白」。
+        if mode in ("local-sources", "with-key"):
+            # R90/R106：机器上**已经有一把凭据**。grok 需要 config 里有一个
+            # `[model.<name>]` 条目才能被 `--model` 选中（否则报
+            # `unknown model id`）——那是它的使用方式，不是它的能力缺陷。
+            # 给它配上 `env_key`，让它和其它家一样只依赖环境变量。
+            if name == "grok" and not os.path.exists(
+                    os.path.join(home, ".grok", "config.toml")):
+                d = os.path.join(home, ".grok")
+                os.makedirs(d, mode=0o700, exist_ok=True)
+                with open(os.path.join(d, "config.toml"), "w",
+                          encoding="utf-8") as f:
+                    f.write('[model.mock]\nmodel = "grok-beta"\n'
+                            # R106：这两档测的是「用注入的 key 到达真厂商」，
+                            # 所以 grok 的 base_url 也要指向**它自己的真厂商**，
+                            # 否则测的是两件不同的事（R106 实测：指 mock 会让
+                            # 判据失去意义）。
+                            'base_url = "https://api.x.ai/v1"\n'
+                            'name = "mock"\nenv_key = "XAI_API_KEY"\n'
+                            'context_window = 128000\n')
             extra.update(CRED.get(name, {}))
         if mode == "same-input":
             # 同一输入：给每家配好本地 mock + 一把 key，然后问「能不能出结果」。

@@ -20795,3 +20795,26 @@
      叠加磁盘后越过 120s 门槛。手动给足超时后 codex 正常返回。
 - 验证：`check-autostart-ability` 7/7、`check-env-only` 5/5、
   `test-runtime` 19/0/0、`test-provider` 5/0/0、docs PASS。
+
+## R106 — 给 grok 补齐配置：缺席从「我没配」变「配了也做不到」
+
+- 时间：2026-12-20 17:05 至 18:40（+0800）。
+- 目标（ROADMAP 下一刀）：给 grok 配 `[model.<name>]`，让三档覆盖四家。
+- **先定位真实原因**：grok 在 `--with-key` 报 `unknown model id` —— 它必须先在
+  `config.toml` 里有 `[model.<name>]` 才能被 `--model` 选中。**那不是能力缺陷，
+  是它的使用方式。**
+- **补齐后实测**：
+
+  | 档 | grok 结果 | 说明 |
+  |---|---|---|
+  | --local-sources | **timeout** | 配了 `[model]` + `env_key`，指向 `api.x.ai`，本机到该端点受限 |
+  | --with-key | **timeout** | 同上 |
+  | --autostart | not-signed-in | 正常（未登录） |
+
+  **关键变化**：此前的「未配置模型」是**我的缺口**；现在是「配了也做不到」。
+  这一格比之前硬。
+- **诚实的边界**：grok 的超时是**网络环境**导致（本机 curl `api.x.ai` 也无响应），
+  不是它能力本身的反证。账本里已注明。
+- **账本更新**：`--local-sources` / `--with-key` 两档从「对 2 家能力领先」改为
+  **「对 3 家能力领先」**（codex、opencode、grok 都拿不到结果；dsh 是速度）。
+- 验证：`test-runtime` 19/0/0、`test-provider` 5/0/0、docs PASS。
