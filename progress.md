@@ -20666,3 +20666,31 @@
 - 验证：`check-zero-config-contract` 11/11、`check-zero-config-guide` 12/12、
   `test-runtime` 19/0/0、`test-provider` 5/0/0。
 - **ROADMAP 处理**：零配置档从「待改进项」移出，改为「已裁决的定位」。
+
+## R101 — 拆 code888 自己的 to-request：9ms 是它，2.2s 是磁盘
+
+- 时间：2026-12-20 06:35 至 08:20（+0800）。
+- 目标（ROADMAP 下一刀）：拆两档领先里 code888 自己的 to-request，看有无可削减项。
+- **方法**：同一二进制、同一请求，只改 HOME 所在文件系统。
+- **结果（5 次中位数，loadavg 25）**：
+
+  | 文件系统 | total | to-request |
+  |---|---|---|
+  | `/dev/shm`（tmpfs） | **0.011s** | **0.009s** |
+  | `/tmp`（tmpfs） | 0.010s | 0.008s |
+  | **`$HOME`（ext4）** | **2.271s** | **0.981s** |
+
+  **同一二进制在 `$HOME` 上慢 113×。**
+- 归因：每次 `analyze` 只写 **6 个文件 / 3,618 字节**，但析构时强制
+  `FlushPendingOutside(True)` → `fsync`。此刻该盘 `fsync` 实测 **2366ms/6 次**
+  （loadavg 28），`/tmp` 同龄写只要 1ms。
+- **产品侧结论**：code888 自身逻辑几乎零开销（9ms）；**慢的部分属于它被要求写的那块盘**。
+  但「用 3.6KB 的持久化换 2.2 秒的阻塞」这个比例**不合理**，已记为改进项
+  （改 durable 语义涉及契约，本轮不擅动）。
+- **顺带修掉一个测量缺陷**：`check-latency-attribution` 的 HOME 原本落在实盘，
+  `make` 下会因磁盘瞬时争用失败（单独跑却通过）。已改为 tmpfs——
+  **门要测产品，不能测机器**。
+- 新增 `make check-own-to-request`（**4 项**）：tmpfs 上 <50ms、跨文件系统比值、
+  每次写出的文件数与字节数、记录当时的 loadavg。
+- 验证：`check-own-to-request` 4/4、`check-latency-attribution` 10/10、
+  `check-mechanism` 6/6、`test-runtime` 19/0/0、`test-provider` 5/0/0。

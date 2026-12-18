@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-20 — 自身 to-request 归因（R101）
+
+- 新增 `make check-own-to-request`（4 项）：在同一二进制上只改变 HOME 所在文件系统，区分「产品自身耗时」与「文件系统耗时」。
+- 实测（loadavg 25）：tmpfs 上到首个请求 9ms，`$HOME`（ext4）上 981ms，相差约 113 倍；每次 `analyze` 写出 6 个文件、约 3.6KB，析构时强制 fsync 是差距来源。
+- 同时修正 `check-latency-attribution`：其临时 HOME 改置于 tmpfs，避免在磁盘繁忙时产生与产品无关的失败。
+
 ## 2026-12-20 — 零配置档定位裁决（R100）
 
 - 新增 `docs/zero-config-decision.md`：裁决不在产品内提供免费模型，并从 ROADMAP 的待改进项中移出该档。依据为免费档位于远端（R99 实测需 4 个外网连接）、额度会耗尽（R85 实测出现过限额），以及四种「用户已有来源」情境已在首轮生效（R90）。

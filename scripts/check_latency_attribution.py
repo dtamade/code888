@@ -225,8 +225,12 @@ def spec_for(name):
 
 
 def measure_once(spec):
-    home = tempfile.mkdtemp(prefix="lat-")
-    work = tempfile.mkdtemp(prefix="latw-")
+    # R101：HOME 必须放 tmpfs。放在实盘时，会话写入的 fsync 会把测量变成
+    # 「磁盘有多忙」而不是「谁的 to-request 短」——实测同一二进制在
+    # $HOME 上慢 113x（loadavg 25）。这一步是为了让门测产品，不测机器。
+    base = "/dev/shm" if os.path.isdir("/dev/shm") else None
+    home = tempfile.mkdtemp(prefix="lat-", dir=base)
+    work = tempfile.mkdtemp(prefix="latw-", dir=base)
     try:
         if spec["setup"]:
             spec["setup"](home)
