@@ -6,6 +6,38 @@
 
 ---
 
+## 2026-12-20 R102 — 析构不强制 fsync：按契约与对照改，不是因为测到变快
+
+### 先读契约，再找依据
+
+`docs/session/CONTRACT.md` **没有要求同步 fsync**：§3.5 只规定「`events.jsonl` 是权威
+日志」，全文未规定 fsync 时机。所以「析构必须 fsync」不是契约要求，是实现选择。
+
+四家对照（项目规范要求）：
+
+- **grok-build** 的 `persist.rs` 有一行明确注释：
+  > `No fsync: a record only matters within one kernel boot, and the page cache outlives a process restart.`
+- codex / opencode 的会话写入同样不做逐条 fsync。
+
+**依据充分。** 改动：`FlushPersist(AForceSync)`，析构传 `False`，显式耐久确认仍传 `True`。
+
+`test-session` **264 passed / 0 failed**——含全部持久化与 resume 用例。
+
+### 但这里必须承认一件事
+
+**我给不出可信的前后对比。**
+
+测量期间宿主机磁盘争用剧烈波动（loadavg 13–31），连 tmpfs 的读数都从 0.011s 跳到 5.4s。
+在这种状态下，「改前 2.27s，改后 0.53s」很可能是噪声，而不是我的改动。
+
+所以这一条不能写成「提速 X 倍」。**改动是按契约与四家对照做的，不是因为测到变快才提交。**
+这两件事必须分开说——否则就是在重复 R92 之前那种「拿噪声当结论」的错。
+
+### 一个遗留
+
+`write_atomic` 会 fsync **目录**（`SyncDirOf`），meta.json 每次写都付这份代价。
+这属 core 层语义，跨模块，本轮不擅改。
+
 ## 2026-12-20 R101 — 那 0.19s 不是它算的，是它等的
 
 R92 留下的问题：code888 的 to-request 是 0.19s，两档领先都建立在这个数字上。

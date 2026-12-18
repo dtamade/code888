@@ -20694,3 +20694,24 @@
   每次写出的文件数与字节数、记录当时的 loadavg。
 - 验证：`check-own-to-request` 4/4、`check-latency-attribution` 10/10、
   `check-mechanism` 6/6、`test-runtime` 19/0/0、`test-provider` 5/0/0。
+
+## R102 — analyze 析构不再强制 fsync（附一次失败的测量）
+
+- 时间：2026-12-20 08:25 至 10:40（+0800）。
+- 目标（ROADMAP 下一刀）：裁决分析型命令是否可延迟持久化。
+- **契约核查**：`docs/session/CONTRACT.md` **没有要求同步 fsync**——它只规定
+  「`events.jsonl` 是权威日志」（§3.5），未规定 fsync 时机。
+- **四家对照**（项目规范要求）：
+  - **grok-build** `persist.rs` 明确注释：「No fsync: a record only matters within
+    one kernel boot, and the page cache outlives a process restart.」
+  - codex / opencode 的会话写入同样不做逐条 fsync。
+  - **依据充分，可以做。**
+- **改动**：`FlushPersist` 增加 `AForceSync` 参数；**析构传 False**（数据仍进页缓存，
+  进程退出不丢，只有掉电才丢）；`FlushAndAck` 等显式耐久确认仍传 True，语义不变。
+- **验证**：`test-session` **264 passed / 0 failed**（含全部持久化与 resume 用例）。
+- **必须如实说明的一点**：本轮**无法给出可信的前后对比**。测量期间宿主机磁盘
+  争用剧烈波动（loadavg 13–31），连 tmpfs 上的读数都从 0.011s 跳到 5.4s。
+  在这种状态下，任何「改前 2.27s / 改后 0.53s」的说法都可能是噪声。
+  **改动是按契约与四家对照做的，不是因为测到变快才提交。**
+- 另一个发现：`write_atomic` 会 fsync **目录**（`SyncDirOf`），meta.json 每次写都付这份
+  代价。这属 core 层语义，本轮不擅改；已记入下一刀候选。

@@ -339,7 +339,15 @@ type
 
     procedure EnablePersist(const AHome, AWorkspaceKey: string);
     procedure DisablePersist;
-    procedure FlushPersist;
+    { R102：AForceSync=True 时会调 FEventFile.Sync（真 fsync）。
+      析构路径传 False：数据仍写进页缓存，进程退出不丢，只有掉电才丢；
+      显式耐久确认（FlushAndAck）仍传 True，语义不变。
+      依据：对照 grok-build 的 persist.rs 明确注释「No fsync: a record only
+      matters within one kernel boot, and the page cache outlives a process
+      restart」；codex/opencode 的会话写入同样不做逐条 fsync。
+      动机：R101 实测一次 analyze 只写 3.6KB，却在繁忙磁盘上因强制 fsync
+      等待 2.2 秒（同一二进制在 tmpfs 上 9ms）。 }
+    procedure FlushPersist(const AForceSync: Boolean = True);
     { K6 耐久确认薄路径（pure 查询 + 既有 FlushPersist 复用；不新增落盘语义） }
     function FlushAndAck(AMode: TAckMode): Boolean;
 
@@ -1067,7 +1075,8 @@ destructor TSession.Destroy;
 begin
   if (not FReadOnlyLoad) and HasUnsavedPersistence then
   try
-    FlushPersist;
+    { R102：析构不强制 fsync——见 FlushPersist 的注释。 }
+    FlushPersist(False);
   except
     { W7 析构期全吞：FPC 析构抛异常行为未定义；Flush 路径已把已知面
       转 ESessionOpFailed（ECore 系），此处再收异类 foreign 保底。 }
@@ -1566,7 +1575,7 @@ begin
       'Wait for Compact to finish');
 end;
 
-procedure TSession.FlushPersist;
+procedure TSession.FlushPersist(const AForceSync: Boolean);
 var
   Need: Boolean;
 begin
@@ -1581,7 +1590,7 @@ begin
   end;
   if not Need then
     Exit;
-  FlushPendingOutside(True);
+  FlushPendingOutside(AForceSync);
 end;
 
 { K6 确认薄路径：查询真才走既有强制刷盘；查询假即零 IO（掉电语义不变） }
