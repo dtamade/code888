@@ -20359,3 +20359,41 @@
   stub 仍在跑时执行，于是测的仍是「有本机模型」——**顺序错会让断言恒假**。
 - 验证：`check-local-sources` 13/13、`check-same-input` 10/10、`check-rival-state` 9/9、
   `test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS。
+
+## R91 — 把对手也指向本机 ollama：「能力唯一」被推翻
+
+- 时间：2026-12-19 10:15 至 12:20（+0800）。
+- 目标（ROADMAP 下一刀）：把 opencode/codex/dsh 也指向本机 ollama，让 `--local-model`
+  从配置差异变成能力对比。
+- **先测协议，不靠推断**：真 ollama 0.40.23 只提供 `/v1/chat/completions`（200）；
+  `/v1/messages` 与 `/v1/responses` 都返回 **400**。这直接决定了谁能连：
+  - code888（chat/completions）→ 能
+  - opencode（openai-compatible npm）→ 能
+  - codex（只支持 `wire_api="responses"`）→ **结构上不能**
+  - dsh（Anthropic Messages）→ **结构上不能**
+  - grok（登录阻塞）→ 不能
+- **opencode 实测成功**：`opencode.json` 的 `provider.ollama.options.baseURL` 指向 11434，
+  模型 `qwen2.5:0.5b`（tinyllama 不支持 tools，opencode 硬性要求，为此新拉了这个模型），
+  返回 `PONG`。
+- **本档结果（真实 ollama 在跑）**：
+
+  | product | status | secs |
+  |---|---|---|
+  | **code888** | **success** | **0.5–3.2** |
+  | **opencode** | **success** | **2.4–3.7** |
+  | codex | fail·protocol-unsupported | 0.1 |
+  | dsh | fail·protocol-unsupported | 3.0 |
+  | grok | fail·protocol-unsupported | 0.3 |
+
+  **「能力唯一」被推翻**：opencode 同样能用上本机 ollama。这一档从「只有我们」变成
+  「我们与 opencode 并列，另两家协议不支持」。
+- 修掉两个测量缺陷：
+  1. **ollama 常驻污染 zero-config/autostart**：那两档测的是「没有本机模型」，
+     11434 在跑时读数完全失真（实测 zero-config 变成了「用上本机模型」）。
+     现在这两档检测到 11434 被占用就**拒绝运行**并说明原因。
+  2. **协议不支持的产品被误判为 success**：它们的报错文本非空，被「非空即成功」
+     判成通过。现在先判协议，再判内容。
+- 另修：`local_already_running` 定义在 `main()` 却用在 `measure()`，NameError。
+- 六档完整结果见 findings R91。
+- 验证：`check-local-sources` 13/13、`check-same-input` 10/10、`check-rival-state` 9/9、
+  `test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS。

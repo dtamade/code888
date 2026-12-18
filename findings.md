@@ -6,6 +6,73 @@
 
 ---
 
+## 2026-12-19 R91 — 「能力唯一」被推翻：opencode 同样能用本机 ollama
+
+### 先测协议，不靠推断
+
+真 ollama 0.40.23 的端点实测：
+
+```
+POST /v1/chat/completions  → 200
+POST /v1/messages          → 400
+POST /v1/responses         → 400
+```
+
+这一条数据直接决定了 `--local-model` 档谁能参赛：
+
+| product | 协议 | 能连 ollama |
+|---|---|---|
+| code888 | chat/completions | ✅ |
+| opencode | openai-compatible | ✅（实测成功） |
+| codex | 只支持 `wire_api="responses"` | ❌ 结构上不行 |
+| dsh | Anthropic Messages | ❌ 结构上不能 |
+| grok | 登录阻塞 | ❌ 到不了发请求 |
+
+### 结果：不是「能力唯一」，是「并列」
+
+| product | status | secs |
+|---|---|---|
+| **code888** | **success** | **0.5–3.2** |
+| **opencode** | **success** | **2.4–3.7** |
+| codex | fail·protocol-unsupported | 0.1 |
+| dsh | fail·protocol-unsupported | 3.0 |
+| grok | fail·protocol-unsupported | 0.3 |
+
+R76–R90 我反复把这一档写成「只有我们能发现并使用本机模型」。**这是配置差异，
+不是能力差异**——opencode 的 `provider.<id>.options.baseURL` 一样能指到 11434，
+指过去就成功了。
+
+为此还发现一个具体约束：**opencode 硬性要求模型支持 tools**，`tinyllama:1.1b` 不行
+（报 `does not support tools`），换 `qwen2.5:0.5b` 才行。这是它的要求，不是我们的优势。
+
+### 两个测量缺陷（都是这次才暴露的）
+
+1. **ollama 常驻会污染 zero-config / autostart。** 这两档测的是「没有本机模型」，
+   11434 在跑时读数完全失真——实测 zero-config 变成了「用上本机模型」。
+   现在它们检测到端口被占用就**拒绝运行**并说明原因。**测量环境的污染要在入口拦住，
+   不能靠事后看数字发现。**
+2. **协议不支持的产品被误判成功。** 它们的报错文本非空，被「非空即成功」判成通过，
+   于是四家全都「success」。必须先判协议、再判内容。
+
+### 更新后的六档全景
+
+| 档 | code888 | 最好的对手 | 结论 |
+|---|---|---|---|
+| zero-config（真空） | blocked 0.4s (3/3) | **opencode success 5.9s** | **落后（定位）** |
+| --local-sources | reached-vendor 1.1s | dsh 3.0s（并列） | 并列，速度领先 |
+| --with-key | reached-vendor 1.1s | dsh 3.4s（并列） | 并列，速度领先 |
+| **--local-model** | success 0.5s | **opencode 2.4s（并列）** | **并列，速度领先** |
+| --autostart | success 0.6s | opencode 5.7s | 领先（速度） |
+| --same-input | **success 0.4s** | opencode 2.0s、dsh 2.1s、codex 11.4s | **最快** |
+
+### 仍需诚实的一句话
+
+**仍未达成「超越四家」。** 现在只剩一项**独占**的领先：`--same-input` 的速度
+（三家对手都成功，我们最快）。其余全是并列或落后。
+
+这个图景比 R90 更窄，也更可信——**每收窄一次，都是因为把「我们赢了」的一格
+真正交给了对手去试。**
+
 ## 2026-12-19 R90 — 把「零配置」拆成两半，并承认两处此前写过头的地方
 
 ### 拆开之后才看得清

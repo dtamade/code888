@@ -162,6 +162,52 @@ def port_open(port):
         s.close()
 
 
+# R91：本机 ollama 上可用的模型名。由 CODE888_LOCAL_MODEL 指定，
+# 缺省用我们拉下来的 qwen2.5:0.5b（支持 tools，opencode 硬性要求）。
+LOCAL_MODEL_NAME = os.environ.get("CODE888_LOCAL_MODEL", "qwen2.5:0.5b")
+
+
+def configure_rival_for_local(name, home):
+    """把对手也指向**本机 ollama**（11434）。
+
+    与 `same-input` 不同：这一档不是给它们一个 mock，而是让它们去用一个
+    **真实在跑的本机模型**——这才是「谁能用上本机模型」的能力对比。
+
+    协议限制（实测，不是推断）：
+      · ollama 只有 `/v1/chat/completions`；`/v1/messages` 与 `/v1/responses`
+        都返回 400。
+      · opencode 用 openai-compatible（chat/completions）→ **能连**。
+      · codex 只支持 `wire_api="responses"` → **结构上连不上**。
+      · dsh 用 Anthropic Messages → **结构上连不上**。
+    所以本档只把 opencode 配进来；另两家记为 `protocol-unsupported`。
+    """
+    if name == "opencode":
+        d = os.path.join(home, ".config", "opencode")
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        cfg = {
+            "$schema": "https://opencode.ai/config.json",
+            "provider": {"ollama": {
+                "npm": "@ai-sdk/openai-compatible",
+                "name": "ollama",
+                "options": {"baseURL": "http://127.0.0.1:%d/v1" % OLLAMA_PORT},
+                "models": {LOCAL_MODEL_NAME: {"name": LOCAL_MODEL_NAME}},
+            }},
+            "model": "ollama/" + LOCAL_MODEL_NAME,
+        }
+        with open(os.path.join(d, "opencode.json"), "w", encoding="utf-8") as f:
+            json.dump(cfg, f, indent=2)
+        return True
+    return False
+
+
+PROTOCOL_UNSUPPORTED = {
+    "codex": "only wire_api=responses; ollama serves chat/completions "
+             "and returns 400 on /v1/responses",
+    "dsh": "Anthropic Messages (/v1/messages); ollama returns 400 on it",
+    "grok": "login-blocked before any request is sent",
+}
+
+
 def start_mock_server():
     """同输入档的本地 OpenAI 兼容 mock（同时支持 chat/completions 与 responses）。"""
     if port_open(MOCK_PORT):
@@ -323,7 +369,8 @@ def actionable_guide(text):
     return all(m.lower() in low for m in GUIDE_MARKERS)
 
 
-def measure(name, spec, bin_path, timeout, mode="zero-config", fake_dir=None):
+def measure(name, spec, bin_path, timeout, mode="zero-config", fake_dir=None,
+            local_running=False):
     if name != "code888" and not which(spec["cmd"]("", "")[0]):
         return {"product": name, "status": "not-installed", "steps": 0,
                 "secs": 0.0, "detail": "executable not found on PATH"}
@@ -347,6 +394,10 @@ def measure(name, spec, bin_path, timeout, mode="zero-config", fake_dir=None):
         extra = dict(spec["env"](home))
         if mode == "with-key" or mode == "local-sources":
             extra.update(CRED.get(name, {}))
+        if mode == "local-model" and name == "opencode":
+            # R91：把 opencode 也指向本机 ollama —— 这一档从「谁被配置了」
+            # 变成「谁能用上本机模型」。
+            configure_rival_for_local("opencode", home)
         if mode == "local-sources":
             # R90：机器上**已经有一把凭据**（最常见的真实处境：用户 export 过
             # 或 login 过）。此时首轮就该用上它，而不是回落到冒烟文本。
@@ -389,6 +440,29 @@ def measure(name, spec, bin_path, timeout, mode="zero-config", fake_dir=None):
 
         out = r["out"]
         low = out.lower()
+        if mode == "local-model" and local_running:
+            # R91：本档的判据是「本机模型有没有真的答出来」，不是「有没有
+            # 逐字回 PONG」——小模型（0.5B）不保证遵循指令，那测的是模型
+            # 能力而不是我们的链路。判据：非空回复且不是冒烟文本。
+            body = (r["out"] or "").strip()
+            # 协议不支持的产品在这一档**结构上**拿不到回复；先判这个，
+            # 否则它们的报错文本会被当成「非空回复」误判成功（实测踩到）。
+            if name in PROTOCOL_UNSUPPORTED:
+                status = "fail:protocol-unsupported"
+            elif body and "fake-reply" not in body and \
+                    "no model is configured" not in body:
+                status = "success"
+            else:
+                status = "fail:no-local-reply"
+            rec = {"product": name, "status": status, "steps": steps,
+                   "secs": round(total, 2), "mode": mode,
+                   "detail": "" if status == "success" else body[-300:],
+                   "measured_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+            if status == "fail:protocol-unsupported":
+                rec["reason"] = "protocol-unsupported"
+            elif status != "success":
+                rec["reason"] = classify_failure(body)
+            return rec
         if mode in ("with-key", "local-sources"):
             # 假 key 必然被拒。这里只问一件事：**这把 key 有没有被真的用到**。
             # 到达厂商鉴权边界 = 一步到位（选对厂商、发对请求）。
@@ -467,6 +541,7 @@ def main():
     stub = None
     mock = None
     fake_dir = None
+    local_already_running = False
     if mode == "same-input":
         mock = start_mock_server()
     stub_log = os.path.join(tempfile.mkdtemp(prefix="frb-log-"), "requests.log")
@@ -480,10 +555,24 @@ def main():
                     % (sys.executable, os.path.join(ROOT, "e2e", "ollama_standin.py")))
         os.chmod(exe, 0o755)
     if mode == "local-model":
-        # 起一个 Ollama 形状的本地服务：零配置档从「有免费档才能跑通」
-        # 变成「本机有模型就能跑通」，这是不花钱的那条路。
+        # 起一个 Ollama 形状的本地服务。
+        # R91：若 11434 上**已经有真 ollama 在跑**，就用它——这一档的意义
+        # 正是「对手能不能用上真实本机模型」，此时不该再起替身把它挤掉。
         open(stub_log, "w").close()
-        stub = start_local_stub(stub_log)
+        if port_open(OLLAMA_PORT):
+            local_already_running = True
+        else:
+            stub = start_local_stub(stub_log)
+
+    # R91：zero-config 与 autostart 测的是「**没有**本机模型」时的行为。
+    # 若 11434 上已有真 ollama 在跑，这两档会被它污染，读数失去意义——
+    # 实测踩到：zero-config 变成了「用上本机模型」。
+    if mode in ("zero-config", "autostart") and port_open(OLLAMA_PORT):
+        print("error: a local model server is already listening on port %d; "
+              "the [%s] rung measures behaviour WITHOUT one, so it cannot run "
+              "while one is up. Stop it (or run --local-model instead)."
+              % (OLLAMA_PORT, mode), file=sys.stderr)
+        return 3
 
     results = []
     for name in wanted:
@@ -491,7 +580,7 @@ def main():
             print("unknown product: %s" % name, file=sys.stderr)
             continue
         results.append(measure(name, specs[name], bin_path, args.timeout, mode,
-                               fake_dir))
+                               fake_dir, local_already_running))
 
     if mock is not None:
         stop_local_stub(mock)
@@ -562,6 +651,25 @@ def main():
               "running; the question is whether one command brings it up.\n")
         good = "success"
     elif mode == "local-model":
+        if local_already_running:
+            print("first-run baseline [local-model] -- a real ollama is already "
+                  "listening on 127.0.0.1:%d; every product that can speak "
+                  "chat/completions is pointed at it.\n" % OLLAMA_PORT)
+            good = "success"
+            ok = [r for r in results if r["status"] == good]
+            print("%-10s %-26s %5s %8s  %s"
+                  % ("product", "status", "steps", "secs", "note"))
+            print("-" * 96)
+            for r in results:
+                note = "" if r["status"] == good else r.get("detail", "")[:52]
+                if r["product"] in PROTOCOL_UNSUPPORTED:
+                    note = "protocol-unsupported: " + PROTOCOL_UNSUPPORTED[r["product"]]
+                print("%-10s %-26s %5d %8.1f  %s"
+                      % (r["product"], r["status"], r["steps"], r["secs"], note))
+            print("\n%d/%d products got a real reply from the running local "
+                  "ollama (the rest cannot speak chat/completions)."
+                  % (len(ok), len(results)))
+            return 0
         print("first-run baseline [local-model] — an Ollama-shaped server is "
               "listening on 127.0.0.1:%d; no API key, no config.\n" % OLLAMA_PORT)
         good = "success"

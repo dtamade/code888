@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-19 — 对手也指向本机 ollama：能力对比取代配置差异（R91）
+
+- 实测真实 ollama 仅提供 `/v1/chat/completions`（`/v1/messages`、`/v1/responses` 均返回 400）。据此把 opencode 指向 11434，实测成功（需支持 tools 的模型）。
+- `--local-model` 档从「仅 code888 可用」修正为「code888 与 opencode 并列可用」；codex 与 dsh 因协议不支持无法连接。
+- 修复两处测量缺陷：本地模型服务常驻时会污染 zero-config/autostart 两档（现于入口拒绝运行并说明）；协议不支持的产品曾被误判为成功。
+
 ## 2026-12-19 — 零配置拆成「有本地产源」与「真空机器」两档（R90）
 
 - 新增 `make check-local-sources`（13 项）：环境变量凭据、`login` 存储的凭据、运行中的本机模型、opt-in 共享身份，四者在首轮 `analyze` 都必须生效；真空机器则给出三条可行路径。
