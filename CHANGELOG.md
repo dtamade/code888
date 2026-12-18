@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-19 — 判定截断策略差异不构成能力差异（R121）
+
+- 新增 `probes/truncation_middle.py`：把答案放在 codex 截断区（第 5387 行）。
+- 实测 codex 自行用 `rg -n` 定位后 `sed -n` 只读该段，答出正确值。
+- 结论：codex 保留首尾丢中间是 token 取舍，不改变结果，故该维不构成能力差异；能力账本 §3.5 已改写。
+
 ## 2026-12-19 — 补齐 codex 的截断测量通道（R120）
 
 - 修正判断：codex 并非「没读文件」，其 Responses API 需 SSE，且只读工具为 `exec_command`。
