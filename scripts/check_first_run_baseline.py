@@ -116,6 +116,27 @@ def configure_rival_for_mock(name, home, port):
                 'base_url = "http://127.0.0.1:%d/v1"\n'
                 'wire_api = "responses"\n' % port)
         return True
+    if name == "opencode":
+        # R88：opencode 的 provider 段支持 OpenAI 兼容端点（实读
+        # packages/core/src/config/plugin/provider.ts 的 settings.baseURL，
+        # 并实测生效）。写进 $XDG_CONFIG_HOME/opencode/opencode.json。
+        d = os.path.join(home, ".config", "opencode")
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        cfg = {
+            "$schema": "https://opencode.ai/config.json",
+            "provider": {
+                "mock": {
+                    "npm": "@ai-sdk/openai-compatible",
+                    "name": "mock",
+                    "options": {"baseURL": "http://127.0.0.1:%d/v1" % port},
+                    "models": {"local-test-model": {"name": "local-test-model"}},
+                }
+            },
+            "model": "mock/local-test-model",
+        }
+        with open(os.path.join(d, "opencode.json"), "w", encoding="utf-8") as f:
+            json.dump(cfg, f, indent=2)
+        return True
     if name == "code888":
         # code888 用环境变量（与它的 openai_compat 语义一致）。
         return True
@@ -329,8 +350,8 @@ def measure(name, spec, bin_path, timeout, mode="zero-config", fake_dir=None):
                     "http://127.0.0.1:%d/v1" % MOCK_PORT)
             else:
                 extra.update(CRED.get(name, {}))
-                if name == "codex":
-                    configure_rival_for_mock("codex", home, MOCK_PORT)
+                if name in ("codex", "opencode"):
+                    configure_rival_for_mock(name, home, MOCK_PORT)
         if mode == "autostart" and name == "code888":
             extra["PATH"] = fake_dir + ":" + os.environ.get("PATH", "")
         env = clean_env(home, extra)

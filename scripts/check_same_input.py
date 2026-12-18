@@ -127,6 +127,33 @@ def run_code888(home, work, timeout=90):
     return r, round(time.time() - t0, 2)
 
 
+def write_opencode_config(home):
+    d = os.path.join(home, ".config", "opencode")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    cfg = {
+        "$schema": "https://opencode.ai/config.json",
+        "provider": {
+            "mock": {
+                "npm": "@ai-sdk/openai-compatible",
+                "name": "mock",
+                "options": {"baseURL": "http://127.0.0.1:%d/v1" % MOCK_PORT},
+                "models": {"local-test-model": {"name": "local-test-model"}},
+            }
+        },
+        "model": "mock/local-test-model",
+    }
+    with open(os.path.join(d, "opencode.json"), "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2)
+
+
+def run_opencode(home, work, timeout=180):
+    t0 = time.time()
+    r = subprocess.run(["opencode", "run", PROMPT], capture_output=True,
+                       text=True, env=base_env(home), cwd=work,
+                       timeout=timeout, stdin=subprocess.DEVNULL)
+    return r, round(time.time() - t0, 2)
+
+
 def run_codex(home, work, timeout=180):
     env = base_env(home)
     env["CODEX_HOME"] = os.path.join(home, ".codex")
@@ -144,9 +171,10 @@ def main():
     if port_open(MOCK_PORT):
         print("FAIL: same-input port %d already in use" % MOCK_PORT)
         return 92
-    if shutil.which("codex") is None:
-        print("SKIP: same-input — codex is not installed, so there is no rival "
-              "to put on the same footing")
+    rivals = [r for r in ("codex", "opencode") if shutil.which(r)]
+    if not rivals:
+        print("SKIP: same-input — neither codex nor opencode is installed, so "
+              "there is no rival to put on the same footing")
         return 0
 
     log = os.path.join(tempfile.mkdtemp(prefix="si-log-"), "requests.log")
@@ -181,28 +209,50 @@ def main():
             shutil.rmtree(home, ignore_errors=True)
             shutil.rmtree(work, ignore_errors=True)
 
+        # --- opencode（R88 加入）---
+        oc_secs = None
+        if "opencode" in rivals:
+            home, work = fresh()
+            try:
+                write_opencode_config(home)
+                r, secs = run_opencode(home, work)
+                out = (r.stdout or "") + (r.stderr or "")
+                check("PONG" in out,
+                      "opencode succeeds against the same mock", out[-300:])
+                oc_secs = secs
+            finally:
+                shutil.rmtree(home, ignore_errors=True)
+                shutil.rmtree(work, ignore_errors=True)
+
         # --- 请求真的到了同一个 mock ---
         reqs = [l.split() for l in open(log, encoding="utf-8").read().splitlines()
                 if l.strip()]
         paths = [p[1] for p in reqs if len(p) >= 2 and p[0] != "RESP"]
         check(any("chat/completions" in p for p in paths),
               "code888 called the mock's completions endpoint", str(paths)[:240])
-        check(any("/responses" in p for p in paths),
-              "codex called the mock's responses endpoint", str(paths)[:240])
+        if "codex" in rivals:
+            check(any("/responses" in p for p in paths),
+                  "codex called the mock's responses endpoint", str(paths)[:240])
 
         # --- 同样出结果，比代价 ---
         check(c888_secs < codex_secs,
-              "both succeed; code888 does it faster (%.1fs vs %.1fs)"
+              "both succeed; code888 does it faster than codex (%.1fs vs %.1fs)"
               % (c888_secs, codex_secs),
               "" if c888_secs < codex_secs else
               "code888 %.2fs >= codex %.2fs" % (c888_secs, codex_secs))
+        if oc_secs is not None:
+            check(c888_secs < oc_secs,
+                  "and faster than opencode too (%.1fs vs %.1fs)"
+                  % (c888_secs, oc_secs),
+                  "" if c888_secs < oc_secs else
+                  "code888 %.2fs >= opencode %.2fs" % (c888_secs, oc_secs))
     finally:
         stop(mock)
     if fail:
         print("FAILED: check-same-input")
         return 1
-    print("PASS: check-same-input (code888 and codex both reach the same mock; "
-          "the comparison measures capability, not configuration)")
+    print("PASS: check-same-input (code888 and each configured rival all reach "
+          "the same mock; the comparison measures capability, not configuration)")
     return 0
 
 

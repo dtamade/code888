@@ -20258,3 +20258,33 @@
      这是**环境适配**，不是绕过能力。
 - 验证：`check-same-input` 5/5、`check-rival-state` 9/9、`check-shared-auth` 14/14、
   `check-first-reply-steps` 19/19、`test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS。
+
+## R88 — 把 opencode 也放进同一输入
+
+- 时间：2026-12-19 05:05 至 06:30（+0800）。
+- 目标（ROADMAP 下一刀）：调研 opencode 能否指向本地端点，验证后接入 `--same-input`。
+- **调研 + 实测成功**：
+  - 源码位置 `packages/core/src/config/plugin/provider.ts` 的 `settings.baseURL`；
+  - 可用写法（实测生效）：`opencode.json` 里 `provider.<id>.{npm,name,options.baseURL,models}`
+    + 顶层 `model: "<id>/<model>"`；
+  - opencode 要求 **SSE 流式** `chat/completions`（普通 JSON 会报
+    `OpenAI Chat stream ended without finish_reason`）；给 mock 补了标准 chunk 序列
+    （role 首帧 → 内容增量 → 带 `finish_reason` 的收尾帧 → `[DONE]`）。
+- **同输入实测（三家全部进入）**：
+
+  | product | status | secs |
+  |---|---|---|
+  | **code888** | **success** | **0.1–0.5** |
+  | **opencode** | **success** | **2.0–2.5** |
+  | **codex** | **success** | **10.6–12.1** |
+  | dsh | fail·config-missing | 0.3 |
+  | grok | fail·timeout | 120.1 |
+
+  **三家出同一结果，code888 最快**：比 opencode 快约 4–5×，比 codex 快约 20–100×。
+- `check-same-input` 从 5 项扩到 **7 项**：新增 opencode 必须成功、以及 code888 比它快。
+- 负向验证：把 opencode 指向错误端口 → 该条独立转红，其余保持绿。
+- 仍未进入同输入：**dsh** 与 **grok**——它们的「指向本地端点」配置法本轮仍未验证，
+  继续**不猜**。这两家在同输入档保持 `config-missing` / `timeout`。
+- 验证：`check-same-input` 7/7、`check-rival-state` 9/9、`check-shared-auth` 14/14、
+  `check-local-model` 11/11、`check-stdout-clean` 10/10、`test-runtime` 19/0/0、
+  `test-provider` 5/0/0、`check-modules` PASS。

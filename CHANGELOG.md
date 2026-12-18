@@ -1,5 +1,10 @@
 # CHANGELOG — code888
 
+## 2026-12-19 — opencode 也接入同输入对比（R88）
+
+- `--same-input` 档现在把 opencode 也配置到同一个本地 mock（`provider.<id>.options.baseURL`），本地 mock 补充 SSE 流式 `chat/completions`（opencode 要求）。
+- 三家同一输入均成功：code888 0.1–0.5s、opencode 2.0–2.5s、codex 10.6–12.1s。`make check-same-input` 扩展到 7 项，含「codex 与 opencode 都必须成功」的公平性断言。
+
 ## 2026-12-19 — 同输入对比：code888 与 codex 对同一 mock 均成功（R87）
 
 - 基线新增 `--same-input` 档：把竞争对手也配置到同一个本地 OpenAI 兼容 mock（同一端点、同一把 key），测「能力」而非「谁没被配置」。

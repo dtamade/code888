@@ -72,6 +72,34 @@ class H(BaseHTTPRequestHandler):
             req = {}
         if self.path.startswith("/v1/chat/completions"):
             model = req.get("model") or MODEL
+            if req.get("stream"):
+                # R88：opencode 要求 SSE 流（否则报
+                # "OpenAI Chat stream ended without finish_reason"）。
+                # 标准 OpenAI chat chunk 序列：role 首帧 → 内容增量 → 带
+                # finish_reason 的收尾帧 → [DONE]。
+                chunks = [
+                    {"id": "chatcmpl-local", "object": "chat.completion.chunk",
+                     "model": model, "choices": [{"index": 0, "delta":
+                     {"role": "assistant", "content": ""}, "finish_reason": None}]},
+                    {"id": "chatcmpl-local", "object": "chat.completion.chunk",
+                     "model": model, "choices": [{"index": 0, "delta":
+                     {"content": REPLY}, "finish_reason": None}]},
+                    {"id": "chatcmpl-local", "object": "chat.completion.chunk",
+                     "model": model, "choices": [{"index": 0, "delta": {},
+                     "finish_reason": "stop"}],
+                     "usage": {"prompt_tokens": 8, "completion_tokens": 1,
+                               "total_tokens": 9}},
+                ]
+                body = b""
+                for c in chunks:
+                    body += b"data: " + json.dumps(c).encode() + b"\n\n"
+                body += b"data: [DONE]\n\n"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             self._send(200, {
                 "id": "chatcmpl-local",
                 "object": "chat.completion",

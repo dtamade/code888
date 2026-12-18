@@ -6,6 +6,47 @@
 
 ---
 
+## 2026-12-19 R88 — opencode 也进入同输入：三家出同一结果，我们最快
+
+**调研到实测**：opencode 的 provider 段支持 OpenAI 兼容端点（`packages/core/src/config/plugin/provider.ts`
+的 `settings.baseURL`）。可用写法：
+
+```json
+{
+  "provider": { "mock": {
+      "npm": "@ai-sdk/openai-compatible",
+      "options": { "baseURL": "http://127.0.0.1:18080/v1" },
+      "models": { "local-test-model": { "name": "local-test-model" } } } },
+  "model": "mock/local-test-model"
+}
+```
+
+第一次跑报 `OpenAI Chat stream ended without finish_reason`——它要 **SSE 流式**，不是一次性
+JSON。给 mock 补了标准 chunk 序列（role 首帧 → 内容增量 → 带 `finish_reason` 收尾 → `[DONE]`）。
+
+**同输入档现状（三家全部进入）**：
+
+| product | status | secs |
+|---|---|---|
+| **code888** | **success** | **0.1–0.5** |
+| **opencode** | **success** | **2.0–2.5** |
+| **codex** | **success** | **10.6–12.1** |
+| dsh | fail · config-missing | 0.3 |
+| grok | fail · timeout | 120.1 |
+
+**这是本轮最有分量的结果**：同一条命令、同一个端点、同一把 key，三家都出同一个答案，
+而 code888 比 opencode 快 4–5×、比 codex 快 20–100×。这不再是「对手没配好」——
+**对手被配好了，而且赢了同样的结果，只是更慢。**
+
+**仍未进入同输入：dsh 与 grok。** 它们的本地端点配置法仍未验证，继续不猜。这条边界
+现在很窄：四家里有两家进了能力对比，另外两家的缺席是**我还没读够**，不是它们不能。
+
+**门的设计**：`check-same-input` 现在 7 项，其中两条是纯公平性断言（codex 必须成功、
+opencode 必须成功），一条是「我们比 opencode 快」。负向验证：把 opencode 指向错误端口，
+**只有它那条转红**，其余保持绿——断言各管各的。
+
+**仍不能声称「超越四家」**：四家里两家进了能力对比；零配置档在对方额度充足时仍是落后。
+
 ## 2026-12-19 R87 — 第一次真正的同输入对比：code888 与 codex 都成功，我们快两个数量级
 
 **动机**：R86 的对比如实写了原因，但三家是 `config-missing`/`not-signed-in`——测的是
