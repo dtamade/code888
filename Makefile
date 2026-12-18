@@ -1327,6 +1327,9 @@ check-first-run-baseline: code888
 check-local-model: code888
 	python3 scripts/check_local_model.py $(BIN_DIR)/code888
 
+check-same-input: code888
+	python3 scripts/check_same_input.py $(BIN_DIR)/code888
+
 check-rival-state:
 	@python3 scripts/rival_state_selftest.py
 

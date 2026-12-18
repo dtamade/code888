@@ -68,7 +68,11 @@ def product_specs(bin_path):
             "pre": [],
         },
         "codex": {
-            "cmd": lambda home, cwd: ["codex", "exec", PROMPT],
+            # --skip-git-repo-check：临时工作目录不是 git 仓库。这是运行环境
+            # 适配，不是绕过被测能力；不传它 codex 在起跑前就退出，测不到我们
+            # 想测的东西。
+            "cmd": lambda home, cwd: ["codex", "exec", "--skip-git-repo-check",
+                                      PROMPT],
             "env": lambda home: {"CODEX_HOME": os.path.join(home, ".codex")},
             "pre": [],
         },
@@ -87,6 +91,37 @@ def product_specs(bin_path):
 
 
 OLLAMA_PORT = 11434
+# R87：同输入档的 mock 端口。与 ollama 的 11434 分开，避免互相干扰。
+MOCK_PORT = 18080
+
+
+def configure_rival_for_mock(name, home, port):
+    """把一家竞品配到本地 mock，让它进入「同一输入」对比。
+
+    这不是作弊：每个工具的 base URL 都是**用户可见、有文档**的配置项。
+    配置它们 = 让对比测「能力」而不是「谁没被配置」。
+
+    codex：`wire_api="responses"` 是它唯一支持的形状（`chat` 已被移除），
+    且它要求 SSE 事件流，我们的 mock 提供完整的 Responses 事件序列。
+    """
+    if name == "codex":
+        d = os.path.join(home, ".codex")
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        with open(os.path.join(d, "config.toml"), "w", encoding="utf-8") as f:
+            f.write(
+                'model_provider = "mock"\n'
+                'model = "local-test-model"\n\n'
+                '[model_providers.mock]\n'
+                'name = "mock"\n'
+                'base_url = "http://127.0.0.1:%d/v1"\n'
+                'wire_api = "responses"\n' % port)
+        return True
+    if name == "code888":
+        # code888 用环境变量（与它的 openai_compat 语义一致）。
+        return True
+    # opencode / dsh / grok：本轮还没有验证过的「指向本地端点」配置法。
+    # **不猜**——猜出来的配置会让对比看起来成立而实际不是同一输入。
+    return False
 
 
 def port_open(port):
@@ -96,6 +131,23 @@ def port_open(port):
         return s.connect_ex(("127.0.0.1", port)) == 0
     finally:
         s.close()
+
+
+def start_mock_server():
+    """同输入档的本地 OpenAI 兼容 mock（同时支持 chat/completions 与 responses）。"""
+    if port_open(MOCK_PORT):
+        print("error: port %d already in use; cannot run the same-input rung"
+              % MOCK_PORT, file=sys.stderr)
+        return None
+    stub = os.path.join(ROOT, "e2e", "ollama_stub.py")
+    p = subprocess.Popen([sys.executable, stub, str(MOCK_PORT)],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(80):
+        if port_open(MOCK_PORT):
+            return p
+        time.sleep(0.1)
+    p.kill()
+    return None
 
 
 def start_local_stub(log_path=None):
@@ -266,6 +318,19 @@ def measure(name, spec, bin_path, timeout, mode="zero-config", fake_dir=None):
         extra = dict(spec["env"](home))
         if mode == "with-key":
             extra.update(CRED.get(name, {}))
+        if mode == "same-input":
+            # 同一输入：给每家配好本地 mock + 一把 key，然后问「能不能出结果」。
+            # code888 必须用 **OpenAI 兼容**那条注入通道（CODE888_OPENAI_*），
+            # 不能用 anthropic 的 key 变量——那样它会走真厂商、绕过 mock，
+            # 测到的就不是同一输入了（实测踩过：报 403 真鉴权）。
+            if name == "code888":
+                extra["CODE888_OPENAI_API_KEY"] = "sk-mock-injected"
+                extra["CODE888_OPENAI_BASE_URL"] = (
+                    "http://127.0.0.1:%d/v1" % MOCK_PORT)
+            else:
+                extra.update(CRED.get(name, {}))
+                if name == "codex":
+                    configure_rival_for_mock("codex", home, MOCK_PORT)
         if mode == "autostart" and name == "code888":
             extra["PATH"] = fake_dir + ":" + os.environ.get("PATH", "")
         env = clean_env(home, extra)
@@ -346,17 +411,23 @@ def main():
                     help="起一个本机 Ollama 形状的模型服务，测零配置能否真出结果")
     ap.add_argument("--autostart", action="store_true",
                     help="模拟「ollama 已装但未启动」，测能否自动拉起并真出结果")
+    ap.add_argument("--same-input", action="store_true",
+                    help="把竞品也配到本地 mock（同一输入），测能力而非配置状态")
     args = ap.parse_args()
     mode = ("with-key" if args.with_key else
             "local-model" if args.local_model else
-            "autostart" if args.autostart else "zero-config")
+            "autostart" if args.autostart else
+            "same-input" if args.same_input else "zero-config")
 
     bin_path = os.path.abspath(args.bin)
     specs = product_specs(bin_path)
     wanted = [p.strip() for p in args.products.split(",") if p.strip()]
 
     stub = None
+    mock = None
     fake_dir = None
+    if mode == "same-input":
+        mock = start_mock_server()
     stub_log = os.path.join(tempfile.mkdtemp(prefix="frb-log-"), "requests.log")
     if mode == "autostart":
         # 只放一个名为 ollama 的可执行替身到 PATH 前端：11434 保持空闲，
@@ -381,6 +452,8 @@ def main():
         results.append(measure(name, specs[name], bin_path, args.timeout, mode,
                                fake_dir))
 
+    if mock is not None:
+        stop_local_stub(mock)
     if stub is not None:
         stop_local_stub(stub)
     if fake_dir is not None:
@@ -432,6 +505,11 @@ def main():
         print("first-run baseline [with-key] — an invalid key is injected; the "
               "question is whether one command reaches the vendor's auth boundary.\n")
         good = "reached-vendor"
+    elif mode == "same-input":
+        print("first-run baseline [same-input] -- every product is pointed at the "
+              "same local mock (%d) with the same injected key; the question is "
+              "capability, not who was left unconfigured.\n" % MOCK_PORT)
+        good = "success"
     elif mode == "autostart":
         print("first-run baseline [autostart] — \"ollama\" is on PATH but not "
               "running; the question is whether one command brings it up.\n")

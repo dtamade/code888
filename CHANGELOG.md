@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-19 — 同输入对比：code888 与 codex 对同一 mock 均成功（R87）
+
+- 基线新增 `--same-input` 档：把竞争对手也配置到同一个本地 OpenAI 兼容 mock（同一端点、同一把 key），测「能力」而非「谁没被配置」。
+- codex 使用 `model_providers` + `wire_api="responses"`（其唯一支持的形状），本地 mock 补齐 Responses API 的 SSE 事件流。实测 code888 0.1–0.2s、codex 10.6–12.0s，两者都成功。
+- 新增 `make check-same-input`（5 项），其中一条专门断言 codex 也必须成功，保证对比管道对对手公平。
+
 ## 2026-12-19 — 基线记录对手失败原因与测量时间（R86）
 
 - `check_first_run_baseline.py` 现在为每次失败记录原因（额度耗尽 / 未登录 / 配置缺失 / 地域限制 / 限流 / 网络 / 超时 / 未知）与 ISO8601 测量时间，表格新增 `reason` 列，`--json` 同步输出。汇总行提示外部状态会变化。

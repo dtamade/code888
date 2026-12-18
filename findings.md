@@ -6,6 +6,46 @@
 
 ---
 
+## 2026-12-19 R87 — 第一次真正的同输入对比：code888 与 codex 都成功，我们快两个数量级
+
+**动机**：R86 的对比如实写了原因，但三家是 `config-missing`/`not-signed-in`——测的是
+「谁没被配置」。反过来，**从不给对手机会**同样不是对比。这一轮把能配的对手配好。
+
+**做成了 codex**：
+- `model_providers.mock` + `wire_api = "responses"`（`chat` 已被 codex 移除，它自己报错告知）；
+- codex 还要 **SSE 事件流**，一次性 JSON 会得到 `stream disconnected before completion`；
+- mock 补了 `/v1/responses` 的完整事件序列（created → output_item.added → text.delta →
+  output_item.done → completed）。
+
+**同输入实测**：
+
+| product | status | secs |
+|---|---|---|
+| **code888** | **success** | **0.1–0.2** |
+| **codex** | **success** | **10.6–12.0** |
+| opencode | fail · geo-blocked | 3.2 |
+| dsh | fail · config-missing | 0.3 |
+| grok | fail · timeout | 120.1 |
+
+**这是目前唯一一次真正的同输入能力对比**：两家出同一个结果，code888 快约两个数量级。
+
+**它证明了什么**：在同一条命令、同一个端点、同一把 key 下，我们能拿到结果，而且代价
+低得多。这是**可辩护的领先**，不是「对手没配好」。
+
+**它没证明什么**：不是「超越四家」。只有 codex 进入了对比；opencode 卡在地域限制、
+dsh 与 grok 的「指向本地端点」配置法本轮没验证过（**我没有猜**——猜出来的配置会让
+对比看起来成立而实际不是同一输入）。
+
+**两次自伤，都是同输入对比特有的坑**：
+1. 给 code888 注入 `CODE888_CLAUDE_API_KEY` 却把 base_url 指向 mock → 它走真 anthropic
+   报 403。**同输入要求同一条注入通道**，否则测的是两条不同路径。
+2. codex 未传 `--skip-git-repo-check` → 临时目录里起跑即退出。这是**环境适配**，
+   不是绕过能力；但不传它就等于人为让对手失败。
+
+**门的设计要点**：`check-same-input` 有一条断言专门守「对比管道对对手公平」——
+codex 必须成功。如果哪天我们的 harness 无意中把对手弄挂了，那条会先红。
+**一个只验证自己赢的对比工具，和没有对比工具是一样的。**
+
 ## 2026-12-19 R86 — 让基线记住「对方为什么不能用」
 
 **动机**：R85 发现 opencode 免费档触顶，而基线只记 `success`/`fail`。这意味着我

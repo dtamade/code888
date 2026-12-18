@@ -20224,3 +20224,37 @@
 
 - 验证：`check-rival-state` 9/9、`check-shared-auth` 14/14、`check-first-reply-steps` 19/19、
   `check-stdout-clean` 10/10、`test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS。
+
+## R87 — 把 codex 放进同一输入：对比第一次测到能力
+
+- 时间：2026-12-19 03:15 至 05:00（+0800）。
+- 目标（ROADMAP 下一刀）：把 codex 配到本地 mock，让 `--with-key` 测能力而非配置状态。
+- **做成了**，也顺手做成了一整档 `--same-input`：
+  - codex 用 `model_providers` + `wire_api="responses"`（`chat` 已被移除，codex 自己报错告知），
+    且需要 **SSE 事件流**（一次性 JSON 会得到 `stream disconnected before completion`）；
+  - mock 补上 `/v1/responses` 的完整 Responses 事件序列（created → output_item.added →
+    text.delta → output_item.done → completed）。
+- **同输入实测（两轮）**：
+
+  | product | status | secs |
+  |---|---|---|
+  | **code888** | **success** | **0.1–0.2** |
+  | **codex** | **success** | **10.6–12.0** |
+  | opencode | fail·geo-blocked | 3.2 |
+  | dsh | fail·config-missing | 0.3 |
+  | grok | fail·timeout | 120.1 |
+
+  两家都出结果，**code888 快约两个数量级**（0.1s vs 11s）。这是目前**唯一一次真正的
+  同输入能力对比**，而且它不是持平——是同一结果下更低的代价。
+- **诚实边界**：opencode / dsh / grok 的「指向本地 OpenAI 兼容端点」配置法本轮
+  **没有验证过**，所以**没有猜**。本档只把 code888 与 codex 放进对比。
+- 新增 `make check-same-input`（**5 项**）：code888 与 codex 都成功（第二条专门守
+  「对比管道对对手公平」）、两条请求分别落在各自的真实端点、以及 code888 更快。
+- 负向验证：把 code888 指向错误端口 → 2 条转红，**codex 那条仍绿**（断言各管各的）。
+- 过程中两次自伤，都记下来：
+  1. 给 code888 注入 `CODE888_CLAUDE_API_KEY` 却把 base_url 指向 mock → 它走真
+     anthropic、报 403。**同输入必须用同一条注入通道**（`CODE888_OPENAI_*`）。
+  2. codex 未传 `--skip-git-repo-check` → 在临时目录里起跑即退出，测不到东西。
+     这是**环境适配**，不是绕过能力。
+- 验证：`check-same-input` 5/5、`check-rival-state` 9/9、`check-shared-auth` 14/14、
+  `check-first-reply-steps` 19/19、`test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS。

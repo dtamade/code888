@@ -84,6 +84,52 @@ class H(BaseHTTPRequestHandler):
                 "usage": {"prompt_tokens": 8, "completion_tokens": 1,
                           "total_tokens": 9},
             })
+        elif self.path.startswith("/v1/responses"):
+            # R87：OpenAI Responses API。codex 只支持 wire_api="responses"，
+            # 且它需要 **SSE 事件流**（会等 response.completed），不是一次性 JSON
+            # ——实测普通 JSON 会得到 "stream disconnected before completion"。
+            model = req.get("model") or MODEL
+            events = [
+                {"type": "response.created",
+                 "response": {"id": "resp-local", "object": "response",
+                              "created_at": 0, "model": model,
+                              "status": "in_progress", "output": []}},
+                {"type": "response.output_item.added",
+                 "output_index": 0,
+                 "item": {"type": "message", "id": "msg-local",
+                          "role": "assistant", "status": "in_progress",
+                          "content": []}},
+                {"type": "response.output_text.delta",
+                 "item_id": "msg-local", "output_index": 0,
+                 "content_index": 0, "delta": REPLY},
+                {"type": "response.output_item.done",
+                 "output_index": 0,
+                 "item": {"type": "message", "id": "msg-local",
+                          "role": "assistant", "status": "completed",
+                          "content": [{"type": "output_text", "text": REPLY,
+                                       "annotations": []}]}},
+                {"type": "response.completed",
+                 "response": {"id": "resp-local", "object": "response",
+                              "created_at": 0, "model": model,
+                              "status": "completed",
+                              "output": [{"type": "message", "id": "msg-local",
+                                          "role": "assistant",
+                                          "status": "completed",
+                                          "content": [{"type": "output_text",
+                                                       "text": REPLY,
+                                                       "annotations": []}]}],
+                              "usage": {"input_tokens": 8, "output_tokens": 1,
+                                        "total_tokens": 9}}},
+            ]
+            body = b""
+            for ev in events:
+                body += b"event: " + ev["type"].encode() + b"\n"
+                body += b"data: " + json.dumps(ev).encode() + b"\n\n"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         else:
             self._send(404, {"error": "not found"})
 
