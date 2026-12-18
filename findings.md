@@ -6,6 +6,59 @@
 
 ---
 
+## 2026-12-19 R97 — 协议转接层：`--local-model` 也不再缺对手
+
+### 缺口在哪
+
+R91 的 `--local-model` 只有 code888 与 opencode 能参加：真 ollama 只提供
+`/v1/chat/completions`，而 codex 只说 `responses`、dsh 只说 `messages`。
+**那不是能力差异，是协议不通。** 我要去掉这个可比性缺陷。
+
+### 做法
+
+新增 `e2e/protocol_adapter.py`：把 `/v1/responses`、`/v1/messages` 翻译成
+`/v1/chat/completions` 发给 ollama，再把结果翻回原协议（普通与 SSE 两种）。
+无状态、只做形状转换，是**测试基础设施**，不进产品路径。
+
+### 结果：五家全部接上本机模型
+
+| product | status | secs |
+|---|---|---|
+| **code888** | **success** | **0.4–3.2** |
+| grok | success | 2.2–3.9 |
+| dsh | success | 2.9–3.3 |
+| opencode | success | 2.3–3.9 |
+| codex | success | 12.2–28.1 |
+
+**`--local-model` 从「两家里我们最快」变成「五家里我们最快」。**
+口径变了，这才是可比的。
+
+### 又一次「非空即成功」
+
+第一版跑出来 grok 只要 0.3s，比 code888 还快。查下去发现：**这一档根本没给
+grok 配本机端点**，它快速失败但输出了非空文本，于是被判成功。
+
+这是本轮**第二次**踩同一个坑（第一次是 codex/dsh 的协议错误文本被当成回复）。
+判据必须是「**有没有用上那个端点**」，不是「有没有输出」。
+
+修法：给 grok 写 `[model.local]`，并让 `--model` 参数跟着 config 走
+（写死 `--model mock` 会在 local-model 档错配）。
+
+### 六档现状
+
+| 档 | 进入的产品数 | code888 |
+|---|---|---|
+| zero-config | 5（按定义） | blocked（定位差异） |
+| --local-sources | 5 | reached-vendor 1.1–1.9（dsh 并列） |
+| --with-key | 5 | reached-vendor 1.1（dsh 并列） |
+| **--local-model** | **5（全部成功）** | **success 0.4，最快** |
+| --autostart | 5 | success 2.4，最快 |
+| **--same-input** | **5（全部成功）** | **success 0.4–0.6，最快** |
+
+**仍未达成「超越四家」**：两档「四家全成功且我们最快」，两档与 dsh 并列，
+一档定位性落后。但**可比性已经补齐**——从今往后任何「领先」的说法都不再有
+「某家没进来」这个退路。
+
 ## 2026-12-19 R96 — grok 打通：四家对手第一次全部进入同输入
 
 ### 无浏览器的路径确实存在

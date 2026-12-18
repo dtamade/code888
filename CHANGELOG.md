@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-20 — 协议转接层让全部对手可接本机模型（R97）
+
+- 新增 `e2e/protocol_adapter.py`：把 OpenAI Responses 与 Anthropic Messages 请求翻译为 chat/completions（含流式），使只能说前两种协议的 codex 与 dsh 也能接入本机 ollama。该层仅用于测试对比。
+- `--local-model` 档现覆盖全部四家对手且全部成功：code888 0.4–3.2s 最快，grok 2.2–3.9s、dsh 2.9–3.3s、opencode 2.3–3.9s、codex 12.2–28.1s。
+- 同时修复一处误判：grok 在该档未配置本机端点时输出了非空文本，曾被判为成功。
+
 ## 2026-12-19 — grok 接入同输入，四家对手全部可比（R96）
 
 - 确认 grok 存在无浏览器路径：`config.toml` 中 `[model.<name>] api_key` 为其凭据最高优先级，配合同段 `base_url` 可指向本地兼容端点，无需登录。

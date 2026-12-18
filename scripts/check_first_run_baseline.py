@@ -86,8 +86,15 @@ def product_specs(bin_path):
             "pre": [],
         },
         "grok": {
-            # R96：`--model mock` 匹配 config.toml 里的 `[model.mock]`。
-            "cmd": lambda home, cwd: ["grok", "--model", "mock", "-p", PROMPT],
+            # R96/R97：`--model` 必须与 config.toml 里的 `[model.<name>]` 对得上。
+            # same-input 用 `mock`；local-model 用 `local`。
+            "cmd": lambda home, cwd: [
+                "grok", "--model",
+                "local" if os.path.exists(os.path.join(home, ".grok", "config.toml"))
+                and "[model.local]" in open(os.path.join(home, ".grok", "config.toml"),
+                                            encoding="utf-8").read()
+                else "mock",
+                "-p", PROMPT],
             "env": lambda home: {},
             "pre": [],
         },
@@ -95,6 +102,9 @@ def product_specs(bin_path):
 
 
 OLLAMA_PORT = 11434
+# R97：协议转接层端口。codex 只说 responses、dsh 只说 messages，而 ollama 只提供
+# chat/completions——转接层把前两者翻译成后者，让四家都能接同一个本机模型。
+ADAPTER_PORT = 18090
 # R87：同输入档的 mock 端口。与 ollama 的 11434 分开，避免互相干扰。
 MOCK_PORT = 18080
 
@@ -142,9 +152,8 @@ def configure_rival_for_mock(name, home, port):
             json.dump(cfg, f, indent=2)
         return True
     if name == "dsh":
-        # R89：dsh 的 DeepSeek 适配器走 Anthropic Messages 协议
-        # （POST /v1/messages），端点由 DEEPSEEK_BASE_URL 指定。
-        # headless profile 是它的非交互入口（实读 --help + 实测）。
+        # R89 用 DeepSeek 官方端点；R97 改为经转接层接本机模型
+        # （dsh 只说 Anthropic Messages，ollama 只有 chat/completions）。
         return True
     if name == "grok":
         # R96：grok 的**无浏览器**路径——`[model.<name>] api_key` 是最高优先级
@@ -181,6 +190,23 @@ def port_open(port):
 LOCAL_MODEL_NAME = os.environ.get("CODE888_LOCAL_MODEL", "qwen2.5:0.5b")
 
 
+def start_adapter():
+    """起协议转接层（responses/messages → chat/completions）。"""
+    if port_open(ADAPTER_PORT):
+        return None
+    script = os.path.join(ROOT, "e2e", "protocol_adapter.py")
+    if not os.path.exists(script):
+        return None
+    p = subprocess.Popen([sys.executable, script, str(ADAPTER_PORT)],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(120):
+        if port_open(ADAPTER_PORT):
+            return p
+        time.sleep(0.1)
+    p.kill()
+    return None
+
+
 def configure_rival_for_local(name, home):
     """把对手也指向**本机 ollama**（11434）。
 
@@ -195,6 +221,32 @@ def configure_rival_for_local(name, home):
       · dsh 用 Anthropic Messages → **结构上连不上**。
     所以本档只把 opencode 配进来；另两家记为 `protocol-unsupported`。
     """
+    if name == "codex":
+        # R97：codex 只支持 wire_api="responses"，经转接层接到本机模型。
+        d = os.path.join(home, ".codex")
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        with open(os.path.join(d, "config.toml"), "w", encoding="utf-8") as f:
+            f.write('model_provider = "adapter"\n'
+                    'model = "%s"\n'
+                    '[model_providers.adapter]\n'
+                    'name = "adapter"\n'
+                    'base_url = "http://127.0.0.1:%d/v1"\n'
+                    'wire_api = "responses"\n' % (LOCAL_MODEL_NAME, OLLAMA_PORT_ADAPTER))
+        with open(os.path.join(d, "auth.json"), "w", encoding="utf-8") as f:
+            json.dump({"OPENAI_API_KEY": "sk-adapter"}, f)
+        return True
+    if name == "grok":
+        # R97：grok 也说 chat/completions，直接指向本机模型。
+        d = os.path.join(home, ".grok")
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        with open(os.path.join(d, "config.toml"), "w", encoding="utf-8") as f:
+            f.write('[model.local]\n'
+                    'model = "%s"\n'
+                    'base_url = "http://127.0.0.1:%d/v1"\n'
+                    'name = "local"\n'
+                    'api_key = "sk-adapter"\n'
+                    'context_window = 128000\n' % (LOCAL_MODEL_NAME, OLLAMA_PORT))
+        return True
     if name == "opencode":
         d = os.path.join(home, ".config", "opencode")
         os.makedirs(d, mode=0o700, exist_ok=True)
@@ -214,12 +266,12 @@ def configure_rival_for_local(name, home):
     return False
 
 
-PROTOCOL_UNSUPPORTED = {
-    "codex": "only wire_api=responses; ollama serves chat/completions "
-             "and returns 400 on /v1/responses",
-    "dsh": "Anthropic Messages (/v1/messages); ollama returns 400 on it",
-    "grok": "login-blocked before any request is sent",
-}
+# R97：codex 与 dsh 现在能经**协议转接层**接本机模型，不再算协议不支持。
+# grok 走 chat/completions，本就能直连。
+PROTOCOL_UNSUPPORTED = {}
+
+
+OLLAMA_PORT_ADAPTER = ADAPTER_PORT
 
 
 def start_mock_server():
@@ -408,6 +460,13 @@ def measure(name, spec, bin_path, timeout, mode="zero-config", fake_dir=None,
         extra = dict(spec["env"](home))
         if mode == "with-key" or mode == "local-sources":
             extra.update(CRED.get(name, {}))
+        if mode == "local-model" and local_running:
+            # R97：codex 与 dsh 经转接层接本机模型；grok 直连。
+            if name in ("codex", "grok"):
+                configure_rival_for_local(name, home)
+            if name == "dsh":
+                extra["DEEPSEEK_BASE_URL"] = (
+                    "http://127.0.0.1:%d/v1" % ADAPTER_PORT)
         if mode == "local-model" and name == "opencode":
             # R91：把 opencode 也指向本机 ollama —— 这一档从「谁被配置了」
             # 变成「谁能用上本机模型」。
@@ -556,6 +615,7 @@ def main():
     mock = None
     fake_dir = None
     local_already_running = False
+    adapter = None
     if mode == "same-input":
         mock = start_mock_server()
     stub_log = os.path.join(tempfile.mkdtemp(prefix="frb-log-"), "requests.log")
@@ -577,6 +637,10 @@ def main():
             local_already_running = True
         else:
             stub = start_local_stub(stub_log)
+        # R97：只要本机模型可用（真的或替身），就起转接层，
+        # 让只说 responses/messages 的对手也能接上。
+        if local_already_running:
+            adapter = start_adapter()
 
     # R91：zero-config 与 autostart 测的是「**没有**本机模型」时的行为。
     # 若 11434 上已有真 ollama 在跑，这两档会被它污染，读数失去意义——
@@ -596,6 +660,8 @@ def main():
         results.append(measure(name, specs[name], bin_path, args.timeout, mode,
                                fake_dir, local_already_running))
 
+    if adapter is not None:
+        stop_local_stub(adapter)
     if mock is not None:
         stop_local_stub(mock)
     if stub is not None:

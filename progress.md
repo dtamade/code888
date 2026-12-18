@@ -20558,3 +20558,30 @@
 - 六档全景见 findings R96。
 - 验证：`check-same-input` 12/12、`check-provider-precedence` 5/5、
   `check-keyring-cost` 3/3、`test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS。
+
+## R97 — 协议转接层：`--local-model` 也做到五家全部可比
+
+- 时间：2026-12-19 23:05 至 2026-12-20 01:20（+0800）。
+- 目标（ROADMAP 下一刀）：让 codex（只支持 `responses`）与 dsh（只支持 `messages`）
+  也能接同一个本机 ollama。
+- **新增 `e2e/protocol_adapter.py`**：把 `/v1/responses` 与 `/v1/messages`
+  翻译成 ollama 支持的 `/v1/chat/completions`，并把结果翻回原协议
+  （含 SSE 两种）。无状态、只做形状转换；是**测试基础设施**，不进产品路径。
+- **实测结果**：五家全部接上本机 ollama。
+
+  | product | status | secs |
+  |---|---|---|
+  | **code888** | **success** | **0.4–3.2** |
+  | grok | success | 2.2–3.9 |
+  | dsh | success | 2.9–3.3 |
+  | opencode | success | 2.3–3.9 |
+  | codex | success | 12.2–28.1 |
+
+- **过程中发现并修掉的自己造成的误判**：`--local-model` 档起初**没给 grok**
+  配本机端点，于是它的 0.3s「成功」是**假的**（快速失败但输出非空）。
+  修法是给 grok 也写 `[model.local]`，并让 `--model` 参数跟着配置走。
+  **又一次「非空即成功」的陷阱**——与 R97 里 codex/dsh 那次同源。
+- 另修：`PROTOCOL_UNSUPPORTED` 清空（codex/dsh 现在经转接层可比），
+  以及 `zero-config`/`autostart` 两档在 ollama 常驻时会拒绝运行（R91 的保护）——
+  跑基线必须先停 ollama，这一点已记录。
+- 六档现状：**`--local-model` 与 `--same-input` 两档现在都是五家全部进入**。
