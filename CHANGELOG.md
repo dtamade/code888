@@ -1,5 +1,10 @@
 # CHANGELOG — code888
 
+## 2026-12-20 — dsh 耗时归因（R98）
+
+- 新增 `make check-dsh-attribution`（6 项）：拆解 dsh 的解释器启动、profile 装配与首个请求到达时间，并如实报告多次运行的抖动区间。
+- 实测：dsh 纯启动 0.28s、加载 profile 1.8–2.7s、首个请求 2.3–3.1s；code888 分别为 0.007s 与 0.008s。差距下界约 280 倍，来自「每次调用装配插件栈」，属速度属性而非能力差异。
+
 ## 2026-12-20 — 协议转接层让全部对手可接本机模型（R97）
 
 - 新增 `e2e/protocol_adapter.py`：把 OpenAI Responses 与 Anthropic Messages 请求翻译为 chat/completions（含流式），使只能说前两种协议的 codex 与 dsh 也能接入本机 ollama。该层仅用于测试对比。
