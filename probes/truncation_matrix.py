@@ -46,12 +46,30 @@ REQCOUNT = [0]
 
 
 def text_of(m):
+    """从一条消息里取文本。
+
+    R119：dsh 走 Anthropic Messages，工具结果在
+    `{"type":"tool_result","content":[{"type":"text","text":...}]}` 里；
+    只读 block 的 "text" 会漏掉它。
+    """
     c = m.get("content")
     if isinstance(c, str):
         return c
+    out = []
     if isinstance(c, list):
-        return "".join(x.get("text", "") for x in c if isinstance(x, dict))
-    return ""
+        for x in c:
+            if not isinstance(x, dict):
+                continue
+            if x.get("type") == "tool_result":
+                inner = x.get("content")
+                if isinstance(inner, str):
+                    out.append(inner)
+                elif isinstance(inner, list):
+                    out.extend(y.get("text", "") for y in inner
+                               if isinstance(y, dict))
+            elif "text" in x:
+                out.append(x.get("text") or "")
+    return "".join(out)
 
 
 class H(BaseHTTPRequestHandler):
@@ -97,15 +115,18 @@ class H(BaseHTTPRequestHandler):
                     "vendored": (json.dumps(req)[:0]),
                 }, ensure_ascii=False) + "\n")
         import urllib.request
+        ctype = "application/json"
         try:
             r = urllib.request.urlopen(urllib.request.Request(
                 ENDPOINT + "/chat/completions", raw,
                 {"Content-Type": "application/json"}), timeout=300)
+            ctype = r.headers.get("Content-Type") or "application/json"
             body = r.read()
         except Exception as e:  # noqa: BLE001
             body = json.dumps({"error": {"message": str(e)}}).encode()
+        # R119：上游可能是 SSE（dsh 要求 stream=true），保留其 Content-Type。
         self.send_response(200)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -280,8 +301,11 @@ def main():
                 for c in sorted(CAPTURE, key=lambda c: -len(c["text"]))[:5]:
                     print("   role=%-9s len=%-6d head=%r" % (c["role"], len(c["text"]), c["text"][:60]))
                 # 工具结果 = 最长的、且看起来像源码的那条（含 unit/end. 或大量行）
+                # R119：不再要求出现 "unit "——dsh 把内容包进 <path>/<content>，
+                # 首行是注释而非 unit。
                 cands = [c for c in CAPTURE
-                         if len(c["text"]) > 500 and "unit " in c["text"]]
+                         if len(c["text"]) > 500
+                         and ("code888" in c["text"] or "unit " in c["text"])]
                 best = max(cands, key=lambda c: len(c["text"])) if cands else None
                 if best is None:
                     print("%-9s 未捕获到工具结果（该家可能没读文件）" % name)

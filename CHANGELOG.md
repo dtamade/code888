@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-19 — 补齐 dsh 的截断测量通道（R119）
+
+- 修正判断：dsh 使用标准 Anthropic `tool_use`，并非「DSML 标记无法解析」。
+- 新增 `probes/dsh_truncation.sh` 与 `probes/sse_stub.py`：以 SSE 桩发起一次 `Read`，由 dsh 自行读取与截断。
+- 实测 dsh 44674 字符 / 937 行 / 带行号 / 有续读指引；四家量级接近，行号有无各半，记为策略差异。
+
 ## 2026-12-19 — 修大文件默认读不可续（R118）
 
 - `ReadFile` 在无 `offset`/`limit` 且文件超 64 KiB 时，现返回 `Lines 1-N of M. Use offset=N+1 to continue.`，与分页路径的续读提示同口径；此前只有 `N more bytes`，模型无法接着读。
