@@ -28,6 +28,9 @@ REQUESTS = []
 LOG_PATH = sys.argv[2] if len(sys.argv) > 2 else None
 
 
+TOOLS_SEEN = []
+
+
 def record(method, path, req_bytes=0, resp_bytes=0):
     REQUESTS.append((method, path))
     if not LOG_PATH:
@@ -70,6 +73,15 @@ class H(BaseHTTPRequestHandler):
             req = json.loads(raw or b"{}")
         except Exception:
             req = {}
+        if req.get("tools"):
+            names = [((t.get("function") or {}).get("name")) for t in req["tools"]]
+            TOOLS_SEEN.append(names)
+            if LOG_PATH:
+                try:
+                    with open(LOG_PATH + ".tools", "a", encoding="utf-8") as f:
+                        f.write(json.dumps(names) + "\n")
+                except OSError:
+                    pass
         if self.path.startswith("/v1/chat/completions"):
             model = req.get("model") or MODEL
             if req.get("stream"):

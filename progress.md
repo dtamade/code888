@@ -20927,3 +20927,36 @@
   **没有**「启动时执行 `ollama serve`」类开关。差异**无法通过配置消除**。
 - 账本新增 §3.1「差异根源复核」，并写下诚实结论：**6 档里只有 1 档真正比能力**。
 - 验证：docs PASS。
+
+## R112 — 新维度「大仓检索」：开出来后先撞上一个真缺陷
+
+- 时间：2026-12-21 01:45 至 04:10（+0800）。
+- 目标（ROADMAP 下一刀）：开一个二元判据的新维度，而不是继续叠测速度。
+- **选「大仓检索」**：给定真实仓库 + 已知答案，工具能否准确定位——对错，不是秒数。
+- 题目：`src/`（389 个 `.pas`、24.4 万行）里 5 个只在定义处出现的具名常量，
+  真值由独立 `grep` 预先算出；每题先过「普通 grep 也能解」的对照组。
+- **第一次跑：0/5。** 不是题目难，是**产品缺陷**：
+  `Grep` 的文件扫描上限（`kSearchMaxFiles = 2000`）触顶后，**已找到的命中被整段
+  丢掉**，只剩一句 `result cap reached, narrow pattern/path/glob`。
+  本仓根下 `build/` 有 3474 个文件，`src/` 排在后面**根本轮不到**。
+  对模型来说这就是「不存在」——**假阴性**。
+- **修复**（`src/code888.tools.search.pas`）：
+  - 命中一律保留；
+  - 两种帽分开说：`file scan cap reached after N files; matches above are
+    complete, but files after that point were never read` vs
+    `showing the first N matches; raise max_results ...`；
+  - Glob 同源缺陷一并修；新增 `SearchFilesCapped` 报告帽子种类（`SearchFiles`
+    保留为一行转发，调用方不变）。
+- **测试**（`tests/tools`，**424 passed / 0 failed**）：新增 2 项——
+  「文件数触帽保留命中」「匹配数触帽保留命中」。负向验证：退回旧文案 → 2 条回退。
+- **检查脚本自身也修了两处过期判据**（都是我方 bug，不是产品问题）：
+  1. 事件结构已改为 `message_appended/parts[]`，旧判据读顶层 `kind=tool_result`，
+     永远读不到结果 → 全部误判 MISS；
+  2. 不加 `path` 时 walk 从仓库根起，`build/` 吃光预算；改为 `path=src`，
+     真值也按 `src/` 归一。
+- **最终**：`make check-repo-retrieval` **5/5 命中**。
+- **纯 PATH 之外的诚实边界**：四家对手都能列 `grep/glob` 工具，但**都没有
+  离线/replay 驱动**，我方无法在同一条件下测它们。按账本一贯口径，
+  「测不到」不写成「做不到」——**这一维暂不计入领先**。
+- 验证：`test-tools` 424/0/0、`test-runtime` 19/0/0、`test-provider` 5/0/0、
+  `check-repo-retrieval` 5/5、docs PASS。

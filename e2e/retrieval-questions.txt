@@ -1,0 +1,8 @@
+# R112 大仓检索题。格式：<symbol-hex>|<说明>
+# 符号以 hex 存储：这样本文件本身不会被 Grep 命中，
+# 也就不会把结果容量占满（R112 实测踩到过）。
+6b4d6370436f6e6669674d617853657276657273|MCP server cap constant
+6b4c6f63616c50726f626554696d656f75744d73|local probe timeout constant
+6b53687574646f776e447261696e4275646765744e73|shutdown drain budget
+6b41757468417069507265666978|auth API key prefix
+6b53656372657456616c75654d61784c656e|secret value length cap

@@ -48,6 +48,11 @@ function ToolGlob(const ACtx: TToolContext; const AInput: TJsonValue;
 function SearchFiles(const ARoot, APattern, ASubPath, AGlob: string;
   ACaseInsensitive: Boolean; AMaxResults: Integer;
   out ATruncated: Boolean): TStringArray;
+{ R112：同一次搜索，额外报告帽子种类与已扫文件数（见实现处说明）。 }
+procedure SearchFilesCapped(const ARoot, APattern, ASubPath, AGlob: string;
+  ACaseInsensitive: Boolean; AMaxResults: Integer;
+  out ATruncated, AFilesCapped: Boolean; out AFilesSeen: Integer;
+  out AResult: TStringArray);
 function GlobFiles(const ARoot, APattern, ASubPath: string;
   AMaxResults: Integer; out ATruncated: Boolean): TStringArray;
 
@@ -289,11 +294,35 @@ function SearchFiles(const ARoot, APattern, ASubPath, AGlob: string;
   ACaseInsensitive: Boolean; AMaxResults: Integer;
   out ATruncated: Boolean): TStringArray;
 var
+  LFilesCapped: Boolean;
+  LFilesSeen: Integer;
+begin
+  SearchFilesCapped(ARoot, APattern, ASubPath, AGlob, ACaseInsensitive,
+    AMaxResults, ATruncated, LFilesCapped, LFilesSeen, Result);
+end;
+
+{ R112：与 SearchFiles 同一实现，额外返回**哪一种**帽子被触发。
+
+  区分两种帽很要紧，它们的后果完全不同：
+
+    · 匹配数达到 max_results —— 搜索是完整的，只是结果装不下；
+    · 文件数达到 kSearchMaxFiles —— **搜索本身没走完**，没命中的文件根本没看过。
+
+  后者若只说「narrow your pattern」，模型会以为自己被要求改查法，而真相是
+  「仓库太大，只扫了一部分」。把两种混成一句，就是 R112 在真实仓库里踩到的
+  「有 3 处命中却返回空」的来源。 }
+procedure SearchFilesCapped(const ARoot, APattern, ASubPath, AGlob: string;
+  ACaseInsensitive: Boolean; AMaxResults: Integer;
+  out ATruncated, AFilesCapped: Boolean; out AFilesSeen: Integer;
+  out AResult: TStringArray);
+var
   S: TWalkState;
   Base: string;
 begin
-  Result := nil;
+  AResult := nil;
   ATruncated := False;
+  AFilesCapped := False;
+  AFilesSeen := 0;
   if (ARoot = '') or (APattern = '') then
     Exit;
   S.Root := ARoot;
@@ -306,6 +335,7 @@ begin
   S.FilesSeen := 0;
   S.FilesCapped := False;
   S.MatchesCapped := False;
+  Base := '';
   if ASubPath = '' then
     Base := ARoot
   else
@@ -313,7 +343,9 @@ begin
   { T3 单源：遍历展示前缀归一为斜杠形后再入 WalkDir。 }
   WalkDir(S, Base, PathToSlash(ASubPath), 0);
   SetLength(S.Out, S.Count);
-  Result := S.Out;
+  AResult := S.Out;
+  AFilesCapped := S.FilesCapped;
+  AFilesSeen := S.FilesSeen;
   ATruncated := S.MatchesCapped or S.FilesCapped;
 end;
 
@@ -507,7 +539,8 @@ var
   CaseIns: Boolean;
   MaxRes: Integer;
   Lines: TStringArray;
-  Truncated: Boolean;
+  Truncated, FilesCapped: Boolean;
+  FilesSeen: Integer;
 begin
   AResult := Default(TToolResult);
   if not AInput.IsObject then
@@ -529,7 +562,8 @@ begin
   CaseIns := BoolField(AInput, 'case_insensitive', False);
   MaxRes := IntField(AInput, 'max_results', kSearchMaxResults);
   try
-    Lines := SearchFiles(Root, Pattern, '', GlobPat, CaseIns, MaxRes, Truncated);
+    SearchFilesCapped(Root, Pattern, '', GlobPat, CaseIns, MaxRes,
+      Truncated, FilesCapped, FilesSeen, Lines);
   except
     on E: Exception do
     begin
@@ -543,7 +577,17 @@ begin
   begin
     if Text <> '' then
       Text := Text + #10;
-    Text := Text + '...[truncated: result cap reached, narrow pattern/path/glob]';
+    { R112：两种帽分开说，因为后果不同。
+      · 文件数未走完 → 没命中的文件根本没看过，**不能**让模型把它当成「不存在」；
+      · 匹配数装满 → 搜索完整，只是显示不全，改 pattern/glob 才有意义。 }
+    if FilesCapped then
+      Text := Text + '...[truncated: file scan cap reached after ' +
+        IntToStr(FilesSeen) + ' files; matches above are complete, ' +
+        'but files after that point were never read — narrow path/glob ' +
+        'to cover them]'
+    else
+      Text := Text + '...[truncated: showing the first ' + IntToStr(MaxRes) +
+        ' matches; raise max_results or narrow pattern/path/glob for more]';
   end;
   if Text = '' then
     Text := '(no matches)';
@@ -600,7 +644,9 @@ begin
   begin
     if Text <> '' then
       Text := Text + #10;
-    Text := Text + '...[truncated: result cap reached, narrow pattern]';
+    { R112：与 Grep 同一课——列出来的路径都在，只是没列完，要说清是「没列完」。 }
+    Text := Text + '...[truncated: showing the first ' + IntToStr(MaxRes) +
+      ' paths; raise max_results or narrow pattern/path for more]';
   end;
   if Text = '' then
     Text := '(no matches)';

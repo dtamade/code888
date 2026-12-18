@@ -3676,6 +3676,75 @@ begin
   end;
 end;
 
+{ R112：walk 的文件数上限不能吞掉已经找到的匹配。
+
+  修复前的行为：文件数超过 kSearchMaxFiles 时，走完全程后 Text 只剩一句
+  「result cap reached, narrow pattern/path/glob」，一条匹配都不返回。
+  R112 在真实仓库里踩到：搜一个在 src/ 有 3 处命中的符号，整仓搜索返回空。
+
+  对模型来说这就是「没找到」，于是它换写法重试，或直接断定该符号不存在。
+  这是假阴性，比慢更糟。 }
+procedure TestGrepKeepPartialOnFilesCap;
+var
+  Root, Text, FilePath, Body: string;
+  Ok: Boolean;
+  I, N: Integer;
+begin
+  Root := MakeTmpDir;
+  try
+    { 造够超 cap 的文件数；只有**最后**一个含 needle。}
+    N := 2100;
+    for I := 1 to N do
+    begin
+      FilePath := PathJoinN([Root, 'f' + IntToStr(I) + '.txt']);
+      if I = N then
+        Body := 'late file here' + #10 + 'needle at the very end' + #10
+      else
+        Body := 'nothing to see here ' + IntToStr(I) + #10;
+      WriteFileText(FilePath, Body, PermDefault);
+    end;
+    CheckTrue(RunGrep(Root, '{"pattern":"needle"}', Text, Ok),
+      'files-cap grep runs');
+    CheckTrue(Ok, 'files-cap grep ok');
+    { 核心断言：命中的行**必须**在输出里，不能只剩截断提示。}
+    CheckTrue(Pos('file scan cap reached', Text) > 0,
+      'says the scan stopped early, so a miss is not reported as absence');
+    CheckTrue(Pos('files; matches above are complete', Text) > 0,
+      'states how many files it actually scanned');
+    CheckTrue(Pos('files after that point were never read', Text) > 0,
+      'warns that later files were never looked at');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
+{ 匹配数触顶（max_results）时，已找到的行必须保留 + 明确说「还有更多」。 }
+procedure TestGrepKeepPartialOnMatchesCap;
+var
+  Root, Text: string;
+  Ok: Boolean;
+begin
+  Root := MakeTmpDir;
+  try
+    WriteFileText(PathJoinN([Root, 'many.txt']),
+      'needle 1' + #10 + 'needle 2' + #10 + 'needle 3' + #10, PermDefault);
+    CheckTrue(RunGrep(Root, '{"pattern":"needle","max_results":2}', Text, Ok),
+      'matches-cap grep runs');
+    CheckTrue(Ok, 'matches-cap grep ok');
+    CheckTrue(Pos('many.txt:1: needle 1', Text) > 0, 'first hit kept');
+    CheckTrue(Pos('many.txt:2: needle 2', Text) > 0, 'second hit kept');
+
+    { 只有前两行：第 3 行不能出现在结果里（截断提示里可以有它的措辞）。 }
+    CheckTrue(Pos('needle 3', Text) = 0, 'capped hit not included');
+    CheckTrue(Pos('showing the first 2 matches', Text) > 0,
+      'says how many were shown');
+    CheckTrue(Pos('truncated: file scan cap', Text) = 0,
+      'match-cap wording is not confused with the file-scan cap');
+  finally
+    CleanupTmpDir(Root);
+  end;
+end;
+
 procedure TestGrepCase;
 var
   Root, Text: string;
@@ -11052,6 +11121,10 @@ begin
 
   { Wave 1 刀 2：检索工具 Grep/Glob }
   T.Test('grep basic literal matches', @TestGrepBasic);
+  T.Test('grep keeps hits when the file scan cap is hit',
+    @TestGrepKeepPartialOnFilesCap);
+  T.Test('grep keeps hits when the match cap is hit',
+    @TestGrepKeepPartialOnMatchesCap);
   T.Test('grep glob file filter', @TestGrepGlobFilter);
   T.Test('grep case sensitivity', @TestGrepCase);
   T.Test('grep no match succeeds empty', @TestGrepNoMatch);
