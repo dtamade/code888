@@ -6,6 +6,46 @@
 
 ---
 
+## 2026-12-19 R95 — 「配置 vs env」的裁决：不是冲突，是我没查清
+
+R94 我记录了一个「与假设相反」的发现：用户 `config.toml` 的 `provider.base_url`
+覆盖了 `CODE888_OPENAI_BASE_URL`。本轮把它当待裁决项处理，结论是——**那不是缺陷，
+是两个不同层级的两个入口**。
+
+### 四家行为对照（实测，不是读代码）
+
+| 家 | 端点来源 | config 与 env 的先后 |
+|---|---|---|
+| codex | `model_providers.*.base_url` vs `OPENAI_BASE_URL` | **config 优先**（PONG 来自 config，env 死端口被忽略） |
+| opencode | `provider.*.options.baseURL` vs `OPENAI_BASE_URL` | **config 优先**（同上） |
+| dsh | 只有 `DEEPSEEK_BASE_URL` | 无 config 端点键 |
+| code888 | 见下 | 与 codex/opencode 一致 |
+
+### code888 的两个入口
+
+| env 名 | 分层 | 行为 |
+|---|---|---|
+| `CODE888_PROVIDER__BASE_URL` | config 层链的 **env overlay**（CONTRACT §M9 S5：最顶层，覆盖一切文件值） | **覆盖 config** |
+| `CODE888_OPENAI_BASE_URL` | provider **装配注入**（在 config 解析之后） | **被 config 覆盖** |
+
+两者都正确，都必要：前者是配置系统的统一入口，后者是 openai 系适配器的专用出口。
+删掉任何一个，就有一类用法静默失效。
+
+### 这一轮没有改代码
+
+没有缺陷可改。产出是**把规则写进契约并钉住**：
+
+- `docs/config/CONTRACT.md` §R95：两个入口、两个层级、缺一不可，附四家对照依据；
+- `make check-provider-precedence`（5 项）：两种覆盖关系各一条、两个单独入口各一条、
+  不可达端点必须干净失败。
+
+### 一条自我更正
+
+R94 我写「这与我的假设（env 优先）相反」，暗示这可能是问题。**那是错的**：
+契约里早就写明 env overlay 在最顶层，而装配注入是另一条路。**我没查，就记成了发现。**
+
+这跟 R89 那次同源：**没读清楚的东西，不能写成「发现了问题」。**
+
 ## 2026-12-19 R94 — 628 页错误不全是我们的；真正的浪费是 6 次 keyring 探测
 
 ### 先拆页错误：可优化空间几乎为零

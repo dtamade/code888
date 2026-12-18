@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-19 — 明确 provider 端点的两个环境变量入口（R95）
+
+- 契约新增 §R95：`CODE888_PROVIDER__BASE_URL` 属于 config 层链的 env overlay（覆盖文件值）；`CODE888_OPENAI_BASE_URL` 属于装配注入（被 `provider.base_url` 覆盖）。两者层级不同、都保留。
+- 对照依据：codex 与 opencode 的 provider 配置均优先于同义环境变量；dsh 仅有环境变量入口。
+- 新增 `make check-provider-precedence`（5 项）锁定两种覆盖关系。
+
 ## 2026-12-19 — 环境变量凭据不再触发重复 keyring 探测（R94）
 
 - `ConfiguredProviderName` 改为两遍扫描：先查全部环境变量（纯内存），均未配置时才回退到存储探测。既有优先级顺序与语义保持不变。

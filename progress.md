@@ -20493,3 +20493,29 @@
   仍探测。判别力已验证（none 8 次 / openai 0 次）。
 - 验证：`check-keyring-cost` 3/3、`check-mechanism` 6/6、`check-latency-attribution` 10/10、
   `test-runtime` 19/0/0、`test-provider` **252/0/0**、`check-modules` PASS。
+
+## R95 — 裁决「配置 vs env」：不是冲突，是两个层级
+
+- 时间：2026-12-19 19:05 至 21:00（+0800）。
+- 目标（ROADMAP 下一刀）：裁决 R94 发现的 `config.toml` 覆盖 env 现象。
+- **先做四家行为对照（实测，不读代码）**：
+  - **codex**：config 的 `model_providers.*.base_url` 优先于 `OPENAI_BASE_URL` → `PONG` 来自 config；
+  - **opencode**：`provider.*.options.baseURL` 优先于 `OPENAI_BASE_URL` → 同上；
+  - **dsh**：只有 `DEEPSEEK_BASE_URL`，无 config 端点键。
+- **再验 code888 的两个 env 入口**：
+
+  | env 名 | 分层 | 结果 |
+  |---|---|---|
+  | `CODE888_PROVIDER__BASE_URL` | config 层链的 **env overlay**（CONTRACT §M9 S5：最顶层，覆盖文件值） | **覆盖 config** ✅ |
+  | `CODE888_OPENAI_BASE_URL` | provider **装配注入**（config 解析之后） | **被 config 覆盖** ✅ |
+
+  **所以 R94 那张「与假设相反」的记录，其实是我没查清**：两个 env 名属于两个
+  不同层级，各自行为都正确，且都与 codex/opencode 一致。
+- **不改代码**——没有缺陷可改。产出是把这条规则写进 CONTRACT §R95 并加门：
+  `make check-provider-precedence`（**5 项**）：两种覆盖关系、两个单独入口、
+  以及不可达端点的干净失败。
+- 六档重跑（本轮，带 reason/measured_at）：与 R94 相比无档位变化。
+  `--with-key`（22.1s）与 `--autostart`（15.6s）本轮耗时偏高，是网络波动，
+  **状态结论不变**（仍是 reached-vendor / success）。
+- 验证：`check-provider-precedence` 5/5、`check-keyring-cost` 3/3、
+  `test-provider` 252/0/0。

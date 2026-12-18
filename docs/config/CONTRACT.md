@@ -37,6 +37,13 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 - **M9 S3**：自动发现 `DiscoverConfigLayers(candidates)` 纯函数（按序返回存在的文件，缺失静默跳过）；cli 组合 用户级 `<Code888Home>/config.toml` → 项目级 `<cwd>/.code888/config.toml` → 显式 `--config`（最高优先）；无 `--config` 时自动加载发现的层，坏层 → 退出码 3。
 - **M9 S5（已落地 · 2026-08-15）**：`Create(ALayers)` 层链正式加入 **env overlay 层**——core `LoadFromEnv` 注入（`CODE888_` 前缀 + `__` 分段映射，见 `plans/env-secrets-draft.md` §3），位于层链最顶层（覆盖一切文件值）。实现：`TConfig.Rebuild` merge 完全部文件层后调用 `FCfg.LoadFromEnv('CODE888_')`；core（反哺 `8da14a304`）返回成功映射的 key 集供层来源登记。
 - **M9 S6（已落地 · 2026-08-15）**：`GetOrigin(key)` 来源层查询——返回 `'env'` / 层文件路径 / `'default'`；`Origins` 列出全部来源层（生效优先级序）。层标签即稳定指纹（路径/env，不触发 IO 追溯——契约 §4 #9）。
+- **R95 端点优先级（两个入口，两个层级，缺一不可）**：`CODE888_PROVIDER__BASE_URL`
+  走 config 层链的 env overlay（§M9 S5：最顶层，覆盖一切文件值）；`CODE888_OPENAI_BASE_URL`
+  走 provider 装配注入（在 config 解析之后应用，因此 config 的 `provider.base_url` 优先于它）。
+  **两者语义不同，都保留**：前者是配置系统统一入口，后者是 openai 系适配器专用出口。
+  对照依据：codex 与 opencode 的 provider 配置节均优先于同义环境变量，与
+  `CODE888_OPENAI_BASE_URL` 的行为一致；dsh 只有环境变量入口，无 config 键。
+  门：`make check-provider-precedence`（5 项）。
 - **C3 分层栈诚实化**：实际两形态——形态 A 显式独占（`--config` 替换语义冻结，`src/code888.cli.pas:388-433` 现状） / 形态 B 自动发现 `[用户,项目]` + env 顶；profile/defaults 为后移候选，不占栈图。目录路径作明确错误（`EConfigError`，不做目录合并）。
 
 ## 3. K5 close 纯谓词（2026-09-29 落地）
