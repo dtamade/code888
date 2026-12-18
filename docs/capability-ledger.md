@@ -55,8 +55,19 @@ opencode 有内置免费档，5.4s 出结果。
 | codex | 失败（超时，不读 env） |
 | opencode | 失败（忽略外部 env，走内置档） |
 
-**所以对 codex/opencode 是能力差异，对 dsh 是速度差异（2.4×）。** 门：
+**所以对 codex/opencode 是能力差异，对 dsh 是速度差异。** 门：
 `make check-env-only`（5 项，含一条专门断言「dsh 也成功，这是速度」）。
+
+**这个速度差已被拆开（R107，tmpfs 上 3 次中位数）**：
+
+| 阶段 | dsh | code888 |
+|---|---|---|
+| 解释器启动 | 0.286s | 0.007s |
+| **+ profile 装配** | **1.597s** | — |
+| **首个请求到达** | **2.082s** | **0.009s** |
+
+**差距约 230×，其中 77% 落在「每次调用装配一次插件栈」。**
+门：`make check-dsh-env-only`（4 项，同时断言两家都成功——**这是速度，不是能力**）。
 
 ### --local-model / --same-input — **速度领先**
 
@@ -142,6 +153,7 @@ make check-first-run-baseline --autostart
 | zero-config | `make check-zero-config-contract` |
 | --local-sources / --with-key | `make check-env-only` |
 | --local-model / --same-input | `make check-same-input`、`make check-latency-attribution` |
+| dsh 的速度差归因 | `make check-dsh-env-only` |
 | --autostart | `make check-autostart-ability` |
 
 ## 7. 更新规则

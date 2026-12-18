@@ -1333,6 +1333,9 @@ check-provider-precedence: code888
 check-keyring-cost: code888
 	python3 scripts/check_keyring_cost.py $(BIN_DIR)/code888
 
+check-dsh-env-only: code888
+	python3 scripts/check_dsh_env_only.py $(BIN_DIR)/code888
+
 check-env-only: code888
 	python3 scripts/check_env_only.py $(BIN_DIR)/code888
 
