@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-19 — 补齐 codex 的截断测量通道（R120）
+
+- 修正判断：codex 并非「没读文件」，其 Responses API 需 SSE，且只读工具为 `exec_command`。
+- 新增 `probes/responses_stub.py`：以 SSE 返回一次 function_call，由 codex 自行执行与截断。
+- 实测 codex 8065 字符 / 245 行 / 保留首尾（`…200710 chars truncated…`）；换文件复测策略稳定。五家齐，记为策略差异，不判优劣。
+
 ## 2026-12-19 — 补齐 dsh 的截断测量通道（R119）
 
 - 修正判断：dsh 使用标准 Anthropic `tool_use`，并非「DSML 标记无法解析」。
