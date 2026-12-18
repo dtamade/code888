@@ -1327,6 +1327,9 @@ check-first-run-baseline: code888
 check-local-model: code888
 	python3 scripts/check_local_model.py $(BIN_DIR)/code888
 
+check-latency-attribution: code888
+	python3 scripts/check_latency_attribution.py $(BIN_DIR)/code888
+
 check-local-sources: code888
 	python3 scripts/check_local_sources.py $(BIN_DIR)/code888
 

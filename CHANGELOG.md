@@ -1,5 +1,10 @@
 # CHANGELOG — code888
 
+## 2026-12-19 — 速度差归因（R92）
+
+- 新增 `scripts/probe_latency.py` 与 `make check-latency-attribution`（10 项）：以服务端打点的方式把一次调用拆为「纯启动 / 到请求 / 总耗时」。
+- 实测：code888 启动 0.009s、到请求 0.194s；opencode 0.114s/1.883s；codex 0.093s/0.603s；dsh 0.274s/2.870s。差距主要落在「到请求」段（解析、装配、建连、运行时初始化），启动段绝对量仅 0.08–0.27s。
+
 ## 2026-12-19 — 对手也指向本机 ollama：能力对比取代配置差异（R91）
 
 - 实测真实 ollama 仅提供 `/v1/chat/completions`（`/v1/messages`、`/v1/responses` 均返回 400）。据此把 opencode 指向 11434，实测成功（需支持 tools 的模型）。
