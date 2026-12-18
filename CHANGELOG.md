@@ -1,5 +1,10 @@
 # CHANGELOG — code888
 
+## 2026-12-21 — 本机模型档的出站流量对比（R110）
+
+- 新增 `make check-egress-parity`（3 项）：在 `--local-model` 场景下采样各产品的进程外部连接。
+- 实测：code888、grok、dsh 均为零外部连接；opencode 与 codex 存在外部连接。因此「数据不出机」并非 code888 独有，该档仍属速度领先，能力账本已相应修正。
+
 ## 2026-12-20 — 验证 ollama 查找的两条分支（R109）
 
 - `check-autostart-ability` 新增 `verify_lookup_branches`：每次运行都实际走一遍 PATH 与标准安装位置两条查找分支，并断言返回的来源标签正确。

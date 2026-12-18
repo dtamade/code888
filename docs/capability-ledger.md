@@ -74,6 +74,19 @@ opencode 有内置免费档，5.4s 出结果。
 全部对手都成功，code888 最快。门：`make check-same-input`（12 项）、
 `make check-latency-attribution`（10 项）。
 
+**「数据不出机」不是我们的独有能力（R110 实测）**：
+
+| product | --local-model 档的外部出站连接 |
+|---|---|
+| code888 | **0** |
+| grok | **0** |
+| dsh | **0** |
+| opencode | 4（Cloudflare） |
+| codex | 5 |
+
+**三家都零外网。** 所以这一档是速度领先，**不能写成隐私能力领先**。
+门：`make check-egress-parity`（3 项，其中一条断言「至少一家对手也零外网」）。
+
 差距归因（R92–R93、R98）：落在 **to-request 段**，源于对手的启动期工作量
 （dsh 每次调用装配插件栈 1.8–2.7s；codex 内嵌运行时），不是我们的逻辑更快到离谱。
 
@@ -171,6 +184,7 @@ make check-first-run-baseline --autostart
 | zero-config | `make check-zero-config-contract` |
 | --local-sources / --with-key | `make check-env-only` |
 | --local-model / --same-input | `make check-same-input`、`make check-latency-attribution` |
+| --local-model 的出站流量 | `make check-egress-parity` |
 | dsh 的速度差归因 | `make check-dsh-env-only` |
 | --autostart | `make check-autostart-ability` |
 
