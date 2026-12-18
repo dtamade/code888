@@ -57,17 +57,36 @@ def port_open():
         s.close()
 
 
+# ollama 的**标准安装位置**（官方 install.sh 装到 /usr/local/bin；
+# Linux 包管理器多在 /usr/bin；macOS app 在同名目录下）。按此顺序找，
+# 找不到就 SKIP——**不 fallback 到本机临时缓存**，否则这条证据只在
+# 我们自己的开发机上成立（R108）。
+OLLAMA_SEARCH = [
+    "/usr/local/bin/ollama",
+    "/usr/bin/ollama",
+    "/opt/homebrew/bin/ollama",
+    "/home/linuxbrew/.linuxbrew/bin/ollama",
+    "/Applications/Ollama.app/Contents/Resources/ollama",
+]
+
+
 def find_ollama():
-    """找 ollama 二进制（PATH 或我们解包的位置）。"""
+    """找 ollama 二进制：先 PATH，再标准安装位置。
+
+    返回 (path, source)，source 用于在输出里说明「这个证据是从哪来的」。
+    """
     for d in os.environ.get("PATH", "").split(os.pathsep):
         p = os.path.join(d, "ollama")
         if os.path.isfile(p) and os.access(p, os.X_OK):
-            return p
-    fallback = os.path.expanduser(
-        "~/.cache/gotmp/opencode/ollama-real/bin/ollama")
-    if os.path.isfile(fallback) and os.access(fallback, os.X_OK):
-        return fallback
-    return None
+            return p, "PATH"
+    for p in OLLAMA_SEARCH:
+        pp = os.path.expanduser(p)
+        if os.path.isfile(pp) and os.access(pp, os.X_OK):
+            return pp, "standard install location"
+    env = os.environ.get("CODE888_OLLAMA_BIN", "").strip()
+    if env and os.path.isfile(env) and os.access(env, os.X_OK):
+        return env, "CODE888_OLLAMA_BIN"
+    return None, ""
 
 
 def make_path_dir(ollama_path):
@@ -179,10 +198,15 @@ def main():
     if not os.access(BIN, os.X_OK):
         print("FAIL: autostart-ability binary not executable: %s" % BIN)
         return 91
-    ollama = find_ollama()
+    ollama, source = find_ollama()
     if ollama is None:
-        print("SKIP: autostart-ability — no ollama binary on this machine")
+        print("SKIP: autostart-ability — no ollama binary found on this machine")
+        print("  searched: PATH, then %s" % ", ".join(OLLAMA_SEARCH))
+        print("  set CODE888_OLLAMA_BIN=<path> if it lives somewhere else")
+        print("  (this gate is skipped rather than failed: 'ollama is not "
+              "installed' is not a property of code888)")
         return 0
+    print("ollama under test: %s (found via %s)\n" % (ollama, source))
 
     stop_ollama()
     if port_open():
@@ -208,6 +232,13 @@ def main():
               (r.stderr or "")[:240])
         check(port_open(),
               "the server it started is actually listening")
+        # 完整用户路径：装了没启动 → 自动拉起 → 说明 → 给停止方法 → 真回复
+        check("stop it with" in (r.stderr or ""),
+              "it tells the user how to stop what it started",
+              (r.stderr or "")[:240])
+        check("model:" in (r.stderr or ""),
+              "it names the model it ended up using",
+              (r.stderr or "")[:240])
 
         # ③ 对照：opencode 在同一前提下做不到
         stop_ollama()

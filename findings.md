@@ -6,6 +6,51 @@
 
 ---
 
+## 2026-12-20 R108 — 唯一那条「能力领先」的证据，此前只在我们自己机器上成立
+
+### 问题
+
+`check_autostart_ability.find_ollama` 里有一行：
+
+```python
+fallback = os.path.expanduser(
+    "~/.cache/gotmp/opencode/ollama-real/bin/ollama")
+```
+
+这是**我们解包到临时缓存的路径**。也就是说，账本里唯一一条「对四家能力领先」的证据，
+**换一台机器就跑不了**——它会在别人的 PATH 上找不到 ollama，然后要么失败，要么
+（更糟）意外命中我们自己的缓存。
+
+**一条只在开发机上成立的证据，不是证据。**
+
+### 改法
+
+按标准安装位置查找：`PATH → /usr/local/bin → /usr/bin → /opt/homebrew/bin →
+linuxbrew → macOS app`。找不到就 **SKIP**，附上搜索过的路径与 `CODE888_OLLAMA_BIN`
+提示。**SKIP 而不是失败**，因为「这台机器没装 ollama」不是 code888 的属性。
+
+输出会写明来源（`found via PATH` / `standard installation location` /
+`CODE888_OLLAMA_BIN`）——**证据从哪来的，和证据本身一样重要。**
+
+### 顺带补完用户路径
+
+从 7 项扩到 **9 项**，补上「给出停止命令」与「点名所用模型」：
+
+```
+note: started "ollama serve" in the background (it was installed but not running) ...
+  it keeps running after this command; stop it with: pkill -f "ollama serve"
+  model: qwen2.5:0.5b
+```
+
+**拉起别人的服务却不说怎么停，是把便利变成负担。**
+
+### 剩下的边界（写进账本）
+
+本机的 ollama 来自缓存 + `CODE888_OLLAMA_BIN` 注入，所以**「标准安装位置」那条
+分支在本机没有被真正走过**。它在 PATH/homebrew 命中的机器上才成立。
+
+这条要留着，不能因为门全绿就当它验证过了——**分支存在 ≠ 分支被走过**。
+
 ## 2026-12-20 R107 — dsh 那 230×：77% 在插件栈装配
 
 ### 为什么拆这一条

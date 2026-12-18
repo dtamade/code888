@@ -88,9 +88,14 @@ opencode 有内置免费档，5.4s 出结果。
 | grok | 超时 70s | 否 |
 | codex | 超时 60s | 否（`Reconnecting... waiting for network`） |
 
-门：`make check-autostart-ability`（**7 项**）：三家对手（opencode / grok / codex）
-**都已进门断言**「拉不起服务」。此前只有 opencode 进门、另两家是手动观察——
-R105 补齐，这一格现在是本表证据最完整的。
+门：`make check-autostart-ability`（**9 项**）：三家对手（opencode / grok / codex）
+**都已进门断言**「拉不起服务」，并覆盖完整用户路径（拉起 → 说明 → 给停止方法 →
+点名模型）。此前只有 opencode 进门、另两家是手动观察——R105 补齐。
+
+**可移植性（R108）**：门按 `PATH → /usr/local/bin → /usr/bin → homebrew →
+macOS app` 顺序查找 ollama，**不再 fallback 到本机临时缓存**；找不到则 **SKIP**
+（附搜索路径与 `CODE888_OLLAMA_BIN` 提示），不判失败。输出会写明来源
+（`found via PATH` / `standard install location` / `CODE888_OLLAMA_BIN`）。
 
 ## 3. 结论：超越四家？**没有。**
 
@@ -123,7 +128,11 @@ R105 补齐，这一格现在是本表证据最完整的。
 
 ## 5. 已知缺口（本表最薄的地方）
 
-1. ~~autostart 门只断言了 opencode~~ —— **R105 已修**：三家对手都进门断言。
+1. ~~autostart 门只断言了 opencode~~ —— **R105 已修**：三家对手都进门断言；
+   **R108 补可移植性**：只认 PATH 与标准安装位置，找不到 SKIP，不再依赖本机缓存。
+   **仍需注意**：本机 ollama 来自我们解包到缓存的二进制（经 `CODE888_OLLAMA_BIN`
+   注入），所以「标准安装位置」那条路径在本机**未被实际走过**——它只在
+   PATH/homebrew 命中的机器上才成立。这是本表剩余的主要边界。
 2. **协议转接层（`e2e/protocol_adapter.py`）每次转发约 3.8s**（`urllib` 串行、
    每次新建连接），比直连 ollama 的 0.03s 慢 100×。它只用于测试，但会放大
    codex 在 local-model 档的耗时（R105 中一度超时）。

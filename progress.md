@@ -20844,3 +20844,23 @@
 - 账本更新：`--local-sources`/`--with-key` 两档的 dsh 一格补上拆解表与门名。
 - 验证：`check-dsh-env-only` 4/4、`check-env-only` 5/5、
   `test-runtime` 19/0/0、`test-provider` 5/0/0、docs PASS。
+
+## R108 — autostart 证据可移植化：不再依赖本机缓存
+
+- 时间：2026-12-20 20:15 至 21:40（+0800）。
+- 目标（ROADMAP 下一刀）：让唯一一条「对四家能力领先」的证据不再依赖本机解包的二进制。
+- **查出问题**：`check_autostart_ability.find_ollama` 里写死了
+  `~/.cache/gotmp/opencode/ollama-real/bin/ollama`——**这条证据只在我们自己的开发机上成立**。
+- **改法**：按 `PATH → /usr/local/bin → /usr/bin → /opt/homebrew → linuxbrew →
+  macOS app` 顺序查找；**找不到就 SKIP**（附搜索路径与 `CODE888_OLLAMA_BIN` 提示），
+  不判失败。输出写明来源。
+- **实测**：
+  - 本机无标准安装 → **SKIP（rc=0）**，并列出搜索过的路径；
+  - 用 `CODE888_OLLAMA_BIN` 注入 → **9/9 全绿**，首行标注 `found via CODE888_OLLAMA_BIN`。
+- **补了完整用户路径断言**（7 → **9 项**）：拉起服务 → **告知已启动** →
+  服务真的在听 → **给出停止命令** → **点名所用模型** → 三家对手都拉不起 → 无残留。
+- 负向验证：改坏「停止命令」那条 → 2 条回退。
+- **诚实的边界（已写进账本）**：「标准安装位置」这条路径**在本机未被实际走过**
+  （本机 ollama 来自缓存 + 环境变量注入）。它在 PATH/homebrew 命中的机器上才成立。
+- 验证：`check-autostart-ability` 9/9（注入模式下）、SKIP 模式正确、
+  `test-runtime` 19/0/0、`test-provider` 5/0/0、docs PASS。

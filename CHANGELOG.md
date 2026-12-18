@@ -1,5 +1,10 @@
 # CHANGELOG — code888
 
+## 2026-12-20 — autostart 检查可移植化（R108）
+
+- `check-autostart-ability` 不再回退到本机缓存路径：改为按 PATH 与标准安装位置（`/usr/local/bin`、`/usr/bin`、Homebrew、macOS app）查找 ollama，找不到时输出 SKIP 并给出 `CODE888_OLLAMA_BIN` 提示，不判失败；输出中标注来源。
+- 断言由 7 项扩为 9 项，新增「给出停止命令」与「点名所用模型」，覆盖「已安装但未启动」的完整用户路径。
+
 ## 2026-12-20 — dsh 速度差拆解（R107）
 
 - 新增 `make check-dsh-env-only`（4 项）：在 tmpfs 上测量两家在「仅环境变量」前提下的到首请求耗时，并断言两者都成功以确认属速度差异。
