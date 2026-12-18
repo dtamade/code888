@@ -250,7 +250,18 @@ def main():
                     comp += body.count('"kind":"compaction_start"')
                     comp += body.count('"type":"compaction"')
                     comp += body.count('compaction_start') if f == "events.jsonl" else 0
-            kept = TOKEN in final
+            # R117：**只认模型这一轮的回复**，不能整段 substring 判。
+            # final 里混着警告/回显，之前出现过「输出里没 token 却被判 KEPT」
+            # 的情况——那是把上下文回显当成了答案。
+            # 做法：取最后一个非空行（模型对"只回 token"的回答），
+            # 且该行必须**就是** token（允许包在反引号/引号里）。
+            last = ""
+            for ln in reversed([x.strip() for x in final.splitlines()]):
+                if ln and "permission.profile" not in ln and not ln.startswith("warning:"):
+                    last = ln
+                    break
+            stripped = last.strip("`'\" *.")
+            kept = stripped == TOKEN
             # 负控：出现了形似但不是的 token
             import re
             near = [t for t in re.findall(r"\bQ[A-Z0-9]{4,}\b", final) if t != TOKEN]

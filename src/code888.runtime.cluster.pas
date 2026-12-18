@@ -304,10 +304,21 @@ uses
   code888.provider.model;
 
 const
+  { R117：摘要提示词要**点名照抄不可推断的字面值**，并给硬格式。
+
+    原句只说「保留事实」，模型于是把「记住令牌 QX7741DELTA」概括成
+    「用户让我记住一个令牌」。不是它不听话，是没要求它照抄。
+
+    同时说明「这不是在回答问题」——否则它会把最后一条对话续写下去。 }
   CClusterCompactionPrompt =
-    'Summarize the conversation so far. Keep the user goal, decisions, ' +
-    'discovered facts, and pending work. Omit verbose tool output unless ' +
-    'still needed for the current task.';
+    'You are not continuing the conversation. Do not answer the last message, ' +
+    'do not greet, do not offer next steps. Write a briefing for your future ' +
+    'self, who will see ONLY this text and nothing else.' + #10 +
+    'Copy verbatim every value that cannot be recomputed from context: ' +
+    'identifiers, tokens, keys, version numbers, file paths, and any string ' +
+    'the user explicitly asked you to remember.' + #10 +
+    'Use exactly these headings: GOAL / DECISIONS / FACTS (verbatim values) / ' +
+    'PENDING. Under FACTS, quote each literal value exactly once.';
 
 constructor TRuntimeCluster.Create(AIdFn: TClusterIdFn; ANowFn: TClusterNowFn);
 var

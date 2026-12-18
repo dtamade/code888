@@ -306,13 +306,19 @@ begin
     这样测试对「指令放头/放尾」都成立，只校验「这次调用确实是摘要调用」。 }
   for I := 0 to High(Messages) do
   begin
-    if Messages[I].Role <> mrSystem then
+    { R117：摘要指令现在是 **user 角色**（当 system 会被 core 编码器提到开头，
+      模型于是续写对话而非产出摘要）。所以两种角色都要认。 }
+    if (Messages[I].Role <> mrSystem) and (Messages[I].Role <> mrUser) then
       Continue;
     LText := '';
     for J := 0 to High(Messages[I].Parts) do
       if Messages[I].Parts[J].Kind = pkText then
         LText := LText + Messages[I].Parts[J].Text;
-    if Pos('Summarize the conversation', LText) = 1 then
+    { R117：提示词已改为以 "You are not continuing the conversation." 开头
+      （原句会让模型把摘要当成普通对话续写）。两种开头都认，测试只关心
+      「这次调用是不是摘要调用」。 }
+    if (Pos('Summarize the conversation', LText) = 1) or
+       (Pos('You are not continuing the conversation', LText) = 1) then
       Exit(True);
   end;
 end;

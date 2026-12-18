@@ -246,6 +246,7 @@ function PlanCompaction(const AMsgs: array of TMessage;
 var
   I, UserSeen, KeepFrom, PreserveFrom: Integer;
   Head: array of TMessage;
+  LText: string;
 begin
   KeepFrom := 0;
   if AKnobs.TailTurns > 0 then
@@ -602,8 +603,9 @@ var
   SysMsg: TMessage;
   Summary: string;
   Prov: TLLMProvider;
-  Kept, KeepLast: Integer;
+  Kept, KeepLast, I, J: Integer;
   Checklist: string;
+  LPrevSum: string;
 begin
   Result := False;
   ADecision := '';
@@ -630,20 +632,20 @@ begin
     end;
     SummInput := PruneSummaryInput(All, Plan.KeepFrom,
       AKnobs.PruneToolResults);
-    SysMsg := MakeTextMessage(D.Session.NextId('msg'), mrSystem,
-      ACompactionPrompt);
-    { R116：**摘要指令放在最后，不插在头部。**
+    { R116/R117：**摘要指令放在最后，且为 user 角色**。
 
       实测（阈值 200、6 轮，两次摘要）：
-        头部版 → 摘要1 是 "I'll keep QX7741DELTA noted. What would you like to
-                 do with it?"（63 字口语应答）；摘要2 直接把普通回答抄了一遍。
-        末尾版 → 摘要1/2 都是 GOAL/DECISIONS/FACTS/PENDING 结构，令牌逐字保留。
+        · 指令当 system 插在头部 → 摘要1 是 "I'll keep QX7741DELTA noted. What
+          would you like to do with it?"（63 字口语应答）；摘要2 抄了普通回答。
+        · 指令当 system 挪到末尾 → **仍无效**：core 的 OpenAI 编码器
+          「system 合并去重、单条首发」，放末尾的 system 照样被提到索引 0。
+          抓包实测角色序列仍是 ['system','user']，末尾是普通对话。
+        · 指令当 user 放在末尾 → 编码器不动它，模型才有明确的下一条任务。
 
-      原因：指令在头部时，模型看到末尾是一条用户提问，就顺着它作答；
-      指令在末尾时，它才有明确的下一条要完成的事。
-
-      这一改动**改变摘要请求的消息顺序**，因此 tests/runtime/test_compact 里
-      依赖「头部是 prompt」的断言需要同步（见 R116 的测试改动）。 }
+      最小对照已验证：同一段历史，指令为 user 且在末尾时 2/2 正确产出
+      GOAL/FACTS，令牌逐字保留。 }
+    SysMsg := MakeTextMessage(D.Session.NextId('msg'), mrUser,
+      ACompactionPrompt);
     SetLength(SummInput, Length(SummInput) + 1);
     SummInput[High(SummInput)] := SysMsg;
     Prov := D.CompactProvider;
