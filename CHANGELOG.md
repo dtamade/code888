@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-19 — 启动期工作量机制（R93）
+
+- 新增 `make check-mechanism`（6 项）：用内核记账（页错误数、CPU ticks）量化四家的启动成本，并读取可执行文件头判定入口类型。
+- 实测启动页错误：code888 628、codex 5118、opencode 10505、dsh 17512，排序与 R92 的到请求耗时完全一致。
+- 修正解释：opencode 虽为原生 ELF，但内嵌 274MB JS 运行时与 bundle，仍承担引擎初始化成本。差距的机制是「启动期工作量」，而非简单的「原生 vs 脚本解释器」。
+
 ## 2026-12-19 — 速度差归因（R92）
 
 - 新增 `scripts/probe_latency.py` 与 `make check-latency-attribution`（10 项）：以服务端打点的方式把一次调用拆为「纯启动 / 到请求 / 总耗时」。

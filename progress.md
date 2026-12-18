@@ -20431,3 +20431,34 @@
   已把探针端口从 18082 改到 18093/18094 避开。
 - 验证：`check-latency-attribution` 10/10、`check-same-input` 10/10、
   `check-local-sources` 13/13、`test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS。
+
+## R93 — 验证 to-request 差距的机制（并推翻自己的简化解释）
+
+- 时间：2026-12-19 14:45 至 16:30（+0800）。
+- 目标（ROADMAP 下一刀）：用 profile 验证「少一层运行时」这个推断。
+- **strace 本机不可用**（未安装）。改用内核记账，不依赖采样推断：
+  - **页错误数**（`/proc/<pid>/stat` 的 minflt）——加载/映射代码的直接成本；
+  - **CPU ticks**（utime+stime）——纯计算。
+- **实测（3 次中位数，`--version` 纯启动）**：
+
+  | product | page-faults | cpu-ticks | 入口（读文件头） |
+  |---|---|---|---|
+  | **code888** | **628** | **0** | native ELF |
+  | codex | 5,118（8.1×） | 11 | `#!/usr/bin/env node` |
+  | opencode | 10,505（16.7×） | — | native ELF |
+  | dsh | 17,512（27.9×） | 32 | `#!/bin/sh` |
+
+  **页错误排序与 R92 的 to-request 排序完全一致**：`code888 < codex < opencode < dsh`。
+- **我的简化解释被自己推翻**：opencode 也是**原生 ELF**，却仍是 16.7× 页错误、
+  to-request 1.883s。若原因是「有解释器」，它不该慢——**所以那个解释不完整**。
+- 进一步查明：opencode 二进制 **274 MB**（code888 73 MB），strings 里可见 Bun 编译提示，
+  即**内嵌了 JS 运行时与整个 bundle**。它虽为 ELF，启动仍要初始化内部引擎。
+- **修正后的机制**：「差距来自**启动期工作量**」。解释器是其中一种形式，
+  内嵌运行时是另一种。**"原生 vs 脚本"是错的二分。**
+- 新增 `make check-mechanism`（**6 项**）：四家启动成本实测、对手页错误 >3× 于 code888、
+  排序一致性、并打印**文件头的解释器身份**（决定性证据，非推断）。
+- 负向验证：把阈值抬到 100× → 4 条断言转红。
+- **诚实边界**：strace 不可用，所以本门记录的是「差距与启动工作量强相关 + 排序一致 +
+  入口身份」，**不是**逐家 profile 出来的因果链。后者需要工具，本环境没有。
+- 验证：`check-mechanism` 6/6、`check-latency-attribution` 10/10、
+  `test-runtime` 19/0/0、`test-provider` 5/0/0。
