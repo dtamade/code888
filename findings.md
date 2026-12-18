@@ -1983,3 +1983,9 @@ R114 第一版问五家：「哪段代码在文件扫描触顶时截断输出」
 
 两处都改成与题面一致，并各配人工反例（报旧名 → WRONG，报新名 → RIGHT）。
 **判据比题面严，等于制造假红；假红多了，人就会不再相信门。**
+
+### 验证
+
+`test-runtime` 19/0/0（首跑因 core 被他人并发编辑报 `core inputs changed`，
+重试通过——**被挡住 ≠ 失败**）、`test-provider` 5/0/0、
+`check-model-forward` 2/2、`check-repo-retrieval` 5/5、docs PASS。

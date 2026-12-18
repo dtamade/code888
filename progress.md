@@ -20993,3 +20993,5 @@
 - **判据两次假阴性**（都是我写严了）：`must_not` 误伤 `TOOL_GREP`、
   q2 多要了常量值。已改成与题面一致并配反例验证。
 - 新增 `probes/retrieval_hard_shielded.py`（探针，不进 Makefile）。
+- 验证：`test-runtime` 19/0/0（首跑被 core 并发编辑挡住，重试通过）、
+  `test-provider` 5/0/0、`check-model-forward` 2/2、`check-repo-retrieval` 5/5、docs PASS。
