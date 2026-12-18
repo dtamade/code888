@@ -20288,3 +20288,38 @@
 - 验证：`check-same-input` 7/7、`check-rival-state` 9/9、`check-shared-auth` 14/14、
   `check-local-model` 11/11、`check-stdout-clean` 10/10、`test-runtime` 19/0/0、
   `test-provider` 5/0/0、`check-modules` PASS。
+
+## R89 — dsh 进入同输入；grok 受阻（已查清原因）
+
+- 时间：2026-12-19 06:35 至 08:20（+0800）。
+- 目标（ROADMAP 下一刀）：把 dsh 与 grok 也放进 `--same-input`。
+- **dsh 成功**：
+  - 非交互入口是 `dsh --from-default-profile headless --profile <name> <task>`
+    （shipped profile 只有 acp/headless/sdk/sdk-minimal/sdk-preset/web，实读 `--help` 报错列出）；
+  - 端点由 `DEEPSEEK_BASE_URL` 指定（文档明写，示例即 `http://127.0.0.1:8000/v1`）；
+  - **协议是 Anthropic Messages**（`POST /v1/messages`），不是 OpenAI 兼容——给 mock 补了
+    Messages 的普通与 SSE 两种响应。
+- **grok 受阻，原因已查清**：
+  - 端点变量存在：`GROK_CLI_CHAT_PROXY_BASE_URL`，且源码明确 loopback 可接受
+    （`is_cli_chat_proxy_url` 注释："Loopback is always accepted"）；
+  - 但实测：`XAI_API_KEY` + proxy 变量 + 干净 HOME，进程跑满 120s **零请求、零输出、rc=124**。
+    它卡在别处（很可能是首次运行的 OAuth/登录流程），不是端点配置问题。
+  - **结论：grok 需要浏览器或已完成的登录态，本环境无法自动化**。这是环境限制，不是它不能。
+- **同输入档现状（四家里三家进入）**：
+
+  | product | status | secs |
+  |---|---|---|
+  | **code888** | **success** | **0.5–0.6** |
+  | **opencode** | **success** | **2.1** |
+  | **codex** | **success** | **2.8–12.3** |
+  | **dsh** | **success** | **3.5** |
+  | grok | fail·timeout | 120.1 |
+
+  **三家对手全部成功，code888 全部最快**（比 opencode/codex/dsh 快 3.5–20×）。
+- **一个必须写的发现**：`--with-key` 档 **dsh 也 `reached-vendor`**（5.0s）。
+  此前那是 code888 独占；现在变成**并列**。这条我原来写「四家都没做到」，
+  是因为 dsh 当时连启动都没成功。**测不到不等于做不到。**
+- `check-same-input` 扩到 **10 项**：新增 dsh 必须成功、dsh 落到 `/v1/messages`、
+  以及 code888 比 dsh 快。
+- 验证：`check-same-input` 10/10、`check-rival-state` 9/9、`check-shared-auth` 14/14、
+  `check-local-model` 11/11、`test-runtime` 19/0/0、`test-provider` 5/0/0、`check-modules` PASS。

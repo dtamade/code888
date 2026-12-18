@@ -77,8 +77,11 @@ def product_specs(bin_path):
             "pre": [],
         },
         "dsh": {
-            # dsh 需要先建 profile；用它的 boot 入口跑一条消息。
-            "cmd": lambda home, cwd: ["dsh", "boot", "--", "--prompt", PROMPT],
+            # R89：headless 是 dsh 的非交互入口（实读 `--help` 与 shipped
+            # profile 列表：acp/headless/sdk/sdk-minimal/sdk-preset/web）。
+            # `--from-default-profile` 在首次运行时创建该 profile。
+            "cmd": lambda home, cwd: ["dsh", "--from-default-profile", "headless",
+                                      "--profile", "e2e", PROMPT],
             "env": lambda home: {},
             "pre": [],
         },
@@ -136,6 +139,11 @@ def configure_rival_for_mock(name, home, port):
         }
         with open(os.path.join(d, "opencode.json"), "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=2)
+        return True
+    if name == "dsh":
+        # R89：dsh 的 DeepSeek 适配器走 Anthropic Messages 协议
+        # （POST /v1/messages），端点由 DEEPSEEK_BASE_URL 指定。
+        # headless profile 是它的非交互入口（实读 --help + 实测）。
         return True
     if name == "code888":
         # code888 用环境变量（与它的 openai_compat 语义一致）。
@@ -350,8 +358,12 @@ def measure(name, spec, bin_path, timeout, mode="zero-config", fake_dir=None):
                     "http://127.0.0.1:%d/v1" % MOCK_PORT)
             else:
                 extra.update(CRED.get(name, {}))
-                if name in ("codex", "opencode"):
+                if name in ("codex", "opencode", "dsh"):
                     configure_rival_for_mock(name, home, MOCK_PORT)
+                if name == "dsh":
+                    extra["DEEPSEEK_BASE_URL"] = (
+                        "http://127.0.0.1:%d/v1" % MOCK_PORT)
+                    extra["DSH_HOME"] = os.path.join(home, ".dsh")
         if mode == "autostart" and name == "code888":
             extra["PATH"] = fake_dir + ":" + os.environ.get("PATH", "")
         env = clean_env(home, extra)

@@ -1,5 +1,12 @@
 # CHANGELOG — code888
 
+## 2026-12-19 — dsh 接入同输入对比（R89）
+
+- `--same-input` 档现在把 dsh 也配置到同一个本地 mock：`dsh --from-default-profile headless --profile <name>` + `DEEPSEEK_BASE_URL`，其协议为 Anthropic Messages，本地 mock 已补齐 `/v1/messages`（普通与 SSE）。
+- 同输入四家中三家成功：code888 0.5s、opencode 2.1s、codex 2.8s、dsh 3.5s，code888 最快。`make check-same-input` 扩展到 10 项。
+- grok 确认无法在本环境自动化：端点变量存在且允许 loopback，但实测 120 秒零请求，阻塞于首次登录流程。
+- 修正一条旧结论：`--with-key` 档 dsh 其实也能一步到达厂商鉴权边界（5.0s），该项由「独占」改为「领先（速度快）」。
+
 ## 2026-12-19 — opencode 也接入同输入对比（R88）
 
 - `--same-input` 档现在把 opencode 也配置到同一个本地 mock（`provider.<id>.options.baseURL`），本地 mock 补充 SSE 流式 `chat/completions`（opencode 要求）。

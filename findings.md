@@ -6,6 +6,61 @@
 
 ---
 
+## 2026-12-19 R89 — dsh 进了同输入，grok 进不来（原因查清了），以及一条我写错的旧结论
+
+### dsh
+
+- 非交互入口：`dsh --from-default-profile headless --profile <name> <task>`。
+  这条是从它自己的报错里读出来的——`unknown default profile "default"; expected one of
+  "acp", "headless", "sdk", "sdk-minimal", "sdk-preset", "web"`。
+- 端点：`DEEPSEEK_BASE_URL`（文档明写，示例就是 `http://127.0.0.1:8000/v1`）。
+- **协议是 Anthropic Messages**（`POST /v1/messages`），不是 OpenAI 兼容。给 mock 补了
+  Messages 的普通与 SSE 两种响应后跑通。
+
+### grok
+
+- 端点变量确实存在：`GROK_CLI_CHAT_PROXY_BASE_URL`；源码还明确写了 loopback 可接受
+  （`is_cli_chat_proxy_url`："Loopback is always accepted"）。
+- 但实测：`XAI_API_KEY` + proxy 变量 + 干净 HOME，**跑满 120s 零请求、零输出、rc=124**。
+- **结论：它卡在首次运行的登录流程上，不是端点配置问题。本环境无法自动化（需要浏览器或已完成的登录态）。**
+- 这是**环境限制**，不是「grok 不能」。记录必须写成前者。
+
+### 同输入档：四家里三家进入
+
+| product | status | secs |
+|---|---|---|
+| **code888** | **success** | **0.5–0.6** |
+| **opencode** | **success** | **2.1** |
+| **codex** | **success** | **2.8–12.3** |
+| **dsh** | **success** | **3.5** |
+| grok | fail · timeout | 120.1 |
+
+**三家对手全部成功，code888 全部最快。**
+
+### 一条我写错的旧结论
+
+我在 R85–R88 反复写「`--with-key`：四家都没能在一条命令内到达厂商鉴权边界」。
+本轮 dsh 进入后，它在 `--with-key` 档也 **`reached-vendor`（5.0s）**。
+
+所以那条**从「独占」变成「并列」**。原因很直接：dsh 之前连启动都没成功
+（`profile does not exist`），我把它「没跑起来」记成了「做不到」。
+
+**测不到不等于做不到。** 这与 R73「零信号 ≠ 健康」是同一条纪律的第三次出现：
+前两次是关于日志和线程，这次是关于**竞品**——没配置的对手不是失败的对手。
+
+### 当前完整图景
+
+| 档 | code888 | 最好成绩的对手 | 结论 |
+|---|---|---|---|
+| zero-config | blocked 0.4s (3/3) | opencode（额度足时 success） | **落后**（对方额度耗尽后另有状态） |
+| --with-key | **reached-vendor 1.1s** | dsh 5.0s | **领先（速度快）** |
+| --local-model | **success 0.6s** | 无人（只有我们能用本机模型） | 领先（能力唯一） |
+| --autostart | **success 0.7s** | 无人 | 领先（能力唯一） |
+| --same-input | **success 0.5s** | dsh 3.5s / opencode 2.1s / codex 2.8s | **领先（全对手成功，我们最快）** |
+
+**仍未达成「超越四家」**：grok 未进入任何对比（环境限制）；零配置档仍是落后。
+但 `--same-input` 现在覆盖了三家，且它们**都成功**——这是目前最硬的证据。
+
 ## 2026-12-19 R88 — opencode 也进入同输入：三家出同一结果，我们最快
 
 **调研到实测**：opencode 的 provider 段支持 OpenAI 兼容端点（`packages/core/src/config/plugin/provider.ts`

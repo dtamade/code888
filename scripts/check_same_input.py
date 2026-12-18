@@ -154,6 +154,25 @@ def run_opencode(home, work, timeout=180):
     return r, round(time.time() - t0, 2)
 
 
+def write_dsh_config(home):
+    # dsh 的端点走 DEEPSEEK_BASE_URL（env），没有配置文件可写；
+    # 这里保留一个显式函数，让「dsh 需要什么」在代码里可见。
+    os.makedirs(os.path.join(home, ".dsh"), mode=0o700, exist_ok=True)
+
+
+def run_dsh(home, work, timeout=180):
+    env = base_env(home)
+    env["DEEPSEEK_API_KEY"] = "sk-mock-injected"
+    env["DEEPSEEK_BASE_URL"] = "http://127.0.0.1:%d/v1" % MOCK_PORT
+    env["DSH_HOME"] = os.path.join(home, ".dsh")
+    t0 = time.time()
+    r = subprocess.run(["dsh", "--from-default-profile", "headless",
+                        "--profile", "e2e", PROMPT],
+                       capture_output=True, text=True, env=env, cwd=work,
+                       timeout=timeout, stdin=subprocess.DEVNULL)
+    return r, round(time.time() - t0, 2)
+
+
 def run_codex(home, work, timeout=180):
     env = base_env(home)
     env["CODEX_HOME"] = os.path.join(home, ".codex")
@@ -171,7 +190,7 @@ def main():
     if port_open(MOCK_PORT):
         print("FAIL: same-input port %d already in use" % MOCK_PORT)
         return 92
-    rivals = [r for r in ("codex", "opencode") if shutil.which(r)]
+    rivals = [r for r in ("codex", "opencode", "dsh") if shutil.which(r)]
     if not rivals:
         print("SKIP: same-input — neither codex nor opencode is installed, so "
               "there is no rival to put on the same footing")
@@ -224,12 +243,30 @@ def main():
                 shutil.rmtree(home, ignore_errors=True)
                 shutil.rmtree(work, ignore_errors=True)
 
+        # --- dsh（R89 加入）---
+        dsh_secs = None
+        if "dsh" in rivals:
+            home, work = fresh()
+            try:
+                write_dsh_config(home)
+                r, secs = run_dsh(home, work)
+                out = (r.stdout or "") + (r.stderr or "")
+                check("PONG" in out,
+                      "dsh succeeds against the same mock", out[-300:])
+                dsh_secs = secs
+            finally:
+                shutil.rmtree(home, ignore_errors=True)
+                shutil.rmtree(work, ignore_errors=True)
+
         # --- 请求真的到了同一个 mock ---
         reqs = [l.split() for l in open(log, encoding="utf-8").read().splitlines()
                 if l.strip()]
         paths = [p[1] for p in reqs if len(p) >= 2 and p[0] != "RESP"]
         check(any("chat/completions" in p for p in paths),
               "code888 called the mock's completions endpoint", str(paths)[:240])
+        if "dsh" in rivals:
+            check(any("/v1/messages" in p for p in paths),
+                  "dsh called the mock's messages endpoint", str(paths)[:240])
         if "codex" in rivals:
             check(any("/responses" in p for p in paths),
                   "codex called the mock's responses endpoint", str(paths)[:240])
@@ -246,6 +283,12 @@ def main():
                   % (c888_secs, oc_secs),
                   "" if c888_secs < oc_secs else
                   "code888 %.2fs >= opencode %.2fs" % (c888_secs, oc_secs))
+        if dsh_secs is not None:
+            check(c888_secs < dsh_secs,
+                  "and faster than dsh too (%.1fs vs %.1fs)"
+                  % (c888_secs, dsh_secs),
+                  "" if c888_secs < dsh_secs else
+                  "code888 %.2fs >= dsh %.2fs" % (c888_secs, dsh_secs))
     finally:
         stop(mock)
     if fail:

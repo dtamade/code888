@@ -112,6 +112,48 @@ class H(BaseHTTPRequestHandler):
                 "usage": {"prompt_tokens": 8, "completion_tokens": 1,
                           "total_tokens": 9},
             })
+        elif self.path.startswith("/v1/messages"):
+            # R89：Anthropic Messages 协议。dsh 的 DeepSeek 适配器用它。
+            # gzip/压缩的请求体这里不管：我们只需要一个合法的回复体。
+            model = req.get("model") or MODEL
+            if req.get("stream"):
+                body = b""
+                ev = [
+                    ("message_start", {"type": "message_start", "message": {
+                        "id": "msg-local", "type": "message", "role": "assistant",
+                        "model": model, "content": [], "stop_reason": None,
+                        "usage": {"input_tokens": 8, "output_tokens": 0}}}),
+                    ("content_block_start", {"type": "content_block_start",
+                                             "index": 0,
+                                             "content_block": {"type": "text",
+                                                               "text": ""}}),
+                    ("content_block_delta", {"type": "content_block_delta",
+                                             "index": 0, "delta": {
+                                                 "type": "text_delta",
+                                                 "text": REPLY}}),
+                    ("content_block_stop", {"type": "content_block_stop",
+                                            "index": 0}),
+                    ("message_delta", {"type": "message_delta",
+                                       "delta": {"stop_reason": "end_turn"},
+                                       "usage": {"output_tokens": 1}}),
+                    ("message_stop", {"type": "message_stop"}),
+                ]
+                for name, payload in ev:
+                    body += b"event: " + name.encode() + b"\n"
+                    body += b"data: " + json.dumps(payload).encode() + b"\n\n"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self._send(200, {
+                "id": "msg-local", "type": "message", "role": "assistant",
+                "model": model,
+                "content": [{"type": "text", "text": REPLY}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 8, "output_tokens": 1},
+            })
         elif self.path.startswith("/v1/responses"):
             # R87：OpenAI Responses API。codex 只支持 wire_api="responses"，
             # 且它需要 **SSE 事件流**（会等 response.completed），不是一次性 JSON
