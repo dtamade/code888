@@ -2583,3 +2583,71 @@ note: only the key is borrowed; endpoint and model come from your own settings
 **没有一条是功能坏了**——我不能为了「有产出」把正常的说成坏的。
 
 但那条提示问题是真的：**功能正确、提示误导**，用户一样会被卡住。
+
+---
+
+## 2026-12-19 R130 — daemon 缺省启动是坏的：照着提示做也没用
+
+### 怎么发现的
+
+查 `daemon status` 的提示：
+
+```
+hint: start it with `code888 server daemon`, or check `code888 doctor`
+```
+
+**照它敲。** 结果：
+
+| | 结果 |
+|---|---|
+| socket 文件 | **不存在** |
+| `daemon status` | 仍然 `state=unreachable` |
+| 进程 | 活着，但什么也不监听 |
+
+**提示让你敲的命令，敲了没用。** 再查 status 又提示同一句——**用户会卡在这个循环里**。
+
+### 根因
+
+```
+DUds := '';  DPort := 0;
+if DUds <> '' then  → 走 UDS
+else                → 走 TCP，绑 127.0.0.1:0（系统随机分配）
+```
+
+- 不传 `--uds` → UDS 分支不成立；
+- `DPort` 缺省 0 → 绑一个随机端口，且**日志不报端口**，客户端无从连接。
+
+两个传输都没指定时，**缺省落到哪**这个决定根本没有写。
+
+### 修
+
+```pascal
+if (DUds = '') and (DPort = 0) then
+  DUds := DiscoverDefaultSockPath(Code888Home);
+```
+
+单源复用 `server.discover` 里已有的 `DiscoverDefaultSockPath`——
+与 `daemon status`、TUI 跟随用的是**同一个路径**，不另造一套。
+
+**验证**：修后 `state=reachable`，socket 创建，`analyze` 的会话落在
+`.run/journal.jsonl`（daemon 轨），证明确实走了 RPC。
+
+### 门
+
+`make check-daemon-default`（3 项）：
+
+1. 缺省参数启动必须创建标准 socket；
+2. `daemon status` 必须报 `reachable`；
+3. 配置目录非 0700 时，错误必须**点名那个目录**（不是静默失败）。
+
+**负向验证**：退回缺省赋值 → 前两条变红，`unreachable` 原样重现。
+
+### 顺带确认：非 ASCII 不是问题
+
+同一轮测了中文与 emoji 输入，以及**全中文 3.8 MB 文件的截断**：
+
+- 中文、emoji 往返正常；
+- 截断后 **UTF-8 完整、零替换字符**，且精确对齐行边界
+  （单行 96 字节 × 680 行 ≈ 65216 字节上限）。
+
+**这一项没有缺陷，如实记下来**——不能为了「有产出」把正常的写成坏的。

@@ -123,6 +123,19 @@ begin
     WriteLn(StdErr, ServerDaemonErrText(DErr));
     Exit(1);
   end;
+  { R130：**不带任何参数时，必须落到缺省 UDS 上。**
+
+    实测缺陷：`code888 server daemon`（正是 `daemon status` 提示用户敲的那句话）
+    启动后**既不监听 UDS、也不监听 TCP**——因为 DUds 为空走 else 分支，
+    而 DPort 缺省 0（系统随机分配，且日志不报端口，客户端无从连接）。
+    用户照着提示做，进程挂在那里什么也做不了，再查 status 仍是 unreachable，
+    **形成一个照做也没用的循环**。
+
+    修法：两种传输都没显式指定时，缺省走 `<Code888Home>/codeServer888.sock`
+    ——与 `daemon status` / TUI 跟随用的**同一个** DiscoverDefaultSockPath 单源。
+    显式给了 --addr/--port 或 --uds 的行为不变。 }
+  if (DUds = '') and (DPort = 0) then
+    DUds := DiscoverDefaultSockPath(Code888Home);
   { R3 L2 出站 link：flag > env > 缺席（缺席即只入站，行为与旧版一致）。 }
   if not ParseRelayOutboundOptions(ARest, DHubUrl, DHubTicket, DTenant, DErr) then
   begin

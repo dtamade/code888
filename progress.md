@@ -21115,3 +21115,12 @@
 - 共享凭据报 `gpt-4o-mini` 是**空串回落 env** 的设计语义，补 `CODE888_OPENAI_MODEL` 即正常 → 功能无缺陷。
 - 修：提示里加「只借 key，端点/模型来自你自己的设置」。
 - `test-runtime` 19/0/0、`test-provider` 5/0/0、`test-config` 73/0/0、`check-resume-local-model` PASS。
+
+## R130 — daemon 缺省启动是真缺陷（已修）
+
+- `code888 server daemon` 不带参数：不建 socket、不绑可用端口、status 仍 unreachable
+  → 与 status 提示形成「照做也没用」的循环。
+- 修：两种传输都没指定时缺省走 `DiscoverDefaultSockPath`（与 status/TUI 同一单源）。
+- 门 `check-daemon-default`（3 项），负向验证 2 条变红。
+- 同轮测非 ASCII：中文/emoji 正常，3.8 MB 全中文文件截断 UTF-8 完整、零替换字符 → **无缺陷**。
+- `test-runtime` 19/0/0、`test-provider` 5/0/0、`test-config` 73/0/0。
