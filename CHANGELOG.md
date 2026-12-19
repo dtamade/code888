@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-19 — 零配置改判为「各有取舍」（R124）
+
+- 新增 `probes/zero_config_sides.py`：在两种机器形态下同条件对比 code888 的自动采用路径与 opencode 的内置免费档。
+- 结论：有本机模型时 code888 胜出（0.5s、零出站）；无本机模型时 opencode 胜出（远端免费档）。两侧各覆盖一个条件，故 zero-config 由「落后」改判「各有取舍」。
+- 同步 `docs/zero-config-decision.md` §4b，说明放弃免费档是有代价的选择而非落后。
+
 ## 2026-12-19 — `--local-sources` 另一半：零配置自动采用本机模型（R123）
 
 - 新增 `probes/local_discover_canary.py`：回环假模型端点 + 暗号判据，无 env key、无配置、无提示。
