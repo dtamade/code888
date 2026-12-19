@@ -243,6 +243,17 @@ begin
     ' already stores on this machine (' + ACred.Source + ' auth file)';
   Result := Result + #10 +
     '  it is used for this turn only and is not copied into code888 storage';
+  { R129：**只借了 key，没借端点和模型**——这一点必须说出来。
+
+    实测：借 codex 的 key 后直接跑，它会拿缺省模型名 `gpt-4o-mini` 去请求，
+    对方端点回 `magpie knows no model "gpt-4o-mini"`。用户看到的是一个陌生的
+    模型名，完全不知道自己漏设了 `CODE888_OPENAI_MODEL`。
+
+    提示里点名这件事，用户才知道下一步该做什么。 }
+  Result := Result + #10 +
+    '  note: only the key is borrowed; endpoint and model come from your own ' +
+    'settings (CODE888_OPENAI_BASE_URL / CODE888_OPENAI_MODEL, or provider.* ' +
+    'in config)';
   Result := Result + #10 +
     '  opt out: unset ' + kShareLocalAuthEnv + ' or pass --no-share-local-auth';
 end;

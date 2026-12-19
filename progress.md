@@ -21108,3 +21108,10 @@
   门 `check-resume-local-model`（4 项，3 次连跑），负向验证第 2 次即红。
 - **R128**：`provider.key_file` 支持 `{env:VAR}`（对齐 opencode），缺变量时点名报错。
   `test-config` 73/0/0、`test-runtime` 19/0/0、`test-provider` 5/0/0。
+
+## R129 — 共享凭据：提示误导（功能正常）
+
+- 排 8 条路径：6 正常、1 条为 0.5b 模型能力（真模型正常 → 非缺陷）、1 条为共享凭据报错。
+- 共享凭据报 `gpt-4o-mini` 是**空串回落 env** 的设计语义，补 `CODE888_OPENAI_MODEL` 即正常 → 功能无缺陷。
+- 修：提示里加「只借 key，端点/模型来自你自己的设置」。
+- `test-runtime` 19/0/0、`test-provider` 5/0/0、`test-config` 73/0/0、`check-resume-local-model` PASS。

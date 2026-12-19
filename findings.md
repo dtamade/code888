@@ -2533,3 +2533,53 @@ R121–R125，每一格「领先」都问过同一句话：**对手写点配置�
 
 门测：`test-config` 73/0/0（新增 `{env:}` 原样读入断言）、`test-runtime` 19/0/0、
 `test-provider` 5/0/0。
+
+---
+
+## 2026-12-19 R129 — 共享凭据：功能没坏，但用户会被一句报错误导
+
+### 排查结果（八条路径，六条正常）
+
+| 路径 | 结果 |
+|---|---|
+| 续会话 + 本机模型 | ✅ 已修（R127），3 次连跑 |
+| 多轮会话记忆 | ⚠️ **0.5b 模型能力不足**；换真模型（`raccoon/...`）立刻正确答 `You said **ALPHA**` → **非产品缺陷** |
+| 改配置后同会话继续 | ✅ 正常 |
+| `session list` / `state` | ✅ 正常 |
+| `session rewind`（含越界） | ✅ 6→2 条，可继续对话 |
+| `session recover`（含不存在） | ✅ 正常 |
+| 退出码 0/1/2 | ✅ 有区分，适合脚本化 |
+| **共享凭据 + 续会话** | ❌ **报 `magpie knows no model "gpt-4o-mini"`** |
+
+### 这条到底是不是缺陷
+
+先怀疑是功能坏了——共享凭据那条只传了 key，端点和模型都是空串。
+
+查下去：`SetOpenAIProviderConfig` 的**空串语义是「逐字回落环境变量」**，
+所以借 key、其余靠 env 是**设计如此**。补上 `CODE888_OPENAI_MODEL` 后立刻正常。
+
+**功能没坏。坏的是提示。**
+
+用户看到 `magpie knows no model "gpt-4o-mini"`——一个他从来没设过的模型名——
+**完全不知道是自己漏了 `CODE888_OPENAI_MODEL`**。
+
+### 修法
+
+共享凭据的提示里加一行，把「只借 key」说清楚：
+
+```
+note: only the key is borrowed; endpoint and model come from your own settings
+      (CODE888_OPENAI_BASE_URL / CODE888_OPENAI_MODEL, or provider.* in config)
+```
+
+**这不是加功能，是把已经发生的事实说出来。** 用户下一步该做什么，得让他知道。
+
+验证：`test-runtime` 19/0/0、`test-provider` 5/0/0、`test-config` 73/0/0、
+`check-resume-local-model` PASS。
+
+### 一条方法论
+
+这一轮排了 8 条路径，6 条正常、1 条是模型问题、1 条是提示问题。
+**没有一条是功能坏了**——我不能为了「有产出」把正常的说成坏的。
+
+但那条提示问题是真的：**功能正确、提示误导**，用户一样会被卡住。
