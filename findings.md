@@ -2692,3 +2692,90 @@ if (DUds = '') and (DPort = 0) then
 
 `make check-tui-interaction`（6 项，tmux 真终端）。
 与 `make check-daemon-default`（R130，3 项）一起，补上了「用户会撞上的交互路径」。
+
+---
+
+## 2026-12-19 R132 — 并发写同一会话会静默丢历史（真缺陷）
+
+### 怎么发现的
+
+两个进程同时对同一会话跑 `analyze`：
+
+| | 结果 |
+|---|---|
+| 退出码 | **全部 0** |
+| 事件文件 | 72 行、**0 损坏** |
+| 会话状态 | **`msgs=2`**（只剩最后一轮） |
+
+**对照**：串行跑 6 次是 `msgs=12`。
+
+**两边都"成功"，事件文件也没坏，但用户少了历史**——这类缺陷最难被发现，
+因为没有任何报错。
+
+### 根因
+
+会话租约用 `flkShared`（共享锁）。共享锁**允许多个写者同时持有**，
+于是后写的覆盖前面的状态。共享锁的本意是允许「多个读者」，
+但代码把它也用在了「写者」上。
+
+### 修
+
+写路径改 `TryLock(flkExclusive)`：第二个写者拿不到锁就**明确报错**
+`session is busy`，而不是静默覆盖。只读装载保持共享，不影响「边跑边看」。
+
+### 第一版修过头了
+
+改成独占锁后实测发现：**`session state` 也报 busy**——因为
+`CliSessionState` 用的是 `LoadSessionById`（**可写**装载）。
+
+「边跑边看」是用户很需要的用法，被误伤了。
+
+修：`session state` 改 `LoadSessionByIdReadOnly`（不建文件、不拿写锁）。
+
+修后三条全对：
+
+| 场景 | 结果 |
+|---|---|
+| 写进行时读 | ✅ 成功 |
+| 并发写同一会话 | ✅ 1 成功 / 4 拒绝 |
+| 串行 3 次 | ✅ `msgs=6` 完整 |
+
+### 门
+
+`make check-session-concurrency`（5 项）。第 3 项专门钉住「读不被写挡住」。
+
+**负向验证**：退回共享锁 → 门报
+`all 5 succeeded -- the shared-lock bug is back`。
+
+### 我的第一版改过头了，`test-session` 抓了出来
+
+改成独占锁后跑 `test-session`：**264 条里 2 条失败**，错误正是我新加的那句：
+
+```
+! T-11 fold incremental extend [unexpected exception]
+   EInvalidArgument: session is busy: another process is writing to ...
+! T-11 fold extend fidelity rollback after cap trim
+```
+
+**这是有效用法的误伤**：这两个用例做的是「A 写、B 跟随追尾读」——
+代码注释明写「第二写者追尾（同目录另一会话/**进程**语义）」，是设计内行为。
+
+根因：**flock 按 open file description 判定，不按进程**。
+同一进程里对同一路径再开一个 fd 做 `LOCK_EX|LOCK_NB` 同样失败，
+所以没法靠 flock 区分「同进程的另一实例」与「别的进程」。
+
+**修**：加一张**进程内租约表**。首个实例拿到独占锁后登记路径；
+同进程后续实例发现路径已在表内，就不再重复加锁（它受同一把锁保护）；
+真正的跨进程竞争者仍被 `TryLock` 挡下并收到 `session is busy`。
+析构时从表里摘除，否则同进程之后再打开会误判「已有人持锁」。
+
+修后：
+
+| | 结果 |
+|---|---|
+| `test-session` | **264 / 0 / 0**（此前 262/2，另两条被跳过） |
+| `check-session-concurrency` | **5 / 5**（跨进程写仍被拒绝） |
+| `test-runtime` / `test-provider` / `test-config` | 19/0/0、5/0/0、73/0/0 |
+
+**教训**：我改的是"谁能写"，但"同进程跟随读"也是写路径上的合法用法。
+门只测了我想要的行为，**是既有测试套件抓到了我把别的东西弄坏了**。

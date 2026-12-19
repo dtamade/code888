@@ -616,7 +616,15 @@ begin
     end;
   end;
   try
-    Sess := LoadSessionById(Code888Home, SessId);
+    { R132：**读路径必须只读装载**。
+
+      `session state` 原本用 `LoadSessionById`（可写装载），因此也要独占写锁——
+      一次 `analyze` 正在跑时，用户连 `session state` 都查不了，
+      「边跑边看」直接失效。
+
+      实测：并发写改成独占锁后，`session state` 报 `session is busy`。
+      读不需要独占，用只读装载（不建任何文件、不拿写锁）。 }
+    Sess := LoadSessionByIdReadOnly(Code888Home, SessId);
   except
     on E: ESessionNotFound do
     begin

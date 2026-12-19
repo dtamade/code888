@@ -522,6 +522,51 @@ function OpenSessionHistoryReader(const AHome, AWorkspaceKey, ASessionId: string
 
 implementation
 
+{ R132：**进程内租约表**——同一进程里可以有多个 TSession 指向同一会话目录
+  （例如「一个写、一个跟随读」是合法用法，见 test_session 的 T-11 追尾用例）。
+
+  flock 是**按 open file description** 而非按进程判定的：同一进程里对同一
+  路径再开一个 fd 做 LOCK_EX|LOCK_NB 同样会失败。所以无法靠 flock 本身
+  区分「同进程的另一实例」与「另一个进程」。
+
+  这里自己记一份进程内持有表：第一次拿到独占锁的实例登记路径；
+  后续同进程实例发现路径已在表内，就**不再重复加锁**（它受同一把锁保护）。
+  真正的跨进程竞争者仍会被 TryLock 挡下并收到 `session is busy`。 }
+var
+  GLockedPaths: TStringArray;
+
+function HeldInProcess(const APath: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to High(GLockedPaths) do
+    if GLockedPaths[I] = APath then
+      Exit(True);
+end;
+
+procedure AddHeldInProcess(const APath: string);
+begin
+  if HeldInProcess(APath) then
+    Exit;
+  SetLength(GLockedPaths, Length(GLockedPaths) + 1);
+  GLockedPaths[High(GLockedPaths)] := APath;
+end;
+
+procedure DropHeldInProcess(const APath: string);
+var
+  I, W: Integer;
+begin
+  W := 0;
+  for I := 0 to High(GLockedPaths) do
+    if GLockedPaths[I] <> APath then
+    begin
+      GLockedPaths[W] := GLockedPaths[I];
+      Inc(W);
+    end;
+  SetLength(GLockedPaths, W);
+end;
+
 const
   EventSyncBatch = CODE888_EVENT_SYNC_BATCH;
   { P0 内存上限 2000 事件：内存窗口按快照截断（WAL 全量，导出经 WAL 回放无损） }
@@ -1090,6 +1135,10 @@ begin
   FEventFile := nil;
   FEventLock := nil;
   FLease := nil;  { P02：租约随句柄关闭释放（须在 FlushPersist 之后） }
+  { R132：真正持锁的那个实例析构时，把它从进程内租约表里摘掉，
+    否则同进程之后再打开同一会话会误以为「已有人持锁」。 }
+  if FPersistDir <> '' then
+    DropHeldInProcess(FPersistDir);
   SetLength(FMessages, 0);
   SetLength(FEvents, 0);
   FPendingLines := nil;
@@ -1127,17 +1176,48 @@ begin
   FPersist := True;
   if not FReadOnlyLoad then
     EnsurePersistDir;
-  { P02：写/会话装载持有共享租约；只读体检装载不建任何文件（R912 零写）。 }
+  { P02：写/会话装载持有租约；只读体检装载不建任何文件（R912 零写）。
+
+    R132：**写路径改独占锁**。
+
+    实测缺陷：两个进程同时对同一会话跑 `analyze`，两边都返回 0，
+    事件文件也完整（72 行、0 损坏），但**会话历史只剩最后一轮**
+    （`msgs=2`）——而串行跑 6 次是 `msgs=12`。
+
+    原因：这里原先用 `flkShared`，共享锁**允许多个写者同时持有**，
+    于是后写的把前面的状态覆盖了；两边都「成功」，用户却少了历史。
+
+    改用 `flkExclusive` + `TryLock`：第二个写者拿不到锁时**明确报错**
+    （`session is busy`），而不是静默覆盖。只读装载仍走共享租约，
+    不影响「边跑边看」的用法。 }
   if (not FReadOnlyLoad) and (FLease = nil) and (FPersistDir <> '') then
     try
+      if HeldInProcess(FPersistDir) then
+        { 同进程已有实例持锁（R132）：不再重复加锁——flock 按打开实例判定，
+          同进程再开 fd 也会失败。它受同一把锁保护，不需要第二把。
+          注意这里不能用 Exit：会跳过外层 finally。 }
+        FLease := nil
+      else
+      begin
       FLease := Open(PathJoin2(FPersistDir, '.session.lock'),
         [fmRead, fmWrite, fmCreate]);
       Chmod(PathJoin2(FPersistDir, '.session.lock'), TFilePermission($180));
-      FLease.Lock(flkShared);
+      if not FLease.TryLock(flkExclusive) then
+      begin
+        FLease := nil;
+        raise EInvalidArgument.Create(
+          'session is busy: another process is writing to ' + FPersistDir +
+          '; wait for it to finish or use a different --session-id');
+      end;
+      AddHeldInProcess(FPersistDir);
+      end;
     except
+      on E: EInvalidArgument do
+        raise;
+      on E: Exception do
       { 租约是旁路保护面：打开失败不阻断会话读写；GC 侧对
         「文件在但探测失败」按活跃 fail-closed（见 SessionDirActive）。 }
-      FLease := nil;
+        FLease := nil;
     end;
 end;
 
