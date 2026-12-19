@@ -21066,3 +21066,12 @@
 - 负控：不注入 key → code888 判 NO。
 - 改判：local-sources / with-key **无差别**；`--local-sources` 的本机模型半边未复测，已标注。
 - 新增 `probes/env_key_canary.py`。
+
+## R123 — local-sources 另一半：零配置自动采用本机模型
+
+- 假 ollama 监听 11434、回复带暗号；无 env key / 无 config / 无提示。
+- **只有 code888 自动用上**（opencode 探测到但用内置模型、codex 只列模型超时、grok 要求登录、dsh 无法启动）。
+- 负控：不启动端点时五家皆 NO。
+- **追问一句**：给 opencode 一行配置 → 它也拿到了暗号。
+- 所以性质是**零配置能力**（写配置五家皆可），不是产品能力；账本已按此措辞记录。
+- 新增 `probes/local_discover_canary.py`。

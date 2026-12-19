@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-19 — `--local-sources` 另一半：零配置自动采用本机模型（R123）
+
+- 新增 `probes/local_discover_canary.py`：回环假模型端点 + 暗号判据，无 env key、无配置、无提示。
+- 实测仅 code888 自动发现并采用该端点；其余四家分别停在探测不使用、仅列模型、要求登录、无法启动。
+- 补齐对照：给 opencode 最简配置后同样可用，故记为「零配置能力领先」而非产品能力差异。
+
 ## 2026-12-19 — 改判 `--with-key`/`--local-sources` 无能力领先（R122）
 
 - 新增 `probes/env_key_canary.py`：假厂商只接受注入的 key，成功响应携带暗号，排除「未被拒绝即成功」的误判。
