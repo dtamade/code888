@@ -21124,3 +21124,11 @@
 - 门 `check-daemon-default`（3 项），负向验证 2 条变红。
 - 同轮测非 ASCII：中文/emoji 正常，3.8 MB 全中文文件截断 UTF-8 完整、零替换字符 → **无缺陷**。
 - `test-runtime` 19/0/0、`test-provider` 5/0/0、`test-config` 73/0/0。
+
+## R131 — TUI 交互无缺陷（判据修了两次）
+
+- tmux 真终端测三条：粘贴 40 行 ✅、Enter 语义与提示一致 ✅、中文宽字符 ✅。
+- **我的判据错两次**：① 把「单行滚动只显示 95 字符」当粘贴丢失（实为终端宽减边距）；
+  ② 以为 Enter 应换行（提示条写着 Enter 发送）。
+- 另修一处软判据：`a == b or a` 让失败也能通过，去掉 `or`。
+- 新增 `make check-tui-interaction`（6 项）。

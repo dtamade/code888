@@ -1333,6 +1333,12 @@ check-provider-precedence: code888
 check-keyring-cost: code888
 	python3 scripts/check_keyring_cost.py $(BIN_DIR)/code888
 
+check-tui-interaction: code888
+	python3 probes/tui_interaction.py --bin $(BIN_DIR)/code888
+
+check-daemon-default: code888
+	python3 scripts/check_daemon_default.py $(BIN_DIR)/code888
+
 check-model-forward: code888
 	python3 scripts/check_model_forward.py $(BIN_DIR)/code888
 
