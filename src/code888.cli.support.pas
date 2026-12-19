@@ -1122,6 +1122,7 @@ end;
 function ApplyProviderConfig(ACfg: TConfig): string;
 var
   Base, KeyFile, Model, Stream, Key, LKeyError: string;
+  EnvName, EnvVal: string;
 begin
   Result := '';
   if ACfg = nil then
@@ -1131,6 +1132,30 @@ begin
   Model := Trim(ACfg.GetStr(kConfigKeyProviderModel, ''));
   Stream := Trim(ACfg.GetStr(kConfigKeyProviderStream, ''));
   Key := '';
+  { R128：`provider.key_file` 支持 `{env:VAR}` 形式，直接引用环境变量。
+
+    对手 opencode 早已支持 `{env:VAR}`（配置模板化，CI/容器里很常用）。
+    我们此前只能指向一个文件——把配置写进版本库时，文件路径无法跨机器复用，
+    而环境变量名可以。
+
+    安全性不变：key 仍然**不落盘**（env 本来就在进程环境里），
+    只是多了一种「不写死文件路径」的取值方式。
+
+    形如：
+        provider.key_file = "{env:MY_KEY}"
+    取不到该变量时报错（而不是静默用空 key），且错误里点名变量名，
+    否则用户会看到「缺 key」却不知道是环境变量没传。 }
+  if (Length(KeyFile) > 6) and (Copy(KeyFile, 1, 5) = '{env:') and
+     (KeyFile[Length(KeyFile)] = '}') then
+  begin
+    EnvName := Copy(KeyFile, 6, Length(KeyFile) - 6);
+    EnvVal := GetEnv(EnvName);
+    if EnvVal = '' then
+      Exit('config: provider.key_file refers to environment variable "' +
+        EnvName + '" but it is empty or unset');
+    Key := EnvVal;
+    KeyFile := '';   { 已从 env 取到，不再走文件读取 }
+  end;
   if KeyFile <> '' then
   begin
     if not SecretFileReadChecked(KeyFile, 'config: provider.key_file', Key, LKeyError) then

@@ -425,8 +425,20 @@ begin
     在「本来要回落到 fake」的那个空隙里换成一个真能用的东西。
     探测失败 = 不存在，静默继续走 fake，不报错。 }
   LocalNotice := '';
-  if (not ProvSeen) and (Sess.ProviderName = '') and
-    (ConfiguredProviderName = 'fake') then
+  { R127：**续会话也要能复用本机模型**。
+
+    实测缺陷：第 1 次 `analyze` 自动拉起 ollama 并用上本机模型，会话记下
+    `openai_compat`；第 2 次同一会话直接报
+    `provider "openai_compat" requires CODE888_OPENAI_API_KEY`——
+    因为续会话分支只取名字，**没有把端点与占位 key 重新注入**。
+
+    用户看到的是「第一次好好的，第二次就报错」。这不是测量问题，是功能坏了。
+
+    修法：把「本机模型探测」从「首轮才有」放宽到「只要还没注入过端点」。
+    仍然只在本机回环上探测，不会碰远端。
+  }
+  if (not ProvSeen) and (ConfiguredProviderName = 'fake') and
+     ((Sess.ProviderName = '') or (Sess.ProviderName = 'openai_compat')) then
   begin
     if DetectLocalModel(LocalEp) then
     begin

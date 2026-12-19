@@ -21099,3 +21099,12 @@
 - 五轮追问逐条列表，每格都有依据（R121–R125）。
 - 明确写下：**原目标不可达成**，原因是「目标问错了问题」，并给出新目标建议。
 - ROADMAP：当前轮更新；下一刀改为**等用户裁决目标**（产品定位不由我单方面决定）。
+
+## R127–R128 — 停止测量，修两个真缺陷
+
+- **R127**：同会话第 2 次用本机模型时报 `requires CODE888_OPENAI_API_KEY`。
+  根因：续会话分支只取名字、不重新注入端点与 key。
+  修：探测条件放宽到 `Sess.ProviderName = 'openai_compat'`。
+  门 `check-resume-local-model`（4 项，3 次连跑），负向验证第 2 次即红。
+- **R128**：`provider.key_file` 支持 `{env:VAR}`（对齐 opencode），缺变量时点名报错。
+  `test-config` 73/0/0、`test-runtime` 19/0/0、`test-provider` 5/0/0。

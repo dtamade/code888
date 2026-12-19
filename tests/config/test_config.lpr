@@ -1632,6 +1632,17 @@ begin
   finally
     C.Free;
   end;
+  { R128：`{env:VAR}` 形式必须**原样读入**（解析发生在 ApplyProviderConfig，
+    不在这里）。若这里就把它当路径处理，后面的 env 分支永远走不到。 }
+  WriteFileText(P,
+    'provider.key_file = "{env:MY_TEST_KEY}"' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    CheckEqual('{env:MY_TEST_KEY}',
+      C.GetStr(kConfigKeyProviderKeyFile, ''), 'env form round-trip');
+  finally
+    C.Free;
+  end;
   { 枚举：stream 只收 ''/0/1，非法值必须被 schema 拒（用含新键的
     ExtendedConfigSchema，不用测试的精简 schema） }
   WriteFileText(P, 'provider.stream = "yes"' + #10, PermDefault);
