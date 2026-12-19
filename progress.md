@@ -21082,3 +21082,13 @@
 - 修判据两处：「有回复」不能把引导文案算进去；耗时因采样上限曾失真，改为「不稳定」不给单数。
 - 改判 zero-config 为「各有取舍」，并同步 `docs/zero-config-decision.md` §4b。
 - 新增 `probes/zero_config_sides.py`。
+
+## R125 — 对 autostart 做追问：改判为「零配置决定」
+
+- 自搭场景三次失败（--local 跳过探测、预建 .code888 走 fake、最小环境破坏触发），最后复用门的函数。
+- ① 自动拉起：只有 code888（四家皆 ✘）。
+- ② **明确要求后：codex 自己用 shell 拉起了服务**（拉起=True）→ 不是「做不到」。
+- ③ 源码配置项：只有 code888 有（2 处）。
+- **改判**：能力领先（对四家全部）由 1 项 → **0 项**；autostart 归入「零配置决定（不问自取）」。
+- grok/dsh 测不到（缺凭据/传输失败），不据此下结论。
+- 新增 `probes/autostart_followup.py`。

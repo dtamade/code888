@@ -1,5 +1,11 @@
 # CHANGELOG — code888
 
+## 2026-12-19 — autostart 改判为「零配置决定」（R125）
+
+- 新增 `probes/autostart_followup.py`：复用既有门的场景，检验四家在「已装未启动」时能否自行拉起。
+- 结果：仅 code888 自动拉起；但明确要求后 codex 可用 shell 自行拉起，故该项不构成独有能力。
+- 能力账本「能力领先（对四家全部）」由 1 项改为 0 项，autostart 与 local-sources 自动发现一并归入「零配置决定（不问自取）」。
+
 ## 2026-12-19 — 零配置改判为「各有取舍」（R124）
 
 - 新增 `probes/zero_config_sides.py`：在两种机器形态下同条件对比 code888 的自动采用路径与 opencode 的内置免费档。
