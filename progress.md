@@ -21056,3 +21056,13 @@
 - **真模型自选**：`rg -n` 定位 → `sed -n '5385,5388p'` 只读 4 行 → `VALUE=16`。
 - 结论：**截断策略差异不改变结果 → 不构成能力差异**。账本已改写。
 - 新增 `probes/truncation_middle.py`。
+
+## R122 — 用同一把尺子量掉「对 3 家能力领先」
+
+- 账本自相矛盾：表里写「对 3 家能力领先」，§3.1 写「配置方式差异」。
+- 判据：假厂商只认注入的 key，200 回带暗号 `CANARY-7F3A-OK`。
+- 结果 **五家 5/5**（code888/opencode/codex/dsh/grok 都用上 env key 并答对）。
+- 各家需自己的写法（opencode `{env:VAR}`、codex/grok `env_key`）→ **配置差异，非能力差异**。
+- 负控：不注入 key → code888 判 NO。
+- 改判：local-sources / with-key **无差别**；`--local-sources` 的本机模型半边未复测，已标注。
+- 新增 `probes/env_key_canary.py`。
