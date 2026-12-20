@@ -21156,3 +21156,12 @@
 - 修：TWalkState/TGlobState 加 Unreadable 计数，ReadDir/FileSize/ReadFileHead 失败均计数；
   结果尾部 `...[skipped N unreadable ...]`。
 - 门 `check-unreadable-entries`（5 项），负向 2 条红；`test-tools` 424/0/0。
+
+## R136 — GBK 文件里的中文搜不到（已修）
+
+- 实测：UTF-8 命中、**GBK 静默不命中**（无任何提示）；Latin-1 的 ASCII 可命中。
+- 修：模式非 ASCII 且文件非合法 UTF-8 → 严格 GBK 解码后搜索，并上报 `decoded N file(s)`；
+  都解不了 → 计入 unreadable 并上报。
+- **自己两个错**：① 判据被路径 `utf8.txt` 骗成「有提示」；② 第一版把 Latin-1 的 ASCII 匹配改坏，
+  被第 ⑤ 条断言抓到 → 改为纯 ASCII 模式不解码。
+- 门 `check-encoding-search`（5 项），负向 3 条红；`test-tools` 424/0/0。

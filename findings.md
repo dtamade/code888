@@ -2952,3 +2952,52 @@ src/visible.txt:2: NEEDLE_VISIBLE here
 
 `test-tools` **424/0/0**（R134 的教训记住了：新增上报行会改变结果行数，
 必须同时确认既有计数断言不被打破）。
+
+---
+
+## 2026-12-20 R136 — GBK 文件里的中文搜不到（已修），顺手抓到自己两个判据错
+
+### 缺陷
+
+语料：UTF-8 / GBK / Latin-1 / UTF-16LE 四个文件，同一句中文。
+
+| 文件 | 修前 | 修后 |
+|---|---|---|
+| UTF-8 | ✅ 命中 | ✅ |
+| **GBK** | ❌ **静默不命中** | ✅ **命中 + 说明已解码** |
+| Latin-1（ASCII 关键词） | ✅ | ✅（见下，中途被我改坏又修回） |
+| UTF-16LE | 静默 | 计入 unreadable 并上报 |
+
+中文 Windows 编辑器默认 GBK，老项目与导出文件极常见——**用户搜中文字搜不到，
+且没有任何提示**，只会断定仓库里没有这个词。
+
+### 修
+
+`GrepFile` 在二进制嗅探之后：
+
+1. 模式**全 ASCII** → 直接按字节比对（单字节编码下天然成立）；
+2. 模式含非 ASCII，且文件不是合法 UTF-8 → 尝试**严格 GBK 解码**
+   （core `GbkToUtf8` 对非法序列返回空，成功即确证是 GBK）；
+3. 解码成功 → 用解码后的文本搜索，并上报
+   `...[decoded N file(s) from GBK/GB18030 before searching]`；
+4. 两种都解不了 → 计入 `Unreadable` 并上报。
+
+### 我自己犯的两个错（都是判据/回归）
+
+**① 判据被文件名骗了。** 我的检查是「输出里含 utf8/gbk/invalid 等词」——
+而路径 `src/utf8.txt` 本身就含 "utf8"，于是**修前也判为「有提示」**。
+改成只认提示行本身的措辞（`decoded` + `gbk` 同时出现）。
+
+**② 为了修 GBK，把 Latin-1 的 ASCII 匹配改坏了。**
+第一版对所有非法 UTF-8 文件都走 GBK 解码；Latin-1 的 `café` 解不了 GBK →
+整文件被计入 unreadable → `NEEDLE_ASCII` 搜不到了。
+
+`probes/encoding_search.py` 第 ⑤ 条断言当场抓到这个回归。
+修法：**纯 ASCII 模式不参与解码路径**（字节比对与编码无关）。
+
+### 门
+
+`make check-encoding-search`（5 项，已接 Makefile）。
+**负向验证**：关掉解码分支 → 3 条红。
+
+`test-tools` **424/0/0**（GBK 解码未破坏既有行为）。

@@ -62,7 +62,7 @@ function SearchFiles(const ARoot, APattern, ASubPath, AGlob: string;
 procedure SearchFilesCapped(const ARoot, APattern, ASubPath, AGlob: string;
   ACaseInsensitive: Boolean; AMaxResults: Integer;
   out ATruncated, AFilesCapped: Boolean; out AFilesSeen: Integer;
-  out AOversizeSkipped, ADepthPruned, AUnreadable: Integer;
+  out AOversizeSkipped, ADepthPruned, AUnreadable, AReencoded: Integer;
   out AResult: TStringArray);
 function GlobFiles(const ARoot, APattern, ASubPath: string;
   AMaxResults: Integer; out ATruncated: Boolean): TStringArray;
@@ -92,6 +92,8 @@ uses
   nextpas.core.fs,
   nextpas.core.fs.glob,
   nextpas.core.path,
+  nextpas.core.encoding.gbk,
+  nextpas.core.simd,
   nextpas.core.text.builder,
   nextpas.core.text.conv,
   nextpas.core.text.wildmatch,
@@ -181,6 +183,9 @@ type
     { R135：读不到的条目（权限/挂载失败）。必须计数，否则用户以为
       「只有这些」——与 R134 的超大文件、深度剪枝同一类静默遗漏。 }
     Unreadable: Integer;
+    { R136：非 UTF-8（GBK 等）被解码后再搜索的文件数。要报出来，
+      否则用户不知道这次命中的是哪种编码。 }
+    Reencoded: Integer;
   end;
 
 procedure EmitLine(var S: TWalkState; const ALine: string);
@@ -220,6 +225,9 @@ var
   Shown: string;
   LSize: Int64;
   LMatch, LWinStart: Integer;
+  LBytes, LDecoded: TBytes;
+  LPatternIsAscii: Boolean;
+  LI: Integer;
 begin
   try
     LSize := FileSize(AFull);
@@ -260,6 +268,47 @@ begin
     Exit;
   if Pos(#0, Content) > 0 then
     Exit; { 二进制嗅探跳过（同 ReadFile 哲学） }
+  { R136：**非 UTF-8 的文件（GBK/GB18030）先解码再搜。**
+
+    实测缺陷：GBK 编码的源码/文档里，中文关键词**搜不到**，而且没有任何提示
+    ——用户断定「仓库里没有这个词」。中文 Windows 编辑器默认 GBK，
+    老项目与导出文件极常见。
+
+    做法：按字节校验 UTF-8；不合法则尝试严格 GBK 解码（`GbkToUtf8` 对
+    非法序列返回空，因此成功即说明确实是 GBK）。解码成功就用解码后的文本
+    参与搜索，并计数上报「这次命中来自 GBK 解码」。
+    两种都解不了 → 计入 Unreadable（读不懂也是没读到）。 }
+  { R136：**纯 ASCII 模式不参与解码路径。**
+
+    实测回归：Latin-1 文件（`café` 的 0xE9）不是合法 UTF-8，送去 GBK 解码
+    又失败，于是 `NEEDLE_ASCII` 也搜不到了——而按字节匹配在任何单字节编码
+    下都成立。所以：模式全 ASCII 时直接原样比对；只有模式含非 ASCII 字符
+    （中文等）才需要解码文件。 }
+  LPatternIsAscii := True;
+  for LI := 1 to Length(S.Pattern) do
+    if Ord(S.Pattern[LI]) >= 128 then
+    begin
+      LPatternIsAscii := False;
+      Break;
+    end;
+  if (not LPatternIsAscii) and
+     (not Utf8Validate(PChar(Content), SizeUInt(Length(Content)))) then
+  begin
+    LBytes := nil;
+    SetLength(LBytes, Length(Content));
+    if Length(Content) > 0 then
+      Move(Content[1], LBytes[0], Length(Content));
+    LDecoded := GbkBytesToUtf8Bytes(LBytes);
+    if LDecoded = nil then
+    begin
+      Inc(S.Unreadable);
+      Exit;
+    end;
+    SetLength(Content, Length(LDecoded));
+    if Length(LDecoded) > 0 then
+      Move(LDecoded[0], Content[1], Length(LDecoded));
+    Inc(S.Reencoded);
+  end;
   if S.CaseInsensitive then
     Needle := LowerCase(S.Pattern)
   else
@@ -386,11 +435,11 @@ function SearchFiles(const ARoot, APattern, ASubPath, AGlob: string;
   out ATruncated: Boolean): TStringArray;
 var
   LFilesCapped: Boolean;
-  LFilesSeen, LOversize, LPruned, LUnreadable: Integer;
+  LFilesSeen, LOversize, LPruned, LUnreadable, LReenc: Integer;
 begin
   SearchFilesCapped(ARoot, APattern, ASubPath, AGlob, ACaseInsensitive,
     AMaxResults, ATruncated, LFilesCapped, LFilesSeen, LOversize, LPruned,
-    LUnreadable, Result);
+    LUnreadable, LReenc, Result);
 end;
 
 { R112：与 SearchFiles 同一实现，额外返回**哪一种**帽子被触发。
@@ -406,7 +455,7 @@ end;
 procedure SearchFilesCapped(const ARoot, APattern, ASubPath, AGlob: string;
   ACaseInsensitive: Boolean; AMaxResults: Integer;
   out ATruncated, AFilesCapped: Boolean; out AFilesSeen: Integer;
-  out AOversizeSkipped, ADepthPruned, AUnreadable: Integer;
+  out AOversizeSkipped, ADepthPruned, AUnreadable, AReencoded: Integer;
   out AResult: TStringArray);
 var
   S: TWalkState;
@@ -419,6 +468,7 @@ begin
   AOversizeSkipped := 0;
   ADepthPruned := 0;
   AUnreadable := 0;
+  AReencoded := 0;
   if (ARoot = '') or (APattern = '') then
     Exit;
   S.Root := ARoot;
@@ -436,6 +486,7 @@ begin
   S.OversizeSkipped := 0;
   S.DepthPruned := 0;
   S.Unreadable := 0;
+  S.Reencoded := 0;
   Base := '';
   if ASubPath = '' then
     Base := ARoot
@@ -450,6 +501,7 @@ begin
   AOversizeSkipped := S.OversizeSkipped;
   ADepthPruned := S.DepthPruned;
   AUnreadable := S.Unreadable;
+  AReencoded := S.Reencoded;
   ATruncated := S.MatchesCapped or S.FilesCapped;
 end;
 
@@ -682,7 +734,7 @@ var
   MaxRes: Integer;
   Lines: TStringArray;
   Truncated, FilesCapped: Boolean;
-  FilesSeen, OversizeSkipped, DepthPruned, UnreadableCount: Integer;
+  FilesSeen, OversizeSkipped, DepthPruned, UnreadableCount, Reenc: Integer;
 begin
   AResult := Default(TToolResult);
   if not AInput.IsObject then
@@ -706,7 +758,7 @@ begin
   try
     SearchFilesCapped(Root, Pattern, '', GlobPat, CaseIns, MaxRes,
       Truncated, FilesCapped, FilesSeen, OversizeSkipped, DepthPruned,
-      UnreadableCount, Lines);
+      UnreadableCount, Reenc, Lines);
   except
     on E: Exception do
     begin
@@ -756,6 +808,15 @@ begin
     Text := Text + '...[stopped at ' + IntToStr(kSearchMaxDepth) +
       ' directory levels; ' + IntToStr(DepthPruned) +
       ' deeper subdirectories were not searched — narrow with path]';
+  end;
+  { R136：解码后参与搜索的文件要报——用户才知道这次命中是哪种编码。 }
+  if Reenc > 0 then
+  begin
+    if Text <> '' then
+      Text := Text + #10;
+    Text := Text + '...[decoded ' + IntToStr(Reenc) +
+      ' file(s) from GBK/GB18030 before searching; results above may come ' +
+      'from those decoded files]';
   end;
   { R135：读不到的条目要报——否则「没搜到」会被当成「不存在」。 }
   if UnreadableCount > 0 then
