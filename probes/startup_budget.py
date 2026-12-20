@@ -27,6 +27,11 @@
   - callgrind `summary:` 的 Ir ≤ 预算
   - valgrind 缺失或输出不可解析 → FAIL（性能门不静默跳过）
 
+子进程环境会去掉全部 `CODE888_*`：Makefile 为测试目标导出了 9 个空的
+`CODE888_TEST_*`，而二进制启动时会扫这些变量（每个约 +18k Ir）；不剥离时
+`make check-startup-budget` 测到 8.60M、直接跑测到 8.42M。门必须与调用方式无关，
+也不该让凭据/配置改变一个版本探针的成本。
+
 用法：python3 probes/startup_budget.py [--bin PATH] [--budget N]
 """
 import argparse
@@ -49,11 +54,13 @@ def measure(binary):
         raise RuntimeError("valgrind not found; this perf gate does not skip")
     with tempfile.TemporaryDirectory(prefix="c888-startup-") as tmp:
         out = os.path.join(tmp, "callgrind.out")
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("CODE888_")}
         p = subprocess.run(
             [valgrind, "--tool=callgrind", "--callgrind-out-file=" + out,
              "--quiet", binary, "--version"],
             capture_output=True, text=True, timeout=180,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL, env=env,
         )
         if p.returncode != 0:
             raise RuntimeError(

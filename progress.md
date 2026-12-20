@@ -21219,3 +21219,5 @@
   `check-core` PASS（252 能力，missing 0）。
 - 落地：core `0e1778e6` ff 入 main；worktree/分支清理；push 被网络重置（origin 未更新）。
 - 下一热点（已量，未改）：GBK 654k、HPACK huffman 766k、/proc 探测 470k。
+- 门的环境修正：Makefile 导出的 9 个空 `CODE888_TEST_*` 会被启动扫描（每个 +18k Ir），
+  曾让 `make` 下读到 8.60M；探头剥离全部 `CODE888_*` 后直接 8,418,820 / make 8,430,963。
