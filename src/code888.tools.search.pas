@@ -63,7 +63,8 @@ function SearchFiles(const ARoot, APattern, ASubPath, AGlob: string;
 procedure SearchFilesCapped(const ARoot, APattern, ASubPath, AGlob: string;
   ACaseInsensitive: Boolean; AMaxResults: Integer;
   out ATruncated, AFilesCapped: Boolean; out AFilesSeen: Integer;
-  out AOversizeSkipped, ADepthPruned, AUnreadable, AReencoded: Integer;
+  out AOversizeSkipped, ADepthPruned, AUnreadable, AReencoded,
+  ASpecial: Integer;
   out AResult: TStringArray);
 function GlobFiles(const ARoot, APattern, ASubPath: string;
   AMaxResults: Integer; out ATruncated: Boolean): TStringArray;
@@ -187,6 +188,15 @@ type
     { R136：非 UTF-8（GBK 等）被解码后再搜索的文件数。要报出来，
       否则用户不知道这次命中的是哪种编码。 }
     Reencoded: Integer;
+    { R138：非常规文件（FIFO/socket/设备）跳过数。
+
+      实测缺陷：工作区里一个 **FIFO** 就让 `Grep` **永久挂起**——
+      `Open` 一个无写者的管道会阻塞，工具没有超时，turn 就此卡死，
+      用户看到的是 agent 不动了。
+
+      修法：搜索**只处理常规文件**；非常规文件计数并上报
+      （用户知道有东西没被搜，而不是以为卡死或搜完了）。 }
+    Special: Integer;
   end;
 
 procedure EmitLine(var S: TWalkState; const ALine: string);
@@ -227,11 +237,19 @@ var
   LSize: Int64;
   LMatch, LWinStart: Integer;
   LBytes, LDecoded: TBytes;
+  LInfo: TFileInfo;
   LPatternIsAscii: Boolean;
   LI: Integer;
 begin
+  { R138：**只搜常规文件**。
+
+    实测缺陷：工作区里放一个 FIFO，`Grep` 永久挂起——`Open` 无写者的管道
+    会阻塞，而工具层没有超时，整个 turn 卡死。设备文件同理。
+
+    用 `Stat` 取类型与大小（一次系统调用同时解决"是不是常规文件"和"多大"），
+    非常规文件计数后跳过。 }
   try
-    LSize := FileSize(AFull);
+    LInfo := Stat(AFull);
   except
     { 链接环、权限、竞态删除：跳过这一个文件，继续走完其余路径。
       R135：读不到的**计数**——静默跳过会让用户以为文件不存在。 }
@@ -246,6 +264,12 @@ begin
       Exit;
     end;
   end;
+  if LInfo.FileType <> ftRegular then
+  begin
+    Inc(S.Special);
+    Exit;
+  end;
+  LSize := LInfo.Size;
   if LSize > kSearchMaxFileBytes then
   begin
     Inc(S.OversizeSkipped);
@@ -447,11 +471,11 @@ function SearchFiles(const ARoot, APattern, ASubPath, AGlob: string;
   out ATruncated: Boolean): TStringArray;
 var
   LFilesCapped: Boolean;
-  LFilesSeen, LOversize, LPruned, LUnreadable, LReenc: Integer;
+  LFilesSeen, LOversize, LPruned, LUnreadable, LReenc, LSpecial: Integer;
 begin
   SearchFilesCapped(ARoot, APattern, ASubPath, AGlob, ACaseInsensitive,
     AMaxResults, ATruncated, LFilesCapped, LFilesSeen, LOversize, LPruned,
-    LUnreadable, LReenc, Result);
+    LUnreadable, LReenc, LSpecial, Result);
 end;
 
 { R112：与 SearchFiles 同一实现，额外返回**哪一种**帽子被触发。
@@ -467,7 +491,8 @@ end;
 procedure SearchFilesCapped(const ARoot, APattern, ASubPath, AGlob: string;
   ACaseInsensitive: Boolean; AMaxResults: Integer;
   out ATruncated, AFilesCapped: Boolean; out AFilesSeen: Integer;
-  out AOversizeSkipped, ADepthPruned, AUnreadable, AReencoded: Integer;
+  out AOversizeSkipped, ADepthPruned, AUnreadable, AReencoded,
+  ASpecial: Integer;
   out AResult: TStringArray);
 var
   S: TWalkState;
@@ -481,6 +506,7 @@ begin
   ADepthPruned := 0;
   AUnreadable := 0;
   AReencoded := 0;
+  ASpecial := 0;
   if (ARoot = '') or (APattern = '') then
     Exit;
   S.Root := ARoot;
@@ -499,6 +525,7 @@ begin
   S.DepthPruned := 0;
   S.Unreadable := 0;
   S.Reencoded := 0;
+  S.Special := 0;
   Base := '';
   if ASubPath = '' then
     Base := ARoot
@@ -514,6 +541,7 @@ begin
   ADepthPruned := S.DepthPruned;
   AUnreadable := S.Unreadable;
   AReencoded := S.Reencoded;
+  ASpecial := S.Special;
   ATruncated := S.MatchesCapped or S.FilesCapped;
 end;
 
@@ -747,6 +775,7 @@ var
   Lines: TStringArray;
   Truncated, FilesCapped: Boolean;
   FilesSeen, OversizeSkipped, DepthPruned, UnreadableCount, Reenc: Integer;
+  SpecialCount: Integer;
 begin
   AResult := Default(TToolResult);
   if not AInput.IsObject then
@@ -770,7 +799,7 @@ begin
   try
     SearchFilesCapped(Root, Pattern, '', GlobPat, CaseIns, MaxRes,
       Truncated, FilesCapped, FilesSeen, OversizeSkipped, DepthPruned,
-      UnreadableCount, Reenc, Lines);
+      UnreadableCount, Reenc, SpecialCount, Lines);
   except
     on E: Exception do
     begin
@@ -820,6 +849,15 @@ begin
     Text := Text + '...[stopped at ' + IntToStr(kSearchMaxDepth) +
       ' directory levels; ' + IntToStr(DepthPruned) +
       ' deeper subdirectories were not searched — narrow with path]';
+  end;
+  { R138：非常规文件（FIFO/socket/设备）要报——它们是**没搜**，不是「没有」。 }
+  if SpecialCount > 0 then
+  begin
+    if Text <> '' then
+      Text := Text + #10;
+    Text := Text + '...[skipped ' + IntToStr(SpecialCount) +
+      ' special file(s) (pipe/socket/device); they are not regular files ' +
+      'and were not searched]';
   end;
   { R136：解码后参与搜索的文件要报——用户才知道这次命中是哪种编码。 }
   if Reenc > 0 then

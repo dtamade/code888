@@ -63,6 +63,26 @@ uses
   code888.tools.truncate,
   code888.tools.filechanges;
 
+{ R138：文件类型 → 可读的名字（错误文案用）。
+
+  core 没有现成的类型名函数，而报错必须让用户看懂是哪种文件
+  （「named pipe (FIFO)」比「unknown」有用得多）。分支全部基于 core 的
+  TFileType 枚举，不引第二套判定。 }
+function FileTypeName(const AType: TFileType): string;
+begin
+  case AType of
+    ftRegular: Result := 'regular file';
+    ftDirectory: Result := 'directory';
+    ftSymlink: Result := 'symbolic link';
+    ftCharDevice: Result := 'character device';
+    ftBlockDevice: Result := 'block device';
+    ftFifo: Result := 'named pipe (FIFO)';
+    ftSocket: Result := 'socket';
+  else
+    Result := 'unknown file type';
+  end;
+end;
+
 { R719 越根文案单源实现（与 kFsOutsideRootPrefix 同词；改词即三腿同红）。 }
 function FsOutsideRootText(const ARelPath: string): string;
 begin
@@ -355,6 +375,7 @@ var
   LSize: Int64;
   LOffset, LLimit: Int64;
   LinesShown, Total: Integer;
+  LInfo: TFileInfo;
   ParamErr: string;
   Page: string;
   TotalLines, FirstLine, LastLine: Int64;
@@ -455,7 +476,22 @@ begin
       （省略数 = 精确 size - kept；下游 TruncateToolResult 行截断照常）。
       NUL 首嗅拒收二进制（opencode BinaryFileError 之义；UTF-16 亦含 NUL，
       本工具只做 UTF-8 文本）。 }
-    LSize := FileSize(FullPath);
+    { R138：**拒绝非常规文件**。
+
+      实测缺陷：工作区里一个 FIFO（命名管道）就让 `ReadFile` **永久阻塞**——
+      打开无写者的管道会一直等，而工具层没有超时，turn 就此卡死。
+
+      先看类型：非常规文件（FIFO / socket / 块设备 / 字符设备）直接明确报错，
+      并说清是哪种。这样用户得到的是一句可理解的话，不是「agent 不动了」。 }
+    LInfo := Stat(FullPath);
+    if LInfo.FileType <> ftRegular then
+    begin
+      AResult := MakeErrResultCtx(TOOL_READFILE, ACtx.LogicalRoot, AInput,
+        'not a regular file: ' + RelPath + ' ('
+        + FileTypeName(LInfo.FileType) + '); refusing to read it');
+      Exit(False);
+    end;
+    LSize := LInfo.Size;
     if (LSize < 0) or (LSize <= MAX_TOOL_OUTPUT_BYTES) then
       Content := ReadFileText(FullPath)
     else

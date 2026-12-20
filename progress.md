@@ -21171,3 +21171,10 @@
 - 六种情况实测：BOM / CRLF / 混合 / 末行无换行 全部正常；**CR-only 三行被当成一行**，输出夹裸 `\r`。
 - 修：内容含 `\r` 时用 `shared.text.TextNormalizeToLF` 归一化（单源）；LF 文件零开销。
 - 门 `check-bom-crlf`（7 项），负向 3 条红；`test-tools` 424/0/0。
+
+## R138 — FIFO 让 Grep/ReadFile 永久卡死（已修）
+
+- 实测：工作区放一个 FIFO → `Grep` 40s 不返回（rc=124），`ReadFile` 同样阻塞。
+- 根因：打开无写者的管道会等；工具层只有 exec/fetch 有超时，Grep/ReadFile 没有。
+- 修：搜索只处理常规文件（`Stat` 判类型，非常规计数并上报）；ReadFile 明确拒绝并点名类型。
+- 门 `check-special-files`（6 项），负向 5 条红；`test-tools` 424/0/0。
