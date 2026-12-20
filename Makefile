@@ -9,7 +9,14 @@ FPC      ?= fpc
 # dist（发布二进制加固）= 去符号 + 优化：make code888 FPC_MODE="-MObjFPC -Sh -O2 -Xs -XX"
 # （-Xs 去符号/-XX 智能链接；加固说明：默认 dev 构建保留符号便于崩溃转储定位，
 # dist 构建经 release-check.sh 全门后执行，不改变默认行为）。
-FPC_MODE := -MObjFPC -Sh -O1 -gl -Sg
+# R141：默认构建改 `-O2 -XX`（优化 + 智能链接）。实测 `--version` 启动
+# （同一台机器、同一次测量，中位数）：
+#     -O1 -gl -Sg -XX : 8.00ms   ← 旧默认
+#     -O2 -gl -Sg -XX : 7.36ms   ← 现默认
+#     -O2      -XX    : 5.96ms   ← 若愿意放弃行号调试信息
+# 保留 `-gl -Sg`：崩溃转储需要源码行号，代价约 1.4ms（上表第三行）。
+# 需要极致启动时可 `make FPC_MODE="-MObjFPC -Sh -O2 -XX"` 覆盖。
+FPC_MODE := -MObjFPC -Sh -O2 -gl -Sg -XX
 
 ROOT     := $(abspath .)
 SRC_DIR  := $(ROOT)/src

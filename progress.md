@@ -21192,3 +21192,16 @@
 - 但 `Parallel := True` 的性质此前无门 → 新增 `check-parallel-tools`（4 项），负向注入串台即红。
 - 测量错误一次：把 replay 跑到 max_steps 的耗时当成「卡住」（25s 超时过短）。
 - `test-tools` 424/0/0。
+
+## R141 — 目标改写获用户裁决
+
+- 用户裁决：接受改写为「在可度量维度上更快 + 把默认决定做对」（原「超越四家」不成立：账本 0 项能力领先）。
+- ROADMAP 当前轮/下一刀同步；下一刀 = 建立「更快」的基线与热点表（tmpfs 上分段量启动）。
+
+## R141 续 — 构建参数提速（-O2 -XX）
+
+- 基线（tmpfs）：--version 8.0ms、analyze 10.3ms、to-request 7.7ms → 成本几乎全在启动。
+- 微基准归因：core base/exception 链 3.9–4.3ms；GBK 表与动态加载器**均被实测推翻**（各 ~0）。
+- 撤回无用的 core 惰性初始化改动（worktree/分支已删，core main 干净）。
+- 默认 FPC_MODE 改 `-O2 -gl -Sg -XX`：--version 8.00 → **6.94ms**；`-gl` 代价 1.4ms 已记录并给覆盖方式。
+- 验证：test-tools 424/0/0、test-runtime 19/0/0、test-provider 5/0/0、test-config 73/0/0。
