@@ -21205,3 +21205,17 @@
 - 撤回无用的 core 惰性初始化改动（worktree/分支已删，core main 干净）。
 - 默认 FPC_MODE 改 `-O2 -gl -Sg -XX`：--version 8.00 → **6.94ms**；`-gl` 代价 1.4ms 已记录并给覆盖方式。
 - 验证：test-tools 424/0/0、test-runtime 19/0/0、test-provider 5/0/0、test-config 73/0/0。
+
+## R142 — 启动归因：sizeclass InitLookup 单趟（2026-12-21）
+
+- 归因（callgrind）：最小 core 程序启动 6.32M Ir，`InitLookup` 3.31M（52%）；8192×69 扫描。
+- 修法：前进游标 8192+69 次迭代；表逐字节等价；`test_sizeclass` 加 0..65536 穷举腿。
+- 数字：最小程序 6.32M→3.10M（−51%）；真实 `--version` 11.64M→8.42M（−27.7%）；
+  墙钟中位 7.54→7.00ms；`analyze` 10.08→9.07ms、到首请求 7.36→6.71ms。
+- 负控：边界 `<`→`<=` 启动即红；slot>200 破坏 → 10/7，`first mismatch 1609/32`；还原 17/0/0。
+- 门：`check-startup-budget` 预算 9.5M；8,418,820 PASS；预算压到 8.3M → FAIL。
+- 验证：core `test_sizeclass` 17/0/0；app `test-tools` 424/0/0、`test-provider` 252/0/0、
+  `test-config` 73/0/0、`test-protocol` 106/0/0；`test-runtime` 首跑 15/1（load 59 抖动）重跑 0 失败；
+  `check-core` PASS（252 能力，missing 0）。
+- 落地：core `0e1778e6` ff 入 main；worktree/分支清理；push 被网络重置（origin 未更新）。
+- 下一热点（已量，未改）：GBK 654k、HPACK huffman 766k、/proc 探测 470k。

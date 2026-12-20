@@ -3236,3 +3236,57 @@ daemon 缺省、并发写丢历史、磁盘满消失、链接环、不可读条�
 
 `test-tools` 7/7 + 424/0/0、`test-runtime` 19/0/0、`test-provider` 5/0/0、
 `test-config` 73/0/0（`-O2 -XX` 未改变行为）。
+
+---
+
+## 2026-12-21 R142 — 「更快」第二刀：把启动最大单项归因到 InitLookup（实测，非猜测）
+
+### 归因：callgrind 把 52% 钉在一个函数上
+
+最小 `uses nextpas.core.base` 程序启动 **6,319,566 Ir**，其中
+`NEXTPAS.CORE.MEM.SIZECLASS_$$_INITLOOKUP` **3,308,634（52.36%）**：
+
+- `InitLookup` 为 8192 个 8B 槽位各线性扫 69 个 class → **565k 次比较**，纯启动一次性工作；
+- 其余大头：`ReadPCharLen` 470k（/proc 探测）、`MemPos` 305k、`IndexByte` 271k、`Move` 250k。
+
+上一轮猜过的 GBK 表（654k）与动态加载器（~0）都不是最大项；**先量再改**这次直接命中。
+
+### 修法：一个前进游标
+
+槽位大小与 class 边界都单调递增 → `O(8192 + 69)`，8261 次迭代，表内容不变。
+新增 `test_sizeclass` 穷举腿：0..65536 每个尺寸都对照「定义」（最小可容纳 class 的
+线性扫描），不是抽样；`>65536 → -1` 单独断言。
+
+### 数字（同机、tmpfs）
+
+| 测量 | 修前 | 修后 |
+|---|---|---|
+| 最小 core 程序启动 Ir | 6,319,566 | **3,100,674（−51%）** |
+| 真实 `--version` 启动 Ir | 11,637,970 | **8,418,820（−27.7%）** |
+| `--version` 墙钟中位 | 7.54 ms | **7.00 ms**（新旧交错 50 轮） |
+| `analyze` 总 / 到首请求 | 10.08 / 7.36 ms | **9.07 / 6.71 ms** |
+
+归因隔离：只带本修复、未含他人 perf 提交的二进制 **8,418,187 Ir**，默认构建
+（含 0622/3aa）**8,417,696 Ir** —— 其它提交对启动贡献 ≈0，**3.22M 差值全属本刀**。
+
+### 门与负向验证
+
+- `test_sizeclass` **17/0/0**（含穷举腿，9ms）。
+- 负控 A：`<` 改 `<=` → 启动不变量 `ValidateFastSizeClassIndex` 立刻红（exit 217）。
+- 负控 B：只破坏 slot>200 → **10/7/0**，`first mismatch: size=1609 expected=32`；还原后 17/0/0。
+- 新门 `check-startup-budget`（`probes/startup_budget.py`）：callgrind 数 Ir，预算 9.5M；
+  默认构建 **PASS 8,418,820**；把预算压到 8.3M → **FAIL**（门确实会红）。
+- 用 Ir 而非墙钟：共享机墙钟抖动可达 1ms+，而初始化回归是整块台阶，Ir 可复现。
+
+### 附带发现（如实记录，未混入本刀）
+
+- `test-runtime` 首跑 **15/1**（`A/C overlap`，load 59），立即重跑 **16/0/0**；是 100ms
+  跨度在重载下的调度抖动，本刀只动启动表、不参与 turn 调度。属独立加固项，没在绿数里掩盖。
+- 并行会话同轮落地 `0622`（请求路径）与 `3aa`（http writer），本刀已按 `landing-check` 重基。
+
+### 落地状态
+
+- core `0e1778e61a` 已 ff 入 main，worktree/分支已清理；`make landing-check` 与
+  source-contracts 全绿。
+- `git push origin main` 被 GitHub **连接重置**（origin 仍 `4e35f28c81`）；本地 main 已有提交，
+  网络恢复后重推即可。app 默认构建已消费本地 main 并测得上表数字。
