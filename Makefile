@@ -1333,6 +1333,9 @@ check-provider-precedence: code888
 check-keyring-cost: code888
 	python3 scripts/check_keyring_cost.py $(BIN_DIR)/code888
 
+check-unreadable-entries: code888
+	python3 probes/unreadable_entries.py --bin $(BIN_DIR)/code888
+
 check-boundary-inputs: code888
 	python3 probes/boundary_inputs.py --bin $(BIN_DIR)/code888
 

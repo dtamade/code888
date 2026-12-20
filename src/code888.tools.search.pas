@@ -62,14 +62,14 @@ function SearchFiles(const ARoot, APattern, ASubPath, AGlob: string;
 procedure SearchFilesCapped(const ARoot, APattern, ASubPath, AGlob: string;
   ACaseInsensitive: Boolean; AMaxResults: Integer;
   out ATruncated, AFilesCapped: Boolean; out AFilesSeen: Integer;
-  out AOversizeSkipped, ADepthPruned: Integer;
+  out AOversizeSkipped, ADepthPruned, AUnreadable: Integer;
   out AResult: TStringArray);
 function GlobFiles(const ARoot, APattern, ASubPath: string;
   AMaxResults: Integer; out ATruncated: Boolean): TStringArray;
 { R134：同一次 walk，额外报告深度剪枝数（见实现处说明）。 }
 procedure GlobFilesCapped(const ARoot, APattern, ASubPath: string;
-  AMaxResults: Integer; out ATruncated: Boolean; out ADepthPruned: Integer;
-  out AResult: TStringArray);
+  AMaxResults: Integer; out ATruncated: Boolean;
+  out ADepthPruned, AUnreadable: Integer; out AResult: TStringArray);
 
 { K2.1: 旧名保留一行转发（语义见 shared.jsonscalar；实现禁自算） }
 function StrField(const AInput: TJsonValue; const AName, ADefault: string): string;
@@ -178,6 +178,9 @@ type
       都要如实上报，否则「没搜到」会被当成「不存在」。 }
     OversizeSkipped: Integer;
     DepthPruned: Integer;
+    { R135：读不到的条目（权限/挂载失败）。必须计数，否则用户以为
+      「只有这些」——与 R134 的超大文件、深度剪枝同一类静默遗漏。 }
+    Unreadable: Integer;
   end;
 
 procedure EmitLine(var S: TWalkState; const ALine: string);
@@ -221,11 +224,18 @@ begin
   try
     LSize := FileSize(AFull);
   except
-    { 链接环、权限、竞态删除：跳过这一个文件，继续走完其余路径。 }
+    { 链接环、权限、竞态删除：跳过这一个文件，继续走完其余路径。
+      R135：读不到的**计数**——静默跳过会让用户以为文件不存在。 }
     on E: ECore do
+    begin
+      Inc(S.Unreadable);
       Exit;
+    end;
     on E: ENextPasError do
+    begin
+      Inc(S.Unreadable);
       Exit;
+    end;
   end;
   if LSize > kSearchMaxFileBytes then
   begin
@@ -236,9 +246,15 @@ begin
     Content := ReadFileHead(AFull, SizeUInt(kSearchMaxFileBytes));
   except
     on E: ECore do
+    begin
+      Inc(S.Unreadable);
       Exit;
+    end;
     on E: ENextPasError do
+    begin
+      Inc(S.Unreadable);
       Exit;
+    end;
   end;
   if Content = '' then
     Exit;
@@ -317,10 +333,17 @@ begin
   try
     Entries := ReadDir(ADir);
   except
+    { R135：读不到的目录**计数后跳过**，不能让整个搜索静默少给。 }
     on E: ECore do
+    begin
+      Inc(S.Unreadable);
       Exit;
+    end;
     on E: ENextPasError do
+    begin
+      Inc(S.Unreadable);
       Exit;
+    end;
   end;
   for I := 0 to High(Entries) do
   begin
@@ -363,11 +386,11 @@ function SearchFiles(const ARoot, APattern, ASubPath, AGlob: string;
   out ATruncated: Boolean): TStringArray;
 var
   LFilesCapped: Boolean;
-  LFilesSeen, LOversize, LPruned: Integer;
+  LFilesSeen, LOversize, LPruned, LUnreadable: Integer;
 begin
   SearchFilesCapped(ARoot, APattern, ASubPath, AGlob, ACaseInsensitive,
     AMaxResults, ATruncated, LFilesCapped, LFilesSeen, LOversize, LPruned,
-    Result);
+    LUnreadable, Result);
 end;
 
 { R112：与 SearchFiles 同一实现，额外返回**哪一种**帽子被触发。
@@ -383,7 +406,7 @@ end;
 procedure SearchFilesCapped(const ARoot, APattern, ASubPath, AGlob: string;
   ACaseInsensitive: Boolean; AMaxResults: Integer;
   out ATruncated, AFilesCapped: Boolean; out AFilesSeen: Integer;
-  out AOversizeSkipped, ADepthPruned: Integer;
+  out AOversizeSkipped, ADepthPruned, AUnreadable: Integer;
   out AResult: TStringArray);
 var
   S: TWalkState;
@@ -395,6 +418,7 @@ begin
   AFilesSeen := 0;
   AOversizeSkipped := 0;
   ADepthPruned := 0;
+  AUnreadable := 0;
   if (ARoot = '') or (APattern = '') then
     Exit;
   S.Root := ARoot;
@@ -411,6 +435,7 @@ begin
     垃圾值会让「跳过 N 个文件」的提示恒出现（实测 32766 / 18206248）。 }
   S.OversizeSkipped := 0;
   S.DepthPruned := 0;
+  S.Unreadable := 0;
   Base := '';
   if ASubPath = '' then
     Base := ARoot
@@ -424,6 +449,7 @@ begin
   AFilesSeen := S.FilesSeen;
   AOversizeSkipped := S.OversizeSkipped;
   ADepthPruned := S.DepthPruned;
+  AUnreadable := S.Unreadable;
   ATruncated := S.MatchesCapped or S.FilesCapped;
 end;
 
@@ -448,6 +474,8 @@ type
     { R134：深度剪枝计数——与 Grep 同口径，必须上报，否则
       40 层下的文件「没找到」会被当成「不存在」。 }
     DepthPruned: Integer;
+    { R135：读不到的条目计数（同 Grep）。 }
+    Unreadable: Integer;
   end;
 
 procedure EmitGlob(var S: TGlobState; const ARel: string);
@@ -490,10 +518,17 @@ begin
   try
     Entries := ReadDir(ADir);
   except
+    { R135：读不到的目录计数后跳过（同 Grep 口径）。 }
     on E: ECore do
+    begin
+      Inc(S.Unreadable);
       Exit;
+    end;
     on E: ENextPasError do
+    begin
+      Inc(S.Unreadable);
       Exit;
+    end;
   end;
   for I := 0 to High(Entries) do
   begin
@@ -539,10 +574,10 @@ end;
 function GlobFiles(const ARoot, APattern, ASubPath: string;
   AMaxResults: Integer; out ATruncated: Boolean): TStringArray;
 var
-  LDepthPruned: Integer;
+  LDepthPruned, LUnreadable: Integer;
 begin
   GlobFilesCapped(ARoot, APattern, ASubPath, AMaxResults, ATruncated,
-    LDepthPruned, Result);
+    LDepthPruned, LUnreadable, Result);
 end;
 
 { R134：与 GlobFiles 同一实现，额外报告**深度剪枝数**。
@@ -553,14 +588,15 @@ end;
 
   剪枝仍然保留（防深递归），但计数如实上报，由调用方附在结果尾部。 }
 procedure GlobFilesCapped(const ARoot, APattern, ASubPath: string;
-  AMaxResults: Integer; out ATruncated: Boolean; out ADepthPruned: Integer;
-  out AResult: TStringArray);
+  AMaxResults: Integer; out ATruncated: Boolean;
+  out ADepthPruned, AUnreadable: Integer; out AResult: TStringArray);
 var
   S: TGlobState;
 begin
   AResult := nil;
   ATruncated := False;
   ADepthPruned := 0;
+  AUnreadable := 0;
   if (ARoot = '') or (APattern = '') then
     Exit;
   S.Root := ARoot;
@@ -576,6 +612,7 @@ begin
   S.FilesCapped := False;
   S.MatchesCapped := False;
   S.DepthPruned := 0;
+  S.Unreadable := 0;
   { P1-G6: 预分配 + 因子 2 指数增长消 O(n^2)；上限 Cap 有界（<=1000），
     点段跳过不计数，触帽/文件数超帽早停。 }
   if S.MaxResults > 0 then
@@ -590,6 +627,7 @@ begin
   AResult := S.Out;
   ATruncated := S.MatchesCapped or S.FilesCapped;
   ADepthPruned := S.DepthPruned;
+  AUnreadable := S.Unreadable;
 end;
 
 function JoinLines(const ALines: TStringArray): string;
@@ -644,7 +682,7 @@ var
   MaxRes: Integer;
   Lines: TStringArray;
   Truncated, FilesCapped: Boolean;
-  FilesSeen, OversizeSkipped, DepthPruned: Integer;
+  FilesSeen, OversizeSkipped, DepthPruned, UnreadableCount: Integer;
 begin
   AResult := Default(TToolResult);
   if not AInput.IsObject then
@@ -668,7 +706,7 @@ begin
   try
     SearchFilesCapped(Root, Pattern, '', GlobPat, CaseIns, MaxRes,
       Truncated, FilesCapped, FilesSeen, OversizeSkipped, DepthPruned,
-      Lines);
+      UnreadableCount, Lines);
   except
     on E: Exception do
     begin
@@ -719,6 +757,15 @@ begin
       ' directory levels; ' + IntToStr(DepthPruned) +
       ' deeper subdirectories were not searched — narrow with path]';
   end;
+  { R135：读不到的条目要报——否则「没搜到」会被当成「不存在」。 }
+  if UnreadableCount > 0 then
+  begin
+    if Text <> '' then
+      Text := Text + #10;
+    Text := Text + '...[skipped ' + IntToStr(UnreadableCount) +
+      ' unreadable file(s)/directory(ies) (permission or I/O); ' +
+      'a match inside them would not appear here]';
+  end;
   if Text = '' then
     Text := '(no matches)';
   AResult := MakeToolResultOkText('', Text);
@@ -741,7 +788,7 @@ var
   MaxRes: Integer;
   Lines: TStringArray;
   Truncated: Boolean;
-  DepthPruned: Integer;
+  DepthPruned, UnreadableCount: Integer;
 begin
   AResult := Default(TToolResult);
   if not AInput.IsObject then
@@ -762,7 +809,7 @@ begin
   MaxRes := IntField(AInput, 'max_results', kSearchMaxResults);
   try
     GlobFilesCapped(Root, Pattern, '', MaxRes, Truncated, DepthPruned,
-      Lines);
+      UnreadableCount, Lines);
   except
     on E: Exception do
     begin
@@ -788,6 +835,15 @@ begin
     Text := Text + '...[stopped at ' + IntToStr(kSearchMaxDepth) +
       ' directory levels; ' + IntToStr(DepthPruned) +
       ' deeper subdirectories were not searched — narrow with path]';
+  end;
+  { R135：读不到的条目要报——否则「没搜到」会被当成「不存在」。 }
+  if UnreadableCount > 0 then
+  begin
+    if Text <> '' then
+      Text := Text + #10;
+    Text := Text + '...[skipped ' + IntToStr(UnreadableCount) +
+      ' unreadable file(s)/directory(ies) (permission or I/O); ' +
+      'a match inside them would not appear here]';
   end;
   if Text = '' then
     Text := '(no matches)';

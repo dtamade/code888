@@ -2906,3 +2906,49 @@ node_modules、docker 挂载、历史遗留链接都可能造成这种环。
 
 `make check-boundary-inputs`（5 项，已接入 Makefile）；退回头版 `search.pas` → 2 条红。
 `test-tools` 424/0/0、`test-runtime` 19/0/0、`test-provider` 5/0/0、`test-config` 73/0/0。
+
+---
+
+## 2026-12-20 R135 — 读不到的条目：搜索不失败，但静默少给
+
+### 结果
+
+语料：普通文件（含 NEEDLE）、`chmod 000` 的文件、`chmod 000` 的目录。
+
+| 判据 | 修前 |
+|---|---|
+| 不可读条目不让搜索整体失败 | ✅（不失败） |
+| 普通文件的命中仍返回 | ✅ |
+| **说明有东西没读到** | ❌ **完全没说** |
+| Glob 不失败、仍列出可达文件 | ✅ |
+
+**搜索能继续，但用户只看到「这些」，不知道还有两个条目根本没被看过。**
+
+与 R134 的超大文件跳过、深度剪枝是同一类：**静默遗漏把「没搜到」变成「不存在」**。
+
+### 修
+
+`TWalkState` / `TGlobState` 各加 `Unreadable` 计数：
+
+- `ReadDir` 抛错（目录不可读）→ 计数后跳过；
+- `FileSize` / `ReadFileHead` 抛错（文件不可读）→ 计数后跳过。
+
+结果尾部如实上报：
+
+```
+src/visible.txt:2: NEEDLE_VISIBLE here
+...[skipped 2 unreadable file(s)/directory(ies) (permission or I/O);
+   a match inside them would not appear here]
+```
+
+### 门
+
+`make check-unreadable-entries`（5 项）：搜索不失败、可达命中仍返回、
+**明说有几条没读**、Glob 同口径。
+
+**负向验证**：关掉上报 → 2 条红。
+
+### 回归
+
+`test-tools` **424/0/0**（R134 的教训记住了：新增上报行会改变结果行数，
+必须同时确认既有计数断言不被打破）。

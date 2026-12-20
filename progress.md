@@ -21149,3 +21149,10 @@
 - 深度 24 静默剪枝 → Grep/Glob 均计数上报。
 - **我引入的 bug**：新计数字段未初始化（垃圾值），`test-tools` 416/8；补清零后 424/0/0。
 - 门 `check-boundary-inputs`（5 项），负向 2 条红。
+
+## R135 — 读不到的条目静默遗漏（已修）
+
+- 语料含 chmod 000 的文件与目录：搜索不失败、可达命中返回，但**完全不说**有 2 条没读。
+- 修：TWalkState/TGlobState 加 Unreadable 计数，ReadDir/FileSize/ReadFileHead 失败均计数；
+  结果尾部 `...[skipped N unreadable ...]`。
+- 门 `check-unreadable-entries`（5 项），负向 2 条红；`test-tools` 424/0/0。
