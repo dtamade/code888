@@ -40,6 +40,16 @@ const
   kSearchMaxFileBytes = 16777216;
   { 目录遍历深度上限；超限时**计数并上报**，不静默剪枝（同 R134 原则）。 }
   kSearchMaxDepth = 24;
+  { R139：**搜索有界时限**。
+
+    实测：工具层只有 exec/fetch 有超时，检索类完全没有——网络文件系统、
+    坏盘、超大目录都会让 `Grep`/`Glob` **无限等待**，用户看到的是 agent 不动。
+
+    R138 已挡住「非常规文件导致的永久阻塞」；这一刀挡住「慢」。
+
+    默认 30 秒（正常大仓搜索远小于此）；`CODE888_SEARCH_DEADLINE_MS`
+    可覆盖，供测试构造可复现的超时。 }
+  kSearchDeadlineMsDefault = 30000;
   kSearchMaxLineLen = 4096;     { 输出行截断（防超长行刷屏） }
 
 function ToolGrep(const ACtx: TExecCtx; const AInput: TJsonValue;
@@ -64,7 +74,7 @@ procedure SearchFilesCapped(const ARoot, APattern, ASubPath, AGlob: string;
   ACaseInsensitive: Boolean; AMaxResults: Integer;
   out ATruncated, AFilesCapped: Boolean; out AFilesSeen: Integer;
   out AOversizeSkipped, ADepthPruned, AUnreadable, AReencoded,
-  ASpecial: Integer;
+  ASpecial: Integer; out ATimedOut: Boolean;
   out AResult: TStringArray);
 function GlobFiles(const ARoot, APattern, ASubPath: string;
   AMaxResults: Integer; out ATruncated: Boolean): TStringArray;
@@ -96,6 +106,7 @@ uses
   nextpas.core.path,
   nextpas.core.encoding.gbk,
   nextpas.core.simd,
+  nextpas.core.time,
   nextpas.core.text.builder,
   nextpas.core.text.conv,
   nextpas.core.text.wildmatch,
@@ -197,7 +208,34 @@ type
       修法：搜索**只处理常规文件**；非常规文件计数并上报
       （用户知道有东西没被搜，而不是以为卡死或搜完了）。 }
     Special: Integer;
+    { R139：超时。命中即早停并把已找到的结果带回去，同时明确说「没搜完」。 }
+    DeadlineMs: Int64;
+    StartedAt: Int64;
+    TimedOut: Boolean;
   end;
+
+{ R139：解析搜索时限（毫秒）。env 覆盖便于构造可复现的超时测试；
+  非正数/非法一律回落默认，绝不解释成「无时限」。 }
+function ResolveSearchDeadlineMs: Int64;
+var
+  LEnv: string;
+  LN: Int64;
+begin
+  LEnv := Trim(GetEnv('CODE888_SEARCH_DEADLINE_MS'));
+  if LEnv <> '' then
+  begin
+    if TryStrToInt64(LEnv, LN) and (LN > 0) then
+      Exit(LN);
+  end;
+  Result := kSearchDeadlineMsDefault;
+end;
+
+{ R139：到点了吗（纯判定，无副作用）。 }
+function DeadlineHit(const S: TWalkState): Boolean;
+begin
+  Result := (S.DeadlineMs > 0) and
+    ((GetTickCount64 - S.StartedAt) >= UInt64(S.DeadlineMs));
+end;
 
 procedure EmitLine(var S: TWalkState; const ALine: string);
 begin
@@ -410,6 +448,14 @@ var
 begin
   if S.MatchesCapped or S.FilesCapped then
     Exit;
+  if S.TimedOut then
+    Exit;
+  { R139：每进一个目录查一次时限——慢文件系统上能及时停手。 }
+  if DeadlineHit(S) then
+  begin
+    S.TimedOut := True;
+    Exit;
+  end;
   if ADepth > kSearchMaxDepth then
   begin
     Inc(S.DepthPruned);
@@ -434,6 +480,15 @@ begin
   begin
     if S.MatchesCapped or S.FilesCapped then
       Exit;
+    if S.TimedOut then
+      Exit;
+    if (I and $3F) = 0 then
+      { R139：每 64 个条目查一次——单目录几万个文件时也能停。 }
+      if DeadlineHit(S) then
+      begin
+        S.TimedOut := True;
+        Exit;
+      end;
     if (Entries[I].Name = '') or (Entries[I].Name[1] = '.') then
       Continue; { 点文件/点目录跳过 }
     Full := PathJoin(ADir, Entries[I].Name);
@@ -472,10 +527,11 @@ function SearchFiles(const ARoot, APattern, ASubPath, AGlob: string;
 var
   LFilesCapped: Boolean;
   LFilesSeen, LOversize, LPruned, LUnreadable, LReenc, LSpecial: Integer;
+  LTimedOut: Boolean;
 begin
   SearchFilesCapped(ARoot, APattern, ASubPath, AGlob, ACaseInsensitive,
     AMaxResults, ATruncated, LFilesCapped, LFilesSeen, LOversize, LPruned,
-    LUnreadable, LReenc, LSpecial, Result);
+    LUnreadable, LReenc, LSpecial, LTimedOut, Result);
 end;
 
 { R112：与 SearchFiles 同一实现，额外返回**哪一种**帽子被触发。
@@ -492,7 +548,7 @@ procedure SearchFilesCapped(const ARoot, APattern, ASubPath, AGlob: string;
   ACaseInsensitive: Boolean; AMaxResults: Integer;
   out ATruncated, AFilesCapped: Boolean; out AFilesSeen: Integer;
   out AOversizeSkipped, ADepthPruned, AUnreadable, AReencoded,
-  ASpecial: Integer;
+  ASpecial: Integer; out ATimedOut: Boolean;
   out AResult: TStringArray);
 var
   S: TWalkState;
@@ -507,6 +563,7 @@ begin
   AUnreadable := 0;
   AReencoded := 0;
   ASpecial := 0;
+  ATimedOut := False;
   if (ARoot = '') or (APattern = '') then
     Exit;
   S.Root := ARoot;
@@ -526,6 +583,9 @@ begin
   S.Unreadable := 0;
   S.Reencoded := 0;
   S.Special := 0;
+  S.TimedOut := False;
+  S.DeadlineMs := ResolveSearchDeadlineMs;
+  S.StartedAt := GetTickCount64;
   Base := '';
   if ASubPath = '' then
     Base := ARoot
@@ -542,6 +602,7 @@ begin
   AUnreadable := S.Unreadable;
   AReencoded := S.Reencoded;
   ASpecial := S.Special;
+  ATimedOut := S.TimedOut;
   ATruncated := S.MatchesCapped or S.FilesCapped;
 end;
 
@@ -776,6 +837,7 @@ var
   Truncated, FilesCapped: Boolean;
   FilesSeen, OversizeSkipped, DepthPruned, UnreadableCount, Reenc: Integer;
   SpecialCount: Integer;
+  TimedOut: Boolean;
 begin
   AResult := Default(TToolResult);
   if not AInput.IsObject then
@@ -799,7 +861,7 @@ begin
   try
     SearchFilesCapped(Root, Pattern, '', GlobPat, CaseIns, MaxRes,
       Truncated, FilesCapped, FilesSeen, OversizeSkipped, DepthPruned,
-      UnreadableCount, Reenc, SpecialCount, Lines);
+      UnreadableCount, Reenc, SpecialCount, TimedOut, Lines);
   except
     on E: Exception do
     begin
@@ -849,6 +911,24 @@ begin
     Text := Text + '...[stopped at ' + IntToStr(kSearchMaxDepth) +
       ' directory levels; ' + IntToStr(DepthPruned) +
       ' deeper subdirectories were not searched — narrow with path]';
+  end;
+  { R139：**超时要说，而且要把已找到的带回去**。
+
+    超时和「没有结果」对用户是两件事：前者要缩小范围重试，后者可以收工。
+    这里既保留已有命中，又明确说明搜索没走完。 }
+  if TimedOut then
+  begin
+    if Text <> '' then
+      Text := Text + #10;
+    { 时限小于一秒时用毫秒表示，避免打出「after 0s」这种看不懂的数字。 }
+    if ResolveSearchDeadlineMs >= 1000 then
+      Text := Text + '...[search stopped after ' +
+        IntToStr(ResolveSearchDeadlineMs div 1000) +
+        's without finishing; results above are partial — narrow path/glob]'
+    else
+      Text := Text + '...[search stopped after ' +
+        IntToStr(ResolveSearchDeadlineMs) +
+        'ms without finishing; results above are partial — narrow path/glob]';
   end;
   { R138：非常规文件（FIFO/socket/设备）要报——它们是**没搜**，不是「没有」。 }
   if SpecialCount > 0 then

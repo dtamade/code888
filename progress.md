@@ -21178,3 +21178,9 @@
 - 根因：打开无写者的管道会等；工具层只有 exec/fetch 有超时，Grep/ReadFile 没有。
 - 修：搜索只处理常规文件（`Stat` 判类型，非常规计数并上报）；ReadFile 明确拒绝并点名类型。
 - 门 `check-special-files`（6 项），负向 5 条红；`test-tools` 424/0/0。
+
+## R139 — 检索加有界时限（已修）
+
+- 缺口：Grep/Glob 无超时，慢文件系统上无限等待（exec/fetch 才有超时）。
+- 修：默认 30s 时限（env 可覆盖），每目录/每 64 条目检查；超时保留已找到的命中并明确说明。
+- 门 `check-search-deadline`（6 项），负向 3 条红；`test-tools` 424/0/0。
