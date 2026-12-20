@@ -135,6 +135,7 @@ uses
   nextpas.core.base,
   nextpas.core.errors,
   nextpas.core.fs,
+  nextpas.core.platform.signal,
   nextpas.core.path,
   nextpas.core.process.sandbox,
   nextpas.core.text.conv,
@@ -473,6 +474,19 @@ begin
     Warning/Error/Audit/Critical（握手失败等）仍可见。只影响终端呈现，不改
     任何判定。 }
   TSecurityLog.SetMinLevel(selWarning);
+  { R133：**忽略 SIGXFSZ**，让"文件写不下"变成普通 IO 错误。
+
+    实测（`ulimit -f 1` 模拟磁盘满）：`analyze` 被 SIGXFSZ 直接杀死，
+    **没有任何输出**，退出码 153。用户只看到程序消失，不知道是磁盘满了；
+    落盘还留下半截文件。写满磁盘会退出码 153（128+25=SIGXFSZ），
+    这是真实用户会遇到的场景（磁盘写满、配额用尽、tmpfs 满）。
+
+    忽略该信号后，内核让 write() 返回 EFBIG，既有的 IO 错误处理
+    会给出可读的错误信息，而不是进程凭空消失。
+
+    用的是本仓唯一信号入口（nextpas.core.platform.signal），不碰 FPC RTL。
+    该信号在 Linux/macOS/FreeBSD 上均为 25。 }
+  platform_signal_ignore(25);
   { R-B60：注入面按调用隔离。config→装配的 provider 注入是进程级单值，
     旧实现无清除路径 ⇒ 同进程内上一次 RunCli 的端点/模型会泄漏给下一次
     （test-phase1 的 10 条 analyze 红即此因）。每次调用入口先复位，

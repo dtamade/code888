@@ -21132,3 +21132,11 @@
   ② 以为 Enter 应换行（提示条写着 Enter 发送）。
 - 另修一处软判据：`a == b or a` 让失败也能通过，去掉 `or`。
 - 新增 `make check-tui-interaction`（6 项）。
+
+## R133 — 磁盘写满时进程凭空消失（已修）
+
+- `ulimit -f 1` 模拟：修前 exit=153(SIGXFSZ)、零输出、留半截 meta。
+- 修：`RunCli` 里 `platform_signal_ignore(25)`，让 write 返回 EFBIG。
+- 修后 exit=2 + `error: ... File too large` + 完整路径。
+- 门 `check-disk-full`（3 项），负向 3 项全红。
+- 同轮确认 kill -9 无问题：20 次中断后 0 损坏、verify ok=TRUE。
