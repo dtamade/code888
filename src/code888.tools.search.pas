@@ -28,7 +28,17 @@ const
   kSearchMaxFiles = 2000;       { 单次 walk 上限（防大仓爆炸） }
   kSearchMaxResults = 100;      { 默认结果上限 }
   kSearchMaxResultsCap = 1000;  { max_results 参数钳制上限 }
-  kSearchMaxFileBytes = 1048576;{ 超此大小的文件跳过（1 MiB） }
+  { R134：单文件扫描上限从 1 MiB 提到 16 MiB。
+
+    实测缺陷：2.4 MB 的单行文件里需求串明明存在，Grep 返回空——
+    因为旧上限 1 MiB 直接 `Exit`，**整个文件不参与搜索**，也没有任何提示。
+    模型据此断定「不存在」，是假阴性。多 MB 的 lockfile / 压缩后的
+    JS / 生成代码在真实仓库里很常见。
+
+    仍有上限（防超大二进制），但超限时**计入 skipped 并上报**（见 walk 尾部）。 }
+  kSearchMaxFileBytes = 16777216;
+  { 目录遍历深度上限；超限时**计数并上报**，不静默剪枝（同 R134 原则）。 }
+  kSearchMaxDepth = 24;
   kSearchMaxLineLen = 4096;     { 输出行截断（防超长行刷屏） }
 
 function ToolGrep(const ACtx: TExecCtx; const AInput: TJsonValue;
@@ -52,9 +62,14 @@ function SearchFiles(const ARoot, APattern, ASubPath, AGlob: string;
 procedure SearchFilesCapped(const ARoot, APattern, ASubPath, AGlob: string;
   ACaseInsensitive: Boolean; AMaxResults: Integer;
   out ATruncated, AFilesCapped: Boolean; out AFilesSeen: Integer;
+  out AOversizeSkipped, ADepthPruned: Integer;
   out AResult: TStringArray);
 function GlobFiles(const ARoot, APattern, ASubPath: string;
   AMaxResults: Integer; out ATruncated: Boolean): TStringArray;
+{ R134：同一次 walk，额外报告深度剪枝数（见实现处说明）。 }
+procedure GlobFilesCapped(const ARoot, APattern, ASubPath: string;
+  AMaxResults: Integer; out ATruncated: Boolean; out ADepthPruned: Integer;
+  out AResult: TStringArray);
 
 { K2.1: 旧名保留一行转发（语义见 shared.jsonscalar；实现禁自算） }
 function StrField(const AInput: TJsonValue; const AName, ADefault: string): string;
@@ -159,6 +174,10 @@ type
     FilesSeen: Integer;
     FilesCapped: Boolean;
     MatchesCapped: Boolean;
+    { R134：部分结果的两种来源——超大文件跳过、深度剪枝。
+      都要如实上报，否则「没搜到」会被当成「不存在」。 }
+    OversizeSkipped: Integer;
+    DepthPruned: Integer;
   end;
 
 procedure EmitLine(var S: TWalkState; const ALine: string);
@@ -179,15 +198,40 @@ begin
   Inc(S.Count);
 end;
 
-{ 单文件 literal 检索：超大跳过、二进制（NUL 嗅探）跳过；行号 1 起。 }
+{ 单文件 literal 检索：超大跳过、二进制（NUL 嗅探）跳过；行号 1 起。
+
+  R134：**单个文件出问题不能中止整个搜索。**
+
+  实测缺陷：工作区里有一个符号链接环（`loopA -> loopB -> loopA`）时，
+  `Grep` 直接报
+  `search failed: file_size failed (40): ... Too many levels of symbolic links`
+  ——整个搜索失败，用户在该目录里搜**任何**东西都得不到结果。
+  真实的 node_modules / docker 挂载 / 历史遗留链接都会造成这种环。
+
+  根因：`FileSize` 写在 `try` 块**外面**，它的 ELOOP 异常一路冒到工具层。
+  修法：把它挪进 `try`；任何单文件错误只跳过该文件，遍历继续。 }
 procedure GrepFile(var S: TWalkState; const AFull, ARel: string);
 var
   Content, Line, Needle, Hay: string;
   I, LineNo, LineStart: Integer;
   Shown: string;
+  LSize: Int64;
+  LMatch, LWinStart: Integer;
 begin
-  if FileSize(AFull) > kSearchMaxFileBytes then
+  try
+    LSize := FileSize(AFull);
+  except
+    { 链接环、权限、竞态删除：跳过这一个文件，继续走完其余路径。 }
+    on E: ECore do
+      Exit;
+    on E: ENextPasError do
+      Exit;
+  end;
+  if LSize > kSearchMaxFileBytes then
+  begin
+    Inc(S.OversizeSkipped);
     Exit;
+  end;
   try
     Content := ReadFileHead(AFull, SizeUInt(kSearchMaxFileBytes));
   except
@@ -220,8 +264,29 @@ begin
         Hay := Line;
       if Pos(Needle, Hay) > 0 then
       begin
+        { R134：**超长行的摘录要包住命中位置**。
+
+          修前：一律取行首 kSearchMaxLineLen 个字符。压缩后的 JS、
+          生成代码、minified 文件都只有一行，命中往往在几十万字符处——
+          于是用户看到的是一行"确实命中了"，**但看不到命中的内容**，
+          还得再去猜偏移。实测 2.4 MB 单行文件即此情形。
+
+          修法：以命中位置为中心开窗（保留少量前导上下文），
+          两端用省略号标出被省略的部分。 }
         if Length(Line) > kSearchMaxLineLen then
-          Shown := Copy(Line, 1, kSearchMaxLineLen) + '…'
+        begin
+          LMatch := Pos(Needle, Hay);
+          LWinStart := LMatch - (kSearchMaxLineLen div 4);
+          if LWinStart < 1 then
+            LWinStart := 1;
+          if LWinStart + kSearchMaxLineLen - 1 > Length(Line) then
+            LWinStart := Length(Line) - kSearchMaxLineLen + 1;
+          Shown := Copy(Line, LWinStart, kSearchMaxLineLen);
+          if LWinStart > 1 then
+            Shown := '…' + Shown;
+          if LWinStart + kSearchMaxLineLen - 1 < Length(Line) then
+            Shown := Shown + '…';
+        end
         else
           Shown := Line;
         EmitLine(S, ARel + ':' + IntToStr(LineNo) + ': ' + Shown);
@@ -244,8 +309,11 @@ var
 begin
   if S.MatchesCapped or S.FilesCapped then
     Exit;
-  if ADepth > 24 then
+  if ADepth > kSearchMaxDepth then
+  begin
+    Inc(S.DepthPruned);
     Exit;
+  end;
   try
     Entries := ReadDir(ADir);
   except
@@ -295,10 +363,11 @@ function SearchFiles(const ARoot, APattern, ASubPath, AGlob: string;
   out ATruncated: Boolean): TStringArray;
 var
   LFilesCapped: Boolean;
-  LFilesSeen: Integer;
+  LFilesSeen, LOversize, LPruned: Integer;
 begin
   SearchFilesCapped(ARoot, APattern, ASubPath, AGlob, ACaseInsensitive,
-    AMaxResults, ATruncated, LFilesCapped, LFilesSeen, Result);
+    AMaxResults, ATruncated, LFilesCapped, LFilesSeen, LOversize, LPruned,
+    Result);
 end;
 
 { R112：与 SearchFiles 同一实现，额外返回**哪一种**帽子被触发。
@@ -314,6 +383,7 @@ end;
 procedure SearchFilesCapped(const ARoot, APattern, ASubPath, AGlob: string;
   ACaseInsensitive: Boolean; AMaxResults: Integer;
   out ATruncated, AFilesCapped: Boolean; out AFilesSeen: Integer;
+  out AOversizeSkipped, ADepthPruned: Integer;
   out AResult: TStringArray);
 var
   S: TWalkState;
@@ -323,6 +393,8 @@ begin
   ATruncated := False;
   AFilesCapped := False;
   AFilesSeen := 0;
+  AOversizeSkipped := 0;
+  ADepthPruned := 0;
   if (ARoot = '') or (APattern = '') then
     Exit;
   S.Root := ARoot;
@@ -335,6 +407,10 @@ begin
   S.FilesSeen := 0;
   S.FilesCapped := False;
   S.MatchesCapped := False;
+  { R134：新加的两个计数必须显式清零——Pascal 的局部记录不会自动初始化，
+    垃圾值会让「跳过 N 个文件」的提示恒出现（实测 32766 / 18206248）。 }
+  S.OversizeSkipped := 0;
+  S.DepthPruned := 0;
   Base := '';
   if ASubPath = '' then
     Base := ARoot
@@ -346,6 +422,8 @@ begin
   AResult := S.Out;
   AFilesCapped := S.FilesCapped;
   AFilesSeen := S.FilesSeen;
+  AOversizeSkipped := S.OversizeSkipped;
+  ADepthPruned := S.DepthPruned;
   ATruncated := S.MatchesCapped or S.FilesCapped;
 end;
 
@@ -367,6 +445,9 @@ type
     FilesSeen: Integer;
     FilesCapped: Boolean;
     MatchesCapped: Boolean;
+    { R134：深度剪枝计数——与 Grep 同口径，必须上报，否则
+      40 层下的文件「没找到」会被当成「不存在」。 }
+    DepthPruned: Integer;
   end;
 
 procedure EmitGlob(var S: TGlobState; const ARel: string);
@@ -401,8 +482,11 @@ var
 begin
   if S.MatchesCapped or S.FilesCapped then
     Exit;
-  if ADepth > 24 then
+  if ADepth > kSearchMaxDepth then
+  begin
+    Inc(S.DepthPruned);
     Exit;
+  end;
   try
     Entries := ReadDir(ADir);
   except
@@ -455,10 +539,28 @@ end;
 function GlobFiles(const ARoot, APattern, ASubPath: string;
   AMaxResults: Integer; out ATruncated: Boolean): TStringArray;
 var
+  LDepthPruned: Integer;
+begin
+  GlobFilesCapped(ARoot, APattern, ASubPath, AMaxResults, ATruncated,
+    LDepthPruned, Result);
+end;
+
+{ R134：与 GlobFiles 同一实现，额外报告**深度剪枝数**。
+
+  实测缺陷：40 层目录下的 `leaf.txt` 明明存在，`Glob **/leaf.txt` 返回
+  `(no matches)`——因为深度上限 24 静默剪枝，用户以为文件不存在。
+  与 R112 文件数帽、R134 超大文件跳过同一类假阴性。
+
+  剪枝仍然保留（防深递归），但计数如实上报，由调用方附在结果尾部。 }
+procedure GlobFilesCapped(const ARoot, APattern, ASubPath: string;
+  AMaxResults: Integer; out ATruncated: Boolean; out ADepthPruned: Integer;
+  out AResult: TStringArray);
+var
   S: TGlobState;
 begin
-  Result := nil;
+  AResult := nil;
   ATruncated := False;
+  ADepthPruned := 0;
   if (ARoot = '') or (APattern = '') then
     Exit;
   S.Root := ARoot;
@@ -473,6 +575,7 @@ begin
   S.FilesSeen := 0;
   S.FilesCapped := False;
   S.MatchesCapped := False;
+  S.DepthPruned := 0;
   { P1-G6: 预分配 + 因子 2 指数增长消 O(n^2)；上限 Cap 有界（<=1000），
     点段跳过不计数，触帽/文件数超帽早停。 }
   if S.MaxResults > 0 then
@@ -484,8 +587,9 @@ begin
   end;
   GlobWalkDir(S, S.Base, 0);
   SetLength(S.Out, S.Count);
-  Result := S.Out;
+  AResult := S.Out;
   ATruncated := S.MatchesCapped or S.FilesCapped;
+  ADepthPruned := S.DepthPruned;
 end;
 
 function JoinLines(const ALines: TStringArray): string;
@@ -540,7 +644,7 @@ var
   MaxRes: Integer;
   Lines: TStringArray;
   Truncated, FilesCapped: Boolean;
-  FilesSeen: Integer;
+  FilesSeen, OversizeSkipped, DepthPruned: Integer;
 begin
   AResult := Default(TToolResult);
   if not AInput.IsObject then
@@ -563,7 +667,8 @@ begin
   MaxRes := IntField(AInput, 'max_results', kSearchMaxResults);
   try
     SearchFilesCapped(Root, Pattern, '', GlobPat, CaseIns, MaxRes,
-      Truncated, FilesCapped, FilesSeen, Lines);
+      Truncated, FilesCapped, FilesSeen, OversizeSkipped, DepthPruned,
+      Lines);
   except
     on E: Exception do
     begin
@@ -589,6 +694,31 @@ begin
       Text := Text + '...[truncated: showing the first ' + IntToStr(MaxRes) +
         ' matches; raise max_results or narrow pattern/path/glob for more]';
   end;
+  { R134：**部分结果必须说出来**。
+
+    修前实测两处静默遗漏（模型都会当成「不存在」）：
+      · 单文件超 1 MiB 整个不搜 —— 2.4 MB 文件里的命中找不到；
+      · 目录深于 24 层静默剪枝 —— 40 层下的文件找不到。
+    这两条都是假阴性，且与 R112 的文件数帽、R112 的匹配数帽同类。
+
+    这里在结果尾部点名「有多少文件没搜、多少子目录没进」，
+    用户/模型据此知道要缩小范围或换方式，而不是断定东西不存在。 }
+  if OversizeSkipped > 0 then
+  begin
+    if Text <> '' then
+      Text := Text + #10;
+    Text := Text + '...[skipped ' + IntToStr(OversizeSkipped) +
+      ' file(s) larger than ' + IntToStr(kSearchMaxFileBytes div 1048576) +
+      ' MiB; a match inside them would not appear here — narrow with path/glob]';
+  end;
+  if DepthPruned > 0 then
+  begin
+    if Text <> '' then
+      Text := Text + #10;
+    Text := Text + '...[stopped at ' + IntToStr(kSearchMaxDepth) +
+      ' directory levels; ' + IntToStr(DepthPruned) +
+      ' deeper subdirectories were not searched — narrow with path]';
+  end;
   if Text = '' then
     Text := '(no matches)';
   AResult := MakeToolResultOkText('', Text);
@@ -611,6 +741,7 @@ var
   MaxRes: Integer;
   Lines: TStringArray;
   Truncated: Boolean;
+  DepthPruned: Integer;
 begin
   AResult := Default(TToolResult);
   if not AInput.IsObject then
@@ -630,7 +761,8 @@ begin
     Exit(False);
   MaxRes := IntField(AInput, 'max_results', kSearchMaxResults);
   try
-    Lines := GlobFiles(Root, Pattern, '', MaxRes, Truncated);
+    GlobFilesCapped(Root, Pattern, '', MaxRes, Truncated, DepthPruned,
+      Lines);
   except
     on E: Exception do
     begin
@@ -647,6 +779,15 @@ begin
     { R112：与 Grep 同一课——列出来的路径都在，只是没列完，要说清是「没列完」。 }
     Text := Text + '...[truncated: showing the first ' + IntToStr(MaxRes) +
       ' paths; raise max_results or narrow pattern/path for more]';
+  end;
+  { R134：深度剪枝如实上报（见 GlobFilesCapped 注释）。 }
+  if DepthPruned > 0 then
+  begin
+    if Text <> '' then
+      Text := Text + #10;
+    Text := Text + '...[stopped at ' + IntToStr(kSearchMaxDepth) +
+      ' directory levels; ' + IntToStr(DepthPruned) +
+      ' deeper subdirectories were not searched — narrow with path]';
   end;
   if Text = '' then
     Text := '(no matches)';

@@ -2838,3 +2838,71 @@ platform_signal_ignore(25);
 - 会话可继续写
 
 **写入原子性做得很好，这一项无缺陷。**
+
+---
+
+## 2026-12-20 R134 — 边界输入：搜索会因一个符号链接环整个失效
+
+### 五条判据，修前 3 条红
+
+用 replay 驱动（零模型零网络）直接读工具回给模型的结果。
+
+| 判据 | 修前 |
+|---|---|
+| 小文件命中（对照） | ❌（连它都失败，见下） |
+| 超长单行（2.4 MB 一行）里的命中 | ❌ 返回空 |
+| 二进制拒收 | ✅ |
+| 符号链接环不挂死 | ✅ |
+| 40 层深目录里的文件 | ❌ 返回「没有」 |
+
+### 缺陷一：一个链接环让整个 Grep 失效
+
+```
+search failed: file_size failed (40): .../src/loopA
+  — Too many levels of symbolic links
+```
+
+**工作区里存在一个符号链接环时，Grep 对任何内容都返回失败。**
+node_modules、docker 挂载、历史遗留链接都可能造成这种环。
+
+根因：`FileSize(AFull)` 写在 `try` 块**外面**，ELOOP 一路冒到工具层。
+修法：挪进 `try`，单文件任何错误只跳过该文件。
+
+### 缺陷二：超过 1 MiB 的文件整个不参与搜索
+
+2.4 MB 单行文件里 `NEEDLE_DEEP` 明明存在，返回「没有」。
+旧上限 1 MiB 直接 `Exit`，无任何提示。多 MB 的 lockfile、压缩 JS、
+生成代码在真实仓库里很常见。
+
+修：上限提到 16 MiB；**超限时计数并上报**
+（`...[skipped N file(s) larger than 16 MiB; a match inside them would not appear here]`）。
+
+### 缺陷三：命中行只显示行首 4096 字符
+
+即使找到了，显示的也是**行首**——压缩 JS 的命中在第 30 万字符处，
+用户看到一行「确实命中了」却看不到命中的内容。
+
+修：截取窗口**居中在命中位置**，两端加省略号。
+
+### 缺陷四：深度 24 层静默剪枝
+
+40 层目录下的 `leaf.txt`，`Glob` 返回「没有」。剪枝本身合理（防深递归），
+但**静默**就把「没搜到底」变成了「不存在」。
+
+修：Grep 与 Glob 都计数并上报
+（`...[stopped at 24 directory levels; N deeper subdirectories were not searched]`）。
+
+### 我自己引入并修掉的一个 bug
+
+新加的两个计数字段在 `TWalkState` 里**没有初始化**——Pascal 局部记录不自动清零，
+读出的垃圾值（32766 / 18206248）让「跳过 N 个文件」的提示**永远出现**。
+
+`test-tools` 因此从 424/0/0 变成 416/8（`expected 4, actual 6`——多出的两行就是这两条提示）。
+补上显式清零后恢复 424/0/0。
+
+**这是既有套件第二次抓到我改坏东西。** 加字段必须同时加初始化。
+
+### 验证
+
+`make check-boundary-inputs`（5 项，已接入 Makefile）；退回头版 `search.pas` → 2 条红。
+`test-tools` 424/0/0、`test-runtime` 19/0/0、`test-provider` 5/0/0、`test-config` 73/0/0。
