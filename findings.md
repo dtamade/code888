@@ -3001,3 +3001,44 @@ src/visible.txt:2: NEEDLE_VISIBLE here
 **负向验证**：关掉解码分支 → 3 条红。
 
 `test-tools` **424/0/0**（GBK 解码未破坏既有行为）。
+
+---
+
+## 2026-12-20 R137 — 换行与 BOM：CR-only 文件行号全错（已修），其余五种正常
+
+### 六条判据，修前 1 条红
+
+| 情况 | 修前 |
+|---|---|
+| UTF-8 BOM | ✅ 命中在第 2 行（BOM 不算一行） |
+| CRLF | ✅ 第 2 行，输出无裸 `\r` |
+| 混合 CRLF/LF | ✅ 第 2 行 |
+| 末行无换行 | ✅ 末行被搜索 |
+| **旧 Mac CR-only** | ❌ **整个文件被当成第 1 行**，输出夹裸 `\r` |
+
+### 缺陷
+
+CR-only 文件（只有 `\r`）三行内容被当成一行：
+
+```
+修前: 'src/cronly.txt:1: line one\rHIT_CRONLY here\rline three'
+修后: 'src/cronly.txt:2: HIT_CRONLY here'
+```
+
+两个后果：
+- **行号全错**（三行文件报第 1 行），用户按行号去看会找错位置；
+- 输出里的裸 `\r` 在终端会**互相覆盖显示**，看起来像内容缺失。
+
+### 修
+
+`GrepFile` 在解码之后：若内容含 `\r`，走 **`shared.text.TextNormalizeToLF`**
+（单源 → core `text.newlines`）。普通 LF 文件 `Pos(#13)` 为 0，零开销。
+
+只归一化换行，不改字节偏移语义——Grep 只报行号与行文本，不报偏移。
+
+### 门
+
+`make check-bom-crlf`（7 项，已接 Makefile）。
+**负向验证**：关掉归一化 → **3 条红**。
+
+`test-tools` **424/0/0**（归一化未破坏既有行为）。

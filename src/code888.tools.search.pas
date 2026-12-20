@@ -19,6 +19,7 @@ uses
   nextpas.core.json.value,
   nextpas.core.json.types,
   code888.protocol,
+  code888.shared.text,
   code888.tools.base;
 
 const
@@ -309,6 +310,17 @@ begin
       Move(LDecoded[0], Content[1], Length(LDecoded));
     Inc(S.Reencoded);
   end;
+  { R137：**换行归一化**（单一来源 `shared.text` → core `text.newlines`）。
+
+    实测缺陷：旧 Mac 风格 CR-only 文件（只有 `\r`）——
+      · 整个文件被当成**第 1 行**，行号全错；
+      · 返回的"一行"里夹着裸 `\r`，终端显示会互相覆盖；
+      · 命中的内容被当成同一行的三个片段。
+
+    CRLF 与 LF 此前已正常（行尾 `#13` 单独剔除），所以只在**确实含 `\r`**
+    时做一次归一化，普通 LF 文件零开销。 }
+  if Pos(#13, Content) > 0 then
+    Content := TextNormalizeToLF(Content);
   if S.CaseInsensitive then
     Needle := LowerCase(S.Pattern)
   else

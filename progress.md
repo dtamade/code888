@@ -21165,3 +21165,9 @@
 - **自己两个错**：① 判据被路径 `utf8.txt` 骗成「有提示」；② 第一版把 Latin-1 的 ASCII 匹配改坏，
   被第 ⑤ 条断言抓到 → 改为纯 ASCII 模式不解码。
 - 门 `check-encoding-search`（5 项），负向 3 条红；`test-tools` 424/0/0。
+
+## R137 — CR-only 换行行号全错（已修）
+
+- 六种情况实测：BOM / CRLF / 混合 / 末行无换行 全部正常；**CR-only 三行被当成一行**，输出夹裸 `\r`。
+- 修：内容含 `\r` 时用 `shared.text.TextNormalizeToLF` 归一化（单源）；LF 文件零开销。
+- 门 `check-bom-crlf`（7 项），负向 3 条红；`test-tools` 424/0/0。
