@@ -21184,3 +21184,11 @@
 - 缺口：Grep/Glob 无超时，慢文件系统上无限等待（exec/fetch 才有超时）。
 - 修：默认 30s 时限（env 可覆盖），每目录/每 64 条目检查；超时保留已找到的命中并明确说明。
 - 门 `check-search-deadline`（6 项），负向 3 条红；`test-tools` 424/0/0。
+
+## R140 — 并行工具调用：无缺陷 + 补门
+
+- 同一消息并发 Grep/ReadFile/Glob：结果独立正确、进程正常结束（混合 5.6s）。
+- 原因：状态全在局部记录，无单元级可变状态。
+- 但 `Parallel := True` 的性质此前无门 → 新增 `check-parallel-tools`（4 项），负向注入串台即红。
+- 测量错误一次：把 replay 跑到 max_steps 的耗时当成「卡住」（25s 超时过短）。
+- `test-tools` 424/0/0。

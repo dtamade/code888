@@ -3122,3 +3122,40 @@ core 的 `TFileType` 枚举，不引第二套判定）。
 `make check-search-deadline`（6 项，已接 Makefile）。
 **负向验证**：关掉时限判定 → **3 条红**。
 `test-tools` **424/0/0**。
+
+---
+
+## 2026-12-20 R140 — 并行工具调用：结果独立（无缺陷），但补上了门
+
+### 结论
+
+同一 assistant 消息里并发发出 `Grep` + `ReadFile` + `Glob`（各自不同目标）：
+**三个结果都回来、互不夹带、进程正常结束**。
+
+```
+c1 (Grep NEEDLE_ALPHA): 'src/a.txt:2: NEEDLE_ALPHA'
+c2 (ReadFile b.txt):    'padding\nNEEDLE_BETA here\n'
+c3 (Glob **/*.txt):     'src/a.txt' + 'src/b.txt'
+```
+
+**这一项没有缺陷。** 原因是实现里状态全在局部（`TWalkState` / `TGlobState` 都是
+局部记录），没有单元级缓存或计数器。
+
+### 但这条性质此前没有门
+
+`Grep` / `Glob` / `ReadFile` 的 cap 都是 `Parallel := True`——宿主可以并发调用。
+**以后谁加一个单元级缓存，就会静默串结果**，而单调用测试抓不到。
+
+所以补 `make check-parallel-tools`（4 项）：三个调用都回、Grep 只含自己的模式、
+ReadFile 只含自己读的文件、Glob 完整列出。
+
+**负向验证**：让 Grep 结果末尾追加另一调用的内容 → 门报
+`Grep result holds only its own pattern` 变红；还原后 PASS。
+
+### 一处我自己的测量错误（记下来）
+
+第一次跑这些用例时看到 `rc=124`，误以为「并行调用卡住」。查下去是
+**我把超时设得太短**（25s / 120s），而 replay 提供方会**重复同一组 delta**，
+于是 turn 一直跑到 `max_steps`：单调用实测 18.7s、双调用 13.3s、混合 5.6s。
+
+**「超时」不等于「卡死」**——这条本仓在 R101/R107 记过，我自己又踩了一次。

@@ -1333,6 +1333,9 @@ check-provider-precedence: code888
 check-keyring-cost: code888
 	python3 scripts/check_keyring_cost.py $(BIN_DIR)/code888
 
+check-parallel-tools: code888
+	python3 probes/parallel_tools.py --bin $(BIN_DIR)/code888
+
 check-search-deadline: code888
 	python3 probes/search_deadline.py --bin $(BIN_DIR)/code888
 
