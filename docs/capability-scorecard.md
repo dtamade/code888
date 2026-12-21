@@ -37,7 +37,7 @@
 | 零配置可用 | 3 | lag | R105/R124 |
 | --local-sources 零配置 | 2 | partial | R123 |
 | --autostart 默认 | 2 | partial | R125 |
-| 长会话压缩保持 | 3 | unmeasured | R116/R117 |
+| 长会话压缩保持 | 3 | unmeasured | R116/R117；R165 CLI 强制 blocked |
 | 写失败诊断（128B 窄） | 1 | lead | R158 |
 
 ## 当前判定
@@ -50,7 +50,7 @@
 ## 最大未解决（按权重×差距）
 
 1. **零配置可用（lag，权重 3）**：opencode 有内置免费档；code888 需要用户提供模型/端点。补齐需要外部免费模型服务，属产品/服务决策，不是本轮代码能单独解决。
-2. **长会话压缩保持（unmeasured，权重 3）**：R116/R117 里对手 `compactions=0`，没测到；需要**强制五方压缩**的夹具才能判定。
+2. **长会话压缩保持（unmeasured，权重 3）**：R116/R117 里对手 `compactions=0`；R165 进一步证明 **codex `exec` 不压缩、dsh 只在测试夹具、opencode/grok 低阈值需接近上下文窗口**——CLI 快测 blocked，需要每家 TUI/测试 harness。
 3. **写失败诊断（partial，权重 3）**：512B 是 2/5（code888+dsh）；128B 才 1/5。真实磁盘场景下不是独有领先。
 
-下一轮应优先做 **强制五方压缩保持**（可测、权重 3、尚未判定），而不是再找窄条件。
+下一轮若要做压缩保持，必须为每家搭 **TUI/测试 harness**（CLI 快测已 blocked，见 R165）；在此之前它保持 unmeasured，不计领先/并列。

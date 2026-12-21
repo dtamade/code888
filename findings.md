@@ -4106,3 +4106,34 @@ NOT DONE
 下一轮应优先做 **强制五方压缩保持**，而不是再找窄条件。
 
 `make scorecard` 退出 0 并打印 NOT DONE；`make scorecard-done` 当前 **rc=1**。
+
+---
+
+## 2026-12-21 R165 — 强制五方压缩保持：CLI 层不可统一触发（blocked）
+
+### 尝试
+
+目标：低阈值强制每家压缩一次，再问 turn 1 的 key 是否还在。
+
+- **codex**：`CODEX_HOME` 配 `model_auto_compact_token_limit = 500`，turn 1
+  input **29,807 tokens**、turn 2 input **79,942 tokens**；t1/t2 的 JSON 事件里
+  **没有 compact 事件**，`exec` 没有自动压缩。key 召回成功，但**没有发生压缩**，
+  不能算压缩保持证据。
+- **dsh**：`BasicCompactionEngine` 只在 `apps/cli/tests/profiles/headless/tests/
+  harness.ts` 测试夹具里按 `BasicCompactionConfig` 加载；默认 headless profile
+  `cordis.yml` 没有 compact 插件，CLI 没有阈值开关。
+- **opencode**：`compaction.buffer` 接受百分比或 token，但语义是“窗口下方预留”；
+  要早触发需把 buffer 设到接近整个窗口（约 10 万–100 万 token），不是低成本夹具。
+- **grok-build**：`trigger_threshold_percent` 默认 85%（内部配置）；未确认用户层
+  低阈值键。
+- **code888**：`agent.compaction_auto` + `agent.compaction_threshold_percent`
+  可低阈值触发；但单家 pilot 不构成五方。
+
+### 结论
+
+**强制五方压缩在 CLI 层不可统一触发**：codex `exec` 不压缩、dsh 只在测试夹具、
+opencode/grok 的低阈值需要接近上下文窗口的填充。记分卡的“长会话压缩保持”仍是
+**unmeasured**，分数仍 **0.500 / NOT DONE**。
+
+下一轮需要**每家的 TUI/测试 harness**（不是一条 CLI 命令）才能公平强制压缩；
+在此之前不把压缩写成领先或并列。

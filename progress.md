@@ -21426,3 +21426,11 @@
 - 新增 `docs/capability-scorecard.md` + `scripts/check_capability_scorecard.py`；
   `make scorecard`/`make scorecard-done`。done 门当前 rc=1。
 - 下一轮目标：强制五方压缩保持（可测、w3）。
+
+## R165 — 强制五方压缩：CLI 层 blocked（2026-12-21）
+
+- codex：`model_auto_compact_token_limit=500`，turn2 input 79,942，无 compact 事件
+  → exec 不自动压缩，key 召回不算压缩保持。
+- dsh：BasicCompactionEngine 只在测试夹具；默认 profile 无 compact 插件。
+- opencode/grok：低阈值需接近上下文窗口的 buffer/百分比；code888 可配但单家。
+- 结论：compaction 仍 unmeasured；scorecard 0.500 / NOT DONE 不变。
