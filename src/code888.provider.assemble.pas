@@ -737,7 +737,7 @@ begin
     Exit(AMain);
   SetLength(Chain, 1);
   { 主路恒首位：AMain 经桥直入 }
-  Chain[0] := BridgeLLMProvider(AMain, 'main');
+  Chain[0] := BridgeLLMProvider(AMain, 'main', True);
   for I := 0 to High(ANames) do
   begin
     if ANames[I] = '' then
@@ -753,7 +753,7 @@ begin
       end;
     end;
     SetLength(Chain, Length(Chain) + 1);
-    Chain[High(Chain)] := BridgeLLMProvider(P, ANames[I]);
+    Chain[High(Chain)] := BridgeLLMProvider(P, ANames[I], True);
   end;
   { 链内恒≥1（主路）：真链经 AssembleResilientAgentProvider 构造（core 域，
     调参 + 钩子入参化），再经反向桥 ChainToLLMProvider 回包旧栈 TLLMProvider

@@ -21526,3 +21526,13 @@
 - 只改 agentbridge 首 error delta → EAgentError 不够：fallback 切到 fake 后
   仍 `build already terminal`；主路 terminal 已进 TDeltaAccum。
 - 需 core 首 delta 门或 OnSwitch 重置请求累积器；实验回滚，score 0.432。
+
+## R177 — provider 自动 fallback：第 8 项领先（2026-12-21）
+
+- 根因：链式排空把 sdkFinish 与 sdkUsage 各映射成 message_end，重复 end 触发 terminal。
+- 修：HasArray 读名单；CLI 接 BuildProductionChain；bridge 首错 failover；
+  finish+usage 合并单 message_end。
+- 五方：code888 429→fake 成功；codex/grok/opencode/dsh 无自动切换 → **1/4**。
+- 门 check-provider-fallback-capability PASS；/bin/true rc2。
+- 回归：phase1 255/0、provider 252+5/0、config 73/0。
+- 能力领先 7→8；score 0.451。

@@ -741,6 +741,7 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
 | 跨工作区 resume | **部分**（code888+dsh 拒绝；其余混写） | R168 |
 | 配置数值越界 fail-closed | **能**（1/5；四家静默接受） | R169 |
 | 诊断密钥脱敏 | **能**（4/4 可比；dsh N/A） | R174 |
+| provider 自动 fallback | **能**（1/4；其余无自动切换） | R177 |
 | 损坏派生缓存/索引 | **能**（4/4 可比：code888/dsh 自愈；grok/codex contained；opencode N/A） | R154/R172 |
 | GBK 文件里的中文检索 | **能**（5/5，`iconv`/`--text` 绕过） | R161 |
 | CR-only 文件的行号 | **部分**（code888 归一化；其余 line 1，`tr` 可绕过） | R162 |
@@ -767,11 +768,11 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
 - **配置数值越界 fail-closed**：四家都会静默接受并正常跑完（codex `-1`、
   grok `200%`、opencode `500%`、dsh `-5`）；code888 exit 3 点名范围。
 
-**当前能力领先 7 项；整体仍不是「超过四家」——其余维度 5/5 并列。**
+**当前能力领先 8 项；整体仍不是「超过四家」——其余维度 5/5 并列。**
 
 **所以准确的定位是：**
 
-> **code888 不是「超过四家」**（能力面有 7 项例外：离线逐字节重放、会话完整性审计/修复、工具意图 in-flight 判定、会话精确回退、权限裁决可解释性、daemon 后台作业跨重启、配置数值越界 fail-closed）。
+> **code888 不是「超过四家」**（能力面有 8 项例外：离线逐字节重放、会话完整性审计/修复、工具意图 in-flight 判定、会话精确回退、权限裁决可解释性、daemon 后台作业跨重启、配置数值越界 fail-closed、provider 自动 fallback）。
 > 它在少数**默认决定**上与它们不同，并在若干可测环节上**更快**
 > （R145：同机 `--version` 启动 **8.26ms**，对四家 **64.36–315.14ms**，**7.79–38.15×**）；
 > 在其余方面，五家能力相当。
@@ -1197,6 +1198,23 @@ code888 默认 `Validate` 四类全 exit 3，合法配置 rc0。
 旧输出完整回显 `sk-LIVE-...`。门 `check-secret-redaction-capability` PASS；
 `/bin/true` rc=2。
 
+### 3.2.23 领先：provider 自动 fallback（R177，1/4）
+
+`provider.fallback = ["fake"]`，主 `openai_compat` 返回 429：
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | 429 → `fake-reply` rc0；正常主端点 → `OK`（不被覆盖） |
+| codex | NO | 单 `model_provider`；坏主路重试/报错，不切已配置的 good |
+| grok-build | NO | 单 model/provider；无 fallback |
+| opencode | NO | provider 列表只选一个；坏主路 `ECONNREFUSED` 重试，不切 |
+| dsh | NO | 单 provider route；无自动 fallback |
+
+根因修复：`HasArray` 读数组名单；CLI 接 `BuildProductionChain`；bridge 首错
+failover；链式 finish+usage 合并为单个 `message_end`（否则第二个 end 触发
+`build already terminal`）。门 `check-provider-fallback-capability` PASS；
+`/bin/true` rc=2。
+
 ### 3.3 为什么这个目标是错的
 
 原定目标「让 code888 超越 opencode/codex/grok-build/dsh」**无法达成**，
@@ -1226,13 +1244,14 @@ code888 默认 `Validate` 四类全 exit 3，合法配置 rc0。
 3. **没有对手可比的那部分**——例如「数据不出机」（R110：grok/dsh 也零外网，
    所以这也不是独有），或长会话记忆保持（R116/R117：对手测不到，
    我方 6/6）——**这一格只能记「我方做到」，不能记「对手做不到」**。
-4. **能力领先 7 项**——离线逐字节重放（R146）、会话完整性审计/修复（R147）、
+4. **能力领先 8 项**——离线逐字节重放（R146）、会话完整性审计/修复（R147）、
    工具意图台账 + SIGKILL in-flight 判定（R148）、会话精确回退（R150）、
    权限裁决可解释性（R151）、daemon 后台作业跨重启（R159）、
-   配置数值越界 fail-closed（R169）：四家只有记录/导出/续跑/权限控件/service/queue，
-   没有产品命令离线重放校验、安全修复、副作用判定、in-place rewind、verdict 解释、
-   job 生命周期或数值范围校验。
-   **这七项是能力领先；其余维度仍并列，所以仍不是整体超越。**
+   配置数值越界 fail-closed（R169）、provider 自动 fallback（R177）：
+   四家只有记录/导出/续跑/权限控件/service/queue/单 provider，没有产品命令
+   离线重放校验、安全修复、副作用判定、in-place rewind、verdict 解释、
+   job 生命周期、数值范围校验或可重试失败自动切备用。
+   **这八项是能力领先；其余维度仍并列，所以仍不是整体超越。**
 
 **建议**：把目标改写为**「在可度量环节上更快，并把默认决定做对」**。
 这听起来不如「超越四家」有力，但它是**唯一能被现有证据支撑的说法**。

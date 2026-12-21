@@ -4508,3 +4508,43 @@ DBG bridge stream name=fake raiseFirst=TRUE
 `TDeltaAccum`；错误不是以 `sdkError` 首 delta 到达，而是 `PullStream`/
 `GetMessage` 路径把累积器置终态。要修必须动 core 首 delta 门或让
 `OnSwitch` 回调重置请求侧累积器；app 单层 raise 无法覆盖。实验已回滚。
+
+---
+
+## 2026-12-21 R177 — provider 自动 fallback：第 8 项领先（1/4）
+
+### 真正的根因
+
+不是单点：`TChainLLMProvider.ChatCompletionOpts` 整包排空 fallback 链时，
+`ChainCoreDeltaToDomain` 把 core `sdkFinish` 和 `sdkUsage` **各映射成一个**
+code888 `sdkMessageEnd`。于是每次链式成功都有两个 `message_end`，fold 第二
+个必报 `ApplyStreamDelta: build already terminal`。
+
+### 修法
+
+1. `runtime.config`：`provider.fallback` 数组父键改用新增的
+   `TConfig.HasArray`（`GetOrigin` 对 `key.0` 不可见）。
+2. `CliAnalyze`：主 provider 选完 model/effort 后，经
+   `ApplyResilienceConfig` + `BuildProductionChain` 包韧性链（零配置直通）。
+3. `agentbridge`：fallback 链成员首个可重试 error/finish 抛 `EAgentError`，
+   让 core 在首 delta 前切换；`ChatCompletionOpts`/`TChainStreamCompletion`
+   缓冲 finish+usage，合并为单个 `message_end`（usage 不丢）。
+
+### 五方实测
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | 429 主端点 + `fallback=["fake"]` → rc0 `fake-reply`；正常主端点 → rc0 `OK`（不被覆盖） |
+| codex | NO | 只选一个 `model_provider`；坏主路一直重试/报错，配置了 good 也不切 |
+| grok-build | NO | 单 model/provider 选择；无 fallback 配置/切换 |
+| opencode | NO | provider 列表只用于选择；坏主路 `ECONNREFUSED` 重试，不切 good |
+| dsh | NO | 单 provider route；无自动 fallback |
+
+**1/4，第 8 项能力领先**（w2）。边界：只测“可重试失败自动切备用”，
+不把手动换 provider 说成 fallback。
+
+### 门与回归
+
+- `make check-provider-fallback-capability` PASS（429→fake + healthy primary wins）。
+- `--bin /bin/true` → **rc=2**。
+- `test-phase1` **255/0/0**；`test-provider` **252+5/0/0**；`test-config` **73/0/0**。

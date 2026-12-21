@@ -60,6 +60,7 @@ uses
   code888.provider,
   code888.provider.model,
   code888.provider.assemble,
+  code888.runtime.config,
   code888.provider.routing,
   code888.runtime,
   code888.runtime.env,
@@ -337,6 +338,8 @@ var
   LConfigModel, LConfigEffort, LRecModel, LRecEffort: string;
   SmallProviderName: string;
   MainProv, SmallProv: TLLMProvider;
+  LRes: TResilienceCache;
+  LChain: TLLMProvider;
   Route: TModelTaskRoute;
   EffProfileParsed: TPermissionProfile;
   EffSandboxStr: string;
@@ -616,7 +619,16 @@ begin
         不另写一套探测；无选择面的 fake/replay 返回 False，不编造。 }
       if EffModelChecked <> '' then
         ApplyProviderSelection(MainProv, EffModelChecked, EffEffort);
-      Rt.SetProvider(MainProv);
+      LRes := DefaultResilienceCache;
+      ApplyResilienceConfig(ACfg, LRes);
+      LChain := BuildProductionChain(MainProv, LRes.FallbackNames,
+        ResilienceCacheTuning(LRes), AssemblySilentHooks,
+        procedure(const AName, AReason: string)
+        begin
+          WriteLn(StdErr, 'warning: fallback "' + AName + '" skipped: ' +
+            AReason);
+        end);
+      Rt.SetProvider(LChain);
       { 回显真实生效模型（显式 > 适配器实例 > 族缺省；fake 等无选择面
         走族缺省，不编造实例值）。 }
       ModelEcho := EffModelChecked;

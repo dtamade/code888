@@ -31,7 +31,7 @@ uses
 { 内层 code888 provider 经桥进入 core 装饰器链（fallback/hedge/
   throttle/retry）。AName 为桥在链中的归因名。 }
 function BridgeLLMProvider(const AInner: TLLMProvider;
-  const AName: string): IAgentProvider;
+  const AName: string; ARaiseFirstError: Boolean = False): IAgentProvider;
 { R-series T-PR4b 反向桥：装配好的 core 韧性链（IAgentProvider）回包为旧栈
   TLLMProvider（生产消费面：cluster/hosts 只会旧栈调用）。
   AName 归因名供 core 侧错误透传。 }
@@ -74,6 +74,11 @@ type
     FInner: nextpas.core.agent.intf.IAgentCompletion;
     FCancelTok: IAsyncCancellationToken;
     FDone: Boolean;
+    FPendingFinish: code888.protocol.TStreamDelta;
+    FHasPendingFinish: Boolean;
+    FPendingUsage: nextpas.core.agent.base.TTokenUsage;
+    FHasPendingUsage: Boolean;
+    procedure MergeUsage(var S: code888.protocol.TStreamDelta);
   public
     constructor Create(const AInner: nextpas.core.agent.intf.IAgentCompletion;
       const AToken: IAsyncCancellationToken);
@@ -116,11 +121,14 @@ type
     FCancelled: Boolean;
     FError: nextpas.core.agent.base.TAgentErrorInfo;
     FHasError: Boolean;
+    FRaiseFirstError: Boolean;
+    FContentSeen: Boolean;
     procedure Emit(const D: nextpas.core.agent.base.TStreamDelta);
     function TakePending(out D: nextpas.core.agent.base.TStreamDelta): Boolean;
     procedure ForwardEnd(const S: TStreamDelta);
   public
-    constructor Create(const AInner: ILLMCompletion; const AName: string);
+    constructor Create(const AInner: ILLMCompletion; const AName: string;
+      ARaiseFirstError: Boolean = False);
     function NextDelta(out ADelta: nextpas.core.agent.base.TStreamDelta): Boolean;
     procedure Cancel;
     function GetCancelled: Boolean;
@@ -132,11 +140,13 @@ type
   private
     FInner: TLLMProvider;
     FName: string;
+    FRaiseFirstError: Boolean;
     function InvokeInner(const AMsgs: array of code888.protocol.TMessage;
       const ATools: array of code888.protocol.TToolSpec;
       const AOpts: TCompletionOptions): ILLMCompletion;
   public
-    constructor Create(const AInner: TLLMProvider; const AName: string);
+    constructor Create(const AInner: TLLMProvider; const AName: string;
+      ARaiseFirstError: Boolean = False);
     function GetName: string;
     function Complete(const AReq: nextpas.core.agent.base.TCompletionRequest
       ): nextpas.core.agent.base.TMessage; overload;
@@ -153,9 +163,9 @@ type
   mid-stream/传输错误帧 code 形 `transport_error[:<ms>]`（ms ≥ 0；冒号后缀由
   读侧拼装点写入）；`<0`/缺席/非数 → CRetryAfterUnknown。纯函数，可门测直驱。 }
 function BridgeLLMProvider(const AInner: TLLMProvider;
-  const AName: string): IAgentProvider;
+  const AName: string; ARaiseFirstError: Boolean = False): IAgentProvider;
 begin
-  Result := TBridgeProvider.Create(AInner, AName);
+  Result := TBridgeProvider.Create(AInner, AName, ARaiseFirstError);
 end;
 
 function BridgeHintMsFromCode(const ACode: string): Int64;
@@ -419,7 +429,7 @@ begin
 end;
 
 constructor TBridgeCompletion.Create(const AInner: ILLMCompletion;
-  const AName: string);
+  const AName: string; ARaiseFirstError: Boolean);
 begin
   inherited Create;
   FInner := AInner;
@@ -429,6 +439,8 @@ begin
   FArgsSent := nil;
   FCancelled := False;
   FHasError := False;
+  FRaiseFirstError := ARaiseFirstError;
+  FContentSeen := False;
 end;
 
 procedure TBridgeCompletion.Emit(
@@ -504,6 +516,7 @@ begin
       D.Kind := nextpas.core.agent.base.sdkThinkingDelta;
     D.ToolIndex := -1;
     D.TextDelta := S.Text;
+    FContentSeen := True;
     Emit(D);
   end
   else if S.Kind = code888.protocol.sdkToolUseStart then
@@ -513,6 +526,7 @@ begin
     D.ToolIndex := S.ToolIndex;
     D.ToolCallId := S.ToolId;
     D.ToolName := S.ToolName;
+    FContentSeen := True;
     Emit(D);
   end
   else if S.Kind = code888.protocol.sdkToolUseDelta then
@@ -523,6 +537,7 @@ begin
     D.ToolCallId := S.ToolId;
     D.ToolName := S.ToolName;
     D.ArgumentsDelta := S.ToolArgsFrag;
+    FContentSeen := True;
     Emit(D);
     if S.ToolIndex >= 0 then
     begin
@@ -532,9 +547,18 @@ begin
     end;
   end
   else if S.Kind = code888.protocol.sdkToolUseEnd then
-    ForwardEnd(S)
+  begin
+    FContentSeen := True;
+    ForwardEnd(S);
+  end
   else if S.Kind = code888.protocol.sdkMessageEnd then
   begin
+    if FRaiseFirstError and (not FContentSeen) and
+       (S.FinishReason in [code888.protocol.frError,
+         code888.protocol.frCancelled]) then
+      raise nextpas.core.agent.errors.EAgentError.CreateUpstream(
+        nextpas.core.agent.base.aecTransport, FName,
+        'stream ended before content', '', '', -1);
     D := Default(nextpas.core.agent.base.TStreamDelta);
     D.Kind := nextpas.core.agent.base.sdkFinish;
     D.ToolIndex := -1;
@@ -564,6 +588,9 @@ begin
     D.Error.Retryable :=
       nextpas.core.agent.errors.IsRetryable(D.Error.Code);
     D.Error.RetryAfterMs := BridgeHintMsFromCode(S.ErrorCode);
+    if FRaiseFirstError and (not FContentSeen) and D.Error.Retryable then
+      raise nextpas.core.agent.errors.EAgentError.CreateUpstream(
+        D.Error.Code, FName, D.Error.Message, '', '', D.Error.RetryAfterMs);
     FError := D.Error;
     FHasError := True;
     Emit(D);
@@ -611,11 +638,12 @@ end;
 { ---- 提供者桥 ---- }
 
 constructor TBridgeProvider.Create(const AInner: TLLMProvider;
-  const AName: string);
+  const AName: string; ARaiseFirstError: Boolean);
 begin
   inherited Create;
   FInner := AInner;
   FName := AName;
+  FRaiseFirstError := ARaiseFirstError;
 end;
 
 function TBridgeProvider.GetName: string;
@@ -708,7 +736,7 @@ begin
     on E: ELLMError do
       raise LLMErrorToAgent(E, FName);
   end;
-  Result := TBridgeCompletion.Create(Inner, FName);
+  Result := TBridgeCompletion.Create(Inner, FName, FRaiseFirstError);
 end;
 
 { ---- R-series T-PR4b 反向桥：core 韧性链 → 旧栈 TLLMProvider ----
@@ -1028,6 +1056,22 @@ begin
   FInner := AInner;
   FCancelTok := AToken;
   FDone := False;
+  FHasPendingFinish := False;
+  FHasPendingUsage := False;
+end;
+
+procedure TChainStreamCompletion.MergeUsage(
+  var S: code888.protocol.TStreamDelta);
+begin
+  S.Usage.InputTokens := FPendingUsage.InputTokens;
+  S.Usage.OutputTokens := FPendingUsage.OutputTokens;
+  S.Usage.TotalTokens := FPendingUsage.TotalKnownTokens;
+  S.Usage.NonCachedInputTokens := FPendingUsage.InputTokens;
+  S.Usage.CacheReadInputTokens := FPendingUsage.CacheReadInputTokens;
+  S.Usage.CacheWriteInputTokens := FPendingUsage.CacheWriteInputTokens;
+  S.Usage.ReasoningTokens := FPendingUsage.ReasoningTokens;
+  S.Usage.CostNanos := 0;
+  S.HasUsage := True;
 end;
 
 function TChainStreamCompletion.NextDelta(
@@ -1045,11 +1089,66 @@ begin
   end;
   while FInner.NextDelta(D) do
   begin
+    if D.Kind = nextpas.core.agent.base.sdkUsage then
+    begin
+      FPendingUsage := D.Usage;
+      FHasPendingUsage := D.Usage.Known;
+      if FHasPendingFinish then
+      begin
+        MergeUsage(FPendingFinish);
+        Delta := FPendingFinish;
+        FHasPendingFinish := False;
+        FHasPendingUsage := False;
+        Exit(True);
+      end;
+      Continue;
+    end;
+    if D.Kind = nextpas.core.agent.base.sdkFinish then
+    begin
+      S := EmptyStreamDelta;
+      S.Kind := code888.protocol.sdkMessageEnd;
+      S.FinishReason := ChainMapFinish(D.FinishReason);
+      S.Done := True;
+      if FHasPendingUsage then
+      begin
+        MergeUsage(S);
+        FHasPendingUsage := False;
+        Delta := S;
+        Exit(True);
+      end;
+      { 等一帧 usage，合并成单个 message_end（否则会产出两个 end，
+        fold 第二个必报 build already terminal）。 }
+      FPendingFinish := S;
+      FHasPendingFinish := True;
+      Continue;
+    end;
+    if FHasPendingFinish then
+    begin
+      Delta := FPendingFinish;
+      FHasPendingFinish := False;
+      Exit(True);
+    end;
     if ChainCoreDeltaToDomain(D, S) then
     begin
       Delta := S;
       Exit(True);
     end;
+  end;
+  if FHasPendingFinish then
+  begin
+    Delta := FPendingFinish;
+    FHasPendingFinish := False;
+    Exit(True);
+  end;
+  if FHasPendingUsage then
+  begin
+    S := EmptyStreamDelta;
+    S.Kind := code888.protocol.sdkMessageEnd;
+    S.FinishReason := code888.protocol.frStop;
+    MergeUsage(S);
+    FHasPendingUsage := False;
+    Delta := S;
+    Exit(True);
   end;
   FDone := True;
   Result := False;
@@ -1082,7 +1181,29 @@ var
   Acc: array of code888.protocol.TStreamDelta;
   D: nextpas.core.agent.base.TStreamDelta;
   S: code888.protocol.TStreamDelta;
+  PendingFinish: code888.protocol.TStreamDelta;
+  PendingUsage: nextpas.core.agent.base.TTokenUsage;
+  HasPendingFinish, HasPendingUsage: Boolean;
   E: ELLMError;
+
+  procedure MergeUsage(var X: code888.protocol.TStreamDelta);
+  begin
+    X.Usage.InputTokens := PendingUsage.InputTokens;
+    X.Usage.OutputTokens := PendingUsage.OutputTokens;
+    X.Usage.TotalTokens := PendingUsage.TotalKnownTokens;
+    X.Usage.NonCachedInputTokens := PendingUsage.InputTokens;
+    X.Usage.CacheReadInputTokens := PendingUsage.CacheReadInputTokens;
+    X.Usage.CacheWriteInputTokens := PendingUsage.CacheWriteInputTokens;
+    X.Usage.ReasoningTokens := PendingUsage.ReasoningTokens;
+    X.Usage.CostNanos := 0;
+    X.HasUsage := True;
+  end;
+
+  procedure AppendDomain(const X: code888.protocol.TStreamDelta);
+  begin
+    SetLength(Acc, Length(Acc) + 1);
+    Acc[High(Acc)] := X;
+  end;
 begin
   { 选项 Model/effort 透传：显式值优先，其次链面选择；余下采样分量由内层
     EffectiveOptions 同口径收敛（本桥不重算）。 }
@@ -1107,6 +1228,8 @@ begin
   { 整包排空 + TBufferedCompletion 背板；流内 sdkError 转 ELLMError 上抛
     （与正向桥“fold 跳过会静默吞错”同律，fail-closed）。 }
   SetLength(Acc, 0);
+  HasPendingFinish := False;
+  HasPendingUsage := False;
   try
     while Inner.NextDelta(D) do
     begin
@@ -1116,11 +1239,59 @@ begin
           D.Error.RetryAfterMs);
         raise E;
       end;
-      if ChainCoreDeltaToDomain(D, S) then
+      if D.Kind = nextpas.core.agent.base.sdkUsage then
       begin
-        SetLength(Acc, Length(Acc) + 1);
-        Acc[High(Acc)] := S;
+        PendingUsage := D.Usage;
+        HasPendingUsage := D.Usage.Known;
+        if HasPendingFinish then
+        begin
+          MergeUsage(PendingFinish);
+          AppendDomain(PendingFinish);
+          HasPendingFinish := False;
+          HasPendingUsage := False;
+        end;
+        Continue;
       end;
+      if D.Kind = nextpas.core.agent.base.sdkFinish then
+      begin
+        S := EmptyStreamDelta;
+        S.Kind := code888.protocol.sdkMessageEnd;
+        S.FinishReason := ChainMapFinish(D.FinishReason);
+        S.Done := True;
+        if HasPendingUsage then
+        begin
+          MergeUsage(S);
+          AppendDomain(S);
+          HasPendingUsage := False;
+        end
+        else
+        begin
+          PendingFinish := S;
+          HasPendingFinish := True;
+        end;
+        Continue;
+      end;
+      if HasPendingFinish then
+      begin
+        AppendDomain(PendingFinish);
+        HasPendingFinish := False;
+      end;
+      if ChainCoreDeltaToDomain(D, S) then
+        AppendDomain(S);
+    end;
+    if HasPendingFinish then
+    begin
+      AppendDomain(PendingFinish);
+      HasPendingFinish := False;
+    end;
+    if HasPendingUsage then
+    begin
+      S := EmptyStreamDelta;
+      S.Kind := code888.protocol.sdkMessageEnd;
+      S.FinishReason := code888.protocol.frStop;
+      MergeUsage(S);
+      AppendDomain(S);
+      HasPendingUsage := False;
     end;
     Result := TBufferedCompletion.Create(Acc);
   except

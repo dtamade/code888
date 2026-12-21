@@ -116,7 +116,7 @@ begin
   ACache.ThrottleMaxWaitMs := ACfg.GetInt('provider.throttle_max_wait_ms', ACache.ThrottleMaxWaitMs);
   { 名单维同样哨兵：缺失键（GetOrigin 缺省档）不碰传入值——GetStrArray 缺失
     返空，直接赋会静默清名单。 }
-  if ACfg.GetOrigin('provider.fallback') <> 'default' then
+  if ACfg.HasArray('provider.fallback') then
   begin
     Names := ACfg.GetStrArray('provider.fallback');
     SetLength(ACache.FallbackNames, Length(Names));

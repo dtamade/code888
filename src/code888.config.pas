@@ -147,6 +147,8 @@ type
     function GetBool(const AKey: string; ADefault: Boolean = False): Boolean;
     function GetFloat(const AKey: string; ADefault: Double = 0.0): Double;
     function GetStrArray(const AKey: string): TStringArray;
+    { C19：数组父键经 core 扁平为 `key.0`，Has/GetOrigin 不可见。 }
+    function HasArray(const AKey: string): Boolean;
     { 通用 JSON 出口（原文含密钥（与配置文件同密级），调用方禁落盘/日志；展示面走掩码 ConfigRedactValue/Validate 脱敏后缀） }
     function ToJson: string;
     { 启动热重载监听；文件变化且重载成功 → 回调 }
@@ -955,6 +957,22 @@ end;
 function TConfig.GetStrArray(const AKey: string): TStringArray;
 begin
   Result := FCfg.GetStringArray(AKey);
+end;
+
+function TConfig.HasArray(const AKey: string): Boolean;
+var
+  Keys: TStringArray;
+  I: Integer;
+  Prefix: string;
+begin
+  Result := False;
+  if FCfg.Has(AKey) then
+    Exit(True);
+  Prefix := LowerCase(AKey) + '.';
+  Keys := FCfg.GetKeys;
+  for I := 0 to High(Keys) do
+    if System.Copy(LowerCase(Keys[I]), 1, System.Length(Prefix)) = Prefix then
+      Exit(True);
 end;
 
 { 原文含密钥（与配置文件同密级），调用方禁落盘/日志；展示面走掩码（ConfigRedactValue/Validate 脱敏后缀）。 }
