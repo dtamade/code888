@@ -21520,3 +21520,9 @@
 - 名单因数组父键 GetOrigin 不可见而从未读；CLI 绕过 BuildProductionChain。
 - 临时补链后 429 仍报 `build already terminal`：流式 error delta 已置终态。
 - 需要 stream-aware failover；实验已回滚，score 仍 0.432。
+
+### R176 追加
+
+- 只改 agentbridge 首 error delta → EAgentError 不够：fallback 切到 fake 后
+  仍 `build already terminal`；主路 terminal 已进 TDeltaAccum。
+- 需 core 首 delta 门或 OnSwitch 重置请求累积器；实验回滚，score 0.432。

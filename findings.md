@@ -4492,3 +4492,19 @@ error: config: provider.key_file not found: ****************1b4d
 这不是单点 bug，而是“配置读取 + CLI 装配 + 流式累积器”三层联动；一轮内
 安全修完需要重做流式 failover 语义。实验代码已回滚，未留半成品；能力计数
 与 score（0.432）不变。下一轮应做 stream-aware fallback，再谈五方对局。
+
+### R176 追加：app 桥 raise 仍不够
+
+在 `agentbridge` 只对 fallback 链成员把“首 error delta”改成抛 `EAgentError`
+后，实测：
+
+```text
+DBG bridge stream name=main raiseFirst=TRUE   (×3 retry)
+DBG bridge stream name=fake raiseFirst=TRUE
+=> turn failed: FoldStreamDeltas failed: ApplyStreamDelta: build already terminal
+```
+
+说明 fallback **确实切到了 fake**，但主路失败的 terminal 标记已经进了
+`TDeltaAccum`；错误不是以 `sdkError` 首 delta 到达，而是 `PullStream`/
+`GetMessage` 路径把累积器置终态。要修必须动 core 首 delta 门或让
+`OnSwitch` 回调重置请求侧累积器；app 单层 raise 无法覆盖。实验已回滚。
