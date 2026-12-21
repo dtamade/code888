@@ -3341,3 +3341,45 @@ GBK 的 `GEncMap` **只**服务 `TryUtf8ToGbk`；`GbkToUtf8` 与检索直接查 
 - `git push` 再次被网络超时（origin 仍是 `3aa5423b`）；本地 main 已有提交，app 默认构建
   已消费它并测得以上数字。网络恢复后重推即可。
 - 下一热点：HPACK huffman **766k（9.89%）**，同样是纯建表。
+
+---
+
+## 2026-12-21 R144 — 「更快」第四刀：HPACK 解码表按需构建（实测）
+
+### 归因
+
+R143 后 `--version` profile 第一项：HPACK huffman `BuildNibbleTable` **766,057（9.10%）**
+加 `BuildDecodeTrie` **102,829**，合计约 **869k**。编码只用 `HPACK_HUFFMAN_ENCODE`
+常量表；只有解码需要 trie + nibble 表。`--version` 和 HTTP/1.1 路径完全不碰。
+
+### 修法
+
+`EnsureTables`：0/1/2 CAS 状态机（与 `simd.dispatch` 同型）。三个解码入口
+（`CoreDecode` / `H2HuffmanDecodeBuf` / `H2HuffmanDecodeInto`）在空输入检查之后
+按需建表；编码、空解码不建；finalization 先把状态归零再释放数组，避免“状态 2 +
+nil 表”的退出口。
+
+### 数字
+
+| 测量 | 修前 | 修后 |
+|---|---|---|
+| 最小 HPACK 程序启动 Ir | 4,099,392 | **3,223,421（−875,971）** |
+| 真实 `--version` Ir | 7,746,919 | **6,871,078（−875,841）** |
+| `--version` 墙钟中位 | 5.25 ms | **5.22 ms** |
+
+墙钟在这个量级已被加载器/缺页噪声盖住（±0.1ms）；同二进制 Ir 逐次一致，以 Ir 为准。
+
+### 门与负向
+
+- core `test_http_h2_hpack` **33/0/0**；RFC 7541 `www.example.com` 向量逐字节不变。
+- 三条解码入口各用独立进程、只走一条：修复后 `b1`/`b2`/`h1` 全绿；同时去掉三处
+  `EnsureTables` → 三者均 **rc=217**（nil 表访问）；还原后全绿。
+- app `test-protocol` **106/0/0**。
+- 预算门 **8.1M → 7.2M**：当前 6,871,078 PASS；回退本刀为 7,747,049 > 7.2M，
+  回退 R143 约 7.54M 也 > 7.2M。
+
+### 落地
+
+- core `dc1f0a48` ff 入 main（main 含并行会话 `71cc` 的 json 提交；本刀 delta 仍是
+  −875,841，json 对启动贡献 ≈0）；push 成功。
+- 下一热点：`ReadPCharLen` 470k（6.85%，/proc 探测）、`Move` 442k、trig 386k。

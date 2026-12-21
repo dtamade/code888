@@ -19,9 +19,10 @@
 | R142 sizeclass 单趟（core ee252bd8） | 8,418,187 |
 | R142 默认构建（core 3aa5423b） | 8,417,696 |
 | R143 GBK 惰性建表（core 480bc833） | 7,746,919 |
+| R144 HPACK 解码表惰性（core dc1f0a48） | 6,871,078 |
 
-预算取 8,100,000：比当前高约 4.6%，但低于回退 R143 后的 8,401,316
-（7,746,919 + 654,397）和回退 R142 后的 11.6M——任一修复被回退都会撞线。
+预算取 7,200,000：比当前高约 4.8%，但低于回退 R144 后的 7,747,049、
+回退 R143 后的约 7.54M，以及回退 R142 后的 11.6M——任一修复被回退都会撞线。
 
 ## 断言
 
@@ -46,7 +47,7 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_BIN = os.path.join(ROOT, "build/bin/code888")
-DEFAULT_BUDGET = 8_100_000
+DEFAULT_BUDGET = 7_200_000
 
 
 def measure(binary):

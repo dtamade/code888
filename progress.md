@@ -21234,3 +21234,15 @@
 - 门：预算 9.5M→8.1M（回退本刀 8.40M 必红）；7,746,919 PASS，7.7M 负向 FAIL。
 - 落地：core 480bc833 ff 入本地 main；push 网络超时待重推。
 - 下一热点：HPACK huffman 766k。
+
+## R144 — HPACK 解码表按需构建（2026-12-21）
+
+- 归因：R143 后第一项 HPACK nibble 766k + trie 103k；编码只用常量，解码才建。
+- 修法：CAS 0/1/2 惰性 `EnsureTables`，三个解码入口各按需；finalization 先归零再释放。
+- 数字：最小程序 4,099,392→3,223,421 Ir（−875,971）；真实 `--version` 7,746,919→6,871,078；
+  墙钟 5.25→5.22ms（Ir 为准）。
+- 负向：三条入口独立进程全绿；同时去掉三处 Ensure → 三者 rc=217；还原全绿。
+- 验证：core test_http_h2_hpack 33/0/0；app test-protocol 106/0/0。
+- 门：预算 8.1M→7.2M；6,871,078 PASS；回退本刀 7.747M 必红。
+- 落地：core dc1f0a48 ff 入 main 并推送；worktree 清理。
+- 下一热点：ReadPCharLen 470k、Move 442k、trig 386k。
