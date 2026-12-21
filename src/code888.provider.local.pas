@@ -98,17 +98,19 @@ uses
   nextpas.core.os.env,
   nextpas.core.platform.process,
   nextpas.core.platform.thread,
-  nextpas.core.text.ascii;
+  nextpas.core.text.ascii,
+  nextpas.core.text.conv;
 
 const
   { 候选表：端口 → 展示名。只放回环地址，绝不扫别的机器。
-    Ollama 默认 11434；llama.cpp server 默认 8080；LM Studio 默认 1234。
-    vLLM / text-generation-inference 常见 8000。 }
-  kCandidates: array[0..3] of record
+    Ollama 默认 11434；magpie 本地网关 3425；llama.cpp server 默认 8080；
+    LM Studio 默认 1234；vLLM 常见 8000。 }
+  kCandidates: array[0..4] of record
     Port: UInt16;
     Name: string;
   end = (
     (Port: 11434; Name: 'Ollama'),
+    (Port: 3425; Name: 'magpie'),
     (Port: 8080; Name: 'llama.cpp'),
     (Port: 1234; Name: 'LM Studio'),
     (Port: 8000; Name: 'vLLM')
@@ -127,6 +129,28 @@ begin
   end;
 end;
 
+function LocalPortExcluded(APort: UInt16): Boolean;
+var
+  S, Tok: string;
+  I, J: Integer;
+begin
+  Result := False;
+  S := GetEnv('CODE888_LOCAL_EXCLUDE_PORTS');
+  if S = '' then
+    Exit;
+  I := 1;
+  while I <= System.Length(S) do
+  begin
+    J := I;
+    while (J <= System.Length(S)) and (S[J] <> ',') do
+      Inc(J);
+    Tok := Trim(System.Copy(S, I, J - I));
+    if Tok = IntToStr(APort) then
+      Exit(True);
+    I := J + 1;
+  end;
+end;
+
 function DetectLocalModelExcluding(APort: UInt16;
   out AEndpoint: TLocalModelEndpoint): Boolean;
 var
@@ -136,6 +160,8 @@ begin
   for I := 0 to High(kCandidates) do
   begin
     if (APort <> 0) and (kCandidates[I].Port = APort) then
+      Continue;
+    if LocalPortExcluded(kCandidates[I].Port) then
       Continue;
     if not PortOpen(kCandidates[I].Port) then
       Continue;

@@ -641,6 +641,13 @@ R122 只验了 env key（五家 5/5）。这一半验的是：**没有 env key�
 **记为「零配置能力领先，对四家全部」**，并注明：一旦用户愿意写一行配置，
 四家都能达到同样效果。**这不是「对手做不到」，是「对手不替你做这个决定」。**
 
+**R179 补充（本地 magpie）**：候选表加入 `127.0.0.1:3425` 后，空 HOME
+零配置五方为 **2/5 并列**：code888 发现 magpie 并回复；opencode 走内置
+`big-pickle` 免费档；codex 超时、grok 未登录、dsh 缺凭据。**有本地模型时
+code888 与 opencode 都能零配置；空机器无本地模型时仍只有 opencode 有免费档**，
+所以 zero-config 维度仍是 lag/partial，不写成领先。门
+`check-local-magpie-capability` PASS；`/bin/true` rc=2。
+
 
 ### R124：零配置两侧同条件同测——不是「落后」，是**各有取舍**
 

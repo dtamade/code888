@@ -109,7 +109,9 @@ def clean_env(home, extra=None):
     """零凭据环境：剥掉所有 CODE888_*，与基线口径一致。"""
     env = {k: v for k, v in os.environ.items() if not k.startswith("CODE888_")}
     env.update({"HOME": home, "CODE888_HOME": os.path.join(home, ".code888"),
-                "CODE888_SECRETS_BACKEND": "file"})
+                "CODE888_SECRETS_BACKEND": "file",
+                # 本机常驻 magpie:3425 时，旧门仍要能测“无本地服务”回退。
+                "CODE888_LOCAL_EXCLUDE_PORTS": "3425"})
     if extra:
         env.update(extra)
     return env

@@ -15202,7 +15202,7 @@ begin
 end;
 
 var
-  HomeOld, HomeTmp: string;
+  HomeOld, HomeTmp, LocalExclOld: string;
   RanOk: Boolean;
 
 { 0.3.0：doctor 的 provider model 行——此前 doctor 完全不读配置（自救命令跳过
@@ -15258,6 +15258,11 @@ begin
   MkdirAll(HomeTmp, PermDirDefault);
   platform_env_set(PAnsiChar('HOME'), PAnsiChar(AnsiString(HomeTmp)));
   platform_env_unset(PAnsiChar('CODE888_HOME'));
+  { R179：本机常驻 magpie:3425 时，零凭据用例必须仍能测 fake 回退；
+    套件级排除 3425，避免真实本地端点污染 15 条 CLI/运行时门。 }
+  LocalExclOld := platform_env_get_str('CODE888_LOCAL_EXCLUDE_PORTS');
+  platform_env_set(PAnsiChar('CODE888_LOCAL_EXCLUDE_PORTS'),
+    PAnsiChar(AnsiString('3425')));
   { seed via tick }
   T := TTestSuite.Create('code888.phase1');
   T.Test('core facade linked', @TestCoreFacadeLinked);
@@ -15520,6 +15525,11 @@ begin
   T.Test('R-B60 provider injection clearable', @TestProviderInjectionClearable);
   T.Test('R-B60 RunCli does not leak injection', @TestRunCliDoesNotLeakProviderInjection);
   RanOk := T.Run;
+  if LocalExclOld = '' then
+    platform_env_unset(PAnsiChar('CODE888_LOCAL_EXCLUDE_PORTS'))
+  else
+    platform_env_set(PAnsiChar('CODE888_LOCAL_EXCLUDE_PORTS'),
+      PAnsiChar(AnsiString(LocalExclOld)));
   if HomeOld = '' then
     platform_env_unset(PAnsiChar('HOME'))
   else

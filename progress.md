@@ -21542,3 +21542,10 @@
 - code888/codex/grok：duplicate TOML → 非 0 + 点名。
 - opencode：JSON duplicate → rc0 last-wins；dsh：YAML duplicate → rc0 OK。
 - 3/5 并列，不是领先；配置损坏仍 partial。门 PASS；/bin/true rc2。
+
+## R179 — 本地 magpie 零配置：2/5 并列（2026-12-21）
+
+- code888 候选表加 127.0.0.1:3425；空 HOME 发现 magpie 并回复 OK。
+- 五方：code888 + opencode（big-pickle）PASS；codex 超时、grok 未登录、dsh 缺凭据。
+- 空机器无本地模型时 code888 仍无免费档 → zero-config 仍 lag，不是领先。
+- 新门 check-local-magpie-capability PASS；/bin/true rc2；旧 check-local-model PASS。

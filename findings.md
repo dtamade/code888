@@ -4574,3 +4574,35 @@ code888 `sdkMessageEnd`。于是每次链式成功都有两个 `message_end`，f
 
 - `make check-config-duplicate-key-capability` PASS（duplicate exit 3；valid rc0）。
 - `--bin /bin/true` → **rc=2**。
+
+---
+
+## 2026-12-21 R179 — 本地 magpie 零配置：2/5 并列（空机器仍 lag）
+
+### 改了什么
+
+`code888.provider.local` 候选表加入本地 magpie `127.0.0.1:3425`
+（OpenAI 兼容 `/v1/models`），仍只探回环、300ms、失败静默。新增
+`CODE888_LOCAL_EXCLUDE_PORTS`（逗号分隔）供测试/用户排除常驻端点；
+`scripts/check_local_model.py` 排除 3425，旧“无本地服务回落 fake”腿仍绿。
+
+### 五方零配置（空 HOME、无 config、无 key）
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | 发现 magpie 3425 → rc0 `OK`；stderr `local model server "magpie" ...` |
+| **opencode** | **PASS** | 内置 `big-pickle` 免费档 → rc0 `OK` |
+| codex | FAIL | 空 `CODEX_HOME` → 反复重连超时，无回复 |
+| grok-build | FAIL | 空 HOME → `Not signed in` |
+| dsh | FAIL | 空 `DSH_HOME` → `MISSING_CREDENTIAL ... deepseek-official` |
+
+**2/5 并列**：code888 与 opencode 都能零配置出结果，但机制不同
+（本地 magpie vs 内置托管免费档）。**空机器且无本地模型时，code888 仍
+没有免费档**，所以 zero-config 维度仍是 **lag/partial**，不写成领先。
+
+### 门与负向
+
+- `make check-local-magpie-capability` PASS：空 HOME 发现 3425 + 真回复；
+  `CODE888_LOCAL_EXCLUDE_PORTS=3425` 负控不再点名 magpie。
+- `--bin /bin/true` → **rc=2**。
+- `scripts/check_local_model.py` 仍 PASS（magpie 常驻时旧无服务腿不被污染）。

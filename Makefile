@@ -1406,6 +1406,9 @@ check-provider-fallback-capability: code888
 check-config-duplicate-key-capability: code888
 	python3 probes/config_duplicate_key_capability.py --bin $(BIN_DIR)/code888 --assert
 
+check-local-magpie-capability: code888
+	python3 probes/local_magpie_capability.py --bin $(BIN_DIR)/code888 --assert
+
 scorecard:
 	python3 scripts/check_capability_scorecard.py
 
