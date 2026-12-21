@@ -316,6 +316,44 @@ end;
 
   返回第一个可用模型名；空 = 服务在但没有模型（调用方应给出可执行的下一步：
   `ollama pull <model>`），而不是发一个注定 404 的请求。 }
+function QueryOpenAICompatModel(const AText: string): string;
+var
+  I, J, K, E: Integer;
+  Key, First, Pref: string;
+begin
+  First := '';
+  Pref := '';
+  I := 1;
+  while True do
+  begin
+    J := PosEx('"id"', AText, I);
+    if J = 0 then
+      Break;
+    K := J + 4;
+    while (K <= System.Length(AText)) and
+      (AText[K] in [' ', ':', #9]) do
+      Inc(K);
+    if (K <= System.Length(AText)) and (AText[K] = '"') then
+      Inc(K);
+    E := PosEx('"', AText, K);
+    if E = 0 then
+      Break;
+    Key := Trim(System.Copy(AText, K, E - K));
+    if (Key <> '') and (First = '') then
+      First := Key;
+    if Pos('raccoon/sn-deepseek', Key) > 0 then
+    begin
+      Pref := Key;
+      Break;
+    end;
+    I := E + 1;
+  end;
+  if Pref <> '' then
+    Result := Pref
+  else
+    Result := First;
+end;
+
 function QueryLocalModelName(const AEndpoint: TLocalModelEndpoint): string;
 var
   Conn: ITcpStream;
@@ -331,8 +369,12 @@ begin
     Conn := TcpConnect('127.0.0.1', AEndpoint.Port, 2000);
     if Conn = nil then
       Exit('');
-    Req := 'GET /api/tags HTTP/1.0'#13#10 + 'Host: 127.0.0.1'#13#10 +
-      'Accept: application/json'#13#10#13#10;
+    if AEndpoint.Port = 3425 then
+      Req := 'GET /v1/models HTTP/1.0'#13#10 + 'Host: 127.0.0.1'#13#10 +
+        'Accept: application/json'#13#10#13#10
+    else
+      Req := 'GET /api/tags HTTP/1.0'#13#10 + 'Host: 127.0.0.1'#13#10 +
+        'Accept: application/json'#13#10#13#10;
     Conn.Write(PAnsiChar(Req)^, Length(Req));
     Resp := '';
     repeat
@@ -350,6 +392,12 @@ begin
     Exit('');
   end;
   Text := string(Resp);
+  { magpie 走 OpenAI /v1/models；优先小浣熊 DeepSeek，其次第一个模型。 }
+  if AEndpoint.Port = 3425 then
+  begin
+    Result := QueryOpenAICompatModel(Text);
+    Exit;
+  end;
   { 只做一件事：在 "name" 后面取第一个值。不解析完整 JSON——本地清单格式
     稳定且我们只需要第一个模型名，引入完整解析器只为一个字段不值得。 }
   { 两种 JSON 写法都要支持：真 ollama 输出 `"name":"x"`（无空格），

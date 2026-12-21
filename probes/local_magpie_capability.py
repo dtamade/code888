@@ -10,7 +10,7 @@
 
 | 产品 | 结果 | 实测 |
 |---|---|---|
-| **code888** | **PASS** | `analyze "Reply with just OK."` → rc0 `OK`；stderr `local model server "magpie" at http://127.0.0.1:3425/v1` |
+| **code888** | **PASS** | `analyze "Reply with just OK."` → rc0 `OK`；stderr `local model server "magpie" ...`；model `raccoon/sn-deepseek-v4-1-flash-1017` |
 | **opencode** | **PASS** | 空 HOME → 内置 `big-pickle` 免费档 → rc0 `OK` |
 | codex | FAIL | 空 `CODEX_HOME` → 反复重连超时，无回复 |
 | grok-build | FAIL | 空 HOME → `Not signed in` |
@@ -93,7 +93,8 @@ def main():
         ok1 = (rc1 == 0 and "fake-reply" not in out1
                and "replay-reply" not in out1
                and 'local model server "magpie"' in out1
-               and "127.0.0.1:3425/v1" in out1)
+               and "127.0.0.1:3425/v1" in out1
+               and "raccoon/sn-deepseek" in out1)
         print(f"  {'PASS' if ok1 else 'FAIL'} code888 zero-config rc={rc1} :: "
               f"{out1.strip().splitlines()[-1][:110] if out1.strip() else ''}")
 

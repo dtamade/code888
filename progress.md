@@ -21549,3 +21549,9 @@
 - 五方：code888 + opencode（big-pickle）PASS；codex 超时、grok 未登录、dsh 缺凭据。
 - 空机器无本地模型时 code888 仍无免费档 → zero-config 仍 lag，不是领先。
 - 新门 check-local-magpie-capability PASS；/bin/true rc2；旧 check-local-model PASS。
+
+### R180 追加
+
+- magpie `/v1/models` 优先 `raccoon/sn-deepseek`；零配置模型变为
+  `raccoon/sn-deepseek-v4-1-flash-1017`。
+- 五方仍 2/5，zero-config 仍 lag；门模型断言 PASS，/bin/true rc2。

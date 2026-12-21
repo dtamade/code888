@@ -4606,3 +4606,18 @@ code888 `sdkMessageEnd`。于是每次链式成功都有两个 `message_end`，f
   `CODE888_LOCAL_EXCLUDE_PORTS=3425` 负控不再点名 magpie。
 - `--bin /bin/true` → **rc=2**。
 - `scripts/check_local_model.py` 仍 PASS（magpie 常驻时旧无服务腿不被污染）。
+
+### R180 追加：magpie 模型偏好
+
+本地发现原先取 `/v1/models` 第一个模型（`auto/deepseek-v4.1-flash`）。R180 让
+magpie 端点在 `/v1/models` 的 `id` 列表中优先选择含 `raccoon/sn-deepseek`
+的条目，其次才用第一个。空 HOME 零配置现在输出：
+
+```text
+note: using local model server "magpie" at http://127.0.0.1:3425/v1
+  model: raccoon/sn-deepseek-v4-1-flash-1017
+```
+
+五方仍是 **2/5**（code888 + opencode），zero-config 仍 lag；这条只修正
+“用哪个本地模型”，不改变领先判定。门 `check-local-magpie-capability`
+增加模型断言，PASS；`/bin/true` rc=2。

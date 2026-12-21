@@ -36,8 +36,8 @@
 | provider 自动 fallback | 2 | lead | R177 |
 | daemon 传输/鉴权 | 2 | partial | R160/R171/R173 |
 | 会话 store 可观测性 | 1 | partial | R163 |
-| 零配置可用 | 3 | lag | R105/R124/R179（本地 magpie 2/5） |
-| --local-sources 零配置 | 2 | partial | R123/R179 |
+| 零配置可用 | 3 | lag | R105/R124/R179/R180（本地 magpie 2/5） |
+| --local-sources 零配置 | 2 | partial | R123/R179/R180 |
 | --autostart 默认 | 2 | partial | R125 |
 | 长会话压缩保持 | 3 | parity | R166（五方均真实压缩并召回 key） |
 | 跨工作区 resume 隔离 | 2 | parity | R168（code888+dsh 拒绝；其余混写） |
@@ -53,7 +53,7 @@
 
 ## 最大未解决（按权重×差距）
 
-1. **零配置可用（lag，权重 3）**：opencode 有内置免费档；code888 在**有本地 magpie/Ollama** 时可零配置（R179，2/5 并列），但空机器仍无免费档。补齐需要外部免费模型服务，属产品/服务决策。
+1. **零配置可用（lag，权重 3）**：opencode 有内置免费档；code888 在**有本地 magpie/Ollama** 时可零配置（R179/R180，2/5 并列，优先 raccoon DeepSeek），但空机器仍无免费档。补齐需要外部免费模型服务，属产品/服务决策。
 2. **大仓检索（parity，权重 3）**：五家全对，纯速度/无差异。
 3. **真实 ENOSPC（parity，权重 3）**：五家都点名；R158 的 128B 才是 w1 窄领先。
 4. **长会话压缩保持（parity，权重 3）**：R166 五方均压缩并召回 key。
