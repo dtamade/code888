@@ -4621,3 +4621,27 @@ note: using local model server "magpie" at http://127.0.0.1:3425/v1
 五方仍是 **2/5**（code888 + opencode），zero-config 仍 lag；这条只修正
 “用哪个本地模型”，不改变领先判定。门 `check-local-magpie-capability`
 增加模型断言，PASS；`/bin/true` rc=2。
+
+---
+
+## 2026-12-21 R181 — 会话导出默认脱敏：2/4 + N/A（窄条件）
+
+### 实测
+
+同一会话里写入长 token `sk-LIVE-9f3a7c2e1b4d5a6b7c8d`：
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | 默认 `export` marker=0，`[redacted]`×2，`redactions:2`；`--raw` marker=1 |
+| grok-build | **FAIL** | `grok export` 泄漏 marker ×2 |
+| opencode | **FAIL** | `session export` 泄漏 marker ×1 |
+| codex | N/A | 无产品导出命令（rollout 是原始源） |
+| dsh | N/A | 无导出命令 |
+
+**2/4 + N/A，窄条件，不计领先**：code888 与 grok/opencode 都有导出，
+但只有 code888 默认脱敏；codex/dsh 不可判。会话 store 可观测性维度仍 partial。
+
+### 门与负向
+
+- `make check-session-export-redaction-capability` PASS（默认脱敏 + `--raw` 保留）。
+- `--bin /bin/true` → **rc=2**。

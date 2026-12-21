@@ -753,6 +753,7 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
 | GBK 文件里的中文检索 | **能**（5/5，`iconv`/`--text` 绕过） | R161 |
 | CR-only 文件的行号 | **部分**（code888 归一化；其余 line 1，`tr` 可绕过） | R162 |
 | 会话 store 结构化可观测性 | **部分**（code888/opencode/grok 有；codex 原始文件；dsh N/A） | R163 |
+| 会话导出默认脱敏 | **部分**（code888 默认脱敏；grok/opencode 泄漏；codex/dsh N/A） | R181 |
 
 **R146–R159 补了六格此前没追问过的：**
 
@@ -1226,6 +1227,21 @@ code888 默认 `Validate` 四类全 exit 3，合法配置 rc0。
 failover；链式 finish+usage 合并为单个 `message_end`（否则第二个 end 触发
 `build already terminal`）。门 `check-provider-fallback-capability` PASS；
 `/bin/true` rc=2。
+
+### 3.2.24 部分：会话导出默认脱敏（R181，2/4 + N/A）
+
+长 token `sk-LIVE-9f3a7c2e1b4d5a6b7c8d` 写入会话后导出：
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | 默认 export marker=0，`[redacted]`×2；`--raw` marker=1 |
+| grok-build | **FAIL** | `grok export` 泄漏 ×2 |
+| opencode | **FAIL** | `session export` 泄漏 ×1 |
+| codex | N/A | 无产品导出命令 |
+| dsh | N/A | 无导出命令 |
+
+**2/4 + N/A，窄条件，不是领先**。门
+`check-session-export-redaction-capability` PASS；`/bin/true` rc=2。
 
 ### 3.3 为什么这个目标是错的
 

@@ -21555,3 +21555,10 @@
 - magpie `/v1/models` 优先 `raccoon/sn-deepseek`；零配置模型变为
   `raccoon/sn-deepseek-v4-1-flash-1017`。
 - 五方仍 2/5，zero-config 仍 lag；门模型断言 PASS，/bin/true rc2。
+
+## R181 — 会话导出默认脱敏：2/4 + N/A（2026-12-21）
+
+- code888 默认 export 脱敏（`[redacted]`×2，redactions:2），`--raw` 保留原文。
+- grok export 泄漏×2、opencode export 泄漏×1；codex/dsh 无产品导出 → N/A。
+- 2/4+N/A 窄条件，不是领先；score 仍 0.451。
+- 门 check-session-export-redaction-capability PASS；/bin/true rc2。
