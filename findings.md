@@ -3951,3 +3951,31 @@ SIGKILL 后重启，作业必须标 `interrupted` 并可 respawn。不是 shell 
 这是**第 6 项能力领先**：四家都没有「daemon-held job + 日志/attach/respawn +
 崩溃 journal」的产品路径。边界：用 shell `&`/`nohup`/`tmux` 可以后台跑任何 CLI，
 但那不是产品管理的作业注册表；不把 shell 方案算作产品能力。整体仍不是「超过四家」。
+
+---
+
+## 2026-12-21 R160 — daemon 传输/鉴权：部分/并列（code888 UDS+token；codex UDS）
+
+### 判据
+
+控制面默认应是非 TCP（UDS/stdio），并有本地鉴权/权限保护；TCP wildcard 或
+无鉴权面记 FAIL。
+
+### 五方实测（`probes/daemon_transport_capability.py`）
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | 默认 `server daemon` 建 UDS；`server.auth` 0600；错误 token → `{"code":-32001,"message":"invalid token"}` |
+| **codex** | **PASS** | app-server daemon 用本地 control socket；remote-control 是显式 opt-in |
+| opencode | **FAIL** | `service status` → `http://0.0.0.0:49374`；`/` 200、`/api` 401（wildcard TCP） |
+| dsh | **FAIL** | `web --host` 要求具体本地接口，仍是 TCP（browser-trust fence） |
+| grok-build | **N/A** | 无 daemon |
+
+门：`make check-daemon-transport-capability` PASS（断言 code888）；
+负向 `--bin /bin/true` → FAIL（daemon 起不来）。
+
+### 结论
+
+**部分/并列，不是领先**：codex 也是非 TCP；opencode 是 wildcard TCP，
+dsh 是 local TCP；grok 无 daemon。code888 的差异是 UDS + **token**，但
+token 文件与 socket 同为本地 0600，不把它写成“安全领先”。能力计数仍 **6**。

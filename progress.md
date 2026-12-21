@@ -21386,3 +21386,12 @@
 - 四家 NO：opencode 仅 service、codex 仅 queue 消息、grok/dsh 无 background/job。
 - 门 `check-background-job-capability` PASS；`--bin /bin/true` 负向 FAIL。
 - 账本：能力领先 **6 项**；整体仍不是超过四家。
+
+## R160 — daemon 传输/鉴权：部分/并列（2026-12-21）
+
+- code888：默认 UDS + auth 0600；错误 token → -32001 invalid token。
+- codex：本地 control socket；remote-control opt-in。
+- opencode：`http://0.0.0.0:49374`（UI 200 / API 401）；dsh：local TCP；
+  grok 无 daemon（N/A）。
+- 门 `check-daemon-transport-capability` PASS；`--bin /bin/true` 负向 FAIL。
+- 账本：部分/并列，能力计数仍 6。

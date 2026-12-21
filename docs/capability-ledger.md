@@ -1031,6 +1031,22 @@ respawn。不是 shell `&`，也不是「服务进程还在」。
 边界：shell `&`/`nohup`/`tmux` 能后台跑任何 CLI，但不是产品管理的作业注册表；
 不计为对手能力。**第 6 项能力领先；整体仍不是超越。**
 
+### 3.2.14 部分/并列：daemon 传输/鉴权（R160）
+
+判据：控制面默认非 TCP（UDS/stdio）+ 本地鉴权；TCP wildcard/无鉴权记 FAIL。
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | 默认 UDS；`server.auth` 0600；错误 token → `-32001 invalid token` |
+| **codex** | **PASS** | 本地 control socket；remote-control 显式 opt-in |
+| opencode | **FAIL** | `http://0.0.0.0:49374`；`/` 200、`/api` 401 |
+| dsh | **FAIL** | `web --host` 具体本地接口，仍是 TCP |
+| grok-build | **N/A** | 无 daemon |
+
+门 `make check-daemon-transport-capability`（断言 code888）；`/bin/true` → FAIL。
+**部分/并列，不是领先**：codex 也是非 TCP；opencode wildcard TCP，dsh local TCP，
+grok 无 daemon。能力计数仍 6。
+
 ### 3.3 为什么这个目标是错的
 
 原定目标「让 code888 超越 opencode/codex/grok-build/dsh」**无法达成**，
