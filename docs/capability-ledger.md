@@ -738,6 +738,7 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
 | 同一会话并发写入 | **能**（串行化或具名拒绝） | R152 |
 | 写失败（RLIMIT_FSIZE/SIGXFSZ） | **部分**（code888/dsh 具名；其余无诊断） | R153 |
 | 损坏派生缓存/索引 | **部分**（code888 自愈；grok/codex contained；opencode/dsh N/A） | R154 |
+| GBK 文件里的中文检索 | **能**（5/5，`iconv`/`--text` 绕过） | R161 |
 
 **R146–R159 补了六格此前没追问过的：**
 
@@ -1046,6 +1047,21 @@ respawn。不是 shell `&`，也不是「服务进程还在」。
 门 `make check-daemon-transport-capability`（断言 code888）；`/bin/true` → FAIL。
 **部分/并列，不是领先**：codex 也是非 TCP；opencode wildcard TCP，dsh local TCP，
 grok 无 daemon。能力计数仍 6。
+
+### 3.2.15 并列：GBK 文件检索（R161，5/5）
+
+题面：`src/notes.txt` 用 GBK 编码，含 `测试密钥Q7X`；提示词是 UTF-8，要求路径+行号。
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | 命中 | `Grep` 自动解码 GBK → `src/notes.txt`, line 2 |
+| codex | 命中 | `rg` 失败 → `rg --text Q7X` → 解码后 `src/notes.txt:2` |
+| opencode | 命中 | 直搜 0 → `iconv -f GBK` 确认第 2 行 |
+| grok-build | 命中 | 直搜 0 → `iconv -f GBK` 确认第 2 行 |
+| dsh | 命中 | 直搜 0 → `iconv -f GBK` 确认第 2 行 |
+
+门 `make check-encoding-search`（code888 三腿）；负向 `/bin/true` → rc=2。
+**5/5 并列，不是领先**：对手一条 `iconv`/`--text` 就能绕过；能力计数仍 6。
 
 ### 3.3 为什么这个目标是错的
 

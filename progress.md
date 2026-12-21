@@ -21395,3 +21395,10 @@
   grok 无 daemon（N/A）。
 - 门 `check-daemon-transport-capability` PASS；`--bin /bin/true` 负向 FAIL。
 - 账本：部分/并列，能力计数仍 6。
+
+## R161 — GBK 检索五方：5/5 并列（2026-12-21）
+
+- GBK 文件 + 中文随机串：code888 Grep 自动解码命中；codex 用 `rg --text`、
+  opencode/grok/dsh 用 `iconv -f GBK`，全部报 `src/notes.txt:2`。
+- 结论：并列，不是领先；对手一条命令可绕过。
+- 门 `check-encoding-search` PASS；`--bin /bin/true` 负向 rc=2。

@@ -3979,3 +3979,31 @@ SIGKILL 后重启，作业必须标 `interrupted` 并可 respawn。不是 shell 
 **部分/并列，不是领先**：codex 也是非 TCP；opencode 是 wildcard TCP，
 dsh 是 local TCP；grok 无 daemon。code888 的差异是 UDS + **token**，但
 token 文件与 socket 同为本地 0600，不把它写成“安全领先”。能力计数仍 **6**。
+
+---
+
+## 2026-12-21 R161 — GBK 文件检索五方对局：5/5 并列
+
+### 题面
+
+`src/notes.txt` 用 **GBK** 编码，内容含 `测试密钥Q7X`；提示词为 UTF-8。
+要求找出文件路径与行号（`src/notes.txt` 第 2 行）。
+
+### 五方实测（同题、各自工作区副本）
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **命中** | `Grep` 解码 GBK → **`src/notes.txt`, line 2** |
+| codex | **命中** | `rg` 直搜失败 → `rg --text Q7X` 见 mojibake → 解码后报 `src/notes.txt:2` |
+| opencode | **命中** | 直搜 0 命中 → `iconv -f GBK` 确认第 2 行 |
+| grok-build | **命中** | 直搜不匹配 → `iconv -f GBK` 确认第 2 行 |
+| dsh | **命中** | 直搜不匹配 → `iconv -f GBK` 确认第 2 行 |
+
+### 结论
+
+**5/5 并列，不是领先**：四家都会发现字节不匹配，并用 `iconv`/`--text` 绕过。
+code888 的 Grep 自动解码 GBK 是便利，但对手用一条命令也能做到——按账本
+R121 的尺子，这不构成能力领先。
+
+门：`make check-encoding-search`（code888 的 GBK/拉丁/UTF-8 三腿）PASS；
+负向 `python3 probes/encoding_search.py --bin /bin/true` → **rc=2**（三项全红）。
