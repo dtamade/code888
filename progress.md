@@ -21624,3 +21624,10 @@
 - 五方：code888 唯一 last-turn 粒度；grok 仅会话级 --restore-code。
 - 门 PASS；/bin/true rc2；phase1 255/0。
 - score 0.577 → 0.596；规则 4 绿，规则 2/3 仍红。
+
+## R190 — zero-config 空 HOME 复测（2026-12-22）
+
+- 在线：code888/opencode/dsh PASS；codex/grok FAIL（3/5）。
+- 外网代理死端口：code888（本地 magpie）与 dsh（机器级 profile 固定 3425）
+  PASS；opencode/codex/grok FAIL（2/5）。
+- 仍 parity，不升 lead；score 仍 0.596。

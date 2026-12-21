@@ -39,7 +39,7 @@
 | 最后 turn 文件回滚 | 3 | lead | R189（grok 仅会话级） |
 | daemon 传输/鉴权 | 2 | partial | R160/R171/R173 |
 | 会话 store 可观测性 | 1 | partial | R163/R181 |
-| 零配置可用（本地 magpie 基准） | 3 | parity | R179/R180/R184（用户裁决：本地可用即算） |
+| 零配置可用（本地 magpie 基准） | 3 | parity | R179/R180/R184/R190（code888+opencode+dsh；离线 code888+dsh） |
 | --local-sources 零配置 | 2 | partial | R123/R179/R180 |
 | --autostart 默认 | 2 | partial | R125 |
 | 长会话压缩保持 | 3 | parity | R166/R188（五方均召回；工具输出事实 code888/opencode 均保留） |

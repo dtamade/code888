@@ -4936,3 +4936,26 @@ grok 源码 `RestoreDegree::Full/HeadOnly` 证实恢复深度是会话快照；�
 - `test-phase1` 255/0；
 - scorecard 新增 w3 lead：score **0.577 → 0.596**；lead 36 > parity+partial 32
   （规则 4 绿），规则 2/3 仍红（3 个 w3 parity + 4 个 w2 partial）。
+
+---
+
+## 2026-12-22 R190 — zero-config 空 HOME 复测：3/5 在线、2/5 离线，仍 parity
+
+按用户口径（本机有 magpie 即算）重跑空 HOME 五方；每方独立临时 HOME/XDG，
+不设任何 config/key。
+
+| 产品 | 在线 | 外网代理指向死端口（127.0.0.1 放行） |
+|---|---|---|
+| **code888** | PASS `OK` + magpie 3425 | **PASS** `OK`（本地，nothing leaves this machine） |
+| opencode | PASS `OK`（big-pickle） | FAIL（`retrying ... ECONNREFUSED`，60s 超时） |
+| dsh | PASS `OK` | **PASS** `OK` |
+| codex | FAIL | FAIL |
+| grok | FAIL | FAIL |
+
+**dsh 为什么离线也过**：`~/.dsh/profiles/headless/cordis.patch.yml` 已固定
+`baseURL: http://127.0.0.1:3425/v1`；`DSH_HOME` 指向临时目录仍被 shim 覆盖，
+读的是机器级 profile。它不是 code888 式的自动发现，但结果上同样零配置可用。
+
+**结论：zero-config 仍是 parity（在线 3/5、离线 2/5），不升 lead。**
+opencode 的托管免费档 + dsh 的机器级 magpie profile 都构成零配置可用；
+code888 的本地发现不是独有。score 保持 **0.596 / NOT DONE**。

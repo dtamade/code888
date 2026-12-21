@@ -54,6 +54,20 @@ opencode 有内置免费档，5.4s 出结果。
 `init --import opencode`，导入后空 key 出真回复，四家均不做发现/导入 —— 这是
 「跨 agent 配置发现/导入」维度的领先，但不改变空机器免费档的结论。
 
+**R190 复测（空 HOME，2026-12-22）**：不设任何 config/key：
+
+| 产品 | 在线 | 外网代理指向死端口（本地 127.0.0.1 放行） |
+|---|---|---|
+| **code888** | PASS（magpie 3425） | **PASS**（本地 3425，`nothing leaves this machine`） |
+| opencode | PASS（big-pickle） | FAIL（retrying ECONNREFUSED，60s 超时） |
+| dsh | PASS | **PASS**（`~/.dsh/profiles/headless/cordis.patch.yml` 已固定 `baseURL: http://127.0.0.1:3425/v1`；DSH_HOME 隔离被 shim 覆盖） |
+| codex | FAIL | FAIL |
+| grok | FAIL | FAIL |
+
+**仍不是领先**：在线 3/5、离线 2/5（code888 + dsh）。dsh 的 magpie 是机器级
+profile，不是 code888 独有；opencode 的 big-pickle 是托管免费档。zero-config
+保持 **local-only parity**，不因 R190 升 lead。
+
 免费档在远端（R99 实测 4 个外网连接）、额度会耗尽（R85 实测），且四种
 「用户已有来源」情境都已覆盖（R90）。裁决文档：`zero-config-decision.md`。
 门：`make check-zero-config-contract`（11 项）、
