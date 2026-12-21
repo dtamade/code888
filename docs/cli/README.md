@@ -57,6 +57,7 @@ type
     ccSessionMigrate, // code888 session migrate --session <id> [--write]（LR-44：旧档补 session_format=1；未来版本拒绝）
     ccSessionDelete,  // code888 session delete <id> --yes（P02：活跃租约拒绝；原子删除 + 索引清理 + 审计）
     ccSessionFork,    // code888 session fork <id> [--title] [--message]（0.3.0：整会或从单条消息分支）
+    ccSessionUndo,    // code888 session undo --session <id> [--last] [--force] [--yes]（R189：只回最后 turn 的 file_changes）
     ccSessionGc,      // code888 session gc [--dry-run] [--older-than D] [--max-size S] [--yes]（P02：年龄/总量保留；活跃/未知年龄不删）
     ccSessionReplay,  // code888 session replay <id> [--list] [--turn <assistantId>] [--verify] [--all] [--against-session]（R906/R907：零网络重放已录模型流并逐字节校验；--all 全量、--against-session 对账 events 真源；退出 0/1/2）
     ccExport,         // code888 export --session <id> [--out][--raw][--share-link]（刀 18：脱敏全量导出，脱敏默认开；link 恒拒；L2-2：RPC 优先本地兜底，走 session/export）

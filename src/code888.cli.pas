@@ -53,6 +53,7 @@ const
   ccSessionMigrate = code888.cli.base.ccSessionMigrate;
   ccSessionDelete = code888.cli.base.ccSessionDelete;
   ccSessionFork = code888.cli.base.ccSessionFork;
+  ccSessionUndo = code888.cli.base.ccSessionUndo;
   ccSessionGc = code888.cli.base.ccSessionGc;
   ccExport = code888.cli.base.ccExport;
   ccWorktreeList = code888.cli.base.ccWorktreeList;
@@ -1221,6 +1222,8 @@ begin
       Exit(CliSessionMigrate(Rest, Fmt));
     ccSessionFork:
       Exit(CliSessionFork(Rest));
+    ccSessionUndo:
+      Exit(CliSessionUndo(Rest, Fmt));
     ccSessionDelete:
       Exit(CliSessionDelete(Rest));
     ccSessionGc:

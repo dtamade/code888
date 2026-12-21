@@ -36,6 +36,7 @@
 | provider 自动 fallback | 2 | lead | R177 |
 | 跨 agent 配置发现/导入 | 2 | lead | R185 |
 | 跨 agent MCP 配置导入 | 2 | lead | R187 |
+| 最后 turn 文件回滚 | 3 | lead | R189（grok 仅会话级） |
 | daemon 传输/鉴权 | 2 | partial | R160/R171/R173 |
 | 会话 store 可观测性 | 1 | partial | R163/R181 |
 | 零配置可用（本地 magpie 基准） | 3 | parity | R179/R180/R184（用户裁决：本地可用即算） |
@@ -52,6 +53,9 @@
 - 能力领先新增**跨 agent MCP 配置导入**（R187：同一命令把 opencode 的 local
   MCP server（command/args/env）导入 `mcp.servers`；remote/disabled/invalid
   计数跳过；四家均无从别家导入 MCP 的入口）；
+- 能力领先新增**最后 turn 文件回滚**（R189：`session undo --last --yes` 只回
+  最后一个 user turn 的 `file_changes`，前序 turn 的文件改动保留；opencode/
+  codex/dsh 无回滚，grok 只有会话级 `--restore-code`）；
 - **8 项**全四家能力领先 + 启动/同输入/本机模型速度领先；
 - **zero-config 按用户裁决取“本地 magpie 可用”口径**：有本地 magpie/Ollama
   时零配置可用（2/5 与 opencode 并列）；空机器无本地模型时仍只有 opencode

@@ -102,6 +102,10 @@ git --version && make --version
 - **workspace-key** = 工作区逻辑根的编码，决定会话分桶；`-c` 按它找最近会话。
 - **默认 provider 是 fake**（本地脚本回复，零网络、零成本）——跑通全流程用，不接真 LLM。`analyze --provider anthropic|openai` 切真供应商（需对应 `CODE888_*_API_KEY`，缺 key → 退出 1）。TUI 按同样 env 规则自动装配（B193：生效名记入会话，env 变化后重进在状态条给 drift 告知）。
 - **首启向导（A04，0.3.0）**：`code888 init` 检测 OS/TTY/网络，交互选 provider/model/profile，真 provider 走 A01 隐藏输入登录；最小 config 先写临时文件、schema 校验、fake smoke 通过后原子 rename（失败不改旧配置）；`--non-interactive` 供 CI 写 fake 配置，`--force` 先备份 `config.toml.bak`；本地 `tui` 首次无配置时自动跑向导（`CODE888_NO_ONBOARD=1` 关闭）。
+- **只回滚最后一个 turn 的文件（R189）**：`code888 session undo --session <id> --yes`
+  按该 turn 工具结果的 `file_changes` 逆序恢复（create→删除、update/delete→写回
+  旧文），前序 turn 的改动保留；不带 `--yes` 只出计划。缺旧文/路径逃根/symlink/
+  当前内容已被改动（未 `--force`）一律拒绝，不做半截恢复。
 - **导入别家配置（R185）**：`code888 init --import opencode` 只读
   `~/.config/opencode/opencode.json`（或 `$XDG_CONFIG_HOME`），取默认
   `model` 与对应 provider 的 `baseURL`，写 code888 config（0600）；key 仅在

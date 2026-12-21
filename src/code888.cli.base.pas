@@ -37,6 +37,7 @@ type
     ccSessionMigrate,
     ccSessionDelete,
     ccSessionFork,
+    ccSessionUndo,
     ccSessionGc,
     ccExport,
     ccWorktreeList,

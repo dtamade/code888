@@ -4901,3 +4901,38 @@ turn 1 `ReadFile facts.txt`（10 条 `FACT_NN=VALUE`），turn 2 filler 强制�
   `R188 verbatim facts in summary`）；`/bin/true` 对 compaction 门 rc=2。
 
 score 不变（**0.577**）：这是修掉一个比 opencode 差的点，不是新增领先。
+
+---
+
+## 2026-12-22 R189 — 最后 turn 文件回滚（第 11 项能力领先，w3）
+
+### 能力
+
+`code888 session undo --session <id> [--last] [--force] [--yes]`
+
+- 只回**最后一个 user turn** 的工具 `file_changes`：create→删除，
+  update/delete→写回 `OldText`；前序 turn 的改动保留。
+- 数据源是会话事件里的工具结果，不依赖 checkpoint 是否开启。
+- 不带 `--yes` 只出计划；`Truncated`/update/delete 缺旧文/路径逃根/symlink/
+  当前内容与记录不符（非 `--force`）→ fail-closed，不做半截恢复。
+- 写回 temp+rename；已回滚/已不存在 → 跳过（幂等）。
+
+### 五方（门实测 help + code888 运行时）
+
+| 产品 | 最后 turn 回滚 | 证据 |
+|---|---|---|
+| **code888** | **PASS** | b 删除、a 保留；计划 rc1；二次 undo rc0；冲突 rc2 不覆盖 |
+| opencode | FAIL | `session` 仅 list/delete/export/fork |
+| codex | FAIL | 无 undo/restore |
+| grok-build | 仅会话级 | `--restore-code` 恢复 original session 快照（HEAD+archive），非最后 turn |
+| dsh | FAIL | 无 undo/restore |
+
+grok 源码 `RestoreDegree::Full/HeadOnly` 证实恢复深度是会话快照；这是
+**最后 turn 粒度**的领先，不是「有/无恢复」的领先。
+
+### 验证
+
+- `make check-session-undo-capability` PASS；`/bin/true` rc=2；
+- `test-phase1` 255/0；
+- scorecard 新增 w3 lead：score **0.577 → 0.596**；lead 36 > parity+partial 32
+  （规则 4 绿），规则 2/3 仍红（3 个 w3 parity + 4 个 w2 partial）。

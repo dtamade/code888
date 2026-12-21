@@ -1352,6 +1352,30 @@ env 只写 0600 config，不打印。
 `test-init` `R187 opencode mcp mapping` 8/0；`/bin/true` rc=2。
 **第 10 项能力领先（w2）**。
 
+### 3.2.28 领先：最后 turn 文件回滚（R189，1/3 + grok 会话级）
+
+`code888 session undo --session <id> [--last] [--force] [--yes]`：只回滚
+**最后一个 user turn** 的工具 `file_changes`——create→删除，update/delete→
+写回 `OldText`；前序 turn 的改动保留。不带 `--yes` 只出计划；`Truncated`/
+缺旧文/路径逃根/symlink/当前内容与记录不符（除非 `--force`）一律 fail-closed；
+写回走 temp+rename；已回滚/已不存在 → 跳过（幂等）。
+
+| 产品 | 最后 turn 回滚 | 证据 |
+|---|---|---|
+| **code888** | **PASS** | 两 turn 各写 a/b；undo 后 b 删除、a 仍 `AAA`；二次幂等；手工改 b=CCC → rc2 不覆盖 |
+| opencode | FAIL | `session` 只有 list/delete/export/fork，无 undo/restore |
+| codex | FAIL | 无 undo/restore |
+| grok-build | 仅会话级 | `--restore-code` 在 resume 时恢复 original session 快照（HEAD+archive），不能只回最后一个 turn |
+| dsh | FAIL | 无 undo/restore |
+
+门的 `<bin> --help` 实测：opencode/codex/dsh `rival_undo=none`，grok
+`session-wide`；code888 是唯一 last-turn 粒度。grok 源码
+`xai-grok-workspace/src/session/git.rs` 的 `RestoreDegree::Full/HeadOnly`
+证实恢复深度是会话快照，不是 turn。
+
+门：`make check-session-undo-capability` PASS；`/bin/true` rc=2；
+`test-phase1` 255/0。**w3 领先，但规则 3 仍要求其余三个 w3 也 lead。**
+
 ### 3.3 为什么这个目标是错的
 
 原定目标「让 code888 超越 opencode/codex/grok-build/dsh」**无法达成**，
@@ -1445,11 +1469,11 @@ make check-first-run-baseline --autostart
 
 ## 6. 统一记分卡（R164）
 
-派生完成判据见 [`capability-scorecard.md`](capability-scorecard.md)：31 维、权重 1–3。
-当前 **score 0.577，NOT DONE**：无 lag；w3 仍有 3 个 parity（大仓检索、
+派生完成判据见 [`capability-scorecard.md`](capability-scorecard.md)：32 维、权重 1–3。
+当前 **score 0.596，NOT DONE**：无 lag；w3 仍有 3 个 parity（大仓检索、
 local-only zero-config、压缩保持），5 个 partial（配置损坏、daemon 传输、
 session store、--local-sources、--autostart）。规则 4 已满足
-（**lead 33 > parity+partial 32**），但规则 2（w2 partial 未清）与规则 3
+（**lead 36 > parity+partial 32**），但规则 2（w2 partial 未清）与规则 3
 （w3 未全 lead）仍红。`make scorecard` 打印；`make scorecard-done` 当前 rc=1。
 只有记分卡四条规则全部满足才可判 done。
 

@@ -13,7 +13,7 @@
 
 ## 2. 公开类型
 
-实现（`code888.cli.pas`）中会话旗标**也占** `TCliCommand` 枚举值（早期契约写「不占枚举值」，与代码不符，以此处为准）。全量 **49** 项（P02 `ccSessionDelete/ccSessionGc` + A01/A04 增量后），与 `src/code888.cli.base.pas` + `README.md` §2.1 + `ARCHITECTURE.md` §3 同序同成员：
+实现（`code888.cli.pas`）中会话旗标**也占** `TCliCommand` 枚举值（早期契约写「不占枚举值」，与代码不符，以此处为准）。全量 **50** 项（P02 `ccSessionDelete/ccSessionGc` + A01/A04 增量后），与 `src/code888.cli.base.pas` + `README.md` §2.1 + `ARCHITECTURE.md` §3 同序同成员：
 
 ```pascal
 type TCliCommand = (
@@ -31,6 +31,7 @@ type TCliCommand = (
   ccSessionMigrate,                 // code888 session migrate（LR-44）
   ccSessionDelete,                  // code888 session delete（P02）
   ccSessionFork,                    // code888 session fork（0.3.0）
+  ccSessionUndo,                    // code888 session undo（R189：最后 turn 文件回滚）
   ccSessionGc,                      // code888 session gc（P02）
   ccExport,                         // code888 export
   ccWorktreeList, ccWorktreeCreate,  // code888 worktree list / create

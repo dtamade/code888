@@ -21616,3 +21616,11 @@
 - 压缩：旧实现丢工具输出事实（10 条 0/10）；新增逐字事实块 + 剪枝中性占位。
 - 修复后 10/10；opencode 10/10 与 100/100 → 对齐，不是领先。
 - test_compact 23/0；compaction 门 PASS；score 仍 0.577。
+
+## R189 — 最后 turn 文件回滚（2026-12-22）
+
+- 新增 `session undo --last --yes`：只回最后 turn 的 file_changes，前序保留；
+  计划/幂等/冲突/symlink/逃根 fail-closed；temp+rename。
+- 五方：code888 唯一 last-turn 粒度；grok 仅会话级 --restore-code。
+- 门 PASS；/bin/true rc2；phase1 255/0。
+- score 0.577 → 0.596；规则 4 绿，规则 2/3 仍红。

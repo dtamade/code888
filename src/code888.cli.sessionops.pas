@@ -28,6 +28,11 @@ function CliSessionState(const ARest: array of string; const Fmt: string): Integ
   退出码：0 成功；1 用法错/未知会话/越界/无可回滚；2 损坏或回滚失败。 }
 function CliSessionRewind(const ARest: array of string;
   const Fmt: string): Integer;
+{ R189：`session undo --session <id> [--last] [--force] [--yes]`——
+  只回最后一个 user turn 的 file_changes（create→删除，update/delete→写回旧文）；
+  不带 --yes 只出计划；冲突/缺旧文 fail-closed。 }
+function CliSessionUndo(const ARest: array of string;
+  const Fmt: string): Integer;
 { T-32：session recover（运行层 journal：kill -9 后的未收尾 turn）。
   缺省列出未收尾 turn；--retry <turn> 丢弃该 turn 的残留消息后重跑原始
   prompt（仅最新未收尾 turn；截断 prompt 拒跑）；--abandon <turn> 幂等退役。
@@ -142,6 +147,7 @@ uses
   code888.session.export,
   code888.runtime.journal,
   code888.runtime.tooljournal,
+  code888.session.undo,
   code888.cli.format,
   code888.server.discover,
   code888.server.udsrpc,
@@ -654,6 +660,121 @@ end;
   pre-rollback 点；EK_CHECKPOINT_ROLLED_BACK 追加 + Load 折叠，不重写
   events.jsonl）。生产 CLI 无 checkpoint host → 只回滚轨迹，FS/git 标记
   false（诚实不装；host 接线归 runtime 装配面）。 }
+function CliSessionUndo(const ARest: array of string;
+  const Fmt: string): Integer;
+var
+  SessId, Arg, Err: string;
+  I: Integer;
+  HasYes, HasLast, Force: Boolean;
+  Sess: TSession;
+  Out: TUndoOutcome;
+  B: IJsonBuilder;
+begin
+  SessId := '';
+  HasYes := False;
+  HasLast := False;
+  Force := False;
+  I := 0;
+  while I <= High(ARest) do
+  begin
+    Arg := ARest[I];
+    if (Arg = '--session') or (Arg = '-s') then
+    begin
+      if I >= High(ARest) then
+      begin
+        WriteLn(StdErr, 'error: session undo: --session requires a value');
+        Exit(1);
+      end;
+      Inc(I);
+      if SessId <> '' then
+      begin
+        WriteLn(StdErr, 'error: session undo: duplicate --session');
+        Exit(1);
+      end;
+      SessId := ARest[I];
+      if SessId = '' then
+      begin
+        WriteLn(StdErr, 'error: session undo: --session must not be empty');
+        Exit(1);
+      end;
+    end
+    else if Arg = '--yes' then
+      HasYes := True
+    else if Arg = '--last' then
+      HasLast := True
+    else if Arg = '--force' then
+      Force := True
+    else
+    begin
+      WriteLn(StdErr, 'error: session undo: unknown option: ', Arg);
+      Exit(1);
+    end;
+    Inc(I);
+  end;
+  if SessId = '' then
+  begin
+    WriteLn(StdErr, 'error: session undo requires --session <id>');
+    Exit(1);
+  end;
+
+  try
+    Sess := LoadSessionByIdInWorkspace(Code888Home, EncodeWorkspaceKey(GetCwd),
+      SessId);
+  except
+    on E: ESessionNotFound do
+    begin
+      WriteLn(StdErr, 'error: session undo: session not found: ', SessId);
+      Exit(1);
+    end;
+    on E: ESessionError do
+    begin
+      WriteLn(StdErr, 'error: session undo: session unreadable: ', SessId);
+      Exit(2);
+    end;
+  end;
+  try
+    if Sess.Root = '' then
+    begin
+      WriteLn(StdErr, 'error: session undo: session has no root');
+      Exit(1);
+    end;
+    if not UndoLastTurnFiles(Sess, Sess.Root, Force, HasYes, Out, Err) then
+    begin
+      WriteLn(StdErr, 'error: session undo: ', Err);
+      if Pos('no file changes', Err) > 0 then
+        Exit(1)
+      else
+        Exit(2);
+    end;
+    if Fmt = 'json' then
+    begin
+      B := JsonBuilder(192);
+      B.BeginObject;
+      B.Key('session'); B.Str(Sess.Id);
+      B.Key('last'); B.Bool(True);
+      B.Key('applied'); B.Bool(HasYes);
+      B.Key('files'); B.Int(Out.Files);
+      B.Key('removed'); B.Int(Out.Removed);
+      B.Key('restored'); B.Int(Out.Restored);
+      B.Key('skipped'); B.Int(Out.Skipped);
+      B.EndObject;
+      WriteLn(B.ToString);
+    end
+    else
+      WriteLn('undo ', Sess.Id, ' last turn: files=', Out.Files,
+        ' removed=', Out.Removed, ' restored=', Out.Restored,
+        ' skipped=', Out.Skipped, ' applied=', BoolToStr(HasYes, '1', '0'));
+    if not HasYes then
+    begin
+      WriteLn(StdErr, 'refusing to write without --yes');
+      Exit(1);
+    end;
+    Exit(0);
+  finally
+    Sess.Free;
+  end;
+end;
+
 function CliSessionRewind(const ARest: array of string;
   const Fmt: string): Integer;
 var

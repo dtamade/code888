@@ -290,6 +290,9 @@ begin
   WriteLn('  session list     List sessions under the current workspace');
   WriteLn('  session state --session <id>  Show one session snapshot (RPC-first when daemon up)');
   WriteLn('  session rewind --session <id> --to <n>  Drop trailing user turns (keep first n; --format plain|json)');
+  WriteLn('  session undo --session <id> [--last] [--force] [--yes]');
+  WriteLn('                   Revert file changes made by the latest user turn only');
+  WriteLn('                   (create→remove, update/delete→restore old text; plan without --yes)');
   WriteLn('  session recover --session <id> [--retry <turn> | --abandon <turn>]');
   WriteLn('                   Inspect/retry/abandon turns left unfinished by a killed process');
   WriteLn('                   (--retry drops the partial tail and reruns the stored prompt; plain|json)');
@@ -370,7 +373,7 @@ begin
   WriteLn('  --session-id <-s> <id>     Load existing or create id under workspace-key');
   WriteLn('  --output-last-message      Compatibility flag for analyze (plain is already last-message)');
   WriteLn('  --stdio / --uds <path>     Server transport (server lsp / daemon; mutually exclusive with TCP)');
-  WriteLn('  --format plain|json|jsonl  Output format (analyze: all three; doctor/session list/session rewind/session recover/session replay/session verify/mcp/workflow/init/login/logout/auth: plain|json; worktree: plain only)');
+  WriteLn('  --format plain|json|jsonl  Output format (analyze: all three; doctor/session list/session rewind/session undo/session recover/session replay/session verify/mcp/workflow/init/login/logout/auth: plain|json; worktree: plain only)');
   WriteLn('  --allow/--deny <class>     Permission class override (read|write|exec|net|meta|pure)');
   WriteLn('  --profile <p>              Explicit exec identity (read-only|workspace|full-access; analyze/init/');
   WriteLn('                             permission explain; mismatch with session record -> reject)');

@@ -1237,6 +1237,17 @@ begin
         Rest[I - 2] := Positional[I];
       Exit;
     end;
+    if (PCount >= 2) and (Positional[1] = 'undo') then
+    begin
+      { R189：session undo --session <id> [--last] [--force] [--yes]
+        只回最后一个 turn 的文件改动；不带 --yes 只出计划。 }
+      Cmd := ccSessionUndo;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
     if (PCount >= 2) and (Positional[1] = 'gc') then
     begin
       { P02：session gc [--dry-run] [--older-than D] [--max-size S] [--yes]。 }
