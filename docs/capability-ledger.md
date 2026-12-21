@@ -1315,6 +1315,32 @@ Allowed+NeedConfirm；与 codex/opencode/grok 对齐。门
 模型配置」。空机器既无本地模型也无别家配置时，仍只有 opencode 有内置免费档；
 zero-config 维度保持 local-only parity（R184）。
 
+### 3.2.27 领先：跨 agent MCP 配置导入（R187）
+
+R185 只导入模型端点；MCP server 仍需手工抄。R187 让同一条
+`code888 init --import opencode` 把 opencode 的 **local/stdio** MCP server
+一并写进 `mcp.servers`（command/args/env），remote/disabled/invalid 计数跳过。
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | `mcp: 1 imported; 1 remote skipped; 1 disabled; 1 invalid`；config 0600；`mcp status` 列出导入项 |
+| opencode | FAIL | `mcp` 只有 list/add/auth/logout，无从别家 config 导入 |
+| codex | FAIL | 无 `--import`、无 mcp import |
+| grok-build | FAIL | 无 `--import`、无 mcp import |
+| dsh | FAIL | 无 `--import`、无 mcp import |
+
+实现：`code888.cli.opencode.DiscoverOpencodeMcp` 只做结构发现；initops 用
+`McpParseServers` 逐条校验（bad name 计入 invalid），合并成一个 JSON 数组后
+写入 config；remote 需要 code888 尚未实现的 HTTP transport，明确计数不静默丢。
+env 只写 0600 config，不打印。
+
+**与 R185 分开计分**：R185 是模型端点（provider/model/key），R187 是工具面
+（MCP server 目录）；两者产物、失败模式、门都不同。
+
+门：`make check-opencode-mcp-import-capability` PASS；
+`test-init` `R187 opencode mcp mapping` 8/0；`/bin/true` rc=2。
+**第 10 项能力领先（w2）**。
+
 ### 3.3 为什么这个目标是错的
 
 原定目标「让 code888 超越 opencode/codex/grok-build/dsh」**无法达成**，
@@ -1408,11 +1434,12 @@ make check-first-run-baseline --autostart
 
 ## 6. 统一记分卡（R164）
 
-派生完成判据见 [`capability-scorecard.md`](capability-scorecard.md)：30 维、权重 1–3。
-当前 **score 0.516，NOT DONE**：无 lag；仍有 4 个 w3 parity（大仓检索、真实
-ENOSPC、local-only zero-config、压缩保持）与 5 个 partial（配置损坏、daemon
-传输、session store、--local-sources、--autostart），且 lead 权重 28 不大于
-parity+partial 35。`make scorecard` 打印；`make scorecard-done` 当前 rc=1。
+派生完成判据见 [`capability-scorecard.md`](capability-scorecard.md)：31 维、权重 1–3。
+当前 **score 0.577，NOT DONE**：无 lag；w3 仍有 3 个 parity（大仓检索、
+local-only zero-config、压缩保持），5 个 partial（配置损坏、daemon 传输、
+session store、--local-sources、--autostart）。规则 4 已满足
+（**lead 33 > parity+partial 32**），但规则 2（w2 partial 未清）与规则 3
+（w3 未全 lead）仍红。`make scorecard` 打印；`make scorecard-done` 当前 rc=1。
 只有记分卡四条规则全部满足才可判 done。
 
 ## 7. 更新规则

@@ -35,6 +35,7 @@
 | 配置数值越界 fail-closed | 2 | lead | R169 |
 | provider 自动 fallback | 2 | lead | R177 |
 | 跨 agent 配置发现/导入 | 2 | lead | R185 |
+| 跨 agent MCP 配置导入 | 2 | lead | R187 |
 | daemon 传输/鉴权 | 2 | partial | R160/R171/R173 |
 | 会话 store 可观测性 | 1 | partial | R163/R181 |
 | 零配置可用（本地 magpie 基准） | 3 | parity | R179/R180/R184（用户裁决：本地可用即算） |
@@ -48,6 +49,9 @@
 
 - 能力领先新增**跨 agent 配置发现/导入**（R185：无 code888 config/key 时发现
   opencode 的端点，提示并一键导入；opencode/codex/grok/dsh 均不做发现/导入）；
+- 能力领先新增**跨 agent MCP 配置导入**（R187：同一命令把 opencode 的 local
+  MCP server（command/args/env）导入 `mcp.servers`；remote/disabled/invalid
+  计数跳过；四家均无从别家导入 MCP 的入口）；
 - **8 项**全四家能力领先 + 启动/同输入/本机模型速度领先；
 - **zero-config 按用户裁决取“本地 magpie 可用”口径**：有本地 magpie/Ollama
   时零配置可用（2/5 与 opencode 并列）；空机器无本地模型时仍只有 opencode

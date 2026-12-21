@@ -144,6 +144,59 @@ begin
   end;
 end;
 
+{ R187：opencode mcp 映射——local 导入，remote/disabled/invalid 计数跳过。 }
+procedure TestR187OpencodeMcp;
+var
+  Root, CfgDir, P, OldXdg, Err, J: string;
+  Servers: TOpencodeMcpArray;
+  Stats: TOpencodeMcpStats;
+begin
+  Root := PathJoinN([GetTempDir, 'code888-r187-opencode-mcp']);
+  RemoveAll(Root);
+  CfgDir := PathJoinN([Root, 'cfg']);
+  MkdirAll(PathJoinN([CfgDir, 'opencode']), PermDirDefault);
+  P := PathJoinN([CfgDir, 'opencode', 'opencode.json']);
+  OldXdg := GetEnv('XDG_CONFIG_HOME');
+  SetEnv('XDG_CONFIG_HOME', CfgDir);
+  try
+    WriteFileText(P,
+      '{"model":"magpie/raccoon/sn-deepseek-v4-1-flash-1017",' +
+      '"provider":{"magpie":{"options":' +
+      '{"baseURL":"http://127.0.0.1:3425/v1"}}},' +
+      '"mcp":{' +
+      '"local_ok":{"type":"local","command":["/bin/sh","-c","exit 0"],' +
+      '"environment":{"FOO":"bar"},"enabled":true},' +
+      '"remote_skip":{"type":"remote","url":"https://x.invalid/mcp"},' +
+      '"disabled_skip":{"type":"local","command":["/bin/true"],' +
+      '"enabled":false},' +
+      '"bad__name":{"type":"local","command":["/bin/true"]}}}');
+    CheckTrue(DiscoverOpencodeMcp(Servers, Stats, Err),
+      'mcp discover ok: ' + Err);
+    { 结构发现不校验 name；bad__name 在 init 导入时由 McpParseServers 拒。 }
+    CheckEqual(Int64(2), Int64(Length(Servers)), 'two local candidates');
+    CheckEqual(Int64(2), Int64(Stats.Local), 'local count');
+    CheckEqual(Int64(1), Int64(Stats.Remote), 'remote count');
+    CheckEqual(Int64(1), Int64(Stats.Disabled), 'disabled count');
+    CheckEqual(Int64(0), Int64(Stats.Invalid), 'structure invalid count');
+    CheckEqual('local_ok', Servers[0].Name, 'name');
+    CheckEqual('/bin/sh', Servers[0].Command, 'command');
+    CheckEqual(Int64(2), Int64(Length(Servers[0].Args)), 'args');
+    CheckEqual('-c', Servers[0].Args[0], 'arg 0');
+    CheckEqual('exit 0', Servers[0].Args[1], 'arg 1');
+    CheckEqual(Int64(1), Int64(Length(Servers[0].Env)), 'env count');
+    CheckEqual('FOO=bar', Servers[0].Env[0], 'env pair');
+    J := OpencodeMcpServerJson(Servers[0]);
+    CheckTrue(Pos('"transport":"stdio"', J) > 0, 'stdio transport');
+    CheckTrue(Pos('"FOO":"bar"', J) > 0, 'env object');
+  finally
+    if OldXdg = '' then
+      UnsetEnv('XDG_CONFIG_HOME')
+    else
+      SetEnv('XDG_CONFIG_HOME', OldXdg);
+    RemoveAll(Root);
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888.cli.init');
   T.Test('existing config guard', @TestExistingGuard);
@@ -153,6 +206,7 @@ begin
   T.Test('profile matrix', @TestProfileMatrix);
   T.Test('provider aliases', @TestProviderAliases);
   T.Test('R185 opencode discovery single source', @TestR185OpencodeDiscovery);
+  T.Test('R187 opencode mcp mapping', @TestR187OpencodeMcp);
   if not T.Run then
     Halt(1);
 end.

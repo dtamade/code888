@@ -4825,3 +4825,39 @@ OpenAI 兼容端点时，产品应当**发现它、提示导入、一条命令�
 - scorecard：`写失败诊断` parity → **lead**（w3）；score **0.516 → 0.563**。
   仍 NOT DONE：w3 还有大仓检索/zero-config/压缩保持 parity，且
   lead 31 <= parity+partial 32。
+
+---
+
+## 2026-12-22 R187 — 跨 agent MCP 配置导入（第 10 项能力领先）
+
+### 缺口
+
+R185 只搬模型端点；用户在 opencode 里配好的 local MCP server（command/args/
+env）仍要手工抄到 `mcp.servers`。这不是「模型能不能用」，而是工具面迁移。
+
+### 实现
+
+- `code888.cli.opencode.DiscoverOpencodeMcp`：只读 opencode `mcp` 对象，取
+  `type=local` 的 command 数组（首项 command、余项 args）与
+  `environment`/`env` 字符串对象；remote/disabled/结构非法分别计数。
+- `init --import opencode`：逐条经 `McpParseServers` 校验（name 非法计入
+  invalid），合并写 `mcp.servers`；remote 明确 `remote skipped`，不静默丢。
+- 输出 `mcp: N imported; N remote skipped; N disabled; N invalid`；
+  config 0600；env 值不打印。
+
+### 五方实测（`probes/opencode_mcp_import_capability.py`）
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | `1 imported; 1 remote skipped; 1 disabled; 1 invalid`；`mcp status` 列出 `local_ok`；config 0600 |
+| opencode | FAIL | `mcp` 只有 list/add/auth/logout，无从别家 config 导入 |
+| codex | FAIL | 无 `--import` / mcp import |
+| grok-build | FAIL | 无 |
+| dsh | FAIL | 无 |
+
+**第 10 项能力领先（w2）**：与 R185（模型端点）分开计分——产物、失败模式、
+门都不同。门 `check-opencode-mcp-import-capability` PASS；`/bin/true` rc=2；
+`test-init` 8/0（新增 `R187 opencode mcp mapping`）。
+
+score **0.563 → 0.577**；规则 4 首次满足（lead 33 > parity+partial 32），
+但规则 2（4 个 w2 partial）与规则 3（3 个 w3 parity）仍红，NOT DONE。

@@ -21601,3 +21601,11 @@
 - 四家写入路径均直接写（源码证据）→ w3 parity 升 lead。
 - 门 PASS；`/bin/true` rc2；test-tools 427/0、phase1 255/0。
 - score 0.516 → 0.563；仍 NOT DONE（lead 31 <= parity+partial 32）。
+
+## R187 — 跨 agent MCP 配置导入（2026-12-22）
+
+- `init --import opencode` 同时导入 local MCP（command/args/env），remote/
+  disabled/invalid 计数跳过；config 0600。
+- 五方：code888 PASS；四家无跨 agent MCP 导入入口。
+- 门 PASS；`/bin/true` rc2；test-init 8/0。
+- score 0.563 → 0.577；lead 33 > parity+partial 32（规则 4 绿），仍 NOT DONE。

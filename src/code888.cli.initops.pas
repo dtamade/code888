@@ -85,7 +85,8 @@ uses
   code888.cli.authops,
   code888.cli.base,
   code888.cli.opencode,
-  code888.cli.support;
+  code888.cli.support,
+  code888.tools.mcp.config;
 
 const
   kInitProviders: array[0..4] of string =
@@ -173,6 +174,11 @@ function CliImportOpenCode(const AOpts: TInitOptions; const AFmt: string): Integ
 var
   PathCfg, TmpCfg, Text, Profile, Err, StatusDetail: string;
   Ep: TOpencodeEndpoint;
+  McpServers: TOpencodeMcpArray;
+  McpStats: TOpencodeMcpStats;
+  McpJson, OneJson, McpErr, McpText: string;
+  Defs: TMcpConfigDefArray;
+  I, McpImported: Integer;
   Sec: TSecrets;
   Status: TAuthStatus;
 begin
@@ -217,12 +223,36 @@ begin
       Sec.Free;
     end;
   end;
+  { R187：同一份 opencode 配置里的 local MCP server 一并导入；remote 需要
+    code888 尚未实现的 HTTP transport，跳过并计数，不静默丢。 }
+  McpJson := '';
+  McpImported := 0;
+  if DiscoverOpencodeMcp(McpServers, McpStats, McpErr) then
+    for I := 0 to High(McpServers) do
+    begin
+      OneJson := OpencodeMcpServerJson(McpServers[I]);
+      Defs := nil;
+      if McpParseServers('[' + OneJson + ']', Defs, McpErr) then
+      begin
+        McpText := '[' + OneJson + ']';
+        if McpJson = '' then
+          McpJson := McpText
+        else
+          McpJson := Copy(McpJson, 1, Length(McpJson) - 1) + ',' +
+            Copy(McpText, 2, High(Integer));
+        Inc(McpImported);
+      end
+      else
+        Inc(McpStats.Invalid);
+    end;
   MkdirAll(Code888Home, TFilePermission($1C0));
   Text := 'schema_version = 1' + #10 +
     'provider.name = "openai_compat"' + #10 +
     'provider.base_url = "' + TomlQuote(Ep.BaseURL) + '"' + #10 +
     'provider.model = "' + TomlQuote(Ep.ModelId) + '"' + #10 +
     'permission.profile = "' + TomlQuote(Profile) + '"' + #10;
+  if McpJson <> '' then
+    Text := Text + 'mcp.servers = "' + TomlQuote(McpJson) + '"' + #10;
   TmpCfg := PathCfg + '.import.tmp';
   try
     WriteAtomic(TmpCfg, StringToBytes(Text), TFilePermission($180));
@@ -250,7 +280,7 @@ begin
     WriteLn('{"schema_version":1,"status":"imported","config":"', PathCfg,
       '","provider":"openai_compat","model":"', Ep.ModelId,
       '","base_url":"', CliSafeEndpoint(Ep.BaseURL), '","key_imported":',
-      BoolText(Ep.ApiKey <> ''), '}')
+      BoolText(Ep.ApiKey <> ''), ',"mcp_imported":', IntToStr(McpImported), '}')
   else
   begin
     WriteLn('imported opencode: ', Ep.Provider, '/', Ep.ModelId);
@@ -261,6 +291,10 @@ begin
       WriteLn('  key: none found; set CODE888_OPENAI_API_KEY or run login');
     if StatusDetail <> '' then
       WriteLn(StdErr, 'warning: ', StatusDetail);
+    if McpStats.Total > 0 then
+      WriteLn('  mcp: ', McpImported, ' imported; ', McpStats.Remote,
+        ' remote skipped; ', McpStats.Disabled, ' disabled; ',
+        McpStats.Invalid, ' invalid');
     WriteLn('next: code888 analyze "hello"');
   end;
   Result := 0;
