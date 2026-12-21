@@ -1409,6 +1409,9 @@ check-config-duplicate-key-capability: code888
 check-local-magpie-capability: code888
 	python3 probes/local_magpie_capability.py --bin $(BIN_DIR)/code888 --assert
 
+check-zero-config-local-capability: code888
+	python3 probes/zero_config_local_capability.py --bin $(BIN_DIR)/code888 --assert
+
 check-session-export-redaction-capability: code888
 	python3 probes/session_export_redaction_capability.py --bin $(BIN_DIR)/code888 --assert
 

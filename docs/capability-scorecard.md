@@ -39,7 +39,7 @@
 | 最后 turn 文件回滚 | 3 | lead | R189（grok 仅会话级） |
 | daemon 传输/鉴权 | 2 | partial | R160/R171/R173 |
 | 会话 store 可观测性 | 1 | partial | R163/R181 |
-| 零配置可用（本地 magpie 基准） | 3 | parity | R179/R180/R184/R190（code888+opencode+dsh；离线 code888+dsh） |
+| 零配置本地模型发现（离线/无 config） | 3 | lead | R179/R180/R184/R190/R191（离线 + 屏蔽 dsh 机器级 profile 后 1/4） |
 | --local-sources 零配置 | 2 | partial | R123/R179/R180 |
 | --autostart 默认 | 2 | partial | R125 |
 | 长会话压缩保持 | 3 | parity | R166/R188（五方均召回；工具输出事实 code888/opencode 均保留） |
@@ -57,9 +57,11 @@
   最后一个 user turn 的 `file_changes`，前序 turn 的文件改动保留；opencode/
   codex/dsh 无回滚，grok 只有会话级 `--restore-code`）；
 - **8 项**全四家能力领先 + 启动/同输入/本机模型速度领先；
-- **zero-config 按用户裁决取“本地 magpie 可用”口径**：有本地 magpie/Ollama
-  时零配置可用（2/5 与 opencode 并列）；空机器无本地模型时仍只有 opencode
-  有免费档，这一局限如实保留，不再作为 lag 阻塞；
+- **zero-config 本地发现升 lead（R191）**：离线 + 全新 HOME + 无 agent config，
+  code888 自动发现 magpie 并回复；opencode 依赖托管免费档（离线失败）、
+  dsh 屏蔽机器级 profile 后 `MISSING_CREDENTIAL`、codex/grok 无本地发现。
+  有网时 opencode 的 big-pickle 仍可用，因此这是 **local-only** 领先，不是
+  「在线免费档」领先；
 - **写失败保护** 已从 parity 升为 lead（R186）；**压缩保持 / 大仓检索** 仍是
   权重 3 并列；**跨工作区 resume** 是
   2/5 部分（code888+dsh 拒绝，codex/opencode/grok 混写）；

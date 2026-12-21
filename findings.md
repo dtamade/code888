@@ -4959,3 +4959,41 @@ grok 源码 `RestoreDegree::Full/HeadOnly` 证实恢复深度是会话快照；�
 **结论：zero-config 仍是 parity（在线 3/5、离线 2/5），不升 lead。**
 opencode 的托管免费档 + dsh 的机器级 magpie profile 都构成零配置可用；
 code888 的本地发现不是独有。score 保持 **0.596 / NOT DONE**。
+
+---
+
+## 2026-12-22 R191 — local-only zero-config 升 lead（1/4）
+
+### 为什么 R190 是 parity、R191 是 lead
+
+R190 的空 HOME 测试里：
+- opencode 走**托管** big-pickle（有网可用）；
+- dsh 读的是**机器级** `~/.dsh/profiles/headless`（已固定 magpie 3425），
+  `DSH_HOME` 被 shim 覆盖，根本没隔离。
+
+这两者都不是「全新机器 + 无 agent config」的本地发现。R191 把条件收紧到
+用户 R184 选定的 local-only 口径：离线 + 全新 HOME + 无任何 agent 配置。
+
+### 本门做法
+
+- `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY=http://127.0.0.1:9`，`NO_PROXY=127.0.0.1`；
+- dsh 的 `~/.dsh` 在 `unshare -Ur -m` 私有 mount namespace 里 bind 到空目录
+  （模拟新机器；不碰真实目录）；
+- 每方独立 HOME/XDG/CODE888_HOME/DSH_HOME。
+
+### 五方
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | 自动发现 magpie 3425，`OK`，`nothing leaves this machine` |
+| opencode | FAIL | `retrying ... ECONNREFUSED` → 60s 超时 |
+| codex | FAIL | rc124 超时 |
+| grok-build | FAIL | rc1 |
+| dsh | FAIL | rc1 `MISSING_CREDENTIAL`（profile 已屏蔽） |
+
+**1/4：local-only zero-config 领先**。门
+`check-zero-config-local-capability` PASS；`/bin/true` rc=2。
+
+边界必须写明：有网时 opencode 的 big-pickle 仍能零配置；本门领先的是
+「离线/本地模型发现」，不是「在线免费档」。score **0.596 → 0.640**；
+规则 3 只剩大仓检索、压缩保持两个 w3 parity。

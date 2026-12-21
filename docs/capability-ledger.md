@@ -64,9 +64,25 @@ opencode 有内置免费档，5.4s 出结果。
 | codex | FAIL | FAIL |
 | grok | FAIL | FAIL |
 
-**仍不是领先**：在线 3/5、离线 2/5（code888 + dsh）。dsh 的 magpie 是机器级
-profile，不是 code888 独有；opencode 的 big-pickle 是托管免费档。zero-config
-保持 **local-only parity**，不因 R190 升 lead。
+**R190 当时结论**：在线 3/5、离线 2/5（code888 + dsh），看似 parity——但 dsh
+的 magpie 是**机器级 profile**（`~/.dsh/profiles/headless` 固定 3425），不是
+全新机器上的零配置；DSH_HOME 被 shim 覆盖，没被隔离。
+
+**R191 严格复测（升 lead）**：离线（HTTP(S)_PROXY 指向死端口、127.0.0.1 放行）
++ 全新 HOME + 无任何 agent config；dsh 的 `~/.dsh` 用 `unshare -Ur -m` +
+bind 空目录屏蔽（模拟全新机器）。
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | 自动发现 magpie 3425，`OK`，`nothing leaves this machine` |
+| opencode | FAIL | `retrying ... ECONNREFUSED` → 60s 超时；无本地端口发现 |
+| codex | FAIL | rc124 超时；无本地发现 |
+| grok-build | FAIL | rc1；无本地发现 |
+| dsh | FAIL | rc1 `MISSING_CREDENTIAL`；屏蔽机器级 profile 后无本地发现 |
+
+**1/4：local-only zero-config 领先**。门 `check-zero-config-local-capability`
+PASS；`/bin/true` rc=2。边界：有网时 opencode 的 big-pickle 仍可零配置；
+这是「离线/本地模型发现」的领先，不是「在线免费档」的领先。
 
 免费档在远端（R99 实测 4 个外网连接）、额度会耗尽（R85 实测），且四种
 「用户已有来源」情境都已覆盖（R90）。裁决文档：`zero-config-decision.md`。
@@ -1484,10 +1500,10 @@ make check-first-run-baseline --autostart
 ## 6. 统一记分卡（R164）
 
 派生完成判据见 [`capability-scorecard.md`](capability-scorecard.md)：32 维、权重 1–3。
-当前 **score 0.596，NOT DONE**：无 lag；w3 仍有 3 个 parity（大仓检索、
-local-only zero-config、压缩保持），5 个 partial（配置损坏、daemon 传输、
-session store、--local-sources、--autostart）。规则 4 已满足
-（**lead 36 > parity+partial 32**），但规则 2（w2 partial 未清）与规则 3
+当前 **score 0.640，NOT DONE**：无 lag；w3 仍有 2 个 parity（大仓检索、
+压缩保持），5 个 partial（配置损坏、daemon 传输、session store、
+--local-sources、--autostart）。规则 4 已满足
+（**lead 39 > parity+partial 29**），但规则 2（w2 partial 未清）与规则 3
 （w3 未全 lead）仍红。`make scorecard` 打印；`make scorecard-done` 当前 rc=1。
 只有记分卡四条规则全部满足才可判 done。
 

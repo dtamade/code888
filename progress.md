@@ -21631,3 +21631,10 @@
 - 外网代理死端口：code888（本地 magpie）与 dsh（机器级 profile 固定 3425）
   PASS；opencode/codex/grok FAIL（2/5）。
 - 仍 parity，不升 lead；score 仍 0.596。
+
+## R191 — local-only zero-config 升 lead（2026-12-22）
+
+- 离线 + 全新 HOME + 无 agent config；dsh 机器级 profile 用 mount ns 屏蔽。
+- code888 自动发现 magpie；opencode/codex/grok/dsh 全失败 → 1/4。
+- 门 PASS；/bin/true rc2；score 0.596 → 0.640。
+- 规则 3 只剩大仓检索、压缩保持两个 w3 parity。

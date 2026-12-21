@@ -18,8 +18,9 @@
 | **节奏** | **0.1.0 已完成（RELEASED）**：`v0.1.0` annotated tag 指向 `40af81d7`，`FULL=1 make release-check` 在该 HEAD 上 RC=0/PASS。完成判据单源 = [`docs/plans/RELEASE-0.1.0.md`](./RELEASE-0.1.0.md)。**主线不再以「修门/打磨」为节奏**；tag 之后的提交默认归 0.2，按 §3 后继项立项或由新目标驱动。历史每刀流水线保持不变。 |
 | **模块主干** | M1–M13 DONE；M14 codelink 适配轨仍受外部 hub 窗口约束；**0.3.0 R03/R04 走自持远程（LAN/tailnet/SSH + TLS/配对 + PWA），hub 不再是唯一路径**。见 §1.3 / §4 与 [`docs/remediation.md`](../remediation.md) 顶部 0.3.0 Plan。 |
 | **编辑器整改弧** | **已合入 main**（R986 起短命分支每刀即合）：63 张整改卡 **61 DONE / 0 BLOCKED / 1 WIP / 1 TODO**；T5.1–T5.3、T6 LSP 全弧、T7.1–T7.4、T8.1–T8.7、T3.6/T3.7/T3.8 已收口。**唯一可读站位表 = [`docs/tui/STATUS.md`](../tui/STATUS.md)**；执行计划单源 = [`docs/tui/remediation.md`](../tui/remediation.md)；逐文件审计 = [`docs/tui/AUDIT-PROGRESS.md`](../tui/AUDIT-PROGRESS.md)。T3.2 已过 L0–L7；查找栏控制器 + 补全弹层绘制/几何下沉后 `session.editor` 冻结 **6521L/257M**（T7.1 基线 6878/257；L6 -222、L7 -135），剩余 completion 候选状态/paint/问题面板等状态簇，后续继续只许减；T7.4 语义 diff/三方冲突/多 agent 队列已收口。 |
-| **当前轮** | **R190 / zero-config 空 HOME 复测（2026-12-22）**：在线 code888/opencode/dsh 均 PASS；外网代理指向死端口时 code888（本地 magpie）与 dsh（机器级 headless profile 固定 3425）仍 PASS，opencode/codex/grok FAIL。**3/5 在线、2/5 离线，仍是 parity**；dsh 的本地配置不是 code888 独有，不升 lead。score 仍 **0.596 / NOT DONE**。 |
-| **上轮** | **R189 / 最后 turn 文件回滚（2026-12-22）**：`session undo --last --yes`；四家无 last-turn 回滚（grok 仅会话级）→ w3 领先；score 0.577→0.596。 |
+| **当前轮** | **R191 / local-only zero-config 升 lead（2026-12-22）**：离线 + 全新 HOME + 无 agent config；dsh 机器级 `~/.dsh` 用 mount namespace 屏蔽。code888 自动发现 magpie 并回复；opencode 离线超时、dsh `MISSING_CREDENTIAL`、codex/grok 失败 → **1/4**。门 `check-zero-config-local-capability` PASS；`/bin/true` rc2；score **0.596→0.640**。规则 3 只剩大仓检索/压缩保持两个 w3 parity。 |
+| **上轮** | **R190 / zero-config 空 HOME 复测（2026-12-22）**：在线 3/5、离线 2/5；dsh 机器级 profile 未隔离 → 仍 parity；score 0.596。 |
+| **更早** | **R189 / 最后 turn 文件回滚（2026-12-22）**：`session undo --last --yes`；四家无 last-turn 回滚（grok 仅会话级）→ w3 领先；score 0.577→0.596。 |
 | **更早** | **R188 / 压缩保留工具输出事实（2026-12-22）**：旧实现丢 ReadFile 事实（0/10）；逐字事实块 + 剪枝中性占位；opencode 也是 10/10、100/100 → 对齐非领先；score 仍 0.577。 |
 | **更早** | **R187 / 跨 agent MCP 配置导入（2026-12-22）**：local MCP 导入；四家无入口 → 第 10 项领先（w2）；lead 33 > parity+partial 32，score 0.577。 |
 | **更早** | **R186 / 写失败保护：真实 ENOSPC 下不改旧文件（2026-12-22）**：写前空间门 + temp/rename；四家直接写 → w3 parity 升 lead；score 0.516→0.563。 |
