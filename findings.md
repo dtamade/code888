@@ -4353,3 +4353,30 @@ dsh 不可判。code888 是唯一在 provider key_file 与 daemon token 两处�
 - `make check-credential-permission-capability` PASS
   （0644 → exit 3；0600 → rc0）。
 - `--bin /bin/true` → **rc=2**。
+
+---
+
+## 2026-12-21 R172 — 损坏派生缓存：dsh 补测为自愈，修正为 4/4 并列
+
+### R154 的错误
+
+R154 把 dsh 记为 N/A，理由是 `session.v4.jsonl.zstd` 就是源。但 dsh 还有
+独立的派生投影缓存 `storages/session_projcache/sessions/<id>.json`；
+R172 破坏该文件后：headless resume **rc0**，缓存被重写成合法 JSON
+（`{"version":7,...}`），源会话仍可读——**自愈**，不是 N/A。
+
+### 五方修正后
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | PASS（自愈） | `events.idx` 损坏 → state rc0；verify `index stale ... rebuilt or ignored` + `ok=TRUE` |
+| **dsh** | PASS（自愈） | `session_projcache` 损坏 → resume rc0，缓存重写为合法 JSON |
+| grok-build | PASS（降级） | `session_search.sqlite` 损坏 → search rc0（0 结果 + warning），export 源可读 |
+| codex | PASS（contained） | `thread_history_1.sqlite` 损坏 → resume rc1 `file is not a database`，rollout 源在 |
+| opencode | N/A | session DB 就是源，无独立派生索引 |
+
+**4/4 可比产品都 contained/自愈，opencode N/A → 并列，不是领先**。
+R154 的“部分/并列”修正为 **parity**；能力计数仍 7。
+
+门：`make check-corrupt-cache-capability` PASS（code888 自愈；dsh 自愈；
+grok/codex contained；opencode N/A）；`--bin /bin/true` → **rc=1**。

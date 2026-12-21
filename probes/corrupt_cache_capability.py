@@ -16,10 +16,13 @@
   `file is not a database`（具名），rollout 源仍在（**contained，不自愈**）。
 - opencode：session DB 就是源，没有独立派生索引——损坏它测的是源损坏
   （已属 R147 完整性维），本门记 **N/A**。
-- dsh：`session.v4.jsonl.zstd` 就是源，没有独立派生索引——**N/A**。
+- dsh：`session.v4.jsonl.zstd` 是源，但 `storages/session_projcache/sessions/
+  <id>.json` 是独立派生投影缓存（R172 补测）；损坏后 headless rc0，缓存被
+  重写成合法 JSON（**自愈**）。
 
-本门断言 code888 自愈；其余打印结果。**不是对四家的领先**：2 家 N/A，
-grok/codex 只是 contained，且不自愈。账本记部分/并列。
+本门断言 code888 自愈；其余打印结果。R154 当时把 dsh 记为 N/A 是错的，
+R172 更正后 4/4 可比产品都 contained/自愈，opencode 仍 N/A——**并列，不是
+领先**，账本从 partial 修正为 parity。
 
 负向：
   python3 probes/corrupt_cache_capability.py --bin /bin/true --assert
@@ -45,6 +48,9 @@ OPENCODE = "/home/dtamade/.opencode/bin/opencode"
 CODEX = "/home/dtamade/.local/node24/bin/codex"
 GROK = "/home/dtamade/.grok/bin/grok"
 DSH = "/home/dtamade/.local/bin/dsh"
+DSH_NODE = "/usr/lib/DSH Tauri/runtime/linux-x64/DSH Tauri"
+DSH_BIN = ("/home/dtamade/.local/share/dsh-tauri/dependencies/dsh/"
+           "core.asar/node_modules/@deepseek-ai/dsh/lib/bin.js")
 CODEX_CONFIG = """model_provider = "magpie"
 model = "auto/deepseek-v4.1-flash"
 openai_base_url = "http://127.0.0.1:3425/backend-api/codex"
@@ -158,6 +164,43 @@ def codex(binary, tmp):
     return ok, f"resume rc={rc1}; named db error + source intact={ok}"
 
 
+def dsh(tmp):
+    home = os.path.join(tmp, "dsh", "home")
+    ws = os.path.join(tmp, "dsh", "ws")
+    os.makedirs(os.path.join(home, ".dsh", "profiles"), exist_ok=True)
+    os.makedirs(ws, exist_ok=True)
+    shutil.copy(os.path.expanduser("~/.dsh/settings.yaml"),
+                os.path.join(home, ".dsh", "settings.yaml"))
+    shutil.copytree(os.path.expanduser("~/.dsh/profiles/headless"),
+                    os.path.join(home, ".dsh", "profiles", "headless"),
+                    dirs_exist_ok=True)
+    env = clean_env()
+    env.update({"HOME": home, "DSH_HOME": os.path.join(home, ".dsh"),
+                "MAGPIE_GATEWAY_KEY": "magpie",
+                "ELECTRON_RUN_AS_NODE": "1"})
+    cmd_prefix = [DSH_NODE, DSH_BIN, "--profile", "headless", "--json"]
+    rc, out = run(cmd_prefix + ["SEED_TOKEN reply OK"], env, ws, 180)
+    m = re.search(r'"sessionId":"([^"]+)"', out)
+    if rc != 0 or not m:
+        return False, f"seed rc={rc}"
+    sid = m.group(1)
+    cache = os.path.join(home, ".dsh", "storages", "session_projcache",
+                         "sessions", sid + ".json")
+    if not os.path.exists(cache):
+        return False, "projection cache missing"
+    with open(cache, "w", encoding="utf-8") as f:
+        f.write("not json at all")
+    rc1, out1 = run(cmd_prefix + ["--session-id", sid,
+                                  "second turn after cache corruption. Reply OK."],
+                    env, ws, 180)
+    cache_ok = False
+    if os.path.exists(cache):
+        with open(cache, encoding="utf-8", errors="replace") as f:
+            cache_ok = f.read(20).startswith('{"version"')
+    ok = rc1 == 0 and '"text":"OK"' in out1 and cache_ok
+    return ok, f"resume rc={rc1}; cache rebuilt={cache_ok}"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", default=DEFAULT_BIN)
@@ -176,6 +219,7 @@ def main():
             ("code888", lambda: code888(binary, tmp)),
             ("grok-build", lambda: grok(GROK, tmp)),
             ("codex", lambda: codex(CODEX, tmp)),
+            ("dsh", lambda: dsh(tmp)),
         ]
         results = {}
         for name, call in checks:
@@ -183,14 +227,14 @@ def main():
             results[name] = ok
             print(f"  {'PASS' if ok else 'FAIL'} {name:12s} {detail}")
         print("  N/A  opencode    session DB is the source (no derived cache)")
-        print("  N/A  dsh         session.v4.jsonl.zstd is the source (no derived cache)")
 
         if args.do_assert and not results.get("code888"):
             print("FAILED: corrupt-cache-capability code888 does not self-heal")
             return 1
-        print("PASS: corrupt-cache-capability (code888 self-heals;"
-              " grok/codex contain; opencode/dsh N/A — partial, not a lead)"
-              if args.do_assert else "measured: corrupt-cache-capability")
+        print("PASS: corrupt-cache-capability (code888/dsh self-heal;"
+              " grok/codex contain; opencode N/A — 4/4 comparable, parity,"
+              " not a lead)" if args.do_assert
+              else "measured: corrupt-cache-capability")
         return 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -740,7 +740,7 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
 | 真实 ENOSPC 写满 | **能**（5/5 都点名） | R167 |
 | 跨工作区 resume | **部分**（code888+dsh 拒绝；其余混写） | R168 |
 | 配置数值越界 fail-closed | **能**（1/5；四家静默接受） | R169 |
-| 损坏派生缓存/索引 | **部分**（code888 自愈；grok/codex contained；opencode/dsh N/A） | R154 |
+| 损坏派生缓存/索引 | **能**（4/4 可比：code888/dsh 自愈；grok/codex contained；opencode N/A） | R154/R172 |
 | GBK 文件里的中文检索 | **能**（5/5，`iconv`/`--text` 绕过） | R161 |
 | CR-only 文件的行号 | **部分**（code888 归一化；其余 line 1，`tr` 可绕过） | R162 |
 | 会话 store 结构化可观测性 | **部分**（code888/opencode/grok 有；codex 原始文件；dsh N/A） | R163 |
@@ -966,7 +966,7 @@ verify `ok=TRUE errors=0`，两条 `not_in_track` 是回退后旧录制的诚实
 同轮修复：`check-disk-full` 在 HEAD 上曾红（只报 `short write`，`RecoveryHint`
 从未打印）；CLI 现在打印 hint，门复绿。
 
-### 3.2.9 部分/并列：损坏派生缓存/索引（R154）
+### 3.2.9 并列：损坏派生缓存/索引（R154/R172，4/4）
 
 判据：损坏派生索引后跑读/列路径；不崩溃、不静默，源 transcript 仍可读；
 最好能自愈并明确告警。
@@ -974,14 +974,15 @@ verify `ok=TRUE errors=0`，两条 `not_in_track` 是回退后旧录制的诚实
 | 产品 | 结果 | 实测 |
 |---|---|---|
 | **code888** | **PASS（自愈）** | 损坏 `events.idx` → state rc0；verify `index stale` + `ok=TRUE` |
+| **dsh** | **PASS（自愈）** | 损坏 `session_projcache/sessions/<id>.json` → resume rc0，缓存重写合法 |
 | grok-build | PASS（降级） | 损坏 `session_search.sqlite` → search rc0（0 结果 + warning）；export 源可读 |
 | codex | PASS（contained） | 损坏 `thread_history_1.sqlite` → resume rc1 `file is not a database`；rollout 源在 |
 | opencode | **N/A** | session DB 就是源，无独立派生索引 |
-| dsh | **N/A** | `session.v4.jsonl.zstd` 就是源，无独立派生索引 |
 
-门 `make check-corrupt-cache-capability`（断言 code888 自愈）；负向 `/bin/true` → FAIL。
-**结论：部分/并列，不是对四家的领先**——两家 N/A，grok/codex 只是 contained，
-只有 code888 自愈；不计入 5 项能力领先。
+**R172 更正**：R154 把 dsh 记为 N/A 是错的；dsh 有独立投影缓存且会自愈。
+门 `make check-corrupt-cache-capability`（断言 code888；含 dsh 腿）PASS；
+负向 `/bin/true` → **rc=1**。**4/4 可比产品都 contained/自愈，opencode N/A →
+并列，不是领先**；能力计数仍 7。
 
 ### 3.2.10 修正：doctor 不再误报坏 user config（R155）
 

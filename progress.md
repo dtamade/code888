@@ -21491,3 +21491,10 @@
 - dsh：headless 不读 .credentials.yaml；源码 credentials-local 有 0600 检查，N/A。
 - 结论：3/4 + N/A，窄条件，不计领先。
 - 门 check-credential-permission-capability PASS；/bin/true rc2。
+
+## R172 — 损坏派生缓存：dsh 补测为自愈，修正为 4/4 并列（2026-12-21）
+
+- dsh `session_projcache/sessions/<id>.json` 损坏 → headless rc0，缓存重写合法。
+- code888 自愈；grok 降级；codex contained；opencode N/A。
+- 4/4 可比产品都 pass → 维度从 partial 修正为 parity，不是领先。
+- 门 check-corrupt-cache-capability 增 dsh 腿 PASS；/bin/true rc1。
