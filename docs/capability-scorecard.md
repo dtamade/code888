@@ -36,7 +36,7 @@
 | provider 自动 fallback | 2 | lead | R177 |
 | daemon 传输/鉴权 | 2 | partial | R160/R171/R173 |
 | 会话 store 可观测性 | 1 | partial | R163/R181 |
-| 零配置可用 | 3 | lag | R105/R124/R179/R180（本地 magpie 2/5） |
+| 零配置可用（本地 magpie 基准） | 3 | parity | R179/R180/R184（用户裁决：本地可用即算） |
 | --local-sources 零配置 | 2 | partial | R123/R179/R180 |
 | --autostart 默认 | 2 | partial | R125 |
 | 长会话压缩保持 | 3 | parity | R166（五方均真实压缩并召回 key） |
@@ -46,14 +46,19 @@
 ## 当前判定
 
 - **8 项**全四家能力领先 + 启动/同输入/本机模型速度领先；
-- 但 **零配置是 lag**（opencode 有内置免费档，code888 没有）；
+- **zero-config 按用户裁决取“本地 magpie 可用”口径**：有本地 magpie/Ollama
+  时零配置可用（2/5 与 opencode 并列）；空机器无本地模型时仍只有 opencode
+  有免费档，这一局限如实保留，不再作为 lag 阻塞；
 - **真实 ENOSPC / 压缩保持 / 大仓检索** 是权重 3 并列；**跨工作区 resume** 是
   2/5 部分（code888+dsh 拒绝，codex/opencode/grok 混写）；
 - 因此 **NOT DONE**：孤立领先不等于整体领先。
 
 ## 最大未解决（按权重×差距）
 
-1. **零配置可用（lag，权重 3）**：opencode 有内置免费档；code888 在**有本地 magpie/Ollama** 时可零配置（R179/R180，2/5 并列，优先 raccoon DeepSeek），但空机器仍无免费档。补齐需要外部免费模型服务，属产品/服务决策。
+1. **零配置（local-only parity，权重 3）**：按用户裁决以本地 magpie 为准；
+   R179/R180 已证明空 HOME 能发现 3425 并用 `raccoon/sn-deepseek-v4-1-flash-1017`
+   回复。空机器无本地模型时仍只有 opencode 有免费档；这是保留的局限，
+   不再作为未完成 lag。
 2. **大仓检索（parity，权重 3）**：五家全对，纯速度/无差异。
 3. **真实 ENOSPC（parity，权重 3）**：五家都点名；R158 的 128B 才是 w1 窄领先。
 4. **长会话压缩保持（parity，权重 3）**：R166 五方均压缩并召回 key。
@@ -68,7 +73,8 @@ R166 把压缩保持从 unmeasured 落成 5/5 并列；R167 证明真实 ENOSPC 
 投影缓存为自愈，损坏缓存改为 4/4 并列；R173 把 daemon SIGKILL 重启记为
 4/4+N/A 并列，并修复显式 TCP 被忽略的回归；R174 修掉诊断中回显完整密钥的
 真实泄漏，脱敏为 4/4+N/A 并列；R177 修好 provider 自动 fallback（1/4，
-第 8 项）。分数为 **0.451**。这是如实记分，不是功能退步。
+第 8 项）；R184 按用户裁决把 zero-config 从 lag 改为 local-only parity，
+分数变为 **0.500**。这是口径裁决，不是新领先；空机器免费档仍只有 opencode。
 
 下一步应打 **零配置 lag**（需产品/服务决策）或继续 w2 缺口（配置语法损坏 /
 daemon 传输）；压缩/ENOSPC/大仓检索/损坏缓存不再是待测项。

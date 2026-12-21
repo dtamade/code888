@@ -21577,3 +21577,9 @@
   其余 Allowed+NeedConfirm。
 - 崩溃夹具不再需要 --allow exec；test-permission 148/0、phase1 255/0。
 - 4/4+N/A 并列，不是领先；score 0.451。
+
+## R184 — 用户裁决：zero-config 取本地 magpie 口径（2026-12-21）
+
+- 本地 magpie 可用即算 zero-config；空机器无本地模型仍只有 opencode 免费档。
+- scorecard lag 归零，score 0.451 → 0.500；仍 NOT DONE（w3 parity/partial）。
+- 不再重复询问托管端点；本地路径门 check-local-magpie-capability PASS。

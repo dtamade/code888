@@ -4706,3 +4706,26 @@ MCP 本地工具注册为 `pcExec/seProcess`，`StrategyExec` 把 `Spec.Input` �
   `/bin/true` 负向 rc2。
 
 **4/4 + N/A 并列**：这是与 codex/opencode/grok 对齐的修复，不是领先。
+
+---
+
+## 2026-12-21 R184 — 用户裁决：zero-config 取本地 magpie 口径
+
+用户明确本地有 magpie，并指定用小浣熊 DeepSeek；不再等待托管免费档。
+据此把 scorecard 的 `零配置可用` 从 **lag** 改为 **local-only parity**：
+
+- 有本地 magpie/Ollama：空 HOME、无 config、无 key → code888 发现 3425，
+  使用 `raccoon/sn-deepseek-v4-1-flash-1017`，回复 `OK`（R179/R180）。
+- 空机器且无本地模型：仍只有 opencode 有内置免费档；该局限保留在
+  “最大未解决”里，但不再作为 lag 阻塞。
+
+结果：`lag` 归零，score **0.451 → 0.500**。这不是第 9 项领先；done 仍不成立：
+
+```text
+w3 not lead: 大仓检索、写失败（真实 ENOSPC）、零配置（local-only）、压缩保持
+lead 26 <= parity+partial 35
+weight>=2 partial: 配置损坏、daemon 传输、--local-sources、--autostart
+```
+
+门不变：`check-local-magpie-capability` PASS；`/bin/true` rc2；
+phase1 255/0、permission 148/0。
