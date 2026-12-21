@@ -21221,3 +21221,16 @@
 - 下一热点（已量，未改）：GBK 654k、HPACK huffman 766k、/proc 探测 470k。
 - 门的环境修正：Makefile 导出的 9 个空 `CODE888_TEST_*` 会被启动扫描（每个 +18k Ir），
   曾让 `make` 下读到 8.60M；探头剥离全部 `CODE888_*` 后直接 8,418,820 / make 8,430,963。
+
+## R143 — GBK 编码表按需构建（2026-12-21）
+
+- 归因：R142 后 `--version` 里 HPACK 766k、GBK `InitEncMap` 654k；GBK 表只服务编码，
+  解码/检索不碰。
+- 修法：CAS 0/1/2 惰性建表，首次非 ASCII 编码才建；ASCII 不建；并发首调等待。
+- 数字：最小程序 3,771,527→3,100,692 Ir（−17.8%）；真实 `--version` 8,417,471→7,746,919；
+  墙钟 6.43→5.25ms；`analyze` 9.07→7.68ms、首请求 6.71→5.68ms。
+- 负控：去掉建表调用 → 59/3（hello/punct/round trip）；还原 62/0/0。
+- 验证：core test_encoding 62/0/0；app check-encoding-search PASS、test-tools 424/0/0。
+- 门：预算 9.5M→8.1M（回退本刀 8.40M 必红）；7,746,919 PASS，7.7M 负向 FAIL。
+- 落地：core 480bc833 ff 入本地 main；push 网络超时待重推。
+- 下一热点：HPACK huffman 766k。

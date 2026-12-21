@@ -3294,3 +3294,50 @@ daemon 缺省、并发写丢历史、磁盘满消失、链接环、不可读条�
   source-contracts 全绿。
 - `git push origin main` 被 GitHub **连接重置**（origin 仍 `4e35f28c81`）；本地 main 已有提交，
   网络恢复后重推即可。app 默认构建已消费本地 main 并测得上表数字。
+
+---
+
+## 2026-12-21 R143 — 「更快」第三刀：GBK 编码表按需构建（实测）
+
+### 归因
+
+R142 后的真实 `--version` profile（8,417,471 Ir）：
+
+| 函数 | Ir | 占比 |
+|---|---|---|
+| HPACK huffman `BuildNibbleTable` | 766,057 | 9.10% |
+| GBK `InitEncMap` | 654,397 | 7.77% |
+| `ReadPCharLen`（/proc 探测） | 470,780 | 5.59% |
+
+GBK 的 `GEncMap` **只**服务 `TryUtf8ToGbk`；`GbkToUtf8` 与检索直接查 `GBK_TABLE`，
+不碰这张逆映射表。但 `InitEncMap` 在 unit 初始化里无条件遍历 126×191。
+
+### 修法
+
+`EnsureEncMap`：0/1/2 CAS 状态机（与 `simd.dispatch` 同型），第一次遇到非 ASCII
+码位时才建表；纯 ASCII 编码不建；并发首调在 1 上等待，不会读到半张表；异常回 0 重试。
+
+### 数字
+
+| 测量 | 修前 | 修后 |
+|---|---|---|
+| 最小 GBK 程序启动 Ir | 3,771,527 | **3,100,692（−670,835，−17.8%）** |
+| 真实 `--version` Ir | 8,417,471 | **7,746,919（−670,552）** |
+| `--version` 墙钟中位 | 6.43 ms | **5.25 ms** |
+| `analyze` 总 / 到首请求 | 9.07 / 6.71 ms | **7.68 / 5.68 ms** |
+
+### 门与负向
+
+- core `test_encoding` **62/0/0**（GBK 向量 hello / punct / roundtrip 均在）。
+- 负控：去掉 `EnsureEncMap` 调用 → **59/3**，红在 `UTF8→GBK hello` / `punct` / `round trip`；
+  还原后 62/0/0。
+- app `check-encoding-search` PASS、`test-tools` **424/0/0**。
+- 启动预算门 **9.5M → 8.1M**：当前 7,746,919 PASS；回退本刀为 8,401,316 > 8.1M，
+  预算压到 7.7M 的负向即红。
+
+### 落地
+
+- core `480bc833`（`landing-check` + source-contracts 绿），已 ff 入本地 main。
+- `git push` 再次被网络超时（origin 仍是 `3aa5423b`）；本地 main 已有提交，app 默认构建
+  已消费它并测得以上数字。网络恢复后重推即可。
+- 下一热点：HPACK huffman **766k（9.89%）**，同样是纯建表。
