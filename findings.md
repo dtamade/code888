@@ -3478,3 +3478,51 @@ code888 五步全过：
   其余维度仍按账本 §3.1（检索/错误恢复/同输入等 5/5 并列）。
 - 「四家做不到」指**没有产品命令**；用户自行写脚本解析日志不属产品能力。
 - dsh 的 replay 只出现在测试夹具（`apps/web/tests`），不是产品路径。
+
+---
+
+## 2026-12-21 R147 — 能力维：会话完整性审计/修复（四家都没有产品路径）
+
+### 能力定义（不是「能 resume」）
+
+**对会话的持久事件源做只读审计，并对能证明安全的两类损坏做显式修复：**
+
+- 半写尾行：`--repair-plan` 零写给出计划；`--apply` 先备份 `events.jsonl.corrupt`
+  再截断到完整前缀；
+- 中段坏行：**拒绝修复、退出 2**，绝不猜、绝不部分重写。
+
+resume 只是接着跑；本能力要判定数据是否完整、修复可证明安全的损坏、拒绝不可证明的损坏。
+
+### 五方实测（`probes/integrity_capability.py`）
+
+| 产品 | 结果 | 最近似产品路径 |
+|---|---|---|
+| **code888** | **PASS** | `session verify` / `--repair-plan` / `--apply` |
+| opencode | **NO** | `session list/delete/export/import`（无 verify/repair） |
+| codex | **NO** | `debug verify` → `unrecognized subcommand`；`doctor` 只查安装/配置/认证/运行时 |
+| grok-build | **NO** | `sessions list/search/delete`（无 verify/repair） |
+| dsh | **NO** | `headless --session-id` 是续跑（无 verify/repair） |
+
+code888 十一步全过（实测输出）：
+
+1. 健康会话：`session integrity ok=TRUE events=9 messages=2 errors=0 warnings=0`；
+2. 尾部追加半行 → `warn events torn_tail`；
+3. `--repair-plan`：`applied=FALSE` + `dry-run only`，事件源 SHA **不变**；
+4. `--apply`：`applied=TRUE ... backup=events.jsonl.corrupt`，备份文件存在；
+5. post-verify：`warnings=0`；
+6. 中段插入坏行 → verify **exit 2**（`bad_line` + `load_failed`）；
+7. `--repair-plan` → **exit 2**（`refuse repair`），事件源 SHA 不变、无备份。
+
+### 门与负向
+
+- `make check-integrity-capability`：PASS（code888 11 步 + 四家各自无产品路径）。
+- 门自身负向：`--bin /bin/true` → **FAIL**（健康 verify 步失败）。
+- 内建负向：中段坏行必须 exit 2 且零写；修复器若改坏行，门会红。
+- 四家的「无」由精确命令与输出断言；任一家补上 verify/repair，门会红。
+
+### 诚实边界
+
+- 这是第 **2** 项能力领先（第 1 项是 R146 离线逐字节重放）；**整体仍不是「超过四家」**：
+  其余维度仍按账本 §3.1（检索/错误恢复/同输入等 5/5 并列）。
+- 「四家做不到」指**没有产品命令**；用户自行写脚本审计日志不属产品能力。
+- codex `doctor` 是安装/配置/认证/运行时体检，不审计会话事件源。

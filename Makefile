@@ -1349,6 +1349,9 @@ check-startup-lead: code888
 check-replay-capability: code888
 	python3 probes/replay_capability.py --bin $(BIN_DIR)/code888 --assert-lead
 
+check-integrity-capability: code888
+	python3 probes/integrity_capability.py --bin $(BIN_DIR)/code888 --assert-lead
+
 check-parallel-tools: code888
 	python3 probes/parallel_tools.py --bin $(BIN_DIR)/code888
 

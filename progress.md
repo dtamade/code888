@@ -21267,3 +21267,13 @@
   export/upload；dsh `--session-id` 续跑。
 - 门：`make check-replay-capability` PASS；`--bin /bin/true` 负向 FAIL。
 - 账本：能力领先 1 项（离线重放），**不等于整体超越**；其余 5/5 并列。
+
+## R147 — 能力维：会话完整性审计/修复（2026-12-21）
+
+- 定义：只读审计 + 半写尾行可证明安全修复（plan 零写/apply 备份）+ 中段坏行拒绝。
+- code888 11 步：健康 ok=TRUE 0/0；torn_tail plan 零写、apply 备份、post 0 warn；
+  中段坏行 verify exit 2、repair-plan exit 2 refuse、零写无备份。
+- 四家 NO：opencode 仅 export/import；codex debug verify unrecognized；grok sessions
+  仅 list/search/delete；dsh `--session-id` 续跑。
+- 门：`make check-integrity-capability` PASS；`--bin /bin/true` 负向 FAIL。
+- 账本：能力领先 **2 项**（离线重放 + 完整性审计/修复），仍不等于整体超越。
