@@ -1382,6 +1382,9 @@ check-background-job-capability: code888
 check-daemon-transport-capability: code888
 	python3 probes/daemon_transport_capability.py --bin $(BIN_DIR)/code888 --assert
 
+check-session-observability-capability: code888
+	python3 probes/session_observability_capability.py --bin $(BIN_DIR)/code888 --assert
+
 check-parallel-tools: code888
 	python3 probes/parallel_tools.py --bin $(BIN_DIR)/code888
 

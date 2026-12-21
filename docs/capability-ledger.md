@@ -740,6 +740,7 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
 | 损坏派生缓存/索引 | **部分**（code888 自愈；grok/codex contained；opencode/dsh N/A） | R154 |
 | GBK 文件里的中文检索 | **能**（5/5，`iconv`/`--text` 绕过） | R161 |
 | CR-only 文件的行号 | **部分**（code888 归一化；其余 line 1，`tr` 可绕过） | R162 |
+| 会话 store 结构化可观测性 | **部分**（code888/opencode/grok 有；codex 原始文件；dsh N/A） | R163 |
 
 **R146–R159 补了六格此前没追问过的：**
 
@@ -1077,6 +1078,22 @@ grok 无 daemon。能力计数仍 6。
 现有 `bom_crlf_search.py` 的 CR-only 腿 PASS；`/bin/true` 负向 rc=2。
 但“1 还是 3”取决于行尾约定，且四家可用 `tr` 绕过——记为**窄条件领先**，
 **不加入 6 项全四家计数**；整体判断不变。
+
+### 3.2.17 部分/并列：会话 store 可观测性（R163，3/5）
+
+隔离 HOME 建一个会话后，比较产品级 list/state/export 的结构化输出。
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | list + `state --format json`（id/event_count/message_count/provider）+ `verify --format json` |
+| **opencode** | **PASS** | list + `session export` JSON |
+| **grok-build** | **PASS** | `sessions search` + `export` Markdown + `trace --local` |
+| codex | PARTIAL | 本地只有 rollout JSONL；无 list/state/export 命令 |
+| dsh | N/A | 仅 `--session-id` 续跑 |
+
+门 `make check-session-observability-capability`（断言 code888）；`/bin/true` → FAIL。
+**3/5 部分/并列，不是领先**：opencode/grok 已覆盖主要观测量；codex 原始文件，
+dsh 无产品面。能力计数仍 6。
 
 ### 3.3 为什么这个目标是错的
 

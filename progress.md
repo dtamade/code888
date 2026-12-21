@@ -21409,3 +21409,11 @@
   opencode 报 1 但给 `tr` caveat。
 - 现有 `bom_crlf_search.py` 覆盖 CR-only，PASS；`--bin /bin/true` 负向 rc=2。
 - 结论：行尾约定窄条件领先，不加入 6 项计数；整体不变。
+
+## R163 — session-store 可观测性：3/5 部分/并列（2026-12-21）
+
+- code888：list + state JSON（id/event_count/message_count/provider）+ verify JSON。
+- opencode：list + export JSON；grok：search + export + trace；codex：rollout 原始文件；
+  dsh：无 list/state/export。
+- 门 `check-session-observability-capability` PASS；`--bin /bin/true` 负向 FAIL。
+- 账本：3/5 部分/并列，能力计数仍 6。

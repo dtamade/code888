@@ -4035,3 +4035,31 @@ R121 的尺子，这不构成能力领先。
   因此记为**窄条件领先**，**不加入 6 项全四家能力计数**；整体判断不变。
 - 门：`python3 probes/bom_crlf_search.py --bin build/bin/code888` PASS；
   负向 `--bin /bin/true` → **rc=2**（BOM/CRLF/mixed/CR-only 全红）。
+
+---
+
+## 2026-12-21 R163 — session-store 可观测性：3/5 部分/并列
+
+### 判据
+
+隔离 HOME 建一个会话后，产品 CLI 能否给出**结构化** list/state/export：
+会话 id、消息/事件计数、provider 等；只有原始文件算 PARTIAL，无命令算 N/A。
+
+### 五方实测
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | `session list` + `state --format json`（`snapshot.id/event_count/message_count/provider`）+ `verify --format json`（`ok/counts`） |
+| **opencode** | **PASS** | `session list` + `session export <id>` JSON（`info.id`/messages） |
+| **grok-build** | **PASS** | `sessions search` + `export` Markdown + `trace --local`（压缩 trace） |
+| codex | **PARTIAL** | `agents` 依赖 app-server daemon；本地只有 rollout JSONL，无 list/state/export 命令 |
+| dsh | **N/A** | 仅 `--session-id` 续跑，无 list/state/export |
+
+门：`make check-session-observability-capability` PASS（断言 code888 的
+list + state JSON + verify JSON）；负向 `--bin /bin/true` → **FAIL**（state/verify 非 JSON）。
+
+### 结论
+
+**3/5 结构化，部分/并列，不是领先**：code888 的 state/verify JSON 更细，
+但 opencode export JSON、grok search/export 已覆盖主要观测量；codex 只有原始
+rollout，dsh 没有产品面。能力计数仍 **6**。
