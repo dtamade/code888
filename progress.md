@@ -21609,3 +21609,10 @@
 - 五方：code888 PASS；四家无跨 agent MCP 导入入口。
 - 门 PASS；`/bin/true` rc2；test-init 8/0。
 - score 0.563 → 0.577；lead 33 > parity+partial 32（规则 4 绿），仍 NOT DONE。
+
+## R188 — 压缩保留工具输出事实（2026-12-22）
+
+- 检索大仓/FIFO：opencode/codex 也能过 → 仍 parity，不升 lead。
+- 压缩：旧实现丢工具输出事实（10 条 0/10）；新增逐字事实块 + 剪枝中性占位。
+- 修复后 10/10；opencode 10/10 与 100/100 → 对齐，不是领先。
+- test_compact 23/0；compaction 门 PASS；score 仍 0.577。

@@ -41,7 +41,7 @@
 | 零配置可用（本地 magpie 基准） | 3 | parity | R179/R180/R184（用户裁决：本地可用即算） |
 | --local-sources 零配置 | 2 | partial | R123/R179/R180 |
 | --autostart 默认 | 2 | partial | R125 |
-| 长会话压缩保持 | 3 | parity | R166（五方均真实压缩并召回 key） |
+| 长会话压缩保持 | 3 | parity | R166/R188（五方均召回；工具输出事实 code888/opencode 均保留） |
 | 跨工作区 resume 隔离 | 2 | parity | R168（code888+dsh 拒绝；其余混写） |
 | 写失败诊断（RLIMIT 128B 极端） | 1 | lead | R158 |
 

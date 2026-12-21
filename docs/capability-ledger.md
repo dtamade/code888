@@ -1159,6 +1159,17 @@ dsh 无产品面。能力计数仍 6。
 R165 的“CLI 不可触发”判断已由 R166 更正（codex 证据在 rollout，dsh base
 bundle 默认就有 `compaction-basic`）。
 
+**R188 补充（工具输出里的事实）**：旧实现压缩后只保住用户消息里的
+`KEY=VALUE`；`ReadFile` 等工具输出里的事实会被模型摘要丢掉（实测 10 条
+`FACT_NN` 摘要 0/10）。修法：摘要生成后由 `AugmentCompactionSummary` 从
+**压缩前全部消息**（含 `pkToolResult`）逐字提取 `KEY=VALUE`，去重、跳过
+密钥样式，追加到摘要，上限 64 条/8KiB；同时把剪枝的 tool_use/result 换成
+中性占位，避免模型把「被剪掉」误判成「turn 中断」而重放旧调用。
+
+对照实测（同一 `facts.txt` 10 条 / 100 条、强制压缩）：
+code888 摘要 10/10（修复后）；opencode export 也是 **10/10 和 100/100**。
+所以这是**与 opencode 对齐的修复，不是领先**；压缩保持仍是 w3 parity。
+
 ### 3.2.19 领先：写失败保护（真实 ENOSPC，R167/R186）
 
 R167：96KB tmpfs 填到 100%，要求写 4000B：五家都点名 `No space left on

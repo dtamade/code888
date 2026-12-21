@@ -1248,6 +1248,62 @@ begin
   end;
 end;
 
+{ R188：压缩摘要必须逐字保留 KEY=VALUE 事实（含工具输出），跳过密钥样式。 }
+procedure TestAugmentCompactionSummary;
+var
+  Msgs: array of TMessage;
+  M: TMessage;
+  S: string;
+  I: Integer;
+begin
+  SetLength(Msgs, 3);
+  M := Default(TMessage);
+  M.Role := mrUser;
+  SetLength(M.Parts, 1);
+  M.Parts[0].Kind := pkText;
+  M.Parts[0].Text := 'FACT_01=VALUE01 FACT_02=VALUE02';
+  Msgs[0] := M;
+  M := Default(TMessage);
+  M.Role := mrAssistant;
+  SetLength(M.Parts, 1);
+  M.Parts[0].Kind := pkToolUse;
+  Msgs[1] := M;
+  M := Default(TMessage);
+  M.Role := mrTool;
+  SetLength(M.Parts, 1);
+  M.Parts[0].Kind := pkToolResult;
+  M.Parts[0].ToolResult.Text :=
+    'FACT_03=VALUE03 API_TOKEN=sk-secret PRIVATE_KEY=hidden';
+  Msgs[2] := M;
+
+  S := AugmentCompactionSummary(Msgs, 'MODEL SUMMARY');
+  CheckTrue(Pos('MODEL SUMMARY', S) > 0, 'keeps model summary');
+  CheckTrue(Pos('FACT_01=VALUE01', S) > 0, 'user fact kept');
+  CheckTrue(Pos('FACT_02=VALUE02', S) > 0, 'second user fact kept');
+  CheckTrue(Pos('FACT_03=VALUE03', S) > 0, 'tool-output fact kept');
+  CheckTrue(Pos('API_TOKEN', S) = 0, 'token key skipped');
+  CheckTrue(Pos('PRIVATE_KEY', S) = 0, 'private key skipped');
+  CheckTrue(Pos('sk-secret', S) = 0, 'secret value skipped');
+
+  { 同 key 后值覆盖前值 }
+  Msgs[0].Parts[0].Text := 'DUP=old';
+  Msgs[2].Parts[0].ToolResult.Text := 'DUP=new';
+  S := AugmentCompactionSummary(Msgs, 'S');
+  CheckTrue(Pos('DUP=new', S) > 0, 'last value wins');
+  CheckTrue(Pos('DUP=old', S) = 0, 'old value not appended');
+
+  { 重复 key 不重复占额度：200 次 PATH 后仍能收新事实 }
+  Msgs[0].Parts[0].Text := '';
+  for I := 1 to 200 do
+    Msgs[0].Parts[0].Text := Msgs[0].Parts[0].Text +
+      'PATH=' + StringOfChar('x', 70) + ' ';
+  Msgs[0].Parts[0].Text := Msgs[0].Parts[0].Text + 'NEW_FACT=value';
+  Msgs[2].Parts[0].ToolResult.Text := '';
+  S := AugmentCompactionSummary(Msgs, 'S');
+  CheckTrue(Pos('NEW_FACT=value', S) > 0,
+    'repeated key does not exhaust fact budget');
+end;
+
 begin
   T := TTestSuite.Create('compact');
   T.Test('plan tail turns', @TestPlanTail);
@@ -1272,6 +1328,7 @@ begin
   T.Test('R927 compact summary content filter', @TestR927FinishTextContentFilter);
   T.Test('R929 compact summary length truncation', @TestR929FinishTextTruncated);
   T.Test('R929 summarize length truncation', @TestR929TruncatedSummaryUnusable);
+  T.Test('R188 verbatim facts in summary', @TestAugmentCompactionSummary);
   T.Test('R832 compact hook kinds single-source',
     @TestCompactHookKindTextSingleSource);
   if not T.Run then

@@ -73,6 +73,11 @@ function PlanCompaction(const AMsgs: array of TMessage;
   与计费 WeightedTokens/Deduct 分名分域：估算=压缩规划启发，计费=turn 扣减）。 }
 function EstimateMessageTokens(const AMsgs: array of TMessage): Int64;
 
+{ R188：把压缩前消息里的 KEY=VALUE 事实逐字追加到摘要（防模型摘要遗漏
+  工具输出中的事实）；跳过密钥样式的 key/value；去重、有界。 }
+function AugmentCompactionSummary(const AMsgs: array of TMessage;
+  const ASummary: string): string;
+
 { 文本段单次分配拼接（零逐段重分配） }
 function CompactConcatTextParts(const AParts: array of TPart): string;
 { P1 单签名：摘要调用三参主路（Options=Default 与两参等效；哨兵不上送由编码器保证） }
@@ -287,6 +292,146 @@ begin
   Result.TailMsgs := Length(AMsgs) - KeepFrom;
 end;
 
+const
+  kCompactFactMax = 64;
+  kCompactFactChars = 8192;
+
+function CompactFactKeyOk(const AKey: string): Boolean;
+var
+  I: Integer;
+  U: string;
+begin
+  Result := False;
+  if (Length(AKey) < 2) or (Length(AKey) > 32) then
+    Exit;
+  case AKey[1] of
+    'A'..'Z', 'a'..'z', '_': ;
+  else
+    Exit;
+  end;
+  for I := 2 to Length(AKey) do
+    case AKey[I] of
+      'A'..'Z', 'a'..'z', '0'..'9', '_', '.', '-': ;
+    else
+      Exit;
+    end;
+  U := UpperCase(AKey);
+  Result := (Pos('SECRET', U) = 0) and (Pos('TOKEN', U) = 0) and
+    (Pos('PASSWORD', U) = 0) and (Pos('PASSWD', U) = 0) and
+    (Pos('APIKEY', U) = 0) and (Pos('API_KEY', U) = 0) and
+    (Pos('PRIVATE', U) = 0) and (Pos('CREDENTIAL', U) = 0);
+end;
+
+function CompactFactValueOk(const AValue: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if (Length(AValue) < 1) or (Length(AValue) > 80) then
+    Exit;
+  for I := 1 to Length(AValue) do
+    if (AValue[I] < #33) or (AValue[I] > #126) then
+      Exit;
+  Result := (Pos('sk-', AValue) <> 1) and (Pos('ghp_', AValue) <> 1) and
+    (Pos('xoxb-', AValue) <> 1);
+end;
+
+function CompactFactIndex(const AKeys: TStringArray;
+  const AKey: string): Integer;
+begin
+  for Result := 0 to High(AKeys) do
+    if AKeys[Result] = AKey then
+      Exit;
+  Result := -1;
+end;
+
+procedure CompactCollectFacts(const AText: string; var AKeys, AVals: TStringArray;
+  var AN, AChars: Integer);
+var
+  I, J, P, Idx: Integer;
+  Tok, K, V: string;
+begin
+  I := 1;
+  while I <= Length(AText) do
+  begin
+    while (I <= Length(AText)) and
+      (AText[I] in [' ', #9, #10, #13, ',', ';', '(', ')', '[', ']', '{',
+        '}', '"', '''', '`', '<', '>']) do
+      Inc(I);
+    J := I;
+    while (J <= Length(AText)) and
+      not (AText[J] in [' ', #9, #10, #13, ',', ';', '(', ')', '[', ']', '{',
+        '}', '"', '''', '`', '<', '>']) do
+      Inc(J);
+    Tok := Copy(AText, I, J - I);
+    P := Pos('=', Tok);
+    if (P > 1) and (P < Length(Tok)) and (AN < kCompactFactMax) then
+    begin
+      K := Copy(Tok, 1, P - 1);
+      V := Copy(Tok, P + 1, High(Integer));
+      if CompactFactKeyOk(K) and CompactFactValueOk(V) and
+        (AChars + Length(K) + Length(V) + 2 <= kCompactFactChars) then
+      begin
+        Idx := CompactFactIndex(AKeys, K);
+        if Idx < 0 then
+        begin
+          SetLength(AKeys, AN + 1);
+          SetLength(AVals, AN + 1);
+          AKeys[AN] := K;
+          AVals[AN] := V;
+          Inc(AN);
+          Inc(AChars, Length(K) + Length(V) + 2);
+        end
+        else
+        begin
+          { 重复 key 只换值，不重复占额度（PATH 等会在工具输出里反复出现）。 }
+          Dec(AChars, Length(AVals[Idx]));
+          AVals[Idx] := V;
+          Inc(AChars, Length(V));
+        end;
+      end;
+    end;
+    I := J + 1;
+  end;
+end;
+
+function AugmentCompactionSummary(const AMsgs: array of TMessage;
+  const ASummary: string): string;
+var
+  Keys, Vals: TStringArray;
+  I, J, N, Chars: Integer;
+  Block: string;
+begin
+  Result := ASummary;
+  Keys := nil;
+  Vals := nil;
+  N := 0;
+  Chars := 0;
+  for I := 0 to High(AMsgs) do
+    for J := 0 to High(AMsgs[I].Parts) do
+      if AMsgs[I].Parts[J].Kind = pkText then
+        CompactCollectFacts(AMsgs[I].Parts[J].Text, Keys, Vals, N, Chars)
+      else if AMsgs[I].Parts[J].Kind = pkToolResult then
+        { R188：工具输出里的事实同样要逐字保住（ReadFile/CSV/配置）。 }
+        CompactCollectFacts(AMsgs[I].Parts[J].ToolResult.Text,
+          Keys, Vals, N, Chars);
+  if N = 0 then
+    Exit;
+  Block := '';
+  for I := 0 to N - 1 do
+    if Pos(Keys[I] + '=' + Vals[I], Result) = 0 then
+    begin
+      if Length(Block) + Length(Keys[I]) + Length(Vals[I]) + 4 >
+        kCompactFactChars then
+        Break;
+      Block := Block + #10 + Keys[I] + '=' + Vals[I];
+    end;
+  if Block = '' then
+    Exit;
+  Result := Result + #10 + #10 +
+    'VERBATIM FACTS (deterministic, from messages before compaction):' + Block;
+end;
+
 function CompactConcatTextParts(const AParts: array of TPart): string;
 var
   I, Total, Pos, L: Integer;
@@ -440,6 +585,7 @@ begin
         EstimateMessageTokens(Msgs), 0, False);
       Exit(False);
     end;
+    Summary := AugmentCompactionSummary(Msgs, Summary);
     Checklist := CompactChecklistText(Msgs, ACompactionPrompt);
     AppendCompactionSummary(D.Session, Length(Summary));
     SysMsg := MakeTextMessage(D.Session.NextId('msg'), mrSystem, Summary);
@@ -578,11 +724,25 @@ begin
     SetLength(Parts, Length(AMsgs[I].Parts));
     PW := 0;
     for J := 0 to High(AMsgs[I].Parts) do
-      if AMsgs[I].Parts[J].Kind <> pkToolResult then
+    begin
+      Parts[PW] := AMsgs[I].Parts[J];
+      if Parts[PW].Kind = pkToolResult then
       begin
-        Parts[PW] := AMsgs[I].Parts[J];
-        Inc(PW);
+        { R188：剪枝不能留下“工具结果缺失”的假象——模型会把空位误判成
+          turn 被中断，然后在续跑时重放旧工具调用。用中性占位替代。 }
+        Parts[PW] := Default(TPart);
+        Parts[PW].Kind := pkText;
+        Parts[PW].Text := '[tool output omitted from compaction summary]';
+      end
+      else if Parts[PW].Kind = pkToolUse then
+      begin
+        { 同时消掉悬空的 tool_use（只有调用、没有结果，模型会猜“中断”）。 }
+        Parts[PW] := Default(TPart);
+        Parts[PW].Kind := pkText;
+        Parts[PW].Text := '[tool call omitted from compaction summary]';
       end;
+      Inc(PW);
+    end;
     if PW = 0 then
       Continue;
     SetLength(Parts, PW);
@@ -660,6 +820,7 @@ begin
         Plan.EstTokens, 0, False);
       Exit(False);
     end;
+    Summary := AugmentCompactionSummary(All, Summary);
     Checklist := CompactChecklistText(All, ACompactionPrompt);
     AppendCompactionSummary(D.Session, Length(Summary));
     SysMsg := MakeTextMessage(D.Session.NextId('msg'), mrSystem, Summary);

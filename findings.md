@@ -4861,3 +4861,43 @@ env）仍要手工抄到 `mcp.servers`。这不是「模型能不能用」，而
 
 score **0.563 → 0.577**；规则 4 首次满足（lead 33 > parity+partial 32），
 但规则 2（4 个 w2 partial）与规则 3（3 个 w3 parity）仍红，NOT DONE。
+
+---
+
+## 2026-12-22 R188 — 压缩保留工具输出事实（与 opencode 对齐，不是领先）
+
+### 先做的检索对局（未升 lead）
+
+按「大仓检索」的判别门先试了特殊文件与大仓：
+- FIFO 语料 + 同题：code888 跳过非常规文件命中 `ok.txt`；opencode 的 Grep
+  同样 1 命中断言通过；codex 用 `rg` 也 1 命中。`rg` 默认不读 FIFO，
+  所以这不是四家全失败，**大仓/特殊文件检索仍记 parity**，不升 lead。
+- 没有为了凑领先去改「对错」判据；检索维度保持 w3 parity。
+
+### 压缩缺口
+
+R166 只测了用户消息里的一个 key。测「工具输出里的事实」：
+turn 1 `ReadFile facts.txt`（10 条 `FACT_NN=VALUE`），turn 2 filler 强制压缩，
+再问事实。旧实现摘要 **0/10**：模型摘要只看到被剪枝后的工具调用，甚至误判
+「turn 被中断」，续跑重放旧工具调用。
+
+### 修法
+
+- `AugmentCompactionSummary`：摘要生成后，从**压缩前全部消息**（含
+  `pkToolResult.Text`）逐字提取 `KEY=VALUE`；同 key 后值覆盖、去重、跳过
+  `SECRET/TOKEN/PASSWORD/API_KEY/PRIVATE/CREDENTIAL` 与 `sk-/ghp_/xoxb-`；
+  上限 64 条 / 8 KiB；只追加摘要里还没有的。
+- `PruneSummaryInput`：被剪枝的 tool_use/tool_result 换成中性占位
+  `[tool call/output omitted from compaction summary]`，消除「悬空调用 →
+  模型猜中断 → 重放」的假象。
+
+### 实测
+
+- code888：10 条工具事实，压缩后摘要 **10/10**；续跑回答 10/10。
+- opencode：同题同一 `facts.txt`，export 里 **10/10**；扩到 100 条仍
+  **100/100**。→ **与 opencode 对齐，不是领先**；压缩维度保持 parity。
+- `check-compaction-retention-capability` PASS（单 key 五方口径不变）；
+- `test-runtime` 全绿，其中 `test_compact` **23/0**（新增
+  `R188 verbatim facts in summary`）；`/bin/true` 对 compaction 门 rc=2。
+
+score 不变（**0.577**）：这是修掉一个比 opencode 差的点，不是新增领先。
