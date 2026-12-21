@@ -737,6 +737,8 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
 | 离线逐字节重放模型流 | **不能**（四家只有记录/导出） | R146 |
 | 同一会话并发写入 | **能**（串行化或具名拒绝） | R152 |
 | 写失败（RLIMIT_FSIZE/SIGXFSZ） | **部分**（code888/dsh 具名；其余无诊断） | R153 |
+| 真实 ENOSPC 写满 | **能**（5/5 都点名） | R167 |
+| 跨工作区 resume | **部分**（code888+dsh 拒绝；其余混写） | R168 |
 | 损坏派生缓存/索引 | **部分**（code888 自愈；grok/codex contained；opencode/dsh N/A） | R154 |
 | GBK 文件里的中文检索 | **能**（5/5，`iconv`/`--text` 绕过） | R161 |
 | CR-only 文件的行号 | **部分**（code888 归一化；其余 line 1，`tr` 可绕过） | R162 |
@@ -1112,6 +1114,29 @@ dsh 无产品面。能力计数仍 6。
 `--bin /bin/true` 负向 **rc=2**。**5/5 并列，不是领先**；能力计数仍 6。
 R165 的“CLI 不可触发”判断已由 R166 更正（codex 证据在 rollout，dsh base
 bundle 默认就有 `compaction-basic`）。
+
+### 3.2.19 并列：真实 ENOSPC（R167，5/5）
+
+96KB tmpfs 填到 100%，要求写 4000B：code888、codex、opencode、grok、dsh
+都点名 `No space left on device` / 设备上没有空间，并给出空间诊断。
+**5/5 并列**；R153/R158 的 512B/128B 是 `RLIMIT_FSIZE` 极端压力位，不是
+真实 ENOSPC 的代表。
+
+### 3.2.20 部分：跨工作区 resume（R168，2/5）
+
+A 建会话，从 B 用同一 id resume：
+
+| 产品 | 结果 |
+|---|---|
+| **code888** | 默认 rc1 `belongs to workspace A, not B`；显式 env 覆盖才放行 |
+| **dsh** | rc1 `recorded in A, not B` |
+| codex | rc0，同一 thread 的 rollout cwd 从 A 变 B |
+| opencode | rc0，B 的消息追加进 A 的 session |
+| grok-build | rc0，提示 “found locally (originally in A)” 后仍追加 |
+
+门：`make check-workspace-resume-capability` PASS；`--bin /bin/true` rc=2。
+**2/5 部分/并列**：code888 从静默混写修成与 dsh 同级 fail-closed，但 dsh
+已有，四家不全失败；能力计数仍 6。
 
 ### 3.3 为什么这个目标是错的
 

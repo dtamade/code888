@@ -1388,6 +1388,9 @@ check-session-observability-capability: code888
 check-compaction-retention-capability: code888
 	python3 probes/compaction_retention_capability.py --bin $(BIN_DIR)/code888 --assert
 
+check-workspace-resume-capability: code888
+	python3 probes/workspace_resume_capability.py --bin $(BIN_DIR)/code888 --assert
+
 scorecard:
 	python3 scripts/check_capability_scorecard.py
 

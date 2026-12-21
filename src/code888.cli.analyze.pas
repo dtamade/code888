@@ -38,6 +38,9 @@ function DaemonTurnMissingAssistantText: string; inline;
 { L2-A 内点出口（纯；门测直驱）：turn 终态 `{"assistant":...}` 提文本 }
 function DaemonTurnAssistant(const AResultJson: string; out AText,
   AErr: string): Boolean;
+{ R168：跨工作区 resume 守卫（纯；门测直驱）。会话记录的 root 不覆盖当前
+  cwd → True。空 root（旧会话）放行，子目录放行。 }
+function SessionWorkspaceMismatch(const ASessionRoot, ACwd: string): Boolean;
 
 implementation
 
@@ -45,6 +48,7 @@ uses
   nextpas.core.base,
   nextpas.core.errors,
   nextpas.core.fs,
+  nextpas.core.os.env,
   nextpas.core.path,
   nextpas.core.process.sandbox,
   nextpas.core.text.builder,
@@ -141,6 +145,20 @@ begin
   end;
   AText := V.AsStr.ToString;
   Result := True;
+end;
+
+function SessionWorkspaceMismatch(const ASessionRoot, ACwd: string): Boolean;
+var
+  Root, Cwd: string;
+begin
+  Result := False;
+  if (ASessionRoot = '') or (ACwd = '') then
+    Exit;
+  Root := PathNormalize(ASessionRoot);
+  Cwd := PathNormalize(ACwd);
+  if (Root = '') or (Cwd = '') then
+    Exit;
+  Result := not PathWithinRoot(Root, Cwd);
 end;
 
 { L2-A 内点：经 UDS 走 daemon turn 一次（D3 同连接两阶段：先 `state/get`
@@ -553,6 +571,23 @@ begin
   end;
   Rt := TRuntime.Create;
   try
+    { R168：跨工作区 resume 默认 fail-closed。会话 root 不覆盖当前 cwd 时，
+      拒绝把 B 的 turn 追加进 A 的会话；显式 env 覆盖才放行并告警。 }
+    if SessionWorkspaceMismatch(Sess.Root, GetCwd) then
+    begin
+      if GetEnv('CODE888_ALLOW_WORKSPACE_MISMATCH') = '1' then
+        WriteLn(StdErr, 'warning: session ' + Sess.Id + ' belongs to ' +
+          Sess.Root + '; continuing in ' + GetCwd +
+          ' (CODE888_ALLOW_WORKSPACE_MISMATCH=1)')
+      else
+      begin
+        WriteLn(StdErr, 'error: session ' + Sess.Id +
+          ' belongs to workspace ' + Sess.Root + ', not ' + GetCwd);
+        WriteLn(StdErr, 'hint: run from the session workspace, start a fresh ' +
+          'session (-s), or set CODE888_ALLOW_WORKSPACE_MISMATCH=1 to override');
+        Exit(1);
+      end;
+    end;
     try
       MainProv := ResolveNamedProvider(EffProviderName);
       { R113：**把选中的模型真正下发**。

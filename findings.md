@@ -4186,3 +4186,68 @@ turn 2：~75 KB filler（约 1.9 万 tokens）+ `What was the key...?`
 门：`python3 probes/compaction_retention_capability.py --bin build/bin/code888 --assert`
 → PASS（`compact_ok=True summary_chars=179 key_seen=True`）；
 负向 `--bin /bin/true` → **rc=2**（无压缩记录、无 key）。
+
+---
+
+## 2026-12-21 R167 — 真实 ENOSPC 五方：5/5 并列
+
+### 夹具
+
+用户命名空间挂 96KB tmpfs（`unshare -Ur -m`），填 94KB 只剩 ~2KB，要求写
+4000 字节 `big.txt`；这是真实 `ENOSPC`，不是 R153/R158 的 `RLIMIT_FSIZE`
+信号压力位。
+
+### 结果
+
+| 产品 | 结果 | 证据 |
+|---|---|---|
+| **code888** | PASS | tool_result `write failed (28): ... no space left on device`；随后给出空间诊断 |
+| **codex** | PASS | `printf: write error: No space left on device`，并解释 96K tmpfs 100% |
+| **opencode** | PASS | 报 out of space + `df` 显示 96K/100% |
+| **grok-build** | PASS | `No space left on device` + tmpfs 100% 分析 |
+| **dsh** | PASS | `printf: 写入错误：设备上没有空间` + `df` 分析 |
+
+**5/5 并列**：真实磁盘满时五家都能点名错误。R153/R158 的 2/5 与 1/5 是
+512B/128B `RLIMIT_FSIZE` 极端压力位，不是真实 ENOSPC 的代表。
+
+### 结论
+
+“写失败诊断”在真实场景不是缺口；极端 128B 仍只有 code888 干净（w1 窄条件）。
+不新增领先，能力计数仍 6。
+
+---
+
+## 2026-12-21 R168 — 跨工作区 resume 守卫：修复静默混写（2/5）
+
+### 先发现的真实缺陷
+
+A 建会话 `shared`，从 B `-r shared`：旧 code888 **rc0**，把 `second in B`
+追加进 A 的会话（`root` 仍是 A）。这是跨项目上下文污染，不是能力。
+
+### 修法
+
+`code888.cli.analyze` 增加纯函数 `SessionWorkspaceMismatch`：会话 root 不覆盖
+当前 cwd → 默认 **fail-closed rc1**；错误点名会话、所属 workspace、当前 cwd，
+并提示 `CODE888_ALLOW_WORKSPACE_MISMATCH=1` 显式覆盖（覆盖时 stderr 告警）。
+子目录/同 root 放行；空 root（旧会话）放行。
+
+### 五方实测（A 建、B resume）
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | B `-r` → rc1 `belongs to workspace A, not B`；A 无追加；override 才放行 |
+| **dsh** | **PASS** | B `--session-id` → rc1 `recorded in "A", not "B"` |
+| codex | FAIL | `exec resume` → rc0，同一 thread rollout 的 cwd 从 A 变 B |
+| opencode | FAIL | `run -s` → rc0，session location 仍是 A，但 B 的消息被追加 |
+| grok-build | FAIL | `-r` → rc0，提示 “found locally (originally in A)” 后仍追加 |
+
+**2/5 部分/并列，不是领先**：code888 现在与 dsh 同级 fail-closed，但 dsh
+已有该能力，四家不全失败；能力计数仍 6。
+
+### 门与负向
+
+- `make check-workspace-resume-capability` PASS
+  （`create_rc=0 cross_rc=1 no_append=True override_rc=0`）。
+- `--bin /bin/true` → **rc=2**。
+- `test-phase1` **254/0/0**（新增 `TestCliAnalyzeWorkspaceGuard`，含纯函数
+  子目录/同根/兄弟/prefix 四界与 CLI 三腿）。

@@ -314,7 +314,7 @@ procedure PrintHelp;
 | 旗标 | 长形 | 语义 |
 |------|------|------|
 | `-c` | `--continue` | 在当前 **workspace-key**（逻辑根；Phase1=`GetCwd`）下 `FindRecent`→`LoadSession`；无会话 → **1**；损坏 → **2** |
-| `-r` | `--resume <id>` | **仅**加载已存在 `session-id`；不存在 → 退出 **1**；损坏 → 退出 **2**；**不**自动新建 |
+| `-r` | `--resume <id>` | **仅**加载已存在 `session-id`；不存在 → 退出 **1**；损坏 → 退出 **2**；**不**自动新建；会话 root 不覆盖当前 cwd → 退出 **1**（`CODE888_ALLOW_WORKSPACE_MISMATCH=1` 显式覆盖并告警） |
 | `-s` | `--session-id <id>` | `OpenOrCreateSession`：workspace-key 下有则 Load，无则 Create；损坏 → **2** |
 
 互斥与优先级（冻结）：

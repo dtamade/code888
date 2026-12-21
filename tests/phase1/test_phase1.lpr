@@ -4234,6 +4234,80 @@ begin
   end;
 end;
 
+{ R168：跨工作区 resume 守卫。A 建会话，B 里 `-r` 必须 fail-closed（1），
+  不得把 B 的 turn 追加进 A；显式 env 覆盖才放行；同工作区/子目录放行。 }
+procedure TestCliAnalyzeWorkspaceGuard;
+var
+  Home, OldCwd, DirA, DirB: string;
+  NameAnsi, HomeAnsi, OvAnsi: AnsiString;
+  Sess: TSession;
+  N: Integer;
+begin
+  CheckFalse(SessionWorkspaceMismatch('', '/b'), 'empty root allowed');
+  CheckFalse(SessionWorkspaceMismatch('/a', '/a/b'), 'subdir allowed');
+  CheckFalse(SessionWorkspaceMismatch('/a', '/a'), 'same root allowed');
+  CheckTrue(SessionWorkspaceMismatch('/a', '/b'), 'sibling rejected');
+  CheckTrue(SessionWorkspaceMismatch('/a', '/ab'), 'prefix sibling rejected');
+
+  Home := PathJoinN([CfgBase(), 'wsg-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Home, PermDirDefault);
+  DirA := PathJoinN([Home, 'a']);
+  DirB := PathJoinN([Home, 'b']);
+  MkdirAll(DirA, PermDirDefault);
+  MkdirAll(DirB, PermDirDefault);
+  OldCwd := GetCwd;
+  NameAnsi := 'CODE888_HOME';
+  HomeAnsi := AnsiString(Home);
+  OvAnsi := 'CODE888_ALLOW_WORKSPACE_MISMATCH';
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  platform_env_unset(PAnsiChar(OvAnsi));
+  try
+    CheckTrue(SetCurrentDir(DirA), 'guard chdir A');
+    CheckEqual(Int64(0), Int64(RunCli(['-s', 'guard', 'analyze', 'first',
+      '--provider', 'replay'])), 'guard create in A -> 0');
+    Sess := LoadSessionById(Home, 'guard');
+    try
+      N := Sess.MessageCount;
+    finally
+      Sess.Free;
+    end;
+    CheckTrue(SetCurrentDir(DirB), 'guard chdir B');
+    CheckEqual(Int64(1), Int64(RunCli(['-r', 'guard', 'analyze', 'second',
+      '--provider', 'replay'])), 'cross-workspace resume -> 1');
+    Sess := LoadSessionById(Home, 'guard');
+    try
+      CheckEqual(Int64(N), Int64(Sess.MessageCount),
+        'cross-workspace resume does not append');
+    finally
+      Sess.Free;
+    end;
+    platform_env_set(PAnsiChar(OvAnsi), PAnsiChar(AnsiString('1')));
+    try
+      CheckEqual(Int64(0), Int64(RunCli(['-r', 'guard', 'analyze', 'third',
+        '--provider', 'replay'])), 'explicit override -> 0');
+    finally
+      platform_env_unset(PAnsiChar(OvAnsi));
+    end;
+    Sess := LoadSessionById(Home, 'guard');
+    try
+      CheckTrue(Sess.MessageCount > N, 'override appends');
+    finally
+      Sess.Free;
+    end;
+    CheckTrue(SetCurrentDir(DirA), 'guard back to A');
+    CheckEqual(Int64(0), Int64(RunCli(['-r', 'guard', 'analyze', 'fourth',
+      '--provider', 'replay'])), 'same workspace resume -> 0');
+  finally
+    SetCurrentDir(OldCwd);
+    platform_env_unset(PAnsiChar(OvAnsi));
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 { B179 red: 会话旗标与非 analyze 命令组合被静默吞掉（B174/B176/B178
   同族）。`-s foo doctor` 等照跑、旗标零效果；最锋利一腿：
   `-s foo server daemon` 直接起服务（pain-red.log 真二进制取证 rc=124）。
@@ -15264,6 +15338,7 @@ begin
   T.Test('cli local flag (L2-A D1)', @TestCliLocalFlag);
   T.Test('cli output-last-message stripped (B177)', @TestCliOutputLastMessageStripped);
   T.Test('cli analyze honors session flags (B178)', @TestCliAnalyzeHonorsSessionFlags);
+  T.Test('cli analyze workspace resume guard (R168)', @TestCliAnalyzeWorkspaceGuard);
   T.Test('cli session flag scope (B179)', @TestCliSessionFlagScope);
   T.Test('cli analyze rejects foreign flags (B180)', @TestCliAnalyzeRejectsForeignFlags);
   T.Test('cli analyze provider (B186)', @TestCliAnalyzeProvider);

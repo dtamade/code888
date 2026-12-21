@@ -21448,3 +21448,19 @@
 - 更正 R165：codex exec 确实压缩、dsh 不是只在测试夹具。
 - 门 `check-compaction-retention-capability` PASS；`--bin /bin/true` rc=2。
 - 账本：**5/5 并列**，能力计数仍 6。
+
+## R167 — 真实 ENOSPC 五方：5/5 并列（2026-12-21）
+
+- 96KB tmpfs 填到 100%，写 4000B；code888/codex/opencode/grok/dsh 全部点名
+  no space / 设备上没有空间，并给出空间诊断。
+- 结论：真实写满不是缺口；R153/R158 的 512B/128B 是极端 RLIMIT 压力位。
+- 能力计数仍 6。
+
+## R168 — 跨工作区 resume 守卫（2026-12-21）
+
+- 缺陷：A 建会话，B `-r` 旧版静默把 B 的 turn 追加进 A。
+- 修法：`SessionWorkspaceMismatch` fail-closed rc1；`CODE888_ALLOW_WORKSPACE_MISMATCH=1`
+  显式覆盖并告警；子目录放行。
+- 五方：code888 + dsh 拒绝；codex/opencode/grok 混写 → **2/5**。
+- 门 `check-workspace-resume-capability` PASS；`/bin/true` rc=2；
+  `test-phase1` **254/0/0**。
