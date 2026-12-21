@@ -21316,3 +21316,11 @@
   dsh --permission-mode；均无 explain/rules。
 - 门：`make check-permission-explain-capability` PASS；`--bin /bin/true` 负向 FAIL。
 - 账本：能力领先 **5 项**，仍不等于整体超越。
+
+## R152 — 并列审计：并发会话写入（2026-12-21）
+
+- 判据：同会话两写者；两边 rc0 必须两个 token 都在，或一方具名 busy 拒绝且赢家 token 在。
+- 五方实测：code888/dsh/codex 拒绝一方（session is busy / active write handle / active writer）；
+  opencode/grok 两边 rc0 且两个 token 都在。
+- 门 `check-session-concurrency-capability` PASS（5/5 SAFE）；`--bin /bin/true` 负向 FAIL。
+- 账本：**并列**维度（不是领先），能力计数仍为 5；排除一个假领先。

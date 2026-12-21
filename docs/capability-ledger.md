@@ -735,6 +735,7 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
 | 检索 / 错误恢复 / 同输入 / 本机模型 | **能**（五家皆可） | R112–R115 |
 | 长会话压缩后保住关键值 | **测不到**（对手 `compactions=0`） | R116/R117 |
 | 离线逐字节重放模型流 | **不能**（四家只有记录/导出） | R146 |
+| 同一会话并发写入 | **能**（串行化或具名拒绝） | R152 |
 
 **R146–R151 补了五格此前没追问过的：**
 
@@ -911,6 +912,23 @@ verify `ok=TRUE errors=0`，两条 `not_in_track` 是回退后旧录制的诚实
 
 边界：这是**可解释性**，不是执行——四家都有权限控件；第 5 项能力领先，
 仍不是整体超越。
+
+### 3.2.7 并列审计：并发会话写入（R152，5/5 并列）
+
+判据：同一会话两个同时写者；安全 = **两边 rc=0 且两个 token 都在**，或
+**一方具名 busy/active-writer 拒绝且赢家 token 在**。两边 rc=0 但缺 token = 静默丢失。
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| code888 | SAFE | 一方 `session is busy ... another process is writing` |
+| opencode | SAFE | 两边 rc=0，`session export` 两个 token 都在 |
+| grok-build | SAFE | 两边 rc=0，`export` 两个 token 都在 |
+| dsh | SAFE | 一方 `already owned by an active write handle` |
+| codex | SAFE | 一方 `already has an active writer` |
+
+门 `make check-session-concurrency-capability`（5/5 SAFE）；负向 `/bin/true` → FAIL。
+**结论：这一维五家并列，不是能力领先；能力计数仍为 5。** 它排除的是一个可能的
+假领先——code888 的锁不是独有优势，但也没有静默丢失。
 
 ### 3.3 为什么这个目标是错的
 

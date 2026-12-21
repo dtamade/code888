@@ -1361,6 +1361,9 @@ check-rewind-capability: code888
 check-permission-explain-capability: code888
 	python3 probes/permission_explain_capability.py --bin $(BIN_DIR)/code888 --assert-lead
 
+check-session-concurrency-capability: code888
+	python3 probes/session_concurrency_capability.py --bin $(BIN_DIR)/code888 --assert
+
 check-parallel-tools: code888
 	python3 probes/parallel_tools.py --bin $(BIN_DIR)/code888
 

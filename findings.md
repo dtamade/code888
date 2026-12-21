@@ -3691,3 +3691,35 @@ turn 收尾之前新增 `RunJournalCrashProbe('tool_committed')`。这样同一�
 
 - 这是**可解释性**能力，不是「对手不会做权限」：四家都有权限模式/规则控件。
 - 第 **5** 项能力领先；整体仍不是「超过四家」——其余维度仍 5/5 并列。
+
+---
+
+## 2026-12-21 R152 — 并列审计：并发会话写入（五方 5/5 安全，无静默丢失）
+
+### 判据（先定，再测）
+
+同一会话、两个同时启动的写者、各自带唯一 token。安全只有两种：
+
+- 两边都 `rc=0`，且**两个 token 都在**会话存储里（串行化/合并）；
+- 恰好一边 `rc=0`，另一边以**具名 busy/active-writer 错误**失败，且成功方 token 在。
+
+失败：两边都 `rc=0` 但有一边 token 不在；或失败方 `rc=0`；或失败没有任何具名原因。
+
+### 五方实测（`probes/session_concurrency_capability.py`）
+
+| 产品 | 结果 | 实测证据 |
+|---|---|---|
+| code888 | **SAFE（拒绝一方）** | `session is busy: another process is writing ...`；赢家 token 在 |
+| opencode | **SAFE（两边成功）** | 两边 rc=0；`session export` 两个 token 都在 |
+| grok-build | **SAFE（两边成功）** | 两边 rc=0；`export` 两个 token 都在 |
+| dsh | **SAFE（拒绝一方）** | `session ... is already owned by an active write handle` |
+| codex | **SAFE（拒绝一方）** | `thread ... already has an active writer`；赢家 token 在 |
+
+门 `make check-session-concurrency-capability`：**PASS（5/5 SAFE）**。
+负向：`--bin /bin/true` → code888 两边 rc=0 但 token 不在 → **FAIL**，判据不是恒真。
+
+### 结论（不冒充领先）
+
+**这一维是 5/5 并列，不是能力领先。** 五家要么串行化，要么明确拒绝第二个写者，
+没有一家静默丢失历史。能力计数仍为 **5 项**；本审计的价值是**排除一个可能的
+假领先**，并把它写进账本。
