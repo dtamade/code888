@@ -29,7 +29,7 @@
 | 注入 env key | 2 | parity | R122 |
 | 大仓检索 | 3 | parity | R112–R115 |
 | 长度截断策略 | 2 | parity | R121 |
-| 写失败诊断（真实 ENOSPC） | 3 | parity | R167（五方都点名） |
+| 写失败诊断/保护（真实 ENOSPC） | 3 | lead | R167/R186（失败不改旧文件；四家直接写） |
 | 损坏派生缓存 | 2 | parity | R154/R172 |
 | 配置损坏 fail-closed | 2 | partial | R157/R170/R178 |
 | 配置数值越界 fail-closed | 2 | lead | R169 |
@@ -52,7 +52,8 @@
 - **zero-config 按用户裁决取“本地 magpie 可用”口径**：有本地 magpie/Ollama
   时零配置可用（2/5 与 opencode 并列）；空机器无本地模型时仍只有 opencode
   有免费档，这一局限如实保留，不再作为 lag 阻塞；
-- **真实 ENOSPC / 压缩保持 / 大仓检索** 是权重 3 并列；**跨工作区 resume** 是
+- **写失败保护** 已从 parity 升为 lead（R186）；**压缩保持 / 大仓检索** 仍是
+  权重 3 并列；**跨工作区 resume** 是
   2/5 部分（code888+dsh 拒绝，codex/opencode/grok 混写）；
 - 因此 **NOT DONE**：孤立领先不等于整体领先。
 
@@ -64,7 +65,9 @@
    空机器既无本地模型也无别家配置时仍只有 opencode 有免费档；这是保留的局限，
    不再作为未完成 lag。
 2. **大仓检索（parity，权重 3）**：五家全对，纯速度/无差异。
-3. **真实 ENOSPC（parity，权重 3）**：五家都点名；R158 的 128B 才是 w1 窄领先。
+3. **写失败保护（lead，权重 3）**：R167 五家都点名；R186 证明只有 code888
+   在真实 ENOSPC 下保住原文件（写前空间门 + temp/rename），其余四家直接写。
+   R158 的 128B 仍是 w1 窄领先。
 4. **长会话压缩保持（parity，权重 3）**：R166 五方均压缩并召回 key。
 5. **配置损坏 fail-closed（partial，权重 2）**：坏语法/不可读 3/5；数值越界已单列为
    R169 的 1/5 领先。

@@ -35,6 +35,11 @@ function FsBinaryRefusedText(const ARelPath: string): string;
 const
   kFsMissingFieldPrefix = 'missing required field: ';
 function FsMissingFieldText(const AField: string): string;
+{ R186：写前空间门（纯函数）。AFreeBytes < 0 = 未知 → 放行；内容 +
+  4KiB 元数据余量超过可用空间 → 返回具名拒绝串（含 need/available）。 }
+const
+  kFsWriteSpaceMargin = 4096;
+function FsWriteSpaceRefusal(AWantBytes, AFreeBytes: Int64): string;
 { 有界文件头读（search 复用；超大文件只读前 AMaxBytes 字节） }
 function ReadFileHead(const APath: string; AMaxBytes: SizeUInt): string;
 { 窄主路（P1-B2：文件域取 LogicalRoot；const 引用零拷贝）。旧 TToolContext 重载仅
@@ -58,7 +63,9 @@ uses
   nextpas.core.io.intf,
   nextpas.core.json.builder,
   nextpas.core.path,
+  nextpas.core.time,
   code888.workspace.permission,
+  code888.workspace.worktree.guard,
   code888.tools.errors,
   code888.tools.truncate,
   code888.tools.filechanges;
@@ -99,6 +106,30 @@ end;
 function FsMissingFieldText(const AField: string): string;
 begin
   Result := kFsMissingFieldPrefix + AField;
+end;
+
+function FsWriteSpaceRefusal(AWantBytes, AFreeBytes: Int64): string;
+begin
+  Result := '';
+  if AFreeBytes < 0 then
+    Exit;
+  if AWantBytes + kFsWriteSpaceMargin <= AFreeBytes then
+    Exit;
+  Result := 'insufficient disk space (need ' + IntToStr(AWantBytes) +
+    ' bytes, available ' + IntToStr(AFreeBytes) + ' bytes)';
+end;
+
+{ R186：同目录唯一临时名（原子写的落点）。tick 防同进程复用，循环防残留。 }
+function FsTempWritePath(const APath: string): string;
+var
+  N: Integer;
+begin
+  N := 0;
+  repeat
+    Inc(N);
+    Result := APath + '.c888-tmp-' + IntToStr(GetTickCount64) + '-' +
+      IntToStr(N);
+  until not Exists(Result);
 end;
 
 function IsPathSafe(const ALogicalRoot, APath: string): Boolean;
@@ -619,6 +650,9 @@ function ToolWriteFile(const ACtx: TExecCtx; const AInput: TJsonValue; out AResu
 var
   PathVal, ContentVal: TJsonValue;
   RelPath, FullPath, Content: string;
+  LTarget, LReal, LTmp, LRefuse: string;
+  LFree: Int64;
+  LPerm: TFilePermission;
   Change: TFileChange;
   Changes: TFileChanges;
 begin
@@ -656,20 +690,54 @@ begin
   Changes := Default(TFileChanges);
   Change := CaptureBeforeWrite(FullPath, RelPath);
   try
-    MkdirAll(PathDir(FullPath), PermDirDefault);
-    { T8：覆盖保留原 mode（经 core Stat 门面读旧权限；新建/读失败走默认；
-      Windows 权限位语义以 core 为准，见 CONTRACT 跨平台章）。 }
-    if Exists(FullPath) then
-      try
-        WriteFileText(FullPath, Content, Stat(FullPath).Permission);
-      except
-        on E: ECore do
-          WriteFileText(FullPath, Content, PermDefault);
-        on E: ENextPasError do
-          WriteFileText(FullPath, Content, PermDefault);
-      end
+    { R186：符号链接写到真实目标，保留链接本身（temp+rename 不能替换链接）。 }
+    LTarget := FullPath;
+    if IsSymlink(LTarget) then
+    begin
+      LReal := PathRealPath(LTarget);
+      if LReal = '' then
+        raise Exception.Create('cannot resolve symlink target');
+      LTarget := LReal;
+    end;
+    { R186：写前空间门——磁盘已知且不够时，不碰目标文件（原内容保持）。 }
+    LFree := DiskFreeBytes(ACtx.LogicalRoot, PathDir(LTarget));
+    LRefuse := FsWriteSpaceRefusal(Length(Content), LFree);
+    if LRefuse <> '' then
+    begin
+      AResult := MakeErrResultCtx(TOOL_WRITEFILE, ACtx.LogicalRoot, AInput,
+        'write refused: ' + RelPath + ': ' + LRefuse);
+      Exit(False);
+    end;
+    { T8：覆盖保留原 mode；只读文件不得被 rename 绕过（POSIX 目录可写即可
+      覆盖只读文件，语义上必须显式拒）。 }
+    if Exists(LTarget) then
+    begin
+      LPerm := Stat(LTarget).Permission;
+      if (Integer(LPerm) and $92) = 0 then  { 0222: 任一 write 位 }
+      begin
+        AResult := MakeErrResultCtx(TOOL_WRITEFILE, ACtx.LogicalRoot, AInput,
+          'write failed: ' + RelPath + ': read-only file');
+        Exit(False);
+      end;
+    end
     else
-      WriteFileText(FullPath, Content, PermDefault);
+      LPerm := PermDefault;
+    MkdirAll(PathDir(LTarget), PermDirDefault);
+    { R186：同目录 temp + rename——写失败（ENOSPC/EFBIG/配额）时目标文件
+      仍是旧内容，不留半截；finally 清理临时文件。 }
+    LTmp := '';
+    try
+      LTmp := FsTempWritePath(LTarget);
+      WriteFileText(LTmp, Content, LPerm);
+      Rename(LTmp, LTarget);
+      LTmp := '';
+    finally
+      if LTmp <> '' then
+        try
+          Remove(LTmp);
+        except
+        end;
+    end;
     AResult := MakeToolResultOkText('', 'written ' + IntToStr(Length(Content)) + ' bytes');
     CompleteFileWrite(Change, Content);
     AppendAppliedChange(Changes, Change);
@@ -678,12 +746,15 @@ begin
   except
     on E: Exception do
     begin
-      AResult := MakeErrResultCtx(TOOL_WRITEFILE, ACtx.LogicalRoot, AInput, 'write failed: ' + E.Message);
+      AResult := MakeErrResultCtx(TOOL_WRITEFILE, ACtx.LogicalRoot, AInput,
+        'write failed: ' + RelPath + ': ' + E.Message +
+        ' (original file left unchanged)');
       Exit(False);
     end;
     on E: TObject do
     begin
-      AResult := MakeErrResultCtx(TOOL_WRITEFILE, ACtx.LogicalRoot, AInput, 'write failed: foreign: ' + CurrentExceptionMessage);
+      AResult := MakeErrResultCtx(TOOL_WRITEFILE, ACtx.LogicalRoot, AInput,
+        'write failed: ' + RelPath + ': foreign: ' + CurrentExceptionMessage);
       Exit(False);
     end;
   end;

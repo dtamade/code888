@@ -4779,3 +4779,49 @@ OpenAI 兼容端点时，产品应当**发现它、提示导入、一条命令�
 
 **第 9 项能力领先（w2）**：仅覆盖「本机已有别家模型配置」；空机器无本地模型
 且无别家配置时仍只有 opencode 有免费档。score **0.500 → 0.516**，仍 NOT DONE。
+
+---
+
+## 2026-12-22 R186 — 写失败保护：真实 ENOSPC 下不改旧文件（w3 升 lead）
+
+### 缺陷
+
+`ToolWriteFile` 直接 `WriteFileText(FullPath, Content)`（截断后写）。真实磁盘
+写满/配额打到一半时，目标文件会变成半截或空；R167 只比了「错误文案是否点名」，
+五家都能点名，但都没有保住用户数据。
+
+### 修法
+
+- **写前空间门**：`DiskFreeBytes`（`df -B1`）+ 纯函数
+  `FsWriteSpaceRefusal(need, free)`；`free >= 0` 且
+  `need + 4KiB > free` → 拒绝，目标文件从未打开。`free = -1`（未知）放行。
+- **原子写**：同目录 `*.c888-tmp-<tick>-<n>` → `WriteFileText` → `Rename`
+  覆盖；`finally` 清理 temp。失败只损 temp，旧文件不动。
+- **只读保护**：`rename` 能绕过 0444（目录可写即可覆盖），所以先查 owner
+  write 位，只读文件显式拒。
+- **符号链接**：写入真实目标（`PathRealPath`），链接本身保留。
+
+### 五方判据（真实 ENOSPC，不是 RLIMIT）
+
+`unshare -Ur -m` 私有 mount namespace 挂 256KiB tmpfs，填到只剩 4KiB；目标
+`target.txt` 已含 `ORIGINAL`，工具调用写 16KiB：
+
+| 产品 | 结果 | 证据 |
+|---|---|---|
+| **code888** | **PASS** | `write refused: ... insufficient disk space (need 16384 bytes, available 4096 bytes)`；目标 `ORIGINAL`；无 temp |
+| opencode | FAIL | `file-mutation.ts` `put()` → `files.write` 直接写（源码 TODO 缺 rollback） |
+| codex | FAIL | `apply-patch/src/lib.rs:659` → `fs.write_file` 直接写 |
+| grok-build | FAIL | `search_replace/mod.rs:331` → `fs.write_file` 直接写 |
+| dsh | FAIL | `typert/generator/src/analyzer.ts:658` `writeFileSync` 直接写 |
+
+四家的失败是源码证据（无 temp/rename/预检）；code888 是真实 ENOSPC 运行时。
+
+### 验证
+
+- `make check-write-atomic-capability` PASS；`--bin /bin/true` **rc=2**；
+- `test-tools` **427/0/0**（新增空间门纯函数、失败保留原文件、符号链接三腿；
+  首跑 426/1 的 MCP 时间腿复跑转绿，属既有 flake）；
+- `test-phase1` **255/0**；
+- scorecard：`写失败诊断` parity → **lead**（w3）；score **0.516 → 0.563**。
+  仍 NOT DONE：w3 还有大仓检索/zero-config/压缩保持 parity，且
+  lead 31 <= parity+partial 32。

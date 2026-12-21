@@ -1201,6 +1201,78 @@ begin
   end;
 end;
 
+{ R186：写前空间门纯函数（未知 -1 放行；不够时 need/available 具名）。 }
+procedure TestWriteSpaceRefusalPure;
+var
+  R: string;
+begin
+  CheckEqual('', FsWriteSpaceRefusal(1000, -1), 'unknown free allows');
+  R := FsWriteSpaceRefusal(10000, 5000);
+  CheckTrue(Pos('insufficient disk space', R) > 0, 'refuses: ' + R);
+  CheckTrue(Pos('need 10000', R) > 0, 'names need');
+  CheckTrue(Pos('available 5000', R) > 0, 'names available');
+  CheckEqual('', FsWriteSpaceRefusal(1000, 100000), 'enough free allows');
+end;
+
+{ R186：写失败（temp 创建 EACCES）后目标文件必须仍是旧内容。 }
+procedure TestWriteFailureKeepsOriginal;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Result: TToolResult;
+  TmpDir, Path: string;
+  Ok: Boolean;
+begin
+  TmpDir := MakeTmpDir;
+  try
+    Path := PathJoinN([TmpDir, 'target.txt']);
+    WriteFileText(Path, 'ORIGINAL', PermDefault);
+    Chmod(TmpDir, TFilePermission($16D)); { 0555: temp 写不进去 }
+    Ctx.LogicalRoot := TmpDir;
+    TryJsonParse('{"path":"target.txt","content":"NEW"}', Doc);
+    CheckTrue(Assigned(Doc), 'parse ok');
+    Input := Doc.Root;
+    Ok := ToolWriteFile(Ctx, Input, Result);
+    CheckFalse(Ok, 'failed write returns false');
+    CheckTrue(Pos('write failed', Result.Error) > 0,
+      'named write failure: ' + Result.Error);
+    CheckEqual('ORIGINAL', ReadFileText(Path), 'original intact after failure');
+  finally
+    Chmod(TmpDir, PermDirDefault);
+    CleanupTmpDir(TmpDir);
+  end;
+end;
+
+{ R186：符号链接写入落到真实目标，链接本身保留。 }
+procedure TestWriteThroughSymlinkKeepsLink;
+var
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Result: TToolResult;
+  TmpDir, RealPath, LinkPath: string;
+  Ok: Boolean;
+begin
+  TmpDir := MakeTmpDir;
+  try
+    RealPath := PathJoinN([TmpDir, 'real.txt']);
+    LinkPath := PathJoinN([TmpDir, 'link.txt']);
+    WriteFileText(RealPath, 'OLD', PermDefault);
+    Symlink(RealPath, LinkPath);
+    Ctx.LogicalRoot := TmpDir;
+    TryJsonParse('{"path":"link.txt","content":"NEW"}', Doc);
+    CheckTrue(Assigned(Doc), 'parse ok');
+    Input := Doc.Root;
+    Ok := ToolWriteFile(Ctx, Input, Result);
+    CheckTrue(Ok, 'write via symlink ok: ' + Result.Error);
+    CheckTrue(IsSymlink(LinkPath), 'link stays a symlink');
+    CheckEqual('NEW', ReadFileText(RealPath), 'real target updated');
+  finally
+    CleanupTmpDir(TmpDir);
+  end;
+end;
+
 procedure TestWriteFileEmptyContentOk;
 var
   Ctx: TToolContext;
@@ -11034,6 +11106,9 @@ begin
   T.Test('file facts unreadable before', @TestWriteFileFactsUnreadable);
   T.Test('writefile ok', @TestWriteFileOk);
   T.Test('writefile empty content ok', @TestWriteFileEmptyContentOk);
+  T.Test('R186 write space refusal pure', @TestWriteSpaceRefusalPure);
+  T.Test('R186 write failure keeps original', @TestWriteFailureKeepsOriginal);
+  T.Test('R186 write through symlink keeps link', @TestWriteThroughSymlinkKeepsLink);
   T.Test('writefile outside root', @TestWriteFileOutsideRoot);
   T.Test('writefile prefix boundary', @TestWriteFilePrefixBoundary);
 

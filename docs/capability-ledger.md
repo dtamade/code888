@@ -752,7 +752,7 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
 | 离线逐字节重放模型流 | **不能**（四家只有记录/导出） | R146 |
 | 同一会话并发写入 | **能**（串行化或具名拒绝） | R152 |
 | 写失败（RLIMIT_FSIZE/SIGXFSZ） | **部分**（code888/dsh 具名；其余无诊断） | R153 |
-| 真实 ENOSPC 写满 | **能**（5/5 都点名） | R167 |
+| 真实 ENOSPC 写满 | **保护领先**（失败不改旧文件；四家直接写会截断） | R167/R186 |
 | 跨工作区 resume | **部分**（code888+dsh 拒绝；其余混写） | R168 |
 | 配置数值越界 fail-closed | **能**（1/5；四家静默接受） | R169 |
 | 诊断密钥脱敏 | **能**（4/4 可比；dsh N/A） | R174 |
@@ -1159,12 +1159,30 @@ dsh 无产品面。能力计数仍 6。
 R165 的“CLI 不可触发”判断已由 R166 更正（codex 证据在 rollout，dsh base
 bundle 默认就有 `compaction-basic`）。
 
-### 3.2.19 并列：真实 ENOSPC（R167，5/5）
+### 3.2.19 领先：写失败保护（真实 ENOSPC，R167/R186）
 
-96KB tmpfs 填到 100%，要求写 4000B：code888、codex、opencode、grok、dsh
-都点名 `No space left on device` / 设备上没有空间，并给出空间诊断。
-**5/5 并列**；R153/R158 的 512B/128B 是 `RLIMIT_FSIZE` 极端压力位，不是
-真实 ENOSPC 的代表。
+R167：96KB tmpfs 填到 100%，要求写 4000B：五家都点名 `No space left on
+device`，诊断并列。R153/R158 的 512B/128B 是 `RLIMIT_FSIZE` 极端压力位。
+
+R186 补的是**失败后的数据安全**，不是诊断文案：同一个 256KiB tmpfs 填到
+只剩 4KiB，目标文件已存在且含 `ORIGINAL`，工具调用要求写 16KiB。
+
+| 产品 | 结果 | 证据 |
+|---|---|---|
+| **code888** | **PASS** | 写前 `df` → `write refused: ... insufficient disk space (need 16384 bytes, available 4096 bytes)`；目标仍是 `ORIGINAL`；无 temp 残留 |
+| opencode | FAIL | `file-mutation.ts` `put()` → `files.write` 直接写（源码 TODO 明确缺 rollback） |
+| codex | FAIL | `apply-patch/src/lib.rs:659` → `fs.write_file` 直接写 |
+| grok-build | FAIL | `search_replace/mod.rs:331` → `fs.write_file` 直接写 |
+| dsh | FAIL | `typert/generator/src/analyzer.ts:658` `writeFileSync(edit.file, ...)` 直接写 |
+
+其余四家的失败是**源码证据**（写入路径无 temp/rename/预检），不是本机运行时
+复现；code888 一侧是真实 ENOSPC 运行时门。code888 的实现：写前空间门 +
+同目录 temp + rename，失败只损 temp；只读文件与符号链接另有显式保护。
+
+门：`make check-write-atomic-capability`（真实 ENOSPC + 原文件逐字节断言）；
+`--bin /bin/true` rc=2。`test-tools` 含纯函数/失败保留原文件/符号链接三腿。
+
+**1/4 + 源码证据：写失败保护领先**；这不再是 R167 的 5/5 并列。
 
 ### 3.2.20 部分：跨工作区 resume（R168，2/5）
 

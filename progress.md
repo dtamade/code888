@@ -21593,3 +21593,11 @@
 - 门 `check-opencode-import-capability` PASS；`/bin/true` rc2；
   test-init 7/0、test-config 74/0、test-phase1 255/0。
 - scorecard 新增 w2 lead：score 0.500 → 0.516；仍 NOT DONE。
+
+## R186 — 写失败保护：真实 ENOSPC 下不改旧文件（2026-12-22）
+
+- 写工具：写前空间门 + 同目录 temp/rename；只读文件/符号链接显式保护。
+- 真实 ENOSPC 门：256KiB tmpfs 剩 4KiB 写 16KiB → 具名拒绝，目标仍 ORIGINAL。
+- 四家写入路径均直接写（源码证据）→ w3 parity 升 lead。
+- 门 PASS；`/bin/true` rc2；test-tools 427/0、phase1 255/0。
+- score 0.516 → 0.563；仍 NOT DONE（lead 31 <= parity+partial 32）。

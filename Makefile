@@ -1418,6 +1418,9 @@ check-mcp-crash-recovery-capability: code888
 check-opencode-import-capability: code888
 	python3 probes/opencode_import_capability.py --bin $(BIN_DIR)/code888 --assert
 
+check-write-atomic-capability: code888
+	python3 probes/write_atomic_capability.py --bin $(BIN_DIR)/code888 --assert
+
 scorecard:
 	python3 scripts/check_capability_scorecard.py
 
