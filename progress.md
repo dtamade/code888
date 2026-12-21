@@ -21296,3 +21296,13 @@
   in_flight=0/commits=1/committed=1/warns=[]。
 - 完整矩阵 5 阶段全 PASS；能力探针扩为 7 步 PASS；`/bin/true` 负向 FAIL。
 - 账本：第 3 项能力强化，能力计数仍为 3。
+
+## R150 — 能力维：会话精确回退（rewind）（2026-12-21）
+
+- code888：msgs=6 → `rewind --to 1` dropped=2/kept=2 → msgs=2；verify
+  ok=TRUE errors=0（2 条 not_in_track 告警）；replay --all ok turns=3；
+  越界 --to 99 exit 1 且状态不变。
+- 四家 NO：opencode 仅 delete/export/import；codex fork 是新会话；
+  grok sessions 仅 list/search/delete；dsh --session-id 续跑。
+- 门：`make check-rewind-capability` PASS；`--bin /bin/true` 负向 FAIL。
+- 账本：能力领先 **4 项**，仍不等于整体超越。

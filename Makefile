@@ -1355,6 +1355,9 @@ check-integrity-capability: code888
 check-tool-ledger-capability: code888
 	python3 probes/tool_ledger_capability.py --bin $(BIN_DIR)/code888 --assert-lead
 
+check-rewind-capability: code888
+	python3 probes/rewind_capability.py --bin $(BIN_DIR)/code888 --assert-lead
+
 check-parallel-tools: code888
 	python3 probes/parallel_tools.py --bin $(BIN_DIR)/code888
 

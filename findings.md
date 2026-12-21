@@ -3604,3 +3604,45 @@ turn 收尾之前新增 `RunJournalCrashProbe('tool_committed')`。这样同一�
 
 这是**第 3 项能力（工具意图判定）的强化**，不是第 4 项新维度：能力计数仍为 3；
 但它把「已提交 vs 未决」从口头承诺变成两侧都有 SIGKILL 证据。
+
+---
+
+## 2026-12-21 R150 — 能力维：会话精确回退（rewind）
+
+### 能力定义
+
+**把同一个会话回退到第 N 个用户 turn，保留会话 id，回退后事件源仍可审计。**
+`delete` 删整个会话、`fork` 新建会话——都不是「这个会话现在还剩什么」。
+
+### code888 实测（`probes/rewind_capability.py`）
+
+1. replay 夹具跑 3 个 turn → `session state` **`msgs=6`**；
+2. `session rewind --to 1` → **`dropped=2 kept=2`**；
+3. 同一会话 `msgs=2`；
+4. `session verify` **`ok=TRUE errors=0`**，`warnings=2` 且两条都是
+   `not_in_track`（回退后旧录制的诚实告警，不是错误）；
+5. `session replay --all` **`ok turns=3`**（录制各自仍自洽）；
+6. 越界 `--to 99` → **exit 1**（`exceeds user turns`），`msgs` 仍为 2。
+
+### 四家失败（最近似路径）
+
+| 产品 | 最近似命令 | in-place rewind |
+|---|---|---|
+| opencode | `session list/delete/export/import` | 无 |
+| codex | `fork`/`resume`/`delete` | 无（fork 产生**新会话**） |
+| grok-build | `sessions list/search/delete` | 无 |
+| dsh | `headless --session-id` 续跑 | 无 |
+
+### 门与负向
+
+- `make check-rewind-capability`：PASS（code888 七步 + 四家无 rewind）。
+- 门自身负向：`--bin /bin/true` → **FAIL**（没有会话状态）。
+- 越界回退是内建负向：必须 exit 1 且状态不变。
+
+### 诚实边界
+
+- 回退后旧飞行记录变成 `not_in_track` 告警；`verify` 仍 `errors=0`，
+  `replay --all` 仍自洽。它诚实说明「录制还在、但不在当前消息窗」。
+- codex 的 `fork` 让用户用**新会话 id** 从较早处继续；若用户接受新 id，
+  可达到相似目的。但原会话的 in-place 回退不存在——这是操作差异，不是配置差异。
+- 这是第 **4** 项能力领先；整体仍不是「超过四家」。

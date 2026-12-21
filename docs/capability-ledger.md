@@ -736,7 +736,7 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
 | 长会话压缩后保住关键值 | **测不到**（对手 `compactions=0`） | R116/R117 |
 | 离线逐字节重放模型流 | **不能**（四家只有记录/导出） | R146 |
 
-**R146–R148 补了三格此前没追问过的：**
+**R146–R150 补了四格此前没追问过的：**
 
 - **离线逐字节重放**：四家只有记录/导出（codex rollout、grok trace、opencode
   export/import、dsh 会话快照），没有产品命令离线重放并逐字节校验；
@@ -747,12 +747,14 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
 - **工具意图台账 + SIGKILL 后 in-flight 判定**：四家只有 resume/export，且源码自述
   at-least-once / no exactly-once；code888 在 dispatch 前 fsync intent，崩溃后
   `session verify` 报 in-flight、`recover --retry` 以 supersede 标记，做到。
+- **会话精确回退**：四家只有 delete/export/fork/续跑，没有对同一会话的 in-place
+  rewind；code888 `session rewind --to N` 保留会话 id 回退到第 N 个用户 turn。
 
-**当前能力领先 3 项；整体仍不是「超过四家」——其余维度 5/5 并列。**
+**当前能力领先 4 项；整体仍不是「超过四家」——其余维度 5/5 并列。**
 
 **所以准确的定位是：**
 
-> **code888 不是「超过四家」**（能力面有 3 项例外：离线逐字节重放、会话完整性审计/修复、工具意图 in-flight 判定）。
+> **code888 不是「超过四家」**（能力面有 4 项例外：离线逐字节重放、会话完整性审计/修复、工具意图 in-flight 判定、会话精确回退）。
 > 它在少数**默认决定**上与它们不同，并在若干可测环节上**更快**
 > （R145：同机 `--version` 启动 **8.26ms**，对四家 **64.36–315.14ms**，**7.79–38.15×**）；
 > 在其余方面，五家能力相当。
@@ -863,6 +865,28 @@ repair-plan exit 2 `refuse repair`、零写无备份。门 `make check-integrity
 边界：第 3 项能力领先，仍不是整体超越；能力只承诺「未决可见」，不承诺
 exactly-once 副作用。
 
+### 3.2.5 能力领先：会话精确回退（R150）
+
+定义：把**同一个会话**回退到第 N 个用户 turn，保留会话 id，回退后事件源仍可审计。
+`delete` 删整个会话、`fork` 新建会话——都不是这个操作。
+
+| 产品 | 最近似路径 | in-place rewind |
+|---|---|---|
+| **code888** | `session rewind --to N` | **有** |
+| opencode | `session list/delete/export/import` | 无 |
+| codex | `fork`/`resume`/`delete` | 无（fork 产生新会话） |
+| grok-build | `sessions list/search/delete` | 无 |
+| dsh | `headless --session-id` 续跑 | 无 |
+
+实测（`probes/rewind_capability.py`）：`msgs=6` → `dropped=2 kept=2` → `msgs=2`；
+verify `ok=TRUE errors=0`，两条 `not_in_track` 是回退后旧录制的诚实告警；
+`replay --all` 仍 `ok turns=3`；越界 `--to 99` exit 1 且状态不变。
+门 `make check-rewind-capability`；负向 `--bin /bin/true` → FAIL。
+
+边界：codex `fork` 让用户用新会话 id 从较早处继续；若接受新 id，可达到相似目的。
+但原会话的 in-place 回退不存在——是操作差异，不是配置差异。第 4 项能力领先，
+仍不是整体超越。
+
 ### 3.3 为什么这个目标是错的
 
 原定目标「让 code888 超越 opencode/codex/grok-build/dsh」**无法达成**，
@@ -892,10 +916,11 @@ exactly-once 副作用。
 3. **没有对手可比的那部分**——例如「数据不出机」（R110：grok/dsh 也零外网，
    所以这也不是独有），或长会话记忆保持（R116/R117：对手测不到，
    我方 6/6）——**这一格只能记「我方做到」，不能记「对手做不到」**。
-4. **能力领先 3 项**——离线逐字节重放（R146）、会话完整性审计/修复（R147）、
-   工具意图台账 + SIGKILL in-flight 判定（R148）：四家只有记录/导出/续跑，
-   没有产品命令离线重放校验、安全修复或副作用判定。
-   **这三项是能力领先；其余维度仍并列，所以仍不是整体超越。**
+4. **能力领先 4 项**——离线逐字节重放（R146）、会话完整性审计/修复（R147）、
+   工具意图台账 + SIGKILL in-flight 判定（R148）、会话精确回退（R150）：
+   四家只有记录/导出/续跑，没有产品命令离线重放校验、安全修复、副作用判定
+   或 in-place rewind。
+   **这四项是能力领先；其余维度仍并列，所以仍不是整体超越。**
 
 **建议**：把目标改写为**「在可度量环节上更快，并把默认决定做对」**。
 这听起来不如「超越四家」有力，但它是**唯一能被现有证据支撑的说法**。
