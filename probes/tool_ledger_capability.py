@@ -22,6 +22,10 @@ resume 只是接着跑；本能力是**崩溃后的副作用判定**。
 4. post-verify 不再有 `unresolved_call`（余下 `not_in_track` 是重试替换旧录制的
    诚实告警，不算错误）。
 
+R149 把矩阵推到 **commit 边界**：`tool_committed` 在 commit fsync 后、turn 收尾前
+SIGKILL，verify 必须 `in_flight=0`、`commits>=1`、`committed>=1`，且不得再报
+`unresolved_call`——证明台账能分「已提交」与「未决」，而不只是能报 in-flight。
+
 ## 四家失败（最近似路径）
 
 - opencode：`session` 只有 list/delete/export/import；`restart.ts` 自述
@@ -127,6 +131,34 @@ def positive(binary, tmp, cm):
                and "unresolved_call" in warns,
                f"in_flight={tl.get('in_flight')} commits={tl.get('commits')} "
                f"warns={warns}"):
+        return steps
+
+    # R149：把矩阵推到 commit 边界——commit 已 fsync 后崩溃，必须报「已提交」
+    # 而不是继续挂在 in-flight。两个边界分得清，台账才有判定力。
+    root2 = os.path.join(tmp, "committed")
+    os.makedirs(root2, exist_ok=True)
+    try:
+        home2, work2 = cm.crash_at(binary, root2, "tool_committed")
+    except BaseException as e:  # noqa: BLE001
+        add("SIGKILL after tool commit", False, f"{type(e).__name__}: {e}")
+        return steps
+    add("SIGKILL after tool commit", True, "ready file -> real SIGKILL")
+    p = run_json(binary, ["session", "verify", "--session", "crash",
+                          "--format", "json"], home2, work2)
+    try:
+        doc3 = json.loads(p.stdout)
+    except Exception:  # noqa: BLE001
+        doc3 = {}
+    tl3 = doc3.get("tool_ledger") or {}
+    warns3 = [f.get("code") for f in doc3.get("findings", [])
+              if f.get("severity") == "warn"]
+    if not add("committed call is not left in-flight",
+               p.returncode == 0 and tl3.get("in_flight") == 0
+               and tl3.get("commits", 0) >= 1
+               and tl3.get("committed", 0) >= 1
+               and "unresolved_call" not in warns3,
+               f"in_flight={tl3.get('in_flight')} commits={tl3.get('commits')} "
+               f"committed={tl3.get('committed')} warns={warns3}"):
         return steps
 
     p = run_json(binary, ["session", "recover", "--session", "crash"], home, work)
@@ -250,8 +282,8 @@ def main():
             if missing:
                 print(f"FAILED: tool-ledger-capability rival path found/changed: {missing}")
                 return 1
-            print("PASS: tool-ledger-capability (code888 resolves in-flight intents;"
-                  " four rivals have no product verdict)")
+            print("PASS: tool-ledger-capability (code888 distinguishes committed"
+                  " from in-flight after SIGKILL; four rivals have no product verdict)")
             return 0
         print("measured: tool-ledger-capability")
         return 0

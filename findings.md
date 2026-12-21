@@ -3569,3 +3569,38 @@ code888 五步全过（复用 `scripts/check_crash_matrix.py` 的确定性 SIGKI
   **整体仍不是「超过四家」**：其余维度按账本 §3.1（5/5 并列）。
 - `not_in_track` 是飞行记录与重试后真源不同步的告警，不是「副作用已提交」；
   能力只承诺「未决可见」，不承诺 exactly-once 副作用。
+
+---
+
+## 2026-12-21 R149 — 工具意图台账：SIGKILL 矩阵扩到 commit 边界（committed vs in-flight）
+
+### 新增注入点
+
+`DoTools` 在 `LedgerCommitBatch(FParts)`（commit 已 `AppendLineSync` fsync）之后、
+turn 收尾之前新增 `RunJournalCrashProbe('tool_committed')`。这样同一张矩阵能覆盖
+**dispatch 前**与 **commit 后**两个最窄窗口。
+
+### 两边界实测（同一探针）
+
+| SIGKILL 点 | in_flight | commits | committed | warns |
+|---|---|---|---|---|
+| `tool_inflight`（pre-dispatch） | **1** | 0 | 0 | `['unresolved_call']` |
+| `tool_committed`（post-commit） | **0** | **1** | **1** | `[]` |
+
+- 两个阶段 `session recover` 都暴露未收尾 turn、`replay --all` 都 `ok turns=1`；
+- `recover --retry` 仍走 supersede：`superseded=1`、`in_flight=0`。
+
+### 回归与门
+
+- 完整崩溃矩阵 5 阶段（after_user/after_assistant/before_done/tool_inflight/
+  tool_committed）**全 PASS**。
+- `probes/tool_ledger_capability.py` 扩为 7 步，`check-tool-ledger-capability` PASS；
+  `--bin /bin/true` 负向仍 FAIL。
+- 负向（区分力）：把 `tool_committed` 注入点移到 `LedgerCommitBatch` **之前**，
+  post-commit 阶段实测 `in_flight=1 commits=0 committed=0`，探针 **FAIL**；
+  还原后 `in_flight=0 commits=1 committed=1` 复绿。
+
+### 账本
+
+这是**第 3 项能力（工具意图判定）的强化**，不是第 4 项新维度：能力计数仍为 3；
+但它把「已提交 vs 未决」从口头承诺变成两侧都有 SIGKILL 证据。

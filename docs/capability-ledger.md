@@ -850,10 +850,15 @@ repair-plan exit 2 `refuse repair`、零写无备份。门 `make check-integrity
 | dsh | `headless --session-id`；文档明说 exactly-once delivery is not guaranteed | 无 |
 
 实测（`probes/tool_ledger_capability.py`，复用崩溃矩阵的确定性 SIGKILL 注入）：
-SIGKILL at `tool_inflight` → `in_flight=1 commits=0 warnings=['unresolved_call']`；
-`recover` 暴露 `t1`；`--retry t1` → `in_flight=0 superseded=1 committed=10`，
-post-verify 无 `unresolved_call`（余下 `not_in_track` 是重试替换旧录制的诚实告警）。
-门 `make check-tool-ledger-capability`；负向 `--bin /bin/true` → FAIL。
+
+| SIGKILL 点 | in_flight | commits | committed | warn |
+|---|---|---|---|---|
+| `tool_inflight`（dispatch 前） | **1** | 0 | 0 | `unresolved_call` |
+| `tool_committed`（commit fsync 后，R149） | **0** | **1** | **1** | 无 |
+
+两阶段 `recover` 都暴露未收尾 turn；`recover --retry` → `superseded=1`、`in_flight=0`。
+门 `make check-tool-ledger-capability`；负向 `--bin /bin/true` → FAIL；区分力负向：
+把 `tool_committed` 注入点移到 commit 前 → post-commit 报 `in_flight=1/commits=0`，门红。
 
 边界：第 3 项能力领先，仍不是整体超越；能力只承诺「未决可见」，不承诺
 exactly-once 副作用。

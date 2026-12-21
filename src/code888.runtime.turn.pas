@@ -2341,6 +2341,9 @@ begin
   FRunner.FCtx.Session.RecordMessage(FToolMsg, 'runtime');
   { R914：结果进事件轨后才落 commit（此时副作用已发生、结果可判定）。 }
   LedgerCommitBatch(FParts);
+  { R148：commit 已 fsync、turn 尚未收尾——证明台账能区分「已提交」与
+    「未决」，而不只是能报 in-flight。 }
+  RunJournalCrashProbe('tool_committed');
   FRunner.FBudget.DeductBudget(0, Length(FToolCalls));
   if FRunner.FBudget.BudgetMgr.IsExhausted then
   begin

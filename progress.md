@@ -21288,3 +21288,11 @@
   （exactly-once not guaranteed）；源码自述证据已打印。
 - 门：`make check-tool-ledger-capability` PASS；`--bin /bin/true` 负向 FAIL。
 - 账本：能力领先 **3 项**，仍不等于整体超越。
+
+## R149 — 工具意图台账：commit 边界 SIGKILL（2026-12-21）
+
+- 新增 `tool_committed` 注入点（commit fsync 后、turn 收尾前）。
+- 两边界：pre-dispatch in_flight=1/commits=0/unresolved_call；post-commit
+  in_flight=0/commits=1/committed=1/warns=[]。
+- 完整矩阵 5 阶段全 PASS；能力探针扩为 7 步 PASS；`/bin/true` 负向 FAIL。
+- 账本：第 3 项能力强化，能力计数仍为 3。

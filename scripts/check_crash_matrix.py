@@ -28,8 +28,9 @@ import tempfile
 import time
 
 BIN = "build/bin/code888"
-STAGES = ("after_user", "after_assistant", "before_done", "tool_inflight")
-TOOL_STAGES = {"tool_inflight"}
+STAGES = ("after_user", "after_assistant", "before_done", "tool_inflight",
+          "tool_committed")
+TOOL_STAGES = {"tool_inflight", "tool_committed"}
 READY_WAIT = 15.0
 
 
@@ -116,31 +117,38 @@ def check_stage(binary, root, stage):
     assert doc["ok"] is True and doc["counts"]["errors"] == 0, \
         f"stage {stage}: json report not clean: {doc}"
     tl = doc["tool_ledger"]
-    if stage in TOOL_STAGES:
+    warn_findings = [f for f in doc["findings"]
+                     if f["severity"] == "warn"]
+    assert len(warn_findings) == doc["counts"]["warnings"], \
+        f"stage {stage}: counts/findings disagree: {doc['counts']} vs {warn_findings}"
+    if stage == "tool_inflight":
         # R914 决定性断言：intent 已 fsync、工具未 dispatch 时被 SIGKILL，
         # 崩溃后必须显式报「in-flight 未决」——不谎报已提交、不自动重放。
-        assert tl["exists"] is True and tl["in_flight"] == 1, \
-            f"stage {stage}: expected 1 in-flight tool intent, got {tl}"
+        assert tl["exists"] is True and tl["in_flight"] == 1 and tl["commits"] == 0, \
+            f"stage {stage}: expected 1 in-flight/0 commits, got {tl}"
         bad = (tl["bad_json"] + tl["bad_hash"] + tl["bad_version"] +
                tl["bad_seq"] + tl["duplicate"] + tl["orphan_commit"])
         assert bad == 0, \
             f"stage {stage}: ledger evidence damaged: {tl}"
         assert doc["counts"]["warnings"] >= 1, \
             f"stage {stage}: in-flight must be a visible warning: {doc['counts']}"
-        # R917：counts 与 findings 数组必须同源。曾出现 counts.warnings=1
-        # 但 findings 零 warn（plain 有手写行、json 无对应 finding）。
-        warn_findings = [f for f in doc["findings"]
-                         if f["severity"] == "warn"]
-        assert len(warn_findings) == doc["counts"]["warnings"], \
-            f"stage {stage}: counts/findings disagree: {doc['counts']} vs {warn_findings}"
         assert any(f["code"] == "unresolved_call" for f in warn_findings), \
             f"stage {stage}: json missing per-call unresolved_call finding: {warn_findings}"
+    elif stage == "tool_committed":
+        # R148 决定性断言：commit 已 fsync 后崩溃，必须报「已提交」而不是
+        # 继续挂着 in-flight；两边分得清，台账才有判定力。
+        assert tl["exists"] is True and tl["in_flight"] == 0, \
+            f"stage {stage}: expected no in-flight, got {tl}"
+        assert tl["commits"] >= 1 and tl["committed"] >= 1, \
+            f"stage {stage}: expected a committed call, got {tl}"
+        bad = (tl["bad_json"] + tl["bad_hash"] + tl["bad_version"] +
+               tl["bad_seq"] + tl["duplicate"] + tl["orphan_commit"])
+        assert bad == 0, \
+            f"stage {stage}: ledger evidence damaged: {tl}"
+        assert not any(f["code"] == "unresolved_call" for f in warn_findings), \
+            f"stage {stage}: committed call still reported unresolved: {warn_findings}"
     else:
         # R917：所有阶段（含无 in-flight 者）都须 counts/findings 自洽。
-        warn_findings = [f for f in doc["findings"]
-                         if f["severity"] == "warn"]
-        assert len(warn_findings) == doc["counts"]["warnings"], \
-            f"stage {stage}: counts/findings disagree: {doc['counts']} vs {warn_findings}"
         assert tl["in_flight"] == 0, \
             f"stage {stage}: unexpected in-flight tool intent: {tl}"
 
