@@ -1184,6 +1184,13 @@ make check-first-run-baseline --autostart
 | dsh 的速度差归因 | `make check-dsh-env-only` |
 | --autostart | `make check-autostart-ability` |
 
+## 6. 统一记分卡（R164）
+
+派生完成判据见 [`capability-scorecard.md`](capability-scorecard.md)：26 维、权重 1–3。
+当前 **score 0.500，NOT DONE**：零配置是 lag（w3）、长会话压缩保持 unmeasured（w3）、
+写失败诊断 partial（w3）、大仓检索 parity（w3）。`make scorecard` 打印；
+`make scorecard-done` 当前 rc=1。只有记分卡四条规则全部满足才可判 done。
+
 ## 7. 更新规则
 
 - 本表是**当前状态单源**，更新它，不要另起文档。

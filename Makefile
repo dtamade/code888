@@ -1385,6 +1385,12 @@ check-daemon-transport-capability: code888
 check-session-observability-capability: code888
 	python3 probes/session_observability_capability.py --bin $(BIN_DIR)/code888 --assert
 
+scorecard:
+	python3 scripts/check_capability_scorecard.py
+
+scorecard-done:
+	python3 scripts/check_capability_scorecard.py --assert-done
+
 check-parallel-tools: code888
 	python3 probes/parallel_tools.py --bin $(BIN_DIR)/code888
 

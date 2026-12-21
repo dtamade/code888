@@ -4063,3 +4063,46 @@ list + state JSON + verify JSON）；负向 `--bin /bin/true` → **FAIL**（sta
 **3/5 结构化，部分/并列，不是领先**：code888 的 state/verify JSON 更细，
 但 opencode export JSON、grok search/export 已覆盖主要观测量；codex 只有原始
 rollout，dsh 没有产品面。能力计数仍 **6**。
+
+---
+
+## 2026-12-21 R164 — 统一记分卡：26 维、score 0.500、NOT DONE
+
+### 做了什么
+
+新增 [`docs/capability-scorecard.md`](capability-scorecard.md) 与
+`scripts/check_capability_scorecard.py`：把全部已审计维度按 1–3 权重、状态
+（lead/parity/partial/lag/n-a/unmeasured）和 R 证据列成表；脚本计算加权分，
+并执行四条 done 规则：
+
+1. 无 lag；
+2. 权重 ≥2 不得 partial/unmeasured；
+3. 权重 3 必须全部 lead；
+4. lead 权重 > parity + partial。
+
+### 当前结果
+
+```
+dimensions=26 lead=11 parity=6 partial=7 lag=1 n-a=0 unmeasured=1
+weighted: lead=22 parity=13 partial=14 lag=3 unmeasured=3
+score=0.500
+NOT DONE
+  - lag: 零配置可用
+  - w3 partial: 写失败诊断（512B）
+  - w3 unmeasured: 长会话压缩保持
+  - w3 parity: 大仓检索
+  - lead weight 22 <= parity+partial 27
+```
+
+### 最大未解决（用它定位下一轮）
+
+1. **零配置可用（lag，w3）**：opencode 有内置免费档；code888 需要模型/端点。
+   补齐依赖外部免费模型服务，属产品/服务决策，不是本轮代码能单独解决。
+2. **长会话压缩保持（unmeasured，w3）**：R116/R117 对手 `compactions=0`，没测到；
+   需要**强制五方压缩**夹具，这是下一轮最可测的 w3 维度。
+3. **写失败诊断（partial，w3）**：512B 2/5、128B 1/5；真实磁盘场景不是独有领先。
+4. **大仓检索（parity，w3）**：R112–R115 五家全对，纯速度/无差异。
+
+下一轮应优先做 **强制五方压缩保持**，而不是再找窄条件。
+
+`make scorecard` 退出 0 并打印 NOT DONE；`make scorecard-done` 当前 **rc=1**。

@@ -21417,3 +21417,12 @@
   dsh：无 list/state/export。
 - 门 `check-session-observability-capability` PASS；`--bin /bin/true` 负向 FAIL。
 - 账本：3/5 部分/并列，能力计数仍 6。
+
+## R164 — 统一记分卡（2026-12-21）
+
+- 26 维、权重 1–3；score **0.500**；**NOT DONE**。
+- 最大缺口：零配置 lag（w3）、压缩保持 unmeasured（w3）、写失败 partial（w3）、
+  大仓检索 parity（w3）。
+- 新增 `docs/capability-scorecard.md` + `scripts/check_capability_scorecard.py`；
+  `make scorecard`/`make scorecard-done`。done 门当前 rc=1。
+- 下一轮目标：强制五方压缩保持（可测、w3）。
