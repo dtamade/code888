@@ -4007,3 +4007,31 @@ R121 的尺子，这不构成能力领先。
 
 门：`make check-encoding-search`（code888 的 GBK/拉丁/UTF-8 三腿）PASS；
 负向 `python3 probes/encoding_search.py --bin /bin/true` → **rc=2**（三项全红）。
+
+---
+
+## 2026-12-21 R162 — CR-only 行号五方：窄条件领先（不是全四家）
+
+### 题面
+
+`src/cr.txt` 只用 `\r` 分隔：`alpha\rbeta\r测试密钥Q7X\romega\r`。
+提示词要求“文件路径 + 行号”，未声明行尾约定。
+
+### 五方实测
+
+| 产品 | 回答 | 说明 |
+|---|---|---|
+| **code888** | **line 3** | `Grep` 按 CR-only 归一化，逻辑行 3 |
+| codex | line 1 | `rg` 把整份文件当一行 |
+| grok-build | line 1 | 直搜当一行 |
+| dsh | line 1 | 直搜当一行 |
+| opencode | line 1 | 明确 caveat：“按 CR 分离则第 3 行”，并给出 `tr '\r' '\n' \| grep -n` |
+
+### 结论
+
+- code888 的 **CR-only 逻辑行号**是真实差异：现有 `bom_crlf_search.py` 门
+  `ok: CR-only file: hit on line 2` / `no stray carriage return`，PASS。
+- 但“第 1 行还是第 3 行”取决于行尾约定；四家用 `tr` 也能得到 3。
+  因此记为**窄条件领先**，**不加入 6 项全四家能力计数**；整体判断不变。
+- 门：`python3 probes/bom_crlf_search.py --bin build/bin/code888` PASS；
+  负向 `--bin /bin/true` → **rc=2**（BOM/CRLF/mixed/CR-only 全红）。

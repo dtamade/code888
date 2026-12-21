@@ -21402,3 +21402,10 @@
   opencode/grok/dsh 用 `iconv -f GBK`，全部报 `src/notes.txt:2`。
 - 结论：并列，不是领先；对手一条命令可绕过。
 - 门 `check-encoding-search` PASS；`--bin /bin/true` 负向 rc=2。
+
+## R162 — CR-only 行号五方：窄条件领先（2026-12-21）
+
+- code888 Grep 按 CR-only 归一化 → line 3；codex/grok/dsh 报 line 1；
+  opencode 报 1 但给 `tr` caveat。
+- 现有 `bom_crlf_search.py` 覆盖 CR-only，PASS；`--bin /bin/true` 负向 rc=2。
+- 结论：行尾约定窄条件领先，不加入 6 项计数；整体不变。

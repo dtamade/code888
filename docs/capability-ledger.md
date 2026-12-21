@@ -739,6 +739,7 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
 | 写失败（RLIMIT_FSIZE/SIGXFSZ） | **部分**（code888/dsh 具名；其余无诊断） | R153 |
 | 损坏派生缓存/索引 | **部分**（code888 自愈；grok/codex contained；opencode/dsh N/A） | R154 |
 | GBK 文件里的中文检索 | **能**（5/5，`iconv`/`--text` 绕过） | R161 |
+| CR-only 文件的行号 | **部分**（code888 归一化；其余 line 1，`tr` 可绕过） | R162 |
 
 **R146–R159 补了六格此前没追问过的：**
 
@@ -1062,6 +1063,20 @@ grok 无 daemon。能力计数仍 6。
 
 门 `make check-encoding-search`（code888 三腿）；负向 `/bin/true` → rc=2。
 **5/5 并列，不是领先**：对手一条 `iconv`/`--text` 就能绕过；能力计数仍 6。
+
+### 3.2.16 窄条件领先：CR-only 行号（R162）
+
+题面：`alpha\rbeta\r测试密钥Q7X\romega\r`，要求路径+行号，未声明行尾约定。
+
+| 产品 | 回答 |
+|---|---|
+| **code888** | **line 3**（Grep 归一化 CR-only） |
+| codex / grok / dsh | line 1（按 LF 当一行） |
+| opencode | line 1 + caveat「按 CR 是第 3 行」+ `tr` 命令 |
+
+现有 `bom_crlf_search.py` 的 CR-only 腿 PASS；`/bin/true` 负向 rc=2。
+但“1 还是 3”取决于行尾约定，且四家可用 `tr` 绕过——记为**窄条件领先**，
+**不加入 6 项全四家计数**；整体判断不变。
 
 ### 3.3 为什么这个目标是错的
 
