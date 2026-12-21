@@ -21246,3 +21246,12 @@
 - 门：预算 8.1M→7.2M；6,871,078 PASS；回退本刀 7.747M 必红。
 - 落地：core dc1f0a48 ff 入 main 并推送；worktree 清理。
 - 下一热点：ReadPCharLen 470k、Move 442k、trig 386k。
+
+## R145 — 五方同机启动对局（2026-12-21）
+
+- 方法：`probes/startup_five_way.py`，`--version`，空 HOME/交错 40 轮，门要求 ≥3×。
+- 结果：code888 8.34ms vs codex 114.75 / opencode 114.91 / grok-build 214.88 / dsh 315.28ms
+  → 13.77–37.82×；60 轮空 HOME、30 轮真实 HOME 两次复测排名一致。
+- 门：`make check-startup-lead` PASS；负向把 code888 指到 codex（1.00×）→ FAIL。
+- 账本：§3.2.1 新维（速度领先，非能力领先）；§3.1/§3.4 补数字。
+- 边界：只证进程启动一维，不是整体超越。
