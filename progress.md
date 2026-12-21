@@ -21569,3 +21569,11 @@
 - code888 `mcp stdio eof, child exit=7`；codex/opencode/grok 也都具名返回。
 - dsh headless 未暴露 MCP 工具 → N/A；4/4+N/A 并列，不是领先。
 - 门 check-mcp-crash-recovery-capability PASS；/bin/true rc2。
+
+## R183 — MCP 工具权限误判修复（2026-12-21）
+
+- 旧：MCP 的 JSON Schema 被当 shell 命令，full-access 下仍被 command allowlist 拒。
+- 修：server__tool 结构化调用跳过 allowlist；full-access/bypass/trusted 放行，
+  其余 Allowed+NeedConfirm。
+- 崩溃夹具不再需要 --allow exec；test-permission 148/0、phase1 255/0。
+- 4/4+N/A 并列，不是领先；score 0.451。

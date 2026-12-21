@@ -74,7 +74,7 @@ def main():
     try:
         print("capability: a crashed MCP server becomes a named tool error")
         p = subprocess.run(
-            [binary, "analyze", "--tools", "--local", "--allow", "exec",
+            [binary, "analyze", "--tools", "--local",
              "--provider", "openai_compat", "--model",
              "raccoon/sn-deepseek-v4-1-flash-1017",
              "Call the MCP tool named crash__crash. It will fail. Reply with"

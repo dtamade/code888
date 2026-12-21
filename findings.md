@@ -4672,3 +4672,37 @@ MCP stdio server 握手/列工具正常，`tools/call` 时 `os._exit(7)`（硬�
 - `make check-mcp-crash-recovery-capability` PASS（code888 具名 crash 错误）。
 - `--bin /bin/true` → **rc=2**。
 - 夹具 `e2e/mcp_crash_server.py` 已入库。
+
+---
+
+## 2026-12-21 R183 — MCP 工具权限误判修复：不再要求 --allow exec
+
+### 现象
+
+`permission.profile=full-access` + MCP 工具 `crash__crash`：
+
+```text
+PermissionDenied tool=crash__crash class=Exec:
+command not in allowlist: {type:object,properties:{}}
+```
+
+MCP 本地工具注册为 `pcExec/seProcess`，`StrategyExec` 把 `Spec.Input` 的
+**JSON Schema** 当 shell 命令，过了 command allowlist；只有 `--allow exec`
+才能绕过。codex/opencode/grok 在同等 full-access/yolo 下都能直接调 MCP。
+
+### 修法
+
+`StrategyExec` 识别结构化 MCP 工具（`server__tool` 且无 `command`/`cmd`）：
+- full-access / bypass / trusted → 放行；
+- 其余 → `Allowed + NeedConfirm`（不再走 command allowlist）。
+
+### 验证
+
+- 崩溃夹具不再传 `--allow exec`：code888 仍得到
+  `mcp stdio eof, child exit=7`，rc0；`check-mcp-crash-recovery-capability` PASS。
+- 新增 `TestMcpToolSkipsExecAllowlist`：full-access 放行且 reason 不含
+  allowlist；默认档 Allowed+NeedConfirm。
+- `test-permission` **148/0/0**；`test-phase1` **255/0/0**；
+  `/bin/true` 负向 rc2。
+
+**4/4 + N/A 并列**：这是与 codex/opencode/grok 对齐的修复，不是领先。

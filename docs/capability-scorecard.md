@@ -24,7 +24,7 @@
 | 本机模型耗时 | 2 | lead | R105 |
 | CR-only 行号（窄） | 1 | lead | R162 |
 | 并发会话写入 | 2 | parity | R152 |
-| MCP 非对象 schema / 崩溃恢复 | 2 | parity | R156/R182 |
+| MCP 非对象 schema / 崩溃恢复 | 2 | parity | R156/R182/R183 |
 | GBK 文件检索 | 2 | parity | R161 |
 | 注入 env key | 2 | parity | R122 |
 | 大仓检索 | 3 | parity | R112–R115 |

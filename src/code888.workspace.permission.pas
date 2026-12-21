@@ -2167,6 +2167,18 @@ begin
   { 命令主名来自 Input/CallInput（D25 工具名恒为 Exec）。
     绝不把 Spec.Name 当白名单键——裁决不看工具名。 }
   Source := ExecInputCandidate(Spec, Ctx);
+  { R183：MCP 结构化工具（server__tool）不是 shell 命令；Spec.Input 是
+    JSON Schema，不能拿它过 command allowlist。full-access/bypass/trusted
+    放行，其余走确认门（Caps.NeedsConfirm 仍在）。 }
+  if (Pos('__', Spec.Name) > 0) and
+     (Pos('"command"', Source) = 0) and (Pos('"cmd"', Source) = 0) then
+  begin
+    if (Ctx.Profile = ppFullAccess) or (Ctx.Mode = pmBypass) or Ctx.Trusted then
+      Result := AllowedOk
+    else
+      Result := ExternalConfirm(Spec, 'Exec', 'MCP structured tool');
+    Exit;
+  end;
   { 命令链 fail-closed：含 &/;/|/$()/`/ > → 拒（不拆解每段；& 蕴含 &&） }
   if HasCommandChain(Source) then
     Result := Denied(Spec, 'Exec', 'command chain not allowed: ' + Source)

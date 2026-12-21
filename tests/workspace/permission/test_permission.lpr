@@ -2736,6 +2736,35 @@ end;
 
 { R-B23：默认只读 Exec 白名单——配置键缺失时 workspace/full-access 生效；
   显式空表仍=全 deny；配置值优先；非信任档保持空（R-B16 语义）。 }
+{ R183：MCP 结构化工具（server__tool）不能被当成 shell 命令过 command
+  allowlist。full-access 放行；默认档给确认，不得出现 allowlist 拒绝。 }
+procedure TestMcpToolSkipsExecAllowlist;
+var
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  D: TPermissionDecision;
+begin
+  Spec := Default(TToolSpec);
+  Spec.Name := 'srv__tool';
+  Spec.Class_ := pcExec;
+  Spec.SideEffect := seProcess;
+  Spec.Input := TOwnedJson('{"type":"object","properties":{}}');
+  Ctx := DefaultPermissionContext;
+  Ctx.CallInput := '{}';
+  Ctx.Profile := ppFullAccess;
+  D := Decide(Spec, Ctx);
+  CheckTrue(D.Allowed, 'MCP tool allowed under full-access');
+  CheckTrue(System.Pos('allowlist', D.Reason) = 0,
+    'MCP tool never hits command allowlist');
+  Ctx.Profile := ppUnspecified;
+  Ctx.Trusted := False;
+  D := Decide(Spec, Ctx);
+  CheckTrue(D.Allowed, 'MCP tool allowed-but-confirm by default');
+  CheckTrue(D.NeedConfirm, 'MCP tool needs confirm by default');
+  CheckTrue(System.Pos('MCP structured tool', D.Reason) > 0,
+    'MCP structured reason');
+end;
+
 procedure TestRB23DefaultExecAllowlist;
 var
   A, B: TStringArray;
@@ -3573,6 +3602,7 @@ begin
   T.Test('Exec allowlist always bounded (R-G27)', @TestExecAllowlistAlwaysBounded);
   T.Test('RB20 needs-confirm trusted gate', @TestRB20NeedsConfirmTrusted);
   T.Test('RB23 default exec allowlist', @TestRB23DefaultExecAllowlist);
+  T.Test('R183 MCP tool skips exec allowlist', @TestMcpToolSkipsExecAllowlist);
   T.Test('RB38 permission rules parse', @TestRB38RuleTextParse);
   T.Test('RB38 config rules assembly', @TestRB38ConfigRulesAssembly);
   T.Test('RB39 canonical perm path', @TestRB39CanonicalPermPath);

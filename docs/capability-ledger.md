@@ -1255,8 +1255,12 @@ MCP stdio server 在 `tools/call` 时 `os._exit(7)`：
 | grok-build | PASS | `Tool crash__crash failed: Transport closed`；rc0 |
 | dsh | N/A | headless 未暴露 settings.mcp 工具 |
 
-**4/4 + N/A 并列，不是领先**。门
-`check-mcp-crash-recovery-capability` PASS；`/bin/true` rc=2。
+**R183 修正**：旧实现把 MCP 的 JSON Schema 当 shell 命令，full-access 下仍
+被 command allowlist 拒（需 `--allow exec`）。`StrategyExec` 现识别
+`server__tool` 结构化调用：full-access/bypass/trusted 放行，其余
+Allowed+NeedConfirm；与 codex/opencode/grok 对齐。门
+`check-mcp-crash-recovery-capability` PASS；`/bin/true` rc=2。仍是
+**4/4 + N/A 并列，不是领先**。
 
 ### 3.3 为什么这个目标是错的
 
