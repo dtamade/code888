@@ -736,7 +736,7 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
 | 长会话压缩后保住关键值 | **测不到**（对手 `compactions=0`） | R116/R117 |
 | 离线逐字节重放模型流 | **不能**（四家只有记录/导出） | R146 |
 
-**R146–R150 补了四格此前没追问过的：**
+**R146–R151 补了五格此前没追问过的：**
 
 - **离线逐字节重放**：四家只有记录/导出（codex rollout、grok trace、opencode
   export/import、dsh 会话快照），没有产品命令离线重放并逐字节校验；
@@ -749,12 +749,15 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
   `session verify` 报 in-flight、`recover --retry` 以 supersede 标记，做到。
 - **会话精确回退**：四家只有 delete/export/fork/续跑，没有对同一会话的 in-place
   rewind；code888 `session rewind --to N` 保留会话 id 回退到第 N 个用户 turn。
+- **权限裁决可解释性**：四家只有权限模式/规则控件（`--auto`、`sandbox_permissions`、
+  `--allow/--deny/--permission-mode`），没有 explain/rules；code888 能回答命中规则、
+  规则来源层与 deny 优先。
 
-**当前能力领先 4 项；整体仍不是「超过四家」——其余维度 5/5 并列。**
+**当前能力领先 5 项；整体仍不是「超过四家」——其余维度 5/5 并列。**
 
 **所以准确的定位是：**
 
-> **code888 不是「超过四家」**（能力面有 4 项例外：离线逐字节重放、会话完整性审计/修复、工具意图 in-flight 判定、会话精确回退）。
+> **code888 不是「超过四家」**（能力面有 5 项例外：离线逐字节重放、会话完整性审计/修复、工具意图 in-flight 判定、会话精确回退、权限裁决可解释性）。
 > 它在少数**默认决定**上与它们不同，并在若干可测环节上**更快**
 > （R145：同机 `--version` 启动 **8.26ms**，对四家 **64.36–315.14ms**，**7.79–38.15×**）；
 > 在其余方面，五家能力相当。
@@ -887,6 +890,28 @@ verify `ok=TRUE errors=0`，两条 `not_in_track` 是回退后旧录制的诚实
 但原会话的 in-place 回退不存在——是操作差异，不是配置差异。第 4 项能力领先，
 仍不是整体超越。
 
+### 3.2.6 能力领先：权限裁决可解释性（R151）
+
+定义：给定 tool/class/input，回答 allowed/ask/deny、**命中了哪条规则、规则来自哪一层、
+为什么**，并导出生效规则。模式决定默认，解释回答「这一次为什么」。
+
+| 产品 | 最近似控件 | explain/rules |
+|---|---|---|
+| **code888** | `permission rules` / `permission explain` | **有** |
+| opencode | `--auto` | 无 |
+| codex | `sandbox_permissions` 配置 | 无 |
+| grok-build | `--allow/--deny/--permission-mode` | 无 |
+| dsh | `headless --permission-mode` | 无 |
+
+实测（`probes/permission_explain_capability.py`）：workspace + `deny Exec "ls -la"` +
+`allow Exec "ls*"`；`rules` 导出两条；`explain ls -l` → `allowed=true source=user`
+命中 allow；`ls -la` → `allowed=false source=user` 命中 deny（deny 优先）；
+坏 class / 缺 tool 均 exit 1。门 `make check-permission-explain-capability`；
+负向 `--bin /bin/true` → FAIL。
+
+边界：这是**可解释性**，不是执行——四家都有权限控件；第 5 项能力领先，
+仍不是整体超越。
+
 ### 3.3 为什么这个目标是错的
 
 原定目标「让 code888 超越 opencode/codex/grok-build/dsh」**无法达成**，
@@ -916,11 +941,11 @@ verify `ok=TRUE errors=0`，两条 `not_in_track` 是回退后旧录制的诚实
 3. **没有对手可比的那部分**——例如「数据不出机」（R110：grok/dsh 也零外网，
    所以这也不是独有），或长会话记忆保持（R116/R117：对手测不到，
    我方 6/6）——**这一格只能记「我方做到」，不能记「对手做不到」**。
-4. **能力领先 4 项**——离线逐字节重放（R146）、会话完整性审计/修复（R147）、
-   工具意图台账 + SIGKILL in-flight 判定（R148）、会话精确回退（R150）：
-   四家只有记录/导出/续跑，没有产品命令离线重放校验、安全修复、副作用判定
-   或 in-place rewind。
-   **这四项是能力领先；其余维度仍并列，所以仍不是整体超越。**
+4. **能力领先 5 项**——离线逐字节重放（R146）、会话完整性审计/修复（R147）、
+   工具意图台账 + SIGKILL in-flight 判定（R148）、会话精确回退（R150）、
+   权限裁决可解释性（R151）：四家只有记录/导出/续跑/权限控件，没有产品命令
+   离线重放校验、安全修复、副作用判定、in-place rewind 或 verdict 解释。
+   **这五项是能力领先；其余维度仍并列，所以仍不是整体超越。**
 
 **建议**：把目标改写为**「在可度量环节上更快，并把默认决定做对」**。
 这听起来不如「超越四家」有力，但它是**唯一能被现有证据支撑的说法**。

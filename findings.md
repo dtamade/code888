@@ -3646,3 +3646,48 @@ turn 收尾之前新增 `RunJournalCrashProbe('tool_committed')`。这样同一�
 - codex 的 `fork` 让用户用**新会话 id** 从较早处继续；若用户接受新 id，
   可达到相似目的。但原会话的 in-place 回退不存在——这是操作差异，不是配置差异。
 - 这是第 **4** 项能力领先；整体仍不是「超过四家」。
+
+---
+
+## 2026-12-21 R151 — 能力维：权限裁决可解释性（explain + rules）
+
+### 能力定义
+
+给定工具、类别与输入，产品回答：**允许/需确认/拒绝、命中了哪条规则、规则来自哪一层、
+为什么**，并能导出生效规则。它比「有权限模式」多一层：模式决定默认，解释回答
+「这一次为什么」；deny 与更宽的 allow 同时命中时，必须说清谁赢。
+
+### code888 实测（`probes/permission_explain_capability.py`）
+
+用户层配置 `permission.profile=workspace` + `permission.rules =
+["deny Exec \"ls -la\"", "allow Exec \"ls*\""]`：
+
+| 命令 | 关键输出 |
+|---|---|
+| `permission rules` | `profile: workspace`、两条生效规则 |
+| `explain --tool Exec --input '{"cmd":"ls -l"}'` | `allowed=true`、`source=user`、命中 `allow Exec "ls*"` |
+| `explain ... {"cmd":"ls -la"}` | `allowed=false`、`source=user`、命中 `deny Exec "ls -la"`、`matched deny rule` |
+| `explain --class bogus` | exit 1（`invalid --class`） |
+| `explain`（缺 `--tool`） | exit 1（`--tool is required`） |
+
+### 四家失败（最近似路径）
+
+| 产品 | 最近似控件 | explain/rules |
+|---|---|---|
+| opencode | `--auto` | 无 |
+| codex | `sandbox_permissions` 配置 | 无 |
+| grok-build | `--allow/--deny/--permission-mode` | 无 |
+| dsh | `headless --permission-mode` | 无 |
+
+它们能**执行**权限，但不能回答「这条 verdict 命中了哪条规则、来自哪一层、为什么」。
+
+### 门与负向
+
+- `make check-permission-explain-capability`：PASS（code888 五步 + 四家无 explain/rules）。
+- 门自身负向：`--bin /bin/true` → **FAIL**（无规则输出）。
+- 内建负向：坏 class / 缺 tool 必须 exit 1。
+
+### 诚实边界
+
+- 这是**可解释性**能力，不是「对手不会做权限」：四家都有权限模式/规则控件。
+- 第 **5** 项能力领先；整体仍不是「超过四家」——其余维度仍 5/5 并列。

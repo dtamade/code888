@@ -21306,3 +21306,13 @@
   grok sessions 仅 list/search/delete；dsh --session-id 续跑。
 - 门：`make check-rewind-capability` PASS；`--bin /bin/true` 负向 FAIL。
 - 账本：能力领先 **4 项**，仍不等于整体超越。
+
+## R151 — 能力维：权限裁决可解释性（2026-12-21）
+
+- code888：`permission rules` 导出生效规则；`explain` 对 `ls -l` 报
+  allowed=true/source=user/allow；对 `ls -la` 报 allowed=false/source=user/deny
+  （deny 优先）；坏 class/缺 tool 均 exit 1。
+- 四家 NO：opencode --auto、codex sandbox_permissions、grok --allow/--deny/--permission-mode、
+  dsh --permission-mode；均无 explain/rules。
+- 门：`make check-permission-explain-capability` PASS；`--bin /bin/true` 负向 FAIL。
+- 账本：能力领先 **5 项**，仍不等于整体超越。
