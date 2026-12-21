@@ -21514,3 +21514,9 @@
 - codex/grok/opencode 均不泄漏；dsh N/A → 4/4 + N/A 并列，不是领先。
 - 门 check-secret-redaction-capability PASS；/bin/true rc2；
   test-phase1 255/0/0。
+
+## R175 — provider.fallback 调查：三层缺陷，暂不修（2026-12-21）
+
+- 名单因数组父键 GetOrigin 不可见而从未读；CLI 绕过 BuildProductionChain。
+- 临时补链后 429 仍报 `build already terminal`：流式 error delta 已置终态。
+- 需要 stream-aware failover；实验已回滚，score 仍 0.432。

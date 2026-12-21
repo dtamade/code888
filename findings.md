@@ -4462,3 +4462,33 @@ error: config: provider.key_file not found: ****************1b4d
 - `make check-secret-redaction-capability` PASS（secret 腿 + normal 腿）。
 - `--bin /bin/true` → **rc=2**。
 - `test-phase1` **255/0/0**（新增 `TestSecretDisplayPath` 8 界）。
+
+---
+
+## 2026-12-21 R175 — provider.fallback 调查：三层缺陷，暂不修（blocked）
+
+### 现象
+
+配置 `provider.fallback = ["fake"]`，主 `openai_compat` 指向不可达
+`127.0.0.1:1`，`analyze --local` → rc2 `tcp connect failed`，`fake` 从未接管。
+
+### 三层根因（实测）
+
+1. **名单从未被读**：`provider.fallback` 是数组，core 扁平为
+   `provider.fallback.0`；`GetOrigin('provider.fallback')` 恒 `default`，
+   `ApplyResilienceConfig` 的哨兵条件永远不成立。用 `fallback=["bogus"]`
+   验证：旧版连“坏名跳过”warning 都没有。
+2. **CLI 绕过韧性链**：`CliAnalyze` 直接 `ResolveNamedProvider` +
+   `Rt.SetProvider`，没有走 `BuildProductionChain`；只有 cluster/
+   `CreateConfiguredProvider` 路径装配 fallback/hedge/throttle。
+3. **流式 fallback 会炸**：临时补上 `HasArray` + CLI 链后，坏名 warning
+   出现了，但 429 主端点仍报
+   `FoldStreamDeltas failed: ApplyStreamDelta: build already terminal`。
+   主端点的 error delta 已把累积器置终态，备用 provider 的 delta 无法再接；
+   需要 stream-aware failover（首 delta 前重置/不向消费者透传主错误 delta）。
+
+### 结论
+
+这不是单点 bug，而是“配置读取 + CLI 装配 + 流式累积器”三层联动；一轮内
+安全修完需要重做流式 failover 语义。实验代码已回滚，未留半成品；能力计数
+与 score（0.432）不变。下一轮应做 stream-aware fallback，再谈五方对局。
