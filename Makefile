@@ -1442,6 +1442,9 @@ check-parallel-tools: code888
 check-search-deadline: code888
 	python3 probes/search_deadline.py --bin $(BIN_DIR)/code888
 
+check-search-deadline-five-way: code888
+	python3 probes/search_deadline_five_way.py --bin $(BIN_DIR)/code888 --assert
+
 check-special-files: code888
 	python3 probes/special_files.py --bin $(BIN_DIR)/code888
 

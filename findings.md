@@ -4997,3 +4997,31 @@ R190 的空 HOME 测试里：
 边界必须写明：有网时 opencode 的 big-pickle 仍能零配置；本门领先的是
 「离线/本地模型发现」，不是「在线免费档」。score **0.596 → 0.640**；
 规则 3 只剩大仓检索、压缩保持两个 w3 parity。
+
+---
+
+## 2026-12-22 R192 — 大仓检索：有界截止 + 部分结果（1/4，w3 升 lead）
+
+### 判据
+
+R112–R115 只比「最终能不能找到」，五家全对。R192 比「慢盘/超大仓扫不完时，
+15s 内能不能先给已找到的命中」。
+
+夹具：只读 FUSE 语料 3000 文件，每次 read 睡 10ms、FUSE 单线程 → 完整扫描
+约 30s；每方 15s 上限、同一 magpie 模型、同一题（找 `NEEDLE_0000`）。
+
+### 五方
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | `CODE888_SEARCH_DEADLINE_MS=500`；10.2–11.6s 返回 `f0000` + partial |
+| opencode | FAIL | 15s 超时；内部 30s 超时不给部分结果 |
+| codex | FAIL | `rg -l` 一直扫，15s 超时 |
+| grok-build | FAIL | 15s 超时 |
+| dsh | FAIL | 15s 超时 |
+
+**1/4：有界响应领先**，不是「最终能找到」的领先。code888 的截止可配
+（默认 30s）；rivals 没有等价旋钮。门 `check-search-deadline-five-way` PASS；
+`/bin/true` rc=2；FUSE/gcc 缺失时 SKIP。
+
+score **0.640 → 0.684**；w3 只剩压缩保持 parity，4 个 w2 partial 仍在。

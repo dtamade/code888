@@ -358,6 +358,29 @@ grok 曾报 `code888.tools.truncate.pas`——文件真实存在，但 `grep -c 
 负向验证：退回旧文案 → 2 条回退。`make check-repo-retrieval` 5/5。
 
 
+### R192：有界截止 + 部分结果（大仓检索升 lead）
+
+R112–R115 的判据是**能不能找到**，五家全对。R192 问的是另一半：**慢盘/超大
+仓扫不完时，能不能在交互上限内先给出已找到的命中**。
+
+夹具：只读 FUSE 语料 3000 个文件，每次 read 睡 10ms、FUSE 单线程 → 完整扫描
+约 30s。每方 15s 交互上限（同一题、同一 magpie 模型）：
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | `CODE888_SEARCH_DEADLINE_MS=500`；10.2–11.6s 返回 `f0000` + partial 说明 |
+| opencode | FAIL | 15s 超时；内部 30s 超时后不返回部分结果（手工给 50s 时才改走 Glob+单文件） |
+| codex | FAIL | `rg -l` 一直扫，15s 超时 |
+| grok-build | FAIL | 15s 超时 |
+| dsh | FAIL | 15s 超时 |
+
+**1/4：大仓检索的有界响应领先**。这不是「最终能找到」的领先（给足时间
+opencode 也能找到），而是「15s 内先给部分结果」的领先；code888 的截止可配
+（默认 30s），rivals 没有等价旋钮。
+
+门：`make check-search-deadline-five-way` PASS；`/bin/true` rc=2。FUSE/gcc
+缺失时 SKIP，不判失败。
+
 ## 3.3 新维度：工具调用的错误恢复（R115，measured_at 2026-12-19 +0800）
 
 检索已推过三轮（字面量 / 模糊 / 多跳），加固后五家全对——那维是速度。
@@ -1500,10 +1523,10 @@ make check-first-run-baseline --autostart
 ## 6. 统一记分卡（R164）
 
 派生完成判据见 [`capability-scorecard.md`](capability-scorecard.md)：32 维、权重 1–3。
-当前 **score 0.640，NOT DONE**：无 lag；w3 仍有 2 个 parity（大仓检索、
-压缩保持），5 个 partial（配置损坏、daemon 传输、session store、
---local-sources、--autostart）。规则 4 已满足
-（**lead 39 > parity+partial 29**），但规则 2（w2 partial 未清）与规则 3
+当前 **score 0.684，NOT DONE**：无 lag；w3 只剩 1 个 parity（压缩保持），
+5 个 partial（配置损坏、daemon 传输、session store、--local-sources、
+--autostart）。规则 4 已满足
+（**lead 42 > parity+partial 26**），但规则 2（w2 partial 未清）与规则 3
 （w3 未全 lead）仍红。`make scorecard` 打印；`make scorecard-done` 当前 rc=1。
 只有记分卡四条规则全部满足才可判 done。
 

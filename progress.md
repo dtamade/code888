@@ -21638,3 +21638,10 @@
 - code888 自动发现 magpie；opencode/codex/grok/dsh 全失败 → 1/4。
 - 门 PASS；/bin/true rc2；score 0.596 → 0.640。
 - 规则 3 只剩大仓检索、压缩保持两个 w3 parity。
+
+## R192 — 大仓检索有界截止 + 部分结果（2026-12-22）
+
+- 3000 文件/10ms 慢读 FUSE，完整扫描 ~30s；15s 上限。
+- code888 500ms 截止，10-12s 返回部分命中；四家全部超时 → 1/4。
+- 门 PASS；/bin/true rc2；score 0.640 → 0.684。
+- w3 只剩压缩保持；4 个 w2 partial 仍在。
