@@ -1394,6 +1394,9 @@ check-boundary-inputs: code888
 check-disk-full: code888
 	python3 scripts/check_disk_full.py $(BIN_DIR)/code888
 
+check-doctor-config: code888
+	python3 scripts/check_doctor_config.py $(BIN_DIR)/code888
+
 check-tui-interaction: code888
 	python3 probes/tui_interaction.py --bin $(BIN_DIR)/code888
 

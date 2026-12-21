@@ -141,9 +141,12 @@ def codex(binary, tmp):
         return False, f"seed rc={rc}"
     tid = m.group(1)
     db = os.path.join(home, "thread_history_1.sqlite")
-    if os.path.exists(db):
-        with open(db, "w", encoding="utf-8") as f:
-            f.write("GARBAGE-NOT-SQLITE")
+    for suffix in ("-wal", "-shm"):
+        p = db + suffix
+        if os.path.exists(p):
+            os.remove(p)
+    with open(db, "w", encoding="utf-8") as f:
+        f.write("GARBAGE-NOT-SQLITE")
     rc1, out1 = run([binary, "exec", "resume", tid, "--json",
                      "--skip-git-repo-check", "x"], env, ws, 90)
     rollouts = glob.glob(os.path.join(home, "sessions", "**", "*.jsonl"),

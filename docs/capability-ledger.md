@@ -970,6 +970,13 @@ verify `ok=TRUE errors=0`，两条 `not_in_track` 是回退后旧录制的诚实
 **结论：部分/并列，不是对四家的领先**——两家 N/A，grok/codex 只是 contained，
 只有 code888 自愈；不计入 5 项能力领先。
 
+### 3.2.10 修正：doctor 不再误报坏 user config（R155）
+
+不是能力领先，是**默认决定修正**：`analyze` 对坏 TOML 已 fail-closed exit 3，
+但 `doctor` 的 `user config` 行只查 `FileExists`，把坏配置报成 `ok`。现在
+doctor 真正解析；坏 TOML → `ok=false` + `config load failed`，好 → `ok=true`，
+缺失 → `not found (optional)`。门 `make check-doctor-config`。能力计数不变。
+
 ### 3.3 为什么这个目标是错的
 
 原定目标「让 code888 超越 opencode/codex/grok-build/dsh」**无法达成**，

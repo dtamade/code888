@@ -3799,3 +3799,38 @@ grok 空 HOME + config/auth、dsh DSH_HOME + profiles 符号链接）。
 **部分/并列，不是对四家的领先**：两家 N/A；grok/codex 只是 contained（降级/具名错误），
 **只有 code888 自愈**。因此 **不计入 5 项能力领先**。若只比“有派生索引的三家”，
 code888 的自愈是差异化优点；但“对四家”不成立。
+
+### R154 修订（同日）
+
+codex 的缓存检查必须先删 `thread_history_1.sqlite-wal/-shm`：否则 SQLite 从
+WAL 恢复，`exec resume` 可能 rc0，测试不稳定。删 WAL/SHM 后再损坏数据库，
+稳定复现 `rc=1 ... file is not a database`，rollout 源仍在；门复跑 PASS。
+
+---
+
+## 2026-12-21 R155 — doctor 对坏 user config 的误诊（真实缺陷）
+
+### 现象
+
+同一份坏 TOML（`this is not toml [[[`）：
+
+- `analyze` → **exit 3**，`config load failed ... TOML parse error`；
+- `doctor` → **rc0**，`user config ok`。
+
+原因：doctor 的 `user config` 行只做 `FileExists`，从不解析。诊断工具把坏配置
+报成健康，用户会继续在错误配置上排查别的问题。
+
+### 修法
+
+存在时 `TConfig.Create(path)` 真正解析；异常 → `ok=false`，
+detail `config load failed: <原文>`。缺文件仍是 `not found (optional)`。
+
+### 门
+
+`scripts/check_doctor_config.py`（`make check-doctor-config`）：
+
+- 坏 TOML → `ok=false` + `config load failed`；
+- 好 TOML（`permission.profile="workspace"`）→ `ok=true`；
+- 缺文件 → `ok=false` + `not found`。
+
+三项全 PASS。这是**默认决定修正**，不是能力领先；能力计数仍为 5。

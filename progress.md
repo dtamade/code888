@@ -21345,3 +21345,11 @@
 - opencode/dsh：无独立派生缓存（DB/.zstd 即源）→ N/A。
 - 门 `check-corrupt-cache-capability` PASS；`--bin /bin/true` 负向 FAIL。
 - 账本：部分/并列，不增加能力领先计数（仍 5）。
+
+## R155 — doctor 坏 user config 误诊修复（2026-12-21）
+
+- 现象：analyze 对坏 TOML exit 3；doctor 只查 FileExists → `user config ok`。
+- 修法：存在时 TConfig.Create 解析；异常 → ok=false + `config load failed`。
+- 门 `check_doctor_config.py`：坏→false+load failed；好→true；缺失→optional。PASS。
+- 另：R154 codex 检查先删 SQLite -wal/-shm，避免 WAL 恢复导致不稳定；门复跑 PASS。
+- 账本：能力计数仍 5（这是默认决定修正）。

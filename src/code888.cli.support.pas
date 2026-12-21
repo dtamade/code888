@@ -74,6 +74,7 @@ implementation
 
 uses
   nextpas.core.base,
+  nextpas.core.exception,
   nextpas.core.fs,
   nextpas.core.os.procinfo,
   nextpas.core.path,
@@ -886,6 +887,8 @@ var
   LRow: TDaemonDoctorRow;
   LSecret: TSecrets;
   LKeyFile: string;
+  LUserCfgPath: string;
+  LUserCfg: TConfig;
   LAuth: TAuthStatus;
   LModel: string;
   LEntry: TCatalogEntry;
@@ -911,9 +914,31 @@ begin
   if not Result[2].Ok then
     Result[2].Detail := 'CODE888_CLAUDE_API_KEY not set (run `code888 login anthropic`; fake provider ok)';
   Result[3].Name := 'user config';
-  Result[3].Ok := FileExists(PathJoinN([AHome, 'config.toml']));
-  if not Result[3].Ok then
-    Result[3].Detail := PathJoinN([AHome, 'config.toml']) + ' not found (optional)';
+  LUserCfgPath := PathJoinN([AHome, 'config.toml']);
+  if not FileExists(LUserCfgPath) then
+  begin
+    Result[3].Ok := False;
+    Result[3].Detail := LUserCfgPath + ' not found (optional)';
+  end
+  else
+  begin
+    { R155：doctor 必须真的解析 user config——只查 FileExists 会把坏 TOML
+      报成 ok（实测：analyze 已 exit 3，doctor 仍 ok）。 }
+    try
+      LUserCfg := TConfig.Create(LUserCfgPath);
+      try
+        Result[3].Ok := True;
+      finally
+        LUserCfg.Free;
+      end;
+    except
+      on E: Exception do
+      begin
+        Result[3].Ok := False;
+        Result[3].Detail := 'config load failed: ' + E.Message;
+      end;
+    end;
+  end;
   Result[4].Name := 'project config';
   Result[4].Ok := FileExists(PathJoinN([ACwd, '.code888', 'config.toml']));
   if not Result[4].Ok then
