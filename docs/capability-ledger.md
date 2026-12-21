@@ -977,7 +977,7 @@ verify `ok=TRUE errors=0`，两条 `not_in_track` 是回退后旧录制的诚实
 doctor 真正解析；坏 TOML → `ok=false` + `config load failed`，好 → `ok=true`，
 缺失 → `not found (optional)`。门 `make check-doctor-config`。能力计数不变。
 
-### 3.2.11 部分/不可比：MCP 非对象 inputSchema（R156）
+### 3.2.11 并列：MCP 非对象 inputSchema（R156，4/4）
 
 假 MCP server 的 `tools/list` 返回 `inputSchema: "not-an-object"`：
 
@@ -985,12 +985,12 @@ doctor 真正解析；坏 TOML → `ok=false` + `config load failed`，好 → `
 |---|---|---|
 | **code888** | **PASS（拒收）** | `mcp status` `tools=0` + `tool inputSchema not an object`；`mcp list` 无工具 |
 | **grok-build** | **PASS（拒收）** | `mcp list-tools` rc1 `Unexpected response type` |
-| codex | UNVERIFIED | `mcp list/get` 只有配置；`exec`/`prompt-input` 无 verdict |
-| opencode | UNVERIFIED | 隔离配置未被 `mcp list` 读到 |
+| **codex** | **PASS（拒收）** | debug 日志 `MCP server startup failed ... Unexpected response type` |
+| **opencode** | **PASS（拒收）** | 日志 `skipping invalid MCP tool ... inputSchema is not an object`；`tools=0` |
 | dsh | N/A | 无 `mcp` 命令 |
 
 门 `make check-mcp-schema-capability`（断言 code888+grok）；负向 `/bin/true` → FAIL。
-**部分/不可比，不是全四家领先**；能力计数仍 5。
+**4/4 可比产品全部拒收（dsh N/A）；这是并列，不是领先**；能力计数仍 5。
 
 ### 3.3 为什么这个目标是错的
 

@@ -28,6 +28,7 @@ MCP 服务器的 `tools/list` 返回 `inputSchema` 不是 JSON object 时，产�
   python3 probes/mcp_schema_capability.py [--bin PATH] [--assert]
 """
 import argparse
+import glob
 import os
 import shutil
 import subprocess
@@ -37,9 +38,28 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_BIN = os.path.join(ROOT, "build/bin/code888")
 GROK = "/home/dtamade/.grok/bin/grok"
+CODEX = "/home/dtamade/.local/node24/bin/codex"
+OPENCODE = "/home/dtamade/.opencode/bin/opencode"
 MCP_SERVER = "mcp_bad.py"
 CONFIG = ('mcp.servers = \'[{"name":"bad","command":"python3",'
           '"args":["%s"]}]\'\n')
+CODEX_CONFIG = """model_provider = "magpie"
+model = "auto/deepseek-v4.1-flash"
+openai_base_url = "http://127.0.0.1:3425/backend-api/codex"
+approval_policy = "never"
+sandbox_mode = "danger-full-access"
+
+[model_providers.magpie]
+name = "magpie"
+base_url = "http://127.0.0.1:3425/v1"
+wire_api = "responses"
+experimental_bearer_token = "magpie"
+http_headers = { "x-openai-actor-authorization" = "magpie" }
+
+[mcp_servers.bad]
+command = "python3"
+args = ["%s"]
+"""
 
 
 def clean_env():
@@ -111,6 +131,54 @@ def grok(tmp):
     return ok, f"add rc={rc1}; list-tools rc={rc2} rejected"
 
 
+def codex(tmp):
+    home = os.path.join(tmp, "cx", "home")
+    os.makedirs(home, exist_ok=True)
+    server = os.path.join(tmp, MCP_SERVER)
+    with open(os.path.join(home, "config.toml"), "w", encoding="utf-8") as f:
+        f.write(CODEX_CONFIG % server)
+    env = clean_env()
+    env["CODEX_HOME"] = home
+    env["RUST_LOG"] = "debug"
+    # 启动即校验；即使 turn 本身超时，stderr 里已有 MCP 结论。
+    proc = subprocess.Popen([CODEX, "exec", "--json", "--skip-git-repo-check", "hi"],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, env=env, cwd=home,
+                            stdin=subprocess.DEVNULL)
+    try:
+        text, _ = proc.communicate(timeout=25)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        text, _ = proc.communicate()
+    ok = ('server_name="bad"' in (text or "") and
+          ("Unexpected response type" in (text or "") or
+           "startup failed" in (text or "")))
+    return ok, "debug log: MCP server startup failed / Unexpected response type"
+
+
+def opencode(tmp):
+    home = os.path.join(tmp, "oc", "home")
+    os.makedirs(os.path.join(home, ".config", "opencode"), exist_ok=True)
+    os.makedirs(os.path.join(home, ".local", "share", "opencode"), exist_ok=True)
+    src = os.path.expanduser("~/.local/share/opencode/auth.json")
+    if os.path.exists(src):
+        shutil.copy(src, os.path.join(home, ".local", "share", "opencode", "auth.json"))
+    server = os.path.join(tmp, MCP_SERVER)
+    with open(os.path.join(home, ".config", "opencode", "opencode.json"), "w",
+              encoding="utf-8") as f:
+        f.write('{"mcp":{"bad":{"type":"local","command":["python3","%s"]}}}' % server)
+    env = clean_env()
+    env.update({"HOME": home, "XDG_CONFIG_HOME": os.path.join(home, ".config"),
+                "XDG_DATA_HOME": os.path.join(home, ".local", "share")})
+    run([OPENCODE, "--standalone", "--log-level", "debug", "run", "hi"],
+        env, home, timeout=60)
+    log = os.path.join(home, ".local", "share", "opencode", "log", "opencode.log")
+    text = open(log, encoding="utf-8", errors="replace").read() if os.path.exists(log) else ""
+    ok = ("skipping invalid MCP tool" in text
+          and 'reason="inputSchema is not an object"' in text)
+    return ok, "log: skipping invalid MCP tool / inputSchema is not an object"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", default=DEFAULT_BIN)
@@ -128,15 +196,17 @@ def main():
         print(f"  {'PASS' if c_ok else 'FAIL'} code888      {c_detail}")
         g_ok, g_detail = grok(tmp)
         print(f"  {'PASS' if g_ok else 'FAIL'} grok-build   {g_detail}")
-        print("  UNVERIFIED codex      mcp list only config; exec/prompt-input no schema verdict")
-        print("  UNVERIFIED opencode   isolated config not picked up by mcp list")
-        print("  N/A        dsh        launcher has no mcp command")
+        cx_ok, cx_detail = codex(tmp)
+        print(f"  {'PASS' if cx_ok else 'FAIL'} codex        {cx_detail}")
+        oc_ok, oc_detail = opencode(tmp)
+        print(f"  {'PASS' if oc_ok else 'FAIL'} opencode     {oc_detail}")
+        print("  N/A        dsh          launcher has no mcp command")
 
-        if args.do_assert and not (c_ok and g_ok):
-            print("FAILED: mcp-schema-capability code888/grok did not reject")
+        if args.do_assert and not (c_ok and g_ok and cx_ok and oc_ok):
+            print("FAILED: mcp-schema-capability a comparable product did not reject")
             return 1
-        print("PASS: mcp-schema-capability (code888/grok reject;"
-              " codex/opencode unverified, dsh N/A — partial, not a lead)"
+        print("PASS: mcp-schema-capability (all four comparable products reject;"
+              " dsh N/A — parity, not a lead)"
               if args.do_assert else "measured: mcp-schema-capability")
         return 0
     finally:
