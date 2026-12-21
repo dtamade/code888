@@ -21336,3 +21336,12 @@
 - test-phase1 250/3 → **252/1**：修两处 schema 计数漂移（95 键/85 allowed）；
   剩余 runtime confirm 是既存红，与本次改动无关。
 - 账本：不增加能力领先计数（仍 5）。
+
+## R154 — 损坏派生缓存/索引：部分/并列（2026-12-21）
+
+- code888：损坏 `events.idx` → state rc0，verify `index stale` + `ok=TRUE`（自愈）。
+- grok：损坏 `session_search.sqlite` → search rc0（0 结果 + warning），export 源仍可读。
+- codex：损坏 `thread_history_1.sqlite` → resume rc1 `file is not a database`，rollout 源在。
+- opencode/dsh：无独立派生缓存（DB/.zstd 即源）→ N/A。
+- 门 `check-corrupt-cache-capability` PASS；`--bin /bin/true` 负向 FAIL。
+- 账本：部分/并列，不增加能力领先计数（仍 5）。

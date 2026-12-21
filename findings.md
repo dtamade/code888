@@ -3769,3 +3769,33 @@ grok 空 HOME + config/auth、dsh DSH_HOME + profiles 符号链接）。
 已改测试计数与公式文本；`test-phase1` 从 250/3 变为 **252/1**。
 剩余 `runtime tool confirm always settles` 是既存红（`turn one exec ok`），
 本次改动只碰 CLI 错误渲染与测试计数，未触 runtime/permission 执行路径。
+
+---
+
+## 2026-12-21 R154 — 损坏派生缓存/索引：部分/并列（code888 自愈）
+
+### 能力定义
+
+派生缓存/索引损坏后，读/列路径应 **contained**：不崩溃、不静默，源 transcript
+仍可读；最好能自愈（重建索引并明确告警）。
+
+### 五方实测（`probes/corrupt_cache_capability.py`）
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS（自愈）** | 损坏 `events.idx` → `session state` rc0；`session verify` `ok=TRUE` + `index stale ... rebuilt or ignored` |
+| grok-build | PASS（降级） | 损坏 `session_search.sqlite` → `sessions search` rc0（0 结果 + warning）；`export` 源仍可读 |
+| codex | PASS（contained） | 损坏 `thread_history_1.sqlite` → `exec resume` rc1 `file is not a database`；rollout 源仍在 |
+| opencode | **N/A** | session DB 就是源，没有独立派生索引 |
+| dsh | **N/A** | `session.v4.jsonl.zstd` 就是源，没有独立派生索引 |
+
+### 门与负向
+
+- `make check-corrupt-cache-capability`：PASS（断言 code888 自愈；逐条打印五方）。
+- 门自身负向：`--bin /bin/true` → **FAIL**（无会话目录）。
+
+### 结论（不冒充领先）
+
+**部分/并列，不是对四家的领先**：两家 N/A；grok/codex 只是 contained（降级/具名错误），
+**只有 code888 自愈**。因此 **不计入 5 项能力领先**。若只比“有派生索引的三家”，
+code888 的自愈是差异化优点；但“对四家”不成立。

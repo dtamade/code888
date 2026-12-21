@@ -1367,6 +1367,9 @@ check-session-concurrency-capability: code888
 check-write-failure-capability: code888
 	python3 probes/write_failure_capability.py --bin $(BIN_DIR)/code888 --assert
 
+check-corrupt-cache-capability: code888
+	python3 probes/corrupt_cache_capability.py --bin $(BIN_DIR)/code888 --assert
+
 check-parallel-tools: code888
 	python3 probes/parallel_tools.py --bin $(BIN_DIR)/code888
 
