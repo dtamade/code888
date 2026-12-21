@@ -21466,3 +21466,12 @@
 - 五方：code888 + dsh 拒绝；codex/opencode/grok 混写 → **2/5**。
 - 门 `check-workspace-resume-capability` PASS；`/bin/true` rc=2；
   `test-phase1` **254/0/0**。
+
+## R169 — 配置数值越界 fail-closed：第 7 项领先（2026-12-21）
+
+- code888：坏语法/类型/范围/枚举四类全 exit 3；合法值 rc0。
+- 四家数值越界都静默接受并跑完：codex `-1/-5`、grok `200%`、
+  opencode `500%`、dsh `-5` → **1/5**。
+- 边界：坏语法 3/5、类型/枚举混合；只主张数值范围校验。
+- 门 `check-config-value-validation-capability` PASS；`/bin/true` rc2。
+- 能力领先从 6 项增至 **7 项**；score **0.449 / NOT DONE**。

@@ -4256,3 +4256,43 @@ root 时绕过。实测 daemon 在跑、A 建会话、B `-r`：rc1，A 的 event
 - `--bin /bin/true` → **rc=2**。
 - `test-phase1` **254/0/0**（新增 `TestCliAnalyzeWorkspaceGuard`，含纯函数
   子目录/同根/兄弟/prefix 四界与 CLI 三腿）。
+
+---
+
+## 2026-12-21 R169 — 配置数值越界 fail-closed：第 7 项领先（1/5）
+
+### 判据
+
+坏配置必须非 0 退出并点名解析/校验错误；`rc=0` 且正常跑完 = 静默接受。
+矩阵四类：坏语法、错误类型、数值越界、非法枚举；合法配置必须放行。
+
+### code888（默认 `Validate`，非 strict）
+
+| 用例 | 结果 |
+|---|---|
+| 坏 TOML `this is not toml [[[` | exit 3，`TOML parse error` |
+| 类型 `agent.max_rounds = "five"` | exit 3，`expected int` |
+| 范围 `agent.compaction_threshold_percent = 101` | exit 3，`out of range [1,100]` |
+| 枚举 `permission.mode = "bogus"` | exit 3，`invalid value (expected one of: ...)` |
+| 合法 `permission.mode = "bypass"` | rc0 |
+
+### 五方数值越界对局
+
+| 产品 | 坏值 | 结果 |
+|---|---|---|
+| **code888** | `compaction_threshold_percent=101` | **exit 3，点名范围** |
+| codex | `model_auto_compact_token_limit=-1` + `model_context_window=-5` | **`exec` rc0 “OK”**（静默接受） |
+| grok-build | `[session] auto_compact_threshold_percent=200`（文档 0-100） | **run rc0 “OK”** |
+| opencode | `compaction.buffer="500%"`（schema 1-99%） | **run rc0 “OK”** |
+| dsh | `defaultMaxTokens=-5` | **headless rc0 “OK”** |
+
+**1/5，第 7 项能力领先**：四家都静默接受越界数值并正常跑完（可能 clamp/
+忽略，但无一家报错），只有 code888 fail-closed。边界：坏语法是 3/5
+（code888/codex/grok），类型/枚举是混合；本项只主张**数值范围校验**，
+不把全类配置校验说成领先。未知键按 CONTRACT 默认容忍（前进兼容），不计入本项。
+
+### 门与负向
+
+- `make check-config-value-validation-capability` PASS
+  （四类坏值全 exit 3；合法值 rc0）。
+- `--bin /bin/true` → **rc=2**（真值对每类都 rc0）。

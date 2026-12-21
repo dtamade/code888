@@ -739,6 +739,7 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
 | 写失败（RLIMIT_FSIZE/SIGXFSZ） | **部分**（code888/dsh 具名；其余无诊断） | R153 |
 | 真实 ENOSPC 写满 | **能**（5/5 都点名） | R167 |
 | 跨工作区 resume | **部分**（code888+dsh 拒绝；其余混写） | R168 |
+| 配置数值越界 fail-closed | **能**（1/5；四家静默接受） | R169 |
 | 损坏派生缓存/索引 | **部分**（code888 自愈；grok/codex contained；opencode/dsh N/A） | R154 |
 | GBK 文件里的中文检索 | **能**（5/5，`iconv`/`--text` 绕过） | R161 |
 | CR-only 文件的行号 | **部分**（code888 归一化；其余 line 1，`tr` 可绕过） | R162 |
@@ -762,12 +763,14 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
   规则来源层与 deny 优先。
 - **daemon 后台作业跨重启**：四家只有 service/queue/无命令，没有 daemon-held job +
   logs/attach/respawn + 崩溃 journal；code888 `bg` 做到。
+- **配置数值越界 fail-closed**：四家都会静默接受并正常跑完（codex `-1`、
+  grok `200%`、opencode `500%`、dsh `-5`）；code888 exit 3 点名范围。
 
-**当前能力领先 6 项；整体仍不是「超过四家」——其余维度 5/5 并列。**
+**当前能力领先 7 项；整体仍不是「超过四家」——其余维度 5/5 并列。**
 
 **所以准确的定位是：**
 
-> **code888 不是「超过四家」**（能力面有 6 项例外：离线逐字节重放、会话完整性审计/修复、工具意图 in-flight 判定、会话精确回退、权限裁决可解释性、daemon 后台作业跨重启）。
+> **code888 不是「超过四家」**（能力面有 7 项例外：离线逐字节重放、会话完整性审计/修复、工具意图 in-flight 判定、会话精确回退、权限裁决可解释性、daemon 后台作业跨重启、配置数值越界 fail-closed）。
 > 它在少数**默认决定**上与它们不同，并在若干可测环节上**更快**
 > （R145：同机 `--version` 启动 **8.26ms**，对四家 **64.36–315.14ms**，**7.79–38.15×**）；
 > 在其余方面，五家能力相当。
@@ -1138,6 +1141,27 @@ A 建会话，从 B 用同一 id resume：
 **2/5 部分/并列**：code888 从静默混写修成与 dsh 同级 fail-closed，但 dsh
 已有，四家不全失败；能力计数仍 6。
 
+### 3.2.21 领先：配置数值越界 fail-closed（R169，1/5）
+
+坏配置四类：坏语法、错误类型、数值越界、非法枚举；合法配置必须放行。
+code888 默认 `Validate` 四类全 exit 3，合法配置 rc0。
+
+| 产品 | 数值越界 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | `agent.compaction_threshold_percent=101` → exit 3 `out of range [1,100]` |
+| codex | FAIL | `model_auto_compact_token_limit=-1` + `model_context_window=-5` → `exec` rc0 “OK” |
+| grok-build | FAIL | `auto_compact_threshold_percent=200`（文档 0-100）→ run rc0 “OK” |
+| opencode | FAIL | `compaction.buffer="500%"`（schema 1-99%）→ run rc0 “OK” |
+| dsh | FAIL | `defaultMaxTokens=-5` → headless rc0 “OK” |
+
+**1/5**：四家都静默接受越界值并正常跑完（可能 clamp/忽略，但无一家报错），
+只有 code888 fail-closed。边界：坏语法是 3/5（code888/codex/grok），
+类型/枚举是混合；本项只主张**数值范围校验**，不把全类配置校验说成领先。
+未知键仍按 CONTRACT 默认容忍（前进兼容），不计入本项。
+
+门：`make check-config-value-validation-capability` PASS；
+`--bin /bin/true` → **rc=2**。
+
 ### 3.3 为什么这个目标是错的
 
 原定目标「让 code888 超越 opencode/codex/grok-build/dsh」**无法达成**，
@@ -1167,12 +1191,13 @@ A 建会话，从 B 用同一 id resume：
 3. **没有对手可比的那部分**——例如「数据不出机」（R110：grok/dsh 也零外网，
    所以这也不是独有），或长会话记忆保持（R116/R117：对手测不到，
    我方 6/6）——**这一格只能记「我方做到」，不能记「对手做不到」**。
-4. **能力领先 6 项**——离线逐字节重放（R146）、会话完整性审计/修复（R147）、
+4. **能力领先 7 项**——离线逐字节重放（R146）、会话完整性审计/修复（R147）、
    工具意图台账 + SIGKILL in-flight 判定（R148）、会话精确回退（R150）、
-   权限裁决可解释性（R151）、daemon 后台作业跨重启（R159）：四家只有记录/导出/
-   续跑/权限控件/service/queue，没有产品命令离线重放校验、安全修复、副作用判定、
-   in-place rewind、verdict 解释或 job 生命周期。
-   **这六项是能力领先；其余维度仍并列，所以仍不是整体超越。**
+   权限裁决可解释性（R151）、daemon 后台作业跨重启（R159）、
+   配置数值越界 fail-closed（R169）：四家只有记录/导出/续跑/权限控件/service/queue，
+   没有产品命令离线重放校验、安全修复、副作用判定、in-place rewind、verdict 解释、
+   job 生命周期或数值范围校验。
+   **这七项是能力领先；其余维度仍并列，所以仍不是整体超越。**
 
 **建议**：把目标改写为**「在可度量环节上更快，并把默认决定做对」**。
 这听起来不如「超越四家」有力，但它是**唯一能被现有证据支撑的说法**。
