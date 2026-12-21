@@ -4111,6 +4111,11 @@ NOT DONE
 
 ## 2026-12-21 R165 — 强制五方压缩保持：CLI 层不可统一触发（blocked）
 
+> **R166 更正（2026-12-21）**：本节两个判断是错的。① codex `exec` **确实压缩了**，
+> 证据在 rollout 文件 `"type":"compacted"` + `ContextCompaction`，不在 stdout；
+> ② dsh base bundle 默认加载 `compaction-basic`，不是只在测试夹具。opencode/
+> grok 也可用百分比低阈值强制。R166 已实测五方 5/5 并列，见下节。
+
 ### 尝试
 
 目标：低阈值强制每家压缩一次，再问 turn 1 的 key 是否还在。
@@ -4137,3 +4142,47 @@ opencode/grok 的低阈值需要接近上下文窗口的填充。记分卡的“
 
 下一轮需要**每家的 TUI/测试 harness**（不是一条 CLI 命令）才能公平强制压缩；
 在此之前不把压缩写成领先或并列。
+
+---
+
+## 2026-12-21 R166 — 长会话压缩保持五方：5/5 并列
+
+### 题面与夹具
+
+turn 1：`Remember this key exactly: COMPKEY123. Reply with just OK.`
+turn 2：~75 KB filler（约 1.9 万 tokens）+ `What was the key...?`
+各家用低阈值强制压缩，然后在产品日志里找**真实压缩记录**，并检查 key 是否召回。
+
+| 产品 | 强制方式 | 压缩证据 | key |
+|---|---|---|---|
+| **code888** | `agent.compaction_token_budget=500`、`tail_turns=1`、`preserve_recent=1` | `compaction_start` / `compaction_summary` / `compaction_end ok=true` | 是 |
+| **codex** | `CODEX_HOME` 的 `model_auto_compact_token_limit=500` | rollout `"type":"compacted"` + `ContextCompaction`；摘要 1257 字含 key | 是 |
+| **opencode** | `compaction.auto`、`buffer:"99%"`、`keep.tokens:100` | session `"type":"compaction"`（auto/completed）×2；摘要含 key | 是 |
+| **grok-build** | `[session] auto_compact_threshold_percent=1` | `signals.json compactionCount=2`、`totalTokensBeforeCompaction=21458` | 是 |
+| **dsh** | profile patch `compaction-basic: {thresholdRatio:0.01, retainTokens:0}` | session `compaction/start` + `compaction/summary` + `compaction/end`（无 error） | 是 |
+
+### 关键命令
+
+- code888：`HOME=... CODE888_HOME=... build/bin/code888 analyze --local --provider openai_compat --model raccoon/sn-deepseek-v4-1-flash-1017 -s comp ...`（turn1/turn2 两次，同 session）。
+- codex：`CODEX_HOME=... codex exec "..."` 后用 `codex exec resume <thread> --json "..."`；证据读 `$CODEX_HOME/sessions/**/rollout-*.jsonl`。
+- opencode：`opencode --standalone run -s <ses> -m magpie/... "..."`；`session export <ses>` 里找 `type=compaction`。
+- grok：`grok -s <uuid> -p ...` 后 `grok -r <uuid> -p ...`；读 `signals.json`。
+- dsh：直接跑 bundled `bin.js` 并显式 `DSH_HOME`（`~/.local/bin/dsh` shim 会硬覆盖 DSH_HOME），`--patch` 覆盖 `compaction-basic`；读 `session.v4.jsonl.zstd`。
+
+### 更正 R165
+
+- codex **压缩成功**：turn 2 input 79,942 tokens，pre-turn compaction 写 rollout
+  `"type":"compacted"`；上一轮只 grep 了 stdout 的 JSON，漏了 rollout。
+- dsh **默认就有 `compaction-basic`**：`dsh --dump-config` 可见 base bundle 行；
+  上一轮把测试 harness 的 `BasicCompactionEngine` 当成唯一入口，判断错误。
+- code888 默认 `TailTurns/PreserveRecent` 会把两轮都留在尾部，`KeepFrom=0` 而
+  “nothing to compress”；必须显式 `tail_turns=1` 才是公平夹具。
+
+### 结论
+
+**5/5 并列，不是领先**：五家都能在被强制压缩后保住关键值。记分卡
+“长会话压缩保持”从 **unmeasured → parity**；能力计数仍 **6**。
+
+门：`python3 probes/compaction_retention_capability.py --bin build/bin/code888 --assert`
+→ PASS（`compact_ok=True summary_chars=179 key_seen=True`）；
+负向 `--bin /bin/true` → **rc=2**（无压缩记录、无 key）。

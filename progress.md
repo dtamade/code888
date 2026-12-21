@@ -21434,3 +21434,17 @@
 - dsh：BasicCompactionEngine 只在测试夹具；默认 profile 无 compact 插件。
 - opencode/grok：低阈值需接近上下文窗口的 buffer/百分比；code888 可配但单家。
 - 结论：compaction 仍 unmeasured；scorecard 0.500 / NOT DONE 不变。
+
+## R166 — 长会话压缩保持五方：5/5 并列（2026-12-21）
+
+- code888：token_budget=500 + tail_turns=1/preserve_recent=1 → compaction_start/
+  summary/end ok=true；key 召回。
+- codex：auto_compact_token_limit=500 → rollout `compacted` + ContextCompaction；
+  摘要含 key。
+- opencode：buffer 99% + keep 100 → session `compaction`（auto/completed）；key 召回。
+- grok：session.auto_compact_threshold_percent=1 → compactionCount=2；key 召回。
+- dsh：base profile compaction-basic，patch thresholdRatio=0.01/retainTokens=0 →
+  compaction/start+summary+end；key 召回。
+- 更正 R165：codex exec 确实压缩、dsh 不是只在测试夹具。
+- 门 `check-compaction-retention-capability` PASS；`--bin /bin/true` rc=2。
+- 账本：**5/5 并列**，能力计数仍 6。

@@ -733,7 +733,7 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
 | 不配置就用上本机模型 | **能**（写一行配置即可） | R123 |
 | 把「装了但没启动」的服务拉起来 | **能**（明确要求后 codex 自己拉起） | R125 |
 | 检索 / 错误恢复 / 同输入 / 本机模型 | **能**（五家皆可） | R112–R115 |
-| 长会话压缩后保住关键值 | **测不到**（对手 `compactions=0`） | R116/R117 |
+| 长会话压缩后保住关键值 | **能**（5/5 都压缩并召回 key） | R166 |
 | 离线逐字节重放模型流 | **不能**（四家只有记录/导出） | R146 |
 | 同一会话并发写入 | **能**（串行化或具名拒绝） | R152 |
 | 写失败（RLIMIT_FSIZE/SIGXFSZ） | **部分**（code888/dsh 具名；其余无诊断） | R153 |
@@ -1094,6 +1094,24 @@ grok 无 daemon。能力计数仍 6。
 门 `make check-session-observability-capability`（断言 code888）；`/bin/true` → FAIL。
 **3/5 部分/并列，不是领先**：opencode/grok 已覆盖主要观测量；codex 原始文件，
 dsh 无产品面。能力计数仍 6。
+
+### 3.2.18 并列：长会话压缩保持（R166，5/5）
+
+隔离 HOME，turn 1 埋 `COMPKEY123`，turn 2 灌 ~1.9 万 tokens filler 强制压缩，
+随后问 key；同时核对产品日志里的真实压缩记录。
+
+| 产品 | 强制方式 | 压缩证据 | key |
+|---|---|---|---|
+| **code888** | `compaction_token_budget=500` + `tail_turns=1` | `compaction_start/summary/end ok=true` | 是 |
+| **codex** | `model_auto_compact_token_limit=500` | rollout `"type":"compacted"` + `ContextCompaction` | 是 |
+| **opencode** | `buffer:"99%"` + `keep.tokens=100` | session `"type":"compaction"`（auto/completed） | 是 |
+| **grok-build** | `[session] auto_compact_threshold_percent=1` | `signals.json compactionCount=2` | 是 |
+| **dsh** | `compaction-basic {thresholdRatio:0.01, retainTokens:0}` | `compaction/start+summary+end` | 是 |
+
+门：`make check-compaction-retention-capability` PASS；
+`--bin /bin/true` 负向 **rc=2**。**5/5 并列，不是领先**；能力计数仍 6。
+R165 的“CLI 不可触发”判断已由 R166 更正（codex 证据在 rollout，dsh base
+bundle 默认就有 `compaction-basic`）。
 
 ### 3.3 为什么这个目标是错的
 
