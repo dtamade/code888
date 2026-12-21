@@ -21483,3 +21483,11 @@
 - dsh：rc0 正常回答，完全忽略不可读 settings。
 - 结论：3/5 并列，不是领先；配置损坏仍 partial。
 - 现有 gate 增加不可读腿，PASS；`/bin/true` 负向 rc=1。
+
+## R171 — 凭据文件权限：3/4 + N/A（2026-12-21）
+
+- code888：provider.key_file 0644 → exit 3；0600 → rc0；server.auth 0644 拒绝启动。
+- codex/grok/opencode：auth.json 0644 均接受（login/run 正常）。
+- dsh：headless 不读 .credentials.yaml；源码 credentials-local 有 0600 检查，N/A。
+- 结论：3/4 + N/A，窄条件，不计领先。
+- 门 check-credential-permission-capability PASS；/bin/true rc2。

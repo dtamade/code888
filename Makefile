@@ -1394,6 +1394,9 @@ check-workspace-resume-capability: code888
 check-config-value-validation-capability: code888
 	python3 probes/config_value_validation_capability.py --bin $(BIN_DIR)/code888 --assert
 
+check-credential-permission-capability: code888
+	python3 probes/credential_permission_capability.py --bin $(BIN_DIR)/code888 --assert
+
 scorecard:
 	python3 scripts/check_capability_scorecard.py
 

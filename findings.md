@@ -4324,3 +4324,32 @@ dsh 静默忽略。配置损坏维度仍是 partial，不计入领先。
 现有 `probes/config_corruption_capability.py` 增加不可读腿：
 `make check-config-corruption-capability` PASS（code888 语法 + 不可读都 exit 3）；
 `--bin /bin/true` → **rc=1**（真值两腿都 rc0）。
+
+---
+
+## 2026-12-21 R171 — 凭据文件权限：3/4 + N/A（窄条件，不计领先）
+
+### 判据
+
+产品自己的凭据文件被 `chmod 644` 后：拒绝使用/启动并点名 0600 = PASS；
+接受 0644 并正常登录/跑完 = FAIL；该路径不读本地凭据文件 = N/A。
+
+### 五方实测
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | `provider.key_file` 0644 → exit 3 `must be 0600`；0600 → rc0；`server.auth` 0644 也拒绝启动 |
+| codex | FAIL | `auth.json` 0644，`login status` 仍显示 `sk-test-***67890` |
+| grok-build | FAIL | `auth.json` 0644，run rc0 “OK” |
+| opencode | FAIL | `auth.json` 0644，run rc0 “OK” |
+| dsh | N/A | headless 不加载 `.credentials.yaml`（env key 路径）；源码 `credentials-local` 有 0600 检查，但该路径未走到 |
+
+**3/4 + N/A，窄条件，不计入领先**：codex/grok/opencode 明确接受 0644；
+dsh 不可判。code888 是唯一在 provider key_file 与 daemon token 两处都强制
+0600 的产品，但“全四家失败”不成立。
+
+### 门与负向
+
+- `make check-credential-permission-capability` PASS
+  （0644 → exit 3；0600 → rc0）。
+- `--bin /bin/true` → **rc=2**。

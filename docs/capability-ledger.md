@@ -1057,7 +1057,14 @@ respawn。不是 shell `&`，也不是「服务进程还在」。
 
 门 `make check-daemon-transport-capability`（断言 code888）；`/bin/true` → FAIL。
 **部分/并列，不是领先**：codex 也是非 TCP；opencode wildcard TCP，dsh local TCP，
-grok 无 daemon。能力计数仍 6。
+grok 无 daemon。
+
+**R171 补充（凭据文件权限）**：`provider.key_file` / `server.auth` 0644 时 code888
+exit 3 `must be 0600`；codex/grok/opencode 的 `auth.json` 0644 均被接受并正常
+登录/跑完；dsh headless 不加载 `.credentials.yaml`（源码 credentials-local 有
+0600 检查，但该路径未走到）→ **3/4 + N/A**，窄条件，不计领先。门
+`check-credential-permission-capability` PASS；`/bin/true` rc=2。
+当前能力总账为 7 项（见 §3.2.21）。
 
 ### 3.2.15 并列：GBK 文件检索（R161，5/5）
 
