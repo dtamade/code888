@@ -21378,3 +21378,11 @@
 - 128B：dsh 变 `node:fs` 栈；codex/grok SIGXFSZ；opencode 通用；code888 仍干净。
 - 512+128 同时干净 = **1/5（code888）** → 记为**窄条件领先**，不加入 5 项计数。
 - 门 `check-write-failure-capability` PASS；`--bin /bin/true` 负向 FAIL。
+
+## R159 — 能力维：daemon 后台作业跨重启（2026-12-21）
+
+- code888：`bg start/list/logs/attach/stop/rm/respawn`；check_bg 真实 daemon
+  SIGKILL → restart → `interrupted` → respawn，PASS。
+- 四家 NO：opencode 仅 service、codex 仅 queue 消息、grok/dsh 无 background/job。
+- 门 `check-background-job-capability` PASS；`--bin /bin/true` 负向 FAIL。
+- 账本：能力领先 **6 项**；整体仍不是超过四家。

@@ -3921,3 +3921,33 @@ R153 在 `RLIMIT_FSIZE=512` 下是 **2/5**（code888 + dsh）。R158 把矩阵�
 
 门 `make check-write-failure-capability` PASS（断言 code888 在两个限额都干净）；
 负向 `--bin /bin/true` → FAIL。
+
+---
+
+## 2026-12-21 R159 — 能力维：daemon 后台作业跨重启（四家无产品路径）
+
+### 能力定义
+
+**detached daemon-held job**：CLI 退出后作业仍在 daemon 里跑；可 `list` 看状态、
+`logs` 重放原始事件、`attach` 跟随、`stop` 终止、`respawn` 重开；daemon 被
+SIGKILL 后重启，作业必须标 `interrupted` 并可 respawn。不是 shell `&`，也不是
+「服务进程还在」。
+
+### 五方实测（`probes/background_job_capability.py`）
+
+| 产品 | 结果 | 最近似产品路径 |
+|---|---|---|
+| **code888** | **PASS** | `bg start/list/logs/attach/stop/rm/respawn`；`scripts/check_bg.py` 真实 daemon SIGKILL → restart → `interrupted` → respawn |
+| opencode | **NO** | `service` 只管后台 server；无 job list/logs/attach/respawn |
+| codex | **NO** | `queue` 只给已有 session 排队消息；无 job 日志/attach/respawn |
+| grok-build | **NO** | 无 background/job 命令 |
+| dsh | **NO** | 无 background/job 命令 |
+
+门：`make check-background-job-capability` PASS（复用 `check_bg.py` 全生命周期）；
+负向 `--bin /bin/true` → FAIL（daemon 起不来）。
+
+### 结论
+
+这是**第 6 项能力领先**：四家都没有「daemon-held job + 日志/attach/respawn +
+崩溃 journal」的产品路径。边界：用 shell `&`/`nohup`/`tmux` 可以后台跑任何 CLI，
+但那不是产品管理的作业注册表；不把 shell 方案算作产品能力。整体仍不是「超过四家」。

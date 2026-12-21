@@ -739,7 +739,7 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
 | 写失败（RLIMIT_FSIZE/SIGXFSZ） | **部分**（code888/dsh 具名；其余无诊断） | R153 |
 | 损坏派生缓存/索引 | **部分**（code888 自愈；grok/codex contained；opencode/dsh N/A） | R154 |
 
-**R146–R151 补了五格此前没追问过的：**
+**R146–R159 补了六格此前没追问过的：**
 
 - **离线逐字节重放**：四家只有记录/导出（codex rollout、grok trace、opencode
   export/import、dsh 会话快照），没有产品命令离线重放并逐字节校验；
@@ -755,12 +755,14 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
 - **权限裁决可解释性**：四家只有权限模式/规则控件（`--auto`、`sandbox_permissions`、
   `--allow/--deny/--permission-mode`），没有 explain/rules；code888 能回答命中规则、
   规则来源层与 deny 优先。
+- **daemon 后台作业跨重启**：四家只有 service/queue/无命令，没有 daemon-held job +
+  logs/attach/respawn + 崩溃 journal；code888 `bg` 做到。
 
-**当前能力领先 5 项；整体仍不是「超过四家」——其余维度 5/5 并列。**
+**当前能力领先 6 项；整体仍不是「超过四家」——其余维度 5/5 并列。**
 
 **所以准确的定位是：**
 
-> **code888 不是「超过四家」**（能力面有 5 项例外：离线逐字节重放、会话完整性审计/修复、工具意图 in-flight 判定、会话精确回退、权限裁决可解释性）。
+> **code888 不是「超过四家」**（能力面有 6 项例外：离线逐字节重放、会话完整性审计/修复、工具意图 in-flight 判定、会话精确回退、权限裁决可解释性、daemon 后台作业跨重启）。
 > 它在少数**默认决定**上与它们不同，并在若干可测环节上**更快**
 > （R145：同机 `--version` 启动 **8.26ms**，对四家 **64.36–315.14ms**，**7.79–38.15×**）；
 > 在其余方面，五家能力相当。
@@ -1011,6 +1013,24 @@ doctor 真正解析；坏 TOML → `ok=false` + `config load failed`，好 → `
 **3/5，不是对四家的领先**：codex/grok 与 code888 并列；opencode 静默；dsh 不可判。
 能力计数仍 5。
 
+### 3.2.13 能力领先：daemon 后台作业跨重启（R159）
+
+定义：**detached daemon-held job**——CLI 退出后作业仍在 daemon 里跑；可 list、
+logs、attach、stop、respawn；daemon 被 SIGKILL 后重启必须标 `interrupted` 并可
+respawn。不是 shell `&`，也不是「服务进程还在」。
+
+| 产品 | 结果 | 最近似路径 |
+|---|---|---|
+| **code888** | **PASS** | `bg start/list/logs/attach/stop/rm/respawn` + `check_bg.py` 真实 SIGKILL → restart → interrupted → respawn |
+| opencode | **NO** | `service` 只管后台 server |
+| codex | **NO** | `queue` 只给已有 session 排队消息 |
+| grok-build | **NO** | 无 background/job 命令 |
+| dsh | **NO** | 无 background/job 命令 |
+
+门 `make check-background-job-capability`（复用 `check_bg.py`）；负向 `/bin/true` → FAIL。
+边界：shell `&`/`nohup`/`tmux` 能后台跑任何 CLI，但不是产品管理的作业注册表；
+不计为对手能力。**第 6 项能力领先；整体仍不是超越。**
+
 ### 3.3 为什么这个目标是错的
 
 原定目标「让 code888 超越 opencode/codex/grok-build/dsh」**无法达成**，
@@ -1040,11 +1060,12 @@ doctor 真正解析；坏 TOML → `ok=false` + `config load failed`，好 → `
 3. **没有对手可比的那部分**——例如「数据不出机」（R110：grok/dsh 也零外网，
    所以这也不是独有），或长会话记忆保持（R116/R117：对手测不到，
    我方 6/6）——**这一格只能记「我方做到」，不能记「对手做不到」**。
-4. **能力领先 5 项**——离线逐字节重放（R146）、会话完整性审计/修复（R147）、
+4. **能力领先 6 项**——离线逐字节重放（R146）、会话完整性审计/修复（R147）、
    工具意图台账 + SIGKILL in-flight 判定（R148）、会话精确回退（R150）、
-   权限裁决可解释性（R151）：四家只有记录/导出/续跑/权限控件，没有产品命令
-   离线重放校验、安全修复、副作用判定、in-place rewind 或 verdict 解释。
-   **这五项是能力领先；其余维度仍并列，所以仍不是整体超越。**
+   权限裁决可解释性（R151）、daemon 后台作业跨重启（R159）：四家只有记录/导出/
+   续跑/权限控件/service/queue，没有产品命令离线重放校验、安全修复、副作用判定、
+   in-place rewind、verdict 解释或 job 生命周期。
+   **这六项是能力领先；其余维度仍并列，所以仍不是整体超越。**
 
 **建议**：把目标改写为**「在可度量环节上更快，并把默认决定做对」**。
 这听起来不如「超越四家」有力，但它是**唯一能被现有证据支撑的说法**。
