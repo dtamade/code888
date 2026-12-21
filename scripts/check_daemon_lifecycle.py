@@ -85,6 +85,32 @@ def hello(sock: str, cfg: str) -> None:
         c.close()
 
 
+def wait_live(sock: str, cfg: str, p, where: str, timeout: float = 10.0) -> bool:
+    """Wait until the *new* pid is published and RPC succeeds.
+
+    A stale socket from SIGKILL makes wait_sock return immediately, so pid +
+    RPC are the only reliable readiness checks for the restart round.
+    """
+    deadline = time.time() + timeout
+    last = ""
+    while time.time() < deadline:
+        path = pid_path(cfg)
+        if os.path.isfile(path):
+            try:
+                body = open(path).read().strip()
+            except OSError:
+                body = ""
+            if body == str(p.pid):
+                try:
+                    hello(sock, cfg)
+                    return True
+                except Exception as e:  # noqa: BLE001
+                    last = str(e)
+        time.sleep(0.1)
+    fail.append(f"{where}: daemon did not become live ({last})")
+    return False
+
+
 home, cfg, ws = fresh()
 sock = os.path.join(cfg, "codeServer888.sock")
 p = start_uds(cfg, sock, home, ws)
@@ -123,6 +149,33 @@ try:
             fail.append(f"SIGINT rc={rc} (want 0)")
         if os.path.exists(pid_path(cfg)):
             fail.append("SIGINT round: pid file not removed")
+finally:
+    if p.poll() is None:
+        p.kill()
+        p.wait(timeout=5)
+
+# SIGKILL leaves socket + pid behind; a restart on the same path must replace
+# both and serve RPC again (stale-socket recovery).
+p = start_uds(cfg, sock, home, ws)
+try:
+    if wait_live(sock, cfg, p, "SIGKILL seed"):
+        p.kill()
+        p.wait(timeout=5)
+        if not os.path.exists(sock):
+            fail.append("SIGKILL round: socket file not left behind")
+        else:
+            p2 = start_uds(cfg, sock, home, ws)
+            try:
+                if wait_live(sock, cfg, p2, "SIGKILL restart"):
+                    rc = stop(p2, signal.SIGTERM)
+                    if rc != 0:
+                        fail.append(f"SIGKILL restart rc={rc} (want 0)")
+                    if os.path.exists(pid_path(cfg)):
+                        fail.append("SIGKILL restart: pid file not removed")
+            finally:
+                if p2.poll() is None:
+                    p2.kill()
+                    p2.wait(timeout=5)
 finally:
     if p.poll() is None:
         p.kill()

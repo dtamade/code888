@@ -16,7 +16,8 @@ function SetSessionMode(const AMode: TCliSessionMode; const AValue: string;
   const AHasValue: Boolean; var ACurMode: TCliSessionMode; var ASessId: string): Boolean;
 function StrToUInt16Safe(const S: string): UInt16;
 function ParseServerDaemonOptions(const ARest: array of string; out AAddr: string;
-  out APort: UInt16; out AUds, AErr: string): Boolean;
+  out APort: UInt16; out AUds: string; out AHasTcp: Boolean;
+  out AErr: string): Boolean;
 { R3 L2 出站 link：--hub-url/--hub-ticket/--tenant 纯解析（缺席即不出站）。
   只认三旗标，其余一律跳过（daemon 主解析仍 fail-closed 未知项）。 }
 function ParseRelayOutboundOptions(const ARest: array of string; out AHubUrl,
@@ -509,7 +510,8 @@ begin
 end;
 
 function ParseServerDaemonOptions(const ARest: array of string; out AAddr: string;
-  out APort: UInt16; out AUds, AErr: string): Boolean;
+  out APort: UInt16; out AUds: string; out AHasTcp: Boolean;
+  out AErr: string): Boolean;
 var
   I, J: Integer;
   AddrSeen, PortSeen, UdsSeen, ZeroOK: Boolean;
@@ -544,6 +546,7 @@ begin
   AAddr := '127.0.0.1';
   APort := 0;
   AUds := '';
+  AHasTcp := False;
   AErr := '';
   AddrSeen := False;
   PortSeen := False;
@@ -652,6 +655,7 @@ begin
     AErr := CliUdsTcpMutexText;
     Exit;
   end;
+  AHasTcp := AddrSeen or PortSeen;
   Result := True;
 end;
 

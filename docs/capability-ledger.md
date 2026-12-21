@@ -1067,6 +1067,12 @@ exit 3 `must be 0600`；codex/grok/opencode 的 `auth.json` 0644 均被接受并
 `check-credential-permission-capability` PASS；`/bin/true` rc=2。
 当前能力总账为 7 项（见 §3.2.21）。
 
+**R173 补充（SIGKILL 残留端点重启）**：code888/codex/opencode/dsh 在 daemon
+SIGKILL 后都能用同一 socket/端口重启并恢复服务；grok 无 daemon → **4/4 + N/A
+并列**，不是领先。顺带修复 `--addr/--port 0` 被忽略、误回落 UDS 的真实回归：
+`ParseServerDaemonOptions` 增 `AHasTcp`，显式 TCP 现在真正绑定并报端口。
+`check-daemon-lifecycle` 增 SIGKILL 腿 PASS；`/bin/true` 负向 rc=1。
+
 ### 3.2.15 并列：GBK 文件检索（R161，5/5）
 
 题面：`src/notes.txt` 用 GBK 编码，含 `测试密钥Q7X`；提示词是 UTF-8，要求路径+行号。

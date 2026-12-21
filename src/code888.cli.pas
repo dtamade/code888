@@ -116,7 +116,8 @@ function RunLspStdioServer(const ACfg: TConfig = nil;
   const AToolsEnabled: Boolean = False): Integer;
 function StrToUInt16Safe(const S: string): UInt16;
 function ParseServerDaemonOptions(const ARest: array of string; out AAddr: string;
-  out APort: UInt16; out AUds, AErr: string): Boolean;
+  out APort: UInt16; out AUds: string; out AHasTcp: Boolean;
+  out AErr: string): Boolean;
 function ParseRelayOutboundOptions(const ARest: array of string; out AHubUrl,
   AHubTicket, ATenant, AErr: string): Boolean;
 function IsAnalyzeForeignFlag(const A: string): Boolean;
@@ -302,9 +303,11 @@ begin
 end;
 
 function ParseServerDaemonOptions(const ARest: array of string; out AAddr: string;
-  out APort: UInt16; out AUds, AErr: string): Boolean;
+  out APort: UInt16; out AUds: string; out AHasTcp: Boolean;
+  out AErr: string): Boolean;
 begin
-  Result := code888.cli.parse.ParseServerDaemonOptions(ARest, AAddr, APort, AUds, AErr);
+  Result := code888.cli.parse.ParseServerDaemonOptions(ARest, AAddr, APort,
+    AUds, AHasTcp, AErr);
 end;
 
 function ParseRelayOutboundOptions(const ARest: array of string; out AHubUrl,

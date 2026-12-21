@@ -1930,6 +1930,7 @@ var
   HUrl, HTicket, HTenant, RErr: string;
   DAddr: string;
   DPort: UInt16;
+  DHasTcp: Boolean;
   DUds, DErr: string;
 begin
   CheckEqual(CliDuplicateText('--session'), CliDuplicateText('--session'),
@@ -1948,7 +1949,7 @@ begin
   CheckEqual(CliDuplicateText('--hub-url'), RErr,
     'true-path TakeRelayValue leg equal');
   CheckFalse(ParseServerDaemonOptions(['--hub-url', 'a', '--hub-url', 'b'],
-    DAddr, DPort, DUds, DErr), 'duplicate hub-url rejected');
+    DAddr, DPort, DUds, DHasTcp, DErr), 'duplicate hub-url rejected');
   CheckEqual(CliDuplicateText('--hub-url'), DErr,
     'true-path SkipRelayFlag leg equal');
 end;
@@ -1976,6 +1977,7 @@ procedure TestCliDuplicateDirectSingleSource;
 var
   DAddr, DUds, DErr: string;
   DPort: UInt16;
+  DHasTcp: Boolean;
   XSession, XOut, XErr: string;
   XSan, XLink: Boolean;
   EAddr, EErr: string;
@@ -2006,15 +2008,15 @@ begin
   CheckEqual('duplicate --out', CliDuplicateText('--out'),
     'duplicate-direct out pinned');
   CheckFalse(ParseServerDaemonOptions(['--addr', 'a', '--addr', 'b'],
-    DAddr, DPort, DUds, DErr), 'daemon dup addr rejected');
+    DAddr, DPort, DUds, DHasTcp, DErr), 'daemon dup addr rejected');
   CheckEqual(CliDuplicateText('--addr'), DErr,
     'true-path daemon dup addr equal');
   CheckFalse(ParseServerDaemonOptions(['--port', '1', '--port', '2'],
-    DAddr, DPort, DUds, DErr), 'daemon dup port rejected');
+    DAddr, DPort, DUds, DHasTcp, DErr), 'daemon dup port rejected');
   CheckEqual(CliDuplicateText('--port'), DErr,
     'true-path daemon dup port equal');
   CheckFalse(ParseServerDaemonOptions(['--uds', 'a', '--uds', 'b'],
-    DAddr, DPort, DUds, DErr), 'daemon dup uds rejected');
+    DAddr, DPort, DUds, DHasTcp, DErr), 'daemon dup uds rejected');
   CheckEqual(CliDuplicateText('--uds'), DErr,
     'true-path daemon dup uds equal');
   CheckFalse(ParseExportOptions(['--session', 'a', '--session', 'b'],
@@ -2111,6 +2113,7 @@ procedure TestCliRequiresDirectSingleSource;
 var
   DAddr, DUds, DErr: string;
   DPort: UInt16;
+  DHasTcp: Boolean;
   XSession, XOut, XErr: string;
   XSan, XLink: Boolean;
   EAddr, EErr: string;
@@ -2141,15 +2144,15 @@ begin
   CheckEqual('--out requires a value', CliRequiresValueText('--out'),
     'requires-direct out pinned');
   CheckFalse(ParseServerDaemonOptions(['--addr'],
-    DAddr, DPort, DUds, DErr), 'daemon missing addr rejected');
+    DAddr, DPort, DUds, DHasTcp, DErr), 'daemon missing addr rejected');
   CheckEqual(CliRequiresValueText('--addr'), DErr,
     'true-path daemon missing addr equal');
   CheckFalse(ParseServerDaemonOptions(['--addr', ''],
-    DAddr, DPort, DUds, DErr), 'daemon empty addr rejected');
+    DAddr, DPort, DUds, DHasTcp, DErr), 'daemon empty addr rejected');
   CheckEqual(CliRequiresNonEmptyText('--addr'), DErr,
     'true-path daemon empty addr equal');
   CheckFalse(ParseServerDaemonOptions(['--port'],
-    DAddr, DPort, DUds, DErr), 'daemon missing port rejected');
+    DAddr, DPort, DUds, DHasTcp, DErr), 'daemon missing port rejected');
   CheckEqual(CliRequiresValueText('--port'), DErr,
     'true-path daemon missing port equal');
   CheckFalse(ParseExportOptions(['--session'],
@@ -2397,13 +2400,14 @@ procedure TestCliDaemonPortInvalidSingleSource;
 var
   DAddr, DUds, DErr: string;
   DPort: UInt16;
+  DHasTcp: Boolean;
 begin
   CheckEqual(CliDaemonPortInvalidText, CliDaemonPortInvalidText,
     'daemon-port-invalid wrapper deterministic');
   CheckEqual('--port invalid', CliDaemonPortInvalidText,
     'daemon-port-invalid leg pinned');
   CheckFalse(ParseServerDaemonOptions(['--port', 'abc'],
-    DAddr, DPort, DUds, DErr), 'daemon bad port rejected');
+    DAddr, DPort, DUds, DHasTcp, DErr), 'daemon bad port rejected');
   CheckEqual(CliDaemonPortInvalidText, DErr,
     'true-path daemon port leg equal');
 end;
@@ -2420,6 +2424,7 @@ var
   HasTcp: Boolean;
   DAddr: string;
   DPort: UInt16;
+  DHasTcp: Boolean;
   DUds, DErr: string;
 begin
   CheckEqual(CliUnknownOptionText('--bogus'), CliUnknownOptionText('--bogus'),
@@ -2431,7 +2436,7 @@ begin
   CheckEqual('unknown breakpoint flag: --bogus',
     CliUnknownBpFlagText('--bogus'), 'unknown-flag leg pinned');
   CheckFalse(ParseServerDaemonOptions(['--bogus'],
-    DAddr, DPort, DUds, DErr), 'unknown option rejected');
+    DAddr, DPort, DUds, DHasTcp, DErr), 'unknown option rejected');
   CheckEqual(CliUnknownOptionText('--bogus'), DErr,
     'true-path daemon unknown leg equal');
   CheckFalse(ParseBreakpointOptions('frobnicate', ['--session', 's'],
@@ -2454,12 +2459,13 @@ procedure TestServerDaemonErrTextSingleSource;
 var
   DAddr, DUds, DErr: string;
   DPort: UInt16;
+  DHasTcp: Boolean;
 begin
   CheckEqual('error: server daemon ', kServerDaemonErrPrefix, 'prefix pinned');
   CheckEqual('error: server daemon ', ServerDaemonErrText(''), 'empty msg leg');
   CheckEqual('error: server daemon bad port', ServerDaemonErrText('bad port'),
     'helper consumes prefix');
-  CheckFalse(ParseServerDaemonOptions(['--bogus'], DAddr, DPort, DUds, DErr),
+  CheckFalse(ParseServerDaemonOptions(['--bogus'], DAddr, DPort, DUds, DHasTcp, DErr),
     'unknown option rejected');
   CheckEqual('error: server daemon ' + DErr, ServerDaemonErrText(DErr),
     'true-path daemon parse err line');
@@ -2517,6 +2523,7 @@ procedure TestCliUdsTcpMutexSingleSource;
 var
   DAddr: string;
   DPort: UInt16;
+  DHasTcp: Boolean;
   DUds, DErr: string;
   TUds, TAddr, TErr: string;
   TPort: UInt16;
@@ -2527,7 +2534,7 @@ begin
   CheckEqual('--uds cannot be combined with --addr/--port', CliUdsTcpMutexText,
     'mutex leg pinned');
   CheckFalse(ParseServerDaemonOptions(['--uds', '/tmp/a.sock', '--addr', '0.0.0.0'],
-    DAddr, DPort, DUds, DErr), 'daemon uds+addr rejected');
+    DAddr, DPort, DUds, DHasTcp, DErr), 'daemon uds+addr rejected');
   CheckEqual(CliUdsTcpMutexText, DErr,
     'true-path daemon mutex leg equal');
   CheckFalse(ParseTuiOptions(['--uds', '/tmp/a.sock', '--addr', 'h', '--port', '1'],
@@ -2655,6 +2662,7 @@ procedure TestCliUdsPathSingleSource;
 var
   DAddr, DUds, DErr: string;
   DPort: UInt16;
+  DHasTcp: Boolean;
   TUds, TAddr, TErr: string;
   TPort: UInt16;
   THasTcp: Boolean;
@@ -2666,11 +2674,11 @@ begin
   CheckEqual('--uds requires a non-empty path', CliUdsRequiresNonEmptyPathText,
     'uds-nonempty leg pinned');
   CheckFalse(ParseServerDaemonOptions(['--uds'],
-    DAddr, DPort, DUds, DErr), 'daemon uds missing rejected');
+    DAddr, DPort, DUds, DHasTcp, DErr), 'daemon uds missing rejected');
   CheckEqual(CliUdsRequiresPathText, DErr,
     'true-path daemon missing leg equal');
   CheckFalse(ParseServerDaemonOptions(['--uds', ''],
-    DAddr, DPort, DUds, DErr), 'daemon uds empty rejected');
+    DAddr, DPort, DUds, DHasTcp, DErr), 'daemon uds empty rejected');
   CheckEqual(CliUdsRequiresNonEmptyPathText, DErr,
     'true-path daemon empty leg equal');
   CheckFalse(ParseTuiOptions(['--uds'],
@@ -3685,52 +3693,53 @@ procedure TestParseServerDaemonOptions;
 var
   AAddr, AUds, AErr: string;
   APort: UInt16;
+  HasTcp: Boolean;
 begin
-  CheckTrue(ParseServerDaemonOptions([], AAddr, APort, AUds, AErr)
-    and (AAddr = '127.0.0.1') and (APort = 0) and (AUds = ''),
+  CheckTrue(ParseServerDaemonOptions([], AAddr, APort, AUds, HasTcp, AErr)
+    and (AAddr = '127.0.0.1') and (APort = 0) and (AUds = '') and (not HasTcp),
     'defaults: loopback + ephemeral port, no uds');
   CheckTrue(ParseServerDaemonOptions(['--addr', '0.0.0.0', '--port', '8080'],
-    AAddr, APort, AUds, AErr) and (AAddr = '0.0.0.0') and (APort = 8080),
+    AAddr, APort, AUds, HasTcp, AErr) and (AAddr = '0.0.0.0') and (APort = 8080) and HasTcp,
     'explicit addr+port pass through');
   CheckTrue(ParseServerDaemonOptions(['--uds', PathJoin2(GetTempDir, 'x.sock')],
-    AAddr, APort, AUds, AErr) and (AUds = PathJoin2(GetTempDir, 'x.sock')), 'uds passes through');
+    AAddr, APort, AUds, HasTcp, AErr) and (AUds = PathJoin2(GetTempDir, 'x.sock')) and (not HasTcp), 'uds passes through');
   CheckFalse(ParseServerDaemonOptions(['--port', '8080', '--port', '9090'],
-    AAddr, APort, AUds, AErr), 'dup --port rejected');
+    AAddr, APort, AUds, HasTcp, AErr), 'dup --port rejected');
   CheckFalse(ParseServerDaemonOptions(['--addr', 'a', '--addr', 'b'],
-    AAddr, APort, AUds, AErr), 'dup --addr rejected');
+    AAddr, APort, AUds, HasTcp, AErr), 'dup --addr rejected');
   CheckFalse(ParseServerDaemonOptions(['--uds', 'a', '--uds', 'b'],
-    AAddr, APort, AUds, AErr), 'dup --uds rejected');
+    AAddr, APort, AUds, HasTcp, AErr), 'dup --uds rejected');
   CheckFalse(ParseServerDaemonOptions(['--addr', ''],
-    AAddr, APort, AUds, AErr), 'empty --addr rejected');
+    AAddr, APort, AUds, HasTcp, AErr), 'empty --addr rejected');
   CheckFalse(ParseServerDaemonOptions(['--uds', ''],
-    AAddr, APort, AUds, AErr), 'empty --uds rejected');
+    AAddr, APort, AUds, HasTcp, AErr), 'empty --uds rejected');
   CheckFalse(ParseServerDaemonOptions(['--port', 'nope'],
-    AAddr, APort, AUds, AErr), 'bad --port rejected');
+    AAddr, APort, AUds, HasTcp, AErr), 'bad --port rejected');
   { B183 red: 显式 --port 0 ≡ 缺省 0（B174 explicit==default 放行先例；
     同 parser 显式缺省 --addr 照放）。实现前 StrToUInt16Safe 把 '0'
     与垃圾同归 0，一律 invalid 红。daemon 本体阻塞不可 e2e，
     纯函数直测（B164 先例）；真二进制复探覆盖起服务。 }
   CheckTrue(ParseServerDaemonOptions(['--port', '0'],
-    AAddr, APort, AUds, AErr) and (APort = 0), 'explicit --port 0 allowed');
+    AAddr, APort, AUds, HasTcp, AErr) and (APort = 0) and HasTcp, 'explicit --port 0 allowed');
   CheckTrue(ParseServerDaemonOptions(['--port', '00'],
-    AAddr, APort, AUds, AErr) and (APort = 0), 'all-zero --port allowed');
+    AAddr, APort, AUds, HasTcp, AErr) and (APort = 0) and HasTcp, 'all-zero --port allowed');
   { pin：垃圾仍拒（空/字母/越界/负号/空格；'nope' 腿已在上） }
   CheckFalse(ParseServerDaemonOptions(['--port', ''],
-    AAddr, APort, AUds, AErr), 'empty --port rejected');
+    AAddr, APort, AUds, HasTcp, AErr), 'empty --port rejected');
   CheckFalse(ParseServerDaemonOptions(['--port', 'abc'],
-    AAddr, APort, AUds, AErr), 'alpha --port rejected');
+    AAddr, APort, AUds, HasTcp, AErr), 'alpha --port rejected');
   CheckFalse(ParseServerDaemonOptions(['--port', '65536'],
-    AAddr, APort, AUds, AErr), 'overflow --port rejected');
+    AAddr, APort, AUds, HasTcp, AErr), 'overflow --port rejected');
   CheckFalse(ParseServerDaemonOptions(['--port', '-1'],
-    AAddr, APort, AUds, AErr), 'negative --port rejected');
+    AAddr, APort, AUds, HasTcp, AErr), 'negative --port rejected');
   CheckFalse(ParseServerDaemonOptions(['--bogus'],
-    AAddr, APort, AUds, AErr), 'unknown option rejected');
+    AAddr, APort, AUds, HasTcp, AErr), 'unknown option rejected');
   { B167 red: --uds with --addr/--port leaves addr/port silently dead
     (UDS branch wins); contradictory combo must be a usage error }
   CheckFalse(ParseServerDaemonOptions(['--uds', PathJoin2(GetTempDir, 'a.sock'), '--addr', '0.0.0.0'],
-    AAddr, APort, AUds, AErr), 'uds+addr rejected');
+    AAddr, APort, AUds, HasTcp, AErr), 'uds+addr rejected');
   CheckFalse(ParseServerDaemonOptions(['--port', '8080', '--uds', PathJoin2(GetTempDir, 'a.sock')],
-    AAddr, APort, AUds, AErr), 'uds+port rejected');
+    AAddr, APort, AUds, HasTcp, AErr), 'uds+port rejected');
 end;
 
 procedure TestCliM11Completion;

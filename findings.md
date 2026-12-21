@@ -4380,3 +4380,39 @@ R154 的“部分/并列”修正为 **parity**；能力计数仍 7。
 
 门：`make check-corrupt-cache-capability` PASS（code888 自愈；dsh 自愈；
 grok/codex contained；opencode N/A）；`--bin /bin/true` → **rc=1**。
+
+---
+
+## 2026-12-21 R173 — daemon stale-socket/SIGKILL 重启：4/4 + N/A 并列
+
+### 判据
+
+daemon 被 SIGKILL 后，socket/pid 残留；用同一路径/端口重启，必须替换
+残留端点并重新服务 RPC/HTTP。`--addr/--port 0` 必须真正走 TCP 并报出
+内核分配端口。
+
+### 五方实测
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | SIGKILL 后 socket/pid 残留；同路径重启 `wait_live` RPC 成功；`--addr 127.0.0.1 --port 0` 日志 `listening on 127.0.0.1:33285` |
+| codex | PASS | 隔离 `CODEX_HOME` app-server daemon；SIGKILL 后同 socket 重启，`daemon version` running |
+| opencode | PASS | `serve --port 49381` SIGKILL 后同端口重启，HTTP 200 |
+| dsh | PASS | `web --port 49382` SIGKILL 后同端口重启，HTTP 401（browser-trust 预期） |
+| grok-build | N/A | 无 daemon |
+
+**4/4 + N/A 并列，不是领先**；能力计数仍 7。
+
+### 顺带修的真实回归
+
+`server daemon --addr 127.0.0.1 --port 0` 曾忽略 TCP 参数、回落到 UDS：
+解析器把 `--port 0` 与“未给 port”都表示成 `0`，CLI 用 `DPort=0` 判缺省。
+修法：`ParseServerDaemonOptions` 增加 `AHasTcp`（`AddrSeen or PortSeen`），
+CLI 只在**未显式 TCP**且无 `--uds` 时走默认 UDS。现 TCP 模式恢复。
+
+### 门与负向
+
+- `check_daemon_lifecycle.py` 增加 SIGKILL→stale socket→同路径重启→RPC 腿；
+  `make check-daemon-lifecycle` PASS（含 `--port 0` 真端口）。
+- 负向 `python3 scripts/check_daemon_lifecycle.py /bin/true` → **rc=1**
+  （SIGTERM/restart/SIGKILL/TCP 全红）。

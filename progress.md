@@ -21498,3 +21498,11 @@
 - code888 自愈；grok 降级；codex contained；opencode N/A。
 - 4/4 可比产品都 pass → 维度从 partial 修正为 parity，不是领先。
 - 门 check-corrupt-cache-capability 增 dsh 腿 PASS；/bin/true rc1。
+
+## R173 — daemon stale-socket/SIGKILL 重启：4/4 + N/A 并列（2026-12-21）
+
+- code888/codex/opencode/dsh：SIGKILL 后同 socket/端口重启并恢复服务；grok N/A。
+- 修真实回归：`server daemon --addr --port 0` 曾回落 UDS；解析器增 AHasTcp，
+  显式 TCP 现在真的绑定并报端口。
+- lifecycle gate 增 SIGKILL 残留 socket 腿，PASS；`/bin/true` 负向 rc1。
+- 结论：4/4 + N/A 并列，不是领先。

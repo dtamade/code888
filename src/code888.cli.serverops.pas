@@ -99,6 +99,7 @@ function CliServerDaemon(const ARest: array of string; ACfg: TConfig;
 var
   DAddr, DUds, DToken, DErr, DDir: string;
   DPort: UInt16;
+  DHasTcp: Boolean;
   DInfo: TFileInfo;
   DHubUrl, DHubTicket, DTenant: string;
   DRelay: TRelayLinkConfig;
@@ -118,7 +119,7 @@ begin
   DPort := 0;
   DUds := '';
   DToken := '';
-  if not ParseServerDaemonOptions(ARest, DAddr, DPort, DUds, DErr) then
+  if not ParseServerDaemonOptions(ARest, DAddr, DPort, DUds, DHasTcp, DErr) then
   begin
     WriteLn(StdErr, ServerDaemonErrText(DErr));
     Exit(1);
@@ -133,8 +134,8 @@ begin
 
     修法：两种传输都没显式指定时，缺省走 `<Code888Home>/codeServer888.sock`
     ——与 `daemon status` / TUI 跟随用的**同一个** DiscoverDefaultSockPath 单源。
-    显式给了 --addr/--port 或 --uds 的行为不变。 }
-  if (DUds = '') and (DPort = 0) then
+    显式给了 --addr/--port（含 --port 0）或 --uds 的行为不变。 }
+  if (not DHasTcp) and (DUds = '') then
     DUds := DiscoverDefaultSockPath(Code888Home);
   { R3 L2 出站 link：flag > env > 缺席（缺席即只入站，行为与旧版一致）。 }
   if not ParseRelayOutboundOptions(ARest, DHubUrl, DHubTicket, DTenant, DErr) then
