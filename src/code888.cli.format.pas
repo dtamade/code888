@@ -352,8 +352,10 @@ begin
   WriteLn('  models [--provider <name>] [--format plain|json]');
   WriteLn('                   List the builtin model catalog (unknown models stay passthrough)');
   WriteLn('  init [--provider <name>] [--non-interactive] [--force] [--offline]');
+  WriteLn('       [--import opencode]');
   WriteLn('                   First-run wizard: detect host, choose provider/model/profile,');
-  WriteLn('                   atomically write ~/.code888/config.toml, fake smoke');
+  WriteLn('                   atomically write ~/.code888/config.toml, fake smoke;');
+  WriteLn('                   --import copies an OpenAI-compatible endpoint from another agent');
   WriteLn('  login [provider] [--api-key-stdin|--device]');
   WriteLn('                   Store a provider credential (hidden TTY input; --device uses RFC 8628)');
   WriteLn('  logout [provider|--all]  Delete local provider credentials (keyring/file)');

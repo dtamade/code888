@@ -42,6 +42,7 @@ type
     Provider: string;
     Model: string;
     Profile: string;
+    ImportFrom: string;
   end;
 
 { Pure decision layer (tested without IO). }
@@ -65,6 +66,9 @@ uses
   nextpas.core.fs,
   nextpas.core.fs.base,
   nextpas.core.bytes.ops,
+  nextpas.core.json,
+  nextpas.core.json.types,
+  nextpas.core.json.value,
   nextpas.core.net,
   nextpas.core.os.env,
   nextpas.core.path,
@@ -79,7 +83,9 @@ uses
   code888.workspace.permission,
   code888.cli.analyze,
   code888.cli.authops,
-  code888.cli.base;
+  code888.cli.base,
+  code888.cli.opencode,
+  code888.cli.support;
 
 const
   kInitProviders: array[0..4] of string =
@@ -158,6 +164,108 @@ begin
     'permission.profile = "' + TomlQuote(AProfile) + '"' + #10;
 end;
 
+function BoolText(const AValue: Boolean): string; forward;
+function BackupConfig(const APath: string; out AErr: string): Boolean; forward;
+
+{ R185：从 opencode 配置导入 provider/model/baseURL/key。
+  只读发现；key 仅进 0600 secrets，不打印、不写 config。 }
+function CliImportOpenCode(const AOpts: TInitOptions; const AFmt: string): Integer;
+var
+  PathCfg, TmpCfg, Text, Profile, Err, StatusDetail: string;
+  Ep: TOpencodeEndpoint;
+  Sec: TSecrets;
+  Status: TAuthStatus;
+begin
+  if AOpts.ImportFrom <> 'opencode' then
+  begin
+    WriteLn(StdErr, 'error: init: unsupported --import "', AOpts.ImportFrom,
+      '" (only opencode)');
+    Exit(1);
+  end;
+  Profile := AOpts.Profile;
+  if Profile = '' then
+    Profile := 'workspace';
+  if not InitProfileValid(Profile) then
+  begin
+    WriteLn(StdErr, 'error: init: profile must be read-only|workspace|full-access');
+    Exit(1);
+  end;
+  if not DiscoverOpencodeEndpoint(Ep, Err) then
+  begin
+    WriteLn(StdErr, 'error: init: ', Err);
+    Exit(1);
+  end;
+  PathCfg := PathJoinN([Code888Home, 'config.toml']);
+  if FileExists(PathCfg) and (not AOpts.Force) then
+  begin
+    WriteLn(StdErr, 'error: init: existing config: ', PathCfg);
+    WriteLn(StdErr, 'hint: code888 init --import opencode --force');
+    Exit(1);
+  end;
+  StatusDetail := '';
+  if Ep.ApiKey <> '' then
+  begin
+    Sec := TSecrets.Create('');
+    try
+      if not AuthStoreApiKey(Sec, 'openai_compat', Ep.ApiKey, Status, Err) then
+      begin
+        WriteLn(StdErr, 'error: init: import key: ', Err);
+        Exit(1);
+      end;
+      StatusDetail := Status.Detail;
+    finally
+      Sec.Free;
+    end;
+  end;
+  MkdirAll(Code888Home, TFilePermission($1C0));
+  Text := 'schema_version = 1' + #10 +
+    'provider.name = "openai_compat"' + #10 +
+    'provider.base_url = "' + TomlQuote(Ep.BaseURL) + '"' + #10 +
+    'provider.model = "' + TomlQuote(Ep.ModelId) + '"' + #10 +
+    'permission.profile = "' + TomlQuote(Profile) + '"' + #10;
+  TmpCfg := PathCfg + '.import.tmp';
+  try
+    WriteAtomic(TmpCfg, StringToBytes(Text), TFilePermission($180));
+  except
+    WriteLn(StdErr, 'error: init: cannot write config');
+    Exit(1);
+  end;
+  if FileExists(PathCfg) and AOpts.Force then
+  begin
+    if not BackupConfig(PathCfg, Err) then
+    begin
+      Remove(TmpCfg);
+      WriteLn(StdErr, 'error: init: ', Err);
+      Exit(1);
+    end;
+  end;
+  try
+    Rename(TmpCfg, PathCfg);
+  except
+    Remove(TmpCfg);
+    WriteLn(StdErr, 'error: init: cannot install config');
+    Exit(1);
+  end;
+  if AFmt = 'json' then
+    WriteLn('{"schema_version":1,"status":"imported","config":"', PathCfg,
+      '","provider":"openai_compat","model":"', Ep.ModelId,
+      '","base_url":"', CliSafeEndpoint(Ep.BaseURL), '","key_imported":',
+      BoolText(Ep.ApiKey <> ''), '}')
+  else
+  begin
+    WriteLn('imported opencode: ', Ep.Provider, '/', Ep.ModelId);
+    WriteLn('  base_url: ', CliSafeEndpoint(Ep.BaseURL));
+    if Ep.ApiKey <> '' then
+      WriteLn('  key: imported to 0600 store (not printed)')
+    else
+      WriteLn('  key: none found; set CODE888_OPENAI_API_KEY or run login');
+    if StatusDetail <> '' then
+      WriteLn(StdErr, 'warning: ', StatusDetail);
+    WriteLn('next: code888 analyze "hello"');
+  end;
+  Result := 0;
+end;
+
 function ParseInitArgs(const ARest: array of string; out AOpts: TInitOptions;
   out AErr: string): Boolean;
 var
@@ -180,6 +288,16 @@ begin
       AOpts.SkipSmoke := True
     else if A = '--api-key-stdin' then
       AOpts.ApiKeyStdin := True
+    else if A = '--import' then
+    begin
+      if I >= High(ARest) then
+      begin
+        AErr := '--import requires a value (opencode)';
+        Exit(False);
+      end;
+      Inc(I);
+      AOpts.ImportFrom := ARest[I];
+    end
     else if A = '--provider' then
     begin
       if I >= High(ARest) then
@@ -352,6 +470,8 @@ begin
     WriteLn(StdErr, 'error: init: ', Err);
     Exit(1);
   end;
+  if Opts.ImportFrom <> '' then
+    Exit(CliImportOpenCode(Opts, AFmt));
   if AProviderSeen and (Opts.Provider = '') then
     Opts.Provider := AProviderArg;
   if Opts.Model = '' then

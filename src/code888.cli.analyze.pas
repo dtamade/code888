@@ -71,6 +71,7 @@ uses
   code888.workspace.core,
   code888.cli.format,
   code888.cli.support,
+  code888.cli.opencode,
   nextpas.core.json,
   nextpas.core.json.types,
   nextpas.core.json.value,
@@ -210,9 +211,25 @@ end;
     C. 想用交互式向导（不想记命令的人）
 
   每条都给可直接粘贴的命令。只在 builtin provider 时输出。 }
+{ R185：无 code888 模型时，发现本机 opencode 的 provider/model/baseURL，
+  只提示一键导入，不打印 key、不改任何文件。解析单源在
+  code888.cli.opencode。 }
+function OpenCodeImportHint: string;
+var
+  Ep: TOpencodeEndpoint;
+  Err: string;
+begin
+  Result := '';
+  if not DiscoverOpencodeEndpoint(Ep, Err) then
+    Exit;
+  Result := 'note: found opencode config: ' + Ep.Provider + '/' + Ep.ModelId +
+    ' at ' + CliSafeEndpoint(Ep.BaseURL) + #10 +
+    '      import it: code888 init --import opencode';
+end;
+
 function CliBuiltinProviderNotice(const AName: string): string;
 var
-  L: string;
+  L, Hint: string;
 begin
   L := CanonicalProviderFamily(AName);
   Result := 'note: provider "' + AName + '" is the builtin ' + L +
@@ -228,6 +245,9 @@ begin
   Result := Result + #10 + '  C. let the guided setup pick for you:';
   Result := Result + #10 + '       code888 init               # interactive (needs a TTY)';
   Result := Result + #10 + '       code888 init --non-interactive   # no TTY: writes a smoke config';
+  Hint := OpenCodeImportHint;
+  if Hint <> '' then
+    Result := Result + #10 + Hint;
   Result := Result + #10 + 'check what is configured: code888 auth status';
 end;
 

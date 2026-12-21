@@ -43,14 +43,21 @@
 
 ## 2. 逐档判定
 
-### zero-config — **落后（已裁决）**
+### zero-config — **local-only parity（R184 用户裁决）**
 
 空机器（无凭据、无本机模型、无共享身份）时 code888 输出 `blocked` + 三条可执行路径；
 opencode 有内置免费档，5.4s 出结果。
 
-**这是记录在案的取舍，不是缺陷**：免费档在远端（R99 实测 4 个外网连接）、
-额度会耗尽（R85 实测），且四种「用户已有来源」情境都已覆盖（R90）。
-裁决文档：`zero-config-decision.md`。门：`make check-zero-config-contract`（11 项）。
+**R184 用户裁决**：以「本机有 magpie/Ollama 时零配置可用」为口径，记
+**local-only parity**；空机器无本地模型时仍只有 opencode 有免费档，局限保留。
+**R185 再补一条**：本机已有 opencode 配置时，code888 会发现端点并提示
+`init --import opencode`，导入后空 key 出真回复，四家均不做发现/导入 —— 这是
+「跨 agent 配置发现/导入」维度的领先，但不改变空机器免费档的结论。
+
+免费档在远端（R99 实测 4 个外网连接）、额度会耗尽（R85 实测），且四种
+「用户已有来源」情境都已覆盖（R90）。裁决文档：`zero-config-decision.md`。
+门：`make check-zero-config-contract`（11 项）、
+`make check-local-magpie-capability`、`make check-opencode-import-capability`。
 
 ### --local-sources / --with-key — **对两家能力领先，对 dsh 是速度**
 
@@ -1263,6 +1270,33 @@ Allowed+NeedConfirm；与 codex/opencode/grok 对齐。门
 `check-mcp-crash-recovery-capability` PASS；`/bin/true` rc=2。仍是
 **4/4 + N/A 并列，不是领先**。
 
+### 3.2.26 领先：跨 agent 配置发现 + 一键导入（R185）
+
+场景按用户定义：**本机没有 code888 自己的 config/key**，但已有另一家 agent
+（opencode）配好的 OpenAI 兼容端点。期望行为是「发现 → 提示 → 一键导入 →
+立刻可用」，而不是回 fake/引导。
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | 无 config → `found opencode config: magpie/raccoon/sn-deepseek-v4-1-flash-1017 at http://127.0.0.1:3425/v1` + `import it: code888 init --import opencode`；导入后空 key 出 `OK` |
+| opencode | FAIL | 只给 code888 config 时继续用自带 `big-pickle`，从不提 3425/导入 |
+| codex | FAIL | 空 `CODEX_HOME` + code888 config → 重连超时，不发现 |
+| grok-build | FAIL | 空 HOME + code888 config → `Not signed in`，不发现 |
+| dsh | FAIL | 自带 profile 仍回复 `OK`，但从不提 code888 的端点，也无导入面 |
+
+实现：
+- `code888 init --import opencode` 只读 opencode config，取 `model` +
+  `provider.<name>.options.baseURL`（兼容 `settings`/`base_url`），key 仅在
+  显式导入时写入 0600 secret store；配置文件 0600；key 永不打印。
+- 无模型引导（builtin provider）会扫描 opencode config 并打印可复制命令；
+  不打印 key、不改文件。
+- 门 `check-opencode-import-capability` 覆盖：提示含端点/模型、fixture key
+  不泄漏、config/secret 均 0600、导入后真回复、四家不发现；`/bin/true` rc=2。
+
+**这是第 9 项能力领先**（相对 8 项既有能力领先），但范围仅限「本机已有别家
+模型配置」。空机器既无本地模型也无别家配置时，仍只有 opencode 有内置免费档；
+zero-config 维度保持 local-only parity（R184）。
+
 ### 3.3 为什么这个目标是错的
 
 原定目标「让 code888 超越 opencode/codex/grok-build/dsh」**无法达成**，
@@ -1356,10 +1390,12 @@ make check-first-run-baseline --autostart
 
 ## 6. 统一记分卡（R164）
 
-派生完成判据见 [`capability-scorecard.md`](capability-scorecard.md)：26 维、权重 1–3。
-当前 **score 0.500，NOT DONE**：零配置是 lag（w3）、长会话压缩保持 unmeasured（w3）、
-写失败诊断 partial（w3）、大仓检索 parity（w3）。`make scorecard` 打印；
-`make scorecard-done` 当前 rc=1。只有记分卡四条规则全部满足才可判 done。
+派生完成判据见 [`capability-scorecard.md`](capability-scorecard.md)：30 维、权重 1–3。
+当前 **score 0.516，NOT DONE**：无 lag；仍有 4 个 w3 parity（大仓检索、真实
+ENOSPC、local-only zero-config、压缩保持）与 5 个 partial（配置损坏、daemon
+传输、session store、--local-sources、--autostart），且 lead 权重 28 不大于
+parity+partial 35。`make scorecard` 打印；`make scorecard-done` 当前 rc=1。
+只有记分卡四条规则全部满足才可判 done。
 
 ## 7. 更新规则
 

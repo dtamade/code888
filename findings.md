@@ -4729,3 +4729,53 @@ weight>=2 partial: 配置损坏、daemon 传输、--local-sources、--autostart
 
 门不变：`check-local-magpie-capability` PASS；`/bin/true` rc2；
 phase1 255/0、permission 148/0。
+
+---
+
+## 2026-12-22 R185 — 跨 agent 配置发现 + 一键导入（第 9 项能力领先）
+
+### 用户定义
+
+zero-config 的极端场景不是「只有本地端口探测」：本机已有 opencode 配好的
+OpenAI 兼容端点时，产品应当**发现它、提示导入、一条命令导入后可用**。
+
+### 实现
+
+- `code888 init --import opencode`：只读 `$XDG_CONFIG_HOME/opencode/opencode.json`
+  （或 `~/.config/...`），解析 `model` 与 `provider.<name>.options.baseURL`
+  （兼容 `settings`、`baseURL`/`base_url`）；key 仅在显式导入时写入 0600
+  secret store；config 0600；key 永不打印。
+- builtin provider 引导（无模型时）扫描同一份 opencode config，打印
+  `found opencode config: <provider>/<model> at <base_url>` 与
+  `import it: code888 init --import opencode`；不打印 key、不改文件。
+
+### 五方实测（`probes/opencode_import_capability.py`）
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | 提示含端点/模型；导入 0600；空 key 出 `OK` |
+| opencode | FAIL | 只给 code888 config → 继续自带 `big-pickle`，不提 3425 |
+| codex | FAIL | 空 CODEX_HOME → 重连超时，不发现 |
+| grok-build | FAIL | 空 HOME → `Not signed in`，不发现 |
+| dsh | FAIL | 自带 profile 回复 `OK`，但从不提 code888 端点，无导入面 |
+
+### 加固（同一轮）
+
+- 端点展示走 `CliSafeEndpoint`：剥掉 `user:pass@` 与 `?query`/`#frag`
+  （都可能被塞进 key），只留 `scheme://host/path`；导入写配置仍用原始 URL。
+- opencode 的 `apiKey` 支持字面值 / `$VAR` / `{env:VAR}`：引用类解析环境变量，
+  未设置则不导入，绝不把 `$VAR` 文本当密钥存下；`{file:...}` 等未知形式跳过。
+- `--profile` 走与 init 相同的 `read-only|workspace|full-access` 校验。
+
+### 验证
+
+- `make check-opencode-import-capability` PASS（含端点脱敏断言）；
+- fixture key 不出现在 stdout/stderr；config 0600、secret 0600；
+- 解析单源收敛到 `code888.cli.opencode`（hint 与 import 共用，防两套解析漂移）；
+- `test-init` **7/0/0**（新增 `TestR185OpencodeDiscovery`）、
+  `test-config` **74/0/0**（新增 `TestR185CliSafeEndpoint`）；
+- `--bin /bin/true` 负向 **rc=2**；
+- 门禁不依赖公网（fixture 端点为本机 magpie）。
+
+**第 9 项能力领先（w2）**：仅覆盖「本机已有别家模型配置」；空机器无本地模型
+且无别家配置时仍只有 opencode 有免费档。score **0.500 → 0.516**，仍 NOT DONE。

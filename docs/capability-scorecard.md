@@ -34,6 +34,7 @@
 | 配置损坏 fail-closed | 2 | partial | R157/R170/R178 |
 | 配置数值越界 fail-closed | 2 | lead | R169 |
 | provider 自动 fallback | 2 | lead | R177 |
+| 跨 agent 配置发现/导入 | 2 | lead | R185 |
 | daemon 传输/鉴权 | 2 | partial | R160/R171/R173 |
 | 会话 store 可观测性 | 1 | partial | R163/R181 |
 | 零配置可用（本地 magpie 基准） | 3 | parity | R179/R180/R184（用户裁决：本地可用即算） |
@@ -45,6 +46,8 @@
 
 ## 当前判定
 
+- 能力领先新增**跨 agent 配置发现/导入**（R185：无 code888 config/key 时发现
+  opencode 的端点，提示并一键导入；opencode/codex/grok/dsh 均不做发现/导入）；
 - **8 项**全四家能力领先 + 启动/同输入/本机模型速度领先；
 - **zero-config 按用户裁决取“本地 magpie 可用”口径**：有本地 magpie/Ollama
   时零配置可用（2/5 与 opencode 并列）；空机器无本地模型时仍只有 opencode
@@ -57,7 +60,8 @@
 
 1. **零配置（local-only parity，权重 3）**：按用户裁决以本地 magpie 为准；
    R179/R180 已证明空 HOME 能发现 3425 并用 `raccoon/sn-deepseek-v4-1-flash-1017`
-   回复。空机器无本地模型时仍只有 opencode 有免费档；这是保留的局限，
+   回复。R185 补上「已有别家配置」的路径：发现 opencode 端点、提示并一键导入。
+   空机器既无本地模型也无别家配置时仍只有 opencode 有免费档；这是保留的局限，
    不再作为未完成 lag。
 2. **大仓检索（parity，权重 3）**：五家全对，纯速度/无差异。
 3. **真实 ENOSPC（parity，权重 3）**：五家都点名；R158 的 128B 才是 w1 窄领先。

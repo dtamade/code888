@@ -21583,3 +21583,13 @@
 - 本地 magpie 可用即算 zero-config；空机器无本地模型仍只有 opencode 免费档。
 - scorecard lag 归零，score 0.451 → 0.500；仍 NOT DONE（w3 parity/partial）。
 - 不再重复询问托管端点；本地路径门 check-local-magpie-capability PASS。
+
+## R185 — 跨 agent 配置发现 + 一键导入（2026-12-22）
+
+- 新增 `init --import opencode`：只读发现 → 提示 → 导入 0600 → 空 key 真回复。
+- 五方实测：code888 PASS；opencode/codex/grok/dsh 均不发现/导入。
+- 加固：端点展示剥 userinfo/query；`$VAR`/`{env:VAR}` 不落盘；坏 profile 拒绝。
+- 解析单源 `code888.cli.opencode`（发现/导入共用）。
+- 门 `check-opencode-import-capability` PASS；`/bin/true` rc2；
+  test-init 7/0、test-config 74/0、test-phase1 255/0。
+- scorecard 新增 w2 lead：score 0.500 → 0.516；仍 NOT DONE。

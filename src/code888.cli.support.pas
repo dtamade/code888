@@ -57,6 +57,9 @@ procedure ReportWorkspaceRestore(const Sess: TSession);
 procedure ReportExecContext(const Sess: TSession);
 function RequireWorktreeLifecycle(out ALC: TWorktreeLifecycle): Boolean;
 function RejectIfDuplicate(const ASeen: Boolean; const AMsg: string): Boolean;
+{ R185：端点展示脱敏——去掉 userinfo 与 query/fragment（可能含 key），
+  只留 scheme://host/path。导入写入配置时仍用原始 URL。 }
+function CliSafeEndpoint(const AUrl: string): string;
 { R-B3 刀 3：把 config 层的 provider.* 值注入 provider.assemble 装配点。
   返回 '' = 成功 / 具名错（不打印 key）；fail-closed，缺 key_file 或权限
   不合规即报错，不静默回落（借 codex env_key 语义：配置只存路径）。 }
@@ -1137,6 +1140,31 @@ begin
   Result := ASeen;
   if Result then
     WriteLn(StdErr, 'error: ', AMsg);
+end;
+
+function CliSafeEndpoint(const AUrl: string): string;
+var
+  SchemePos, PathPos, AtPos, Q, AuthLen: Integer;
+begin
+  Result := Trim(AUrl);
+  SchemePos := Pos('://', Result);
+  if SchemePos > 0 then
+  begin
+    PathPos := Pos('/', Copy(Result, SchemePos + 3, MaxInt));
+    if PathPos = 0 then
+      AuthLen := Length(Result) - (SchemePos + 2)
+    else
+      AuthLen := PathPos - 1;
+    AtPos := Pos('@', Copy(Result, SchemePos + 3, AuthLen));
+    if AtPos > 0 then
+      Delete(Result, SchemePos + 3, AtPos);
+  end;
+  Q := Pos('?', Result);
+  if Q > 0 then
+    Result := Copy(Result, 1, Q - 1);
+  Q := Pos('#', Result);
+  if Q > 0 then
+    Result := Copy(Result, 1, Q - 1);
 end;
 
 { R-B3 刀 3：config → 装配注入。零打印密钥；任何一步失败具名拒（fail-closed）。

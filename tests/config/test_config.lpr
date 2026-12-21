@@ -2170,6 +2170,20 @@ begin
   end;
 end;
 
+{ R185：端点展示不得带 userinfo/query/fragment（可能含 key）。 }
+procedure TestR185CliSafeEndpoint;
+begin
+  CheckEqual('http://127.0.0.1:3425/v1',
+    CliSafeEndpoint('http://user:sk-secret@127.0.0.1:3425/v1?key=sk-leak#f'),
+    'userinfo and query stripped');
+  CheckEqual('https://api.example.com/v1',
+    CliSafeEndpoint('https://api.example.com/v1'), 'plain endpoint intact');
+  CheckEqual('http://h/path@x',
+    CliSafeEndpoint('http://h/path@x'), '@ in path is not userinfo');
+  CheckEqual('http://h',
+    CliSafeEndpoint('http://h?k=1'), 'query stripped');
+end;
+
 procedure TestT25KeyTable;
 const
   { R72：+provider.name（34 → 35）。所选 provider 名必须持久化，否则 init
@@ -2544,6 +2558,7 @@ begin
   T.Test('flat merge alias + version strip (D5)', @TestFlatMergeAliasVerStrip);
   T.Test('bad toml error redacted (D8)', @TestBadTomlErrorRedacted);
   T.Test('F05 compaction config/threshold', @TestF05CompactionConfig);
+  T.Test('R185 safe endpoint redaction', @TestR185CliSafeEndpoint);
   T.Test('T-25 key table single source', @TestT25KeyTable);
   T.Test('T-25 key defaults', @TestT25Defaults);
   T.Test('T-25 key validation', @TestT25Validate);
