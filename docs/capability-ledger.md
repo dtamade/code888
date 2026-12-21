@@ -1026,7 +1026,12 @@ doctor 真正解析；坏 TOML → `ok=false` + `config load failed`，好 → `
 **R170 补充（不可读配置）**：`chmod 000` 后 code888/codex/grok 都非 0 并点名
 读取/权限错误；opencode 静默回落默认模型后报 auth 错（未点名配置）；dsh
 **rc0** 正常回答。仍是 **3/5 并列**，不是领先。门增加不可读腿，PASS；
-`/bin/true` 负向 rc=1。当前能力总账为 7 项（见 §3.2.21）。
+`/bin/true` 负向 rc=1。
+
+**R178 补充（重复键）**：duplicate TOML 时 code888/codex/grok 都非 0 并点名；
+opencode JSON duplicate 静默 last-wins、dsh YAML duplicate 仍 rc0 → **3/5
+并列**，不是领先。门 `check-config-duplicate-key-capability` PASS；
+`/bin/true` rc=2。当前能力总账为 8 项（见 §3.2.23）。
 
 ### 3.2.13 能力领先：daemon 后台作业跨重启（R159）
 

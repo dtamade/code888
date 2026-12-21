@@ -1403,6 +1403,9 @@ check-secret-redaction-capability: code888
 check-provider-fallback-capability: code888
 	python3 probes/provider_fallback_capability.py --bin $(BIN_DIR)/code888 --assert
 
+check-config-duplicate-key-capability: code888
+	python3 probes/config_duplicate_key_capability.py --bin $(BIN_DIR)/code888 --assert
+
 scorecard:
 	python3 scripts/check_capability_scorecard.py
 

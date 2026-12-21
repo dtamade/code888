@@ -4548,3 +4548,29 @@ code888 `sdkMessageEnd`。于是每次链式成功都有两个 `message_end`，f
 - `make check-provider-fallback-capability` PASS（429→fake + healthy primary wins）。
 - `--bin /bin/true` → **rc=2**。
 - `test-phase1` **255/0/0**；`test-provider` **252+5/0/0**；`test-config` **73/0/0**。
+
+---
+
+## 2026-12-21 R178 — 重复配置键：3/5 并列（不是领先）
+
+### 判据
+
+同一键出现两次：非 0 退出并点名 duplicate/parse；`rc=0` 静默 last-wins = FAIL。
+
+### 五方实测
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | TOML duplicate → exit 3，`duplicate key` |
+| codex | PASS | doctor rc1，`config could not be loaded` |
+| grok-build | PASS | rc1，`TOML parse error ... duplicate key` |
+| opencode | **FAIL** | JSON `"model"` 重复 → rc0，last-wins 到 `bad/x` |
+| dsh | **FAIL** | YAML `defaultMaxTokens` 重复 → headless rc0 “OK” |
+
+**3/5 并列**：code888 与 codex/grok 同级；opencode/dsh 静默 last-wins。
+配置损坏维度仍 partial，能力计数仍 8。
+
+### 门与负向
+
+- `make check-config-duplicate-key-capability` PASS（duplicate exit 3；valid rc0）。
+- `--bin /bin/true` → **rc=2**。

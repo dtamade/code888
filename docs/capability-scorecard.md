@@ -31,7 +31,7 @@
 | 长度截断策略 | 2 | parity | R121 |
 | 写失败诊断（真实 ENOSPC） | 3 | parity | R167（五方都点名） |
 | 损坏派生缓存 | 2 | parity | R154/R172 |
-| 配置损坏 fail-closed | 2 | partial | R157/R170 |
+| 配置损坏 fail-closed | 2 | partial | R157/R170/R178 |
 | 配置数值越界 fail-closed | 2 | lead | R169 |
 | provider 自动 fallback | 2 | lead | R177 |
 | daemon 传输/鉴权 | 2 | partial | R160/R171/R173 |

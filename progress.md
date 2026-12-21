@@ -21536,3 +21536,9 @@
 - 门 check-provider-fallback-capability PASS；/bin/true rc2。
 - 回归：phase1 255/0、provider 252+5/0、config 73/0。
 - 能力领先 7→8；score 0.451。
+
+## R178 — 重复配置键：3/5 并列（2026-12-21）
+
+- code888/codex/grok：duplicate TOML → 非 0 + 点名。
+- opencode：JSON duplicate → rc0 last-wins；dsh：YAML duplicate → rc0 OK。
+- 3/5 并列，不是领先；配置损坏仍 partial。门 PASS；/bin/true rc2。
