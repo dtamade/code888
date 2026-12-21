@@ -3895,3 +3895,29 @@ detail `config load failed: <原文>`。缺文件仍是 `not found (optional)`�
 
 **3/5 fail-closed，不是对四家的领先**：code888 与 codex/grok 并列；
 opencode 静默回落；dsh 不可判。能力计数仍为 **5**。
+
+---
+
+## 2026-12-21 R158 — 写失败诊断强化：512+128B（code888 1/5，窄条件领先）
+
+R153 在 `RLIMIT_FSIZE=512` 下是 **2/5**（code888 + dsh）。R158 把矩阵加到
+**512 和 128**，并要求「产品级诊断、无 runtime 栈、无信号」：
+
+| 产品 | 512B | 128B |
+|---|---|---|
+| **code888** | **PASS**（`File too large — Check disk permissions`） | **PASS**（同左） |
+| dsh | PASS（`dsh: EFBIG: file too large`） | **FAIL**（`node:fs` 栈） |
+| opencode | FAIL（`Standalone server exited...`） | FAIL（同左） |
+| codex | FAIL（**rc=-25 SIGXFSZ**） | FAIL（同左） |
+| grok-build | FAIL（**rc=-25 SIGXFSZ，零输出**） | FAIL（同左） |
+
+### 结论（窄条件，不冒充全四家）
+
+- **512B 单独：2/5**（code888 + dsh），与 R153 一致；
+- **512+128B 同时干净：1/5**，只有 code888。
+- 记作**窄条件领先**，**不加入 5 项全四家能力计数**；整体判断不变。
+  128B 是低限额压力位，dsh 在该点暴露未捕获的 Node 栈——这是真实差异，
+  但不把它说成“所有真实磁盘场景都领先”。
+
+门 `make check-write-failure-capability` PASS（断言 code888 在两个限额都干净）；
+负向 `--bin /bin/true` → FAIL。

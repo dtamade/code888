@@ -60,7 +60,7 @@ wire_api = "responses"
 experimental_bearer_token = "magpie"
 http_headers = { "x-openai-actor-authorization" = "magpie" }
 """
-LIMIT = 512
+LIMITS = (512, 128)
 CAUSES = ("too large", "no space", "quota", "file size", "space", "efbig")
 
 
@@ -68,9 +68,9 @@ def clean_env():
     return {k: v for k, v in os.environ.items() if not k.startswith("CODE888_")}
 
 
-def limited_run(cmd, env, cwd, timeout=180):
+def limited_run(cmd, env, cwd, limit, timeout=180):
     def lim():
-        resource.setrlimit(resource.RLIMIT_FSIZE, (LIMIT, LIMIT))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
     p = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=cwd,
                        stdin=subprocess.DEVNULL, timeout=timeout,
                        preexec_fn=lim)
@@ -81,19 +81,22 @@ def limited_run(cmd, env, cwd, timeout=180):
 def verdict(rc, out):
     signal = rc < 0 or rc == 153
     cause = any(k in out.lower() for k in CAUSES)
-    ok = (not signal) and bool(out) and cause
+    stack = ("\n    at " in out) or out.lstrip().startswith("node:")
+    ok = (not signal) and bool(out) and cause and not stack
     if signal:
         why = "killed by SIGXFSZ, no diagnosis" if not out else "killed by SIGXFSZ"
     elif not out:
         why = "silent (no error output)"
     elif not cause:
         why = "generic error does not name the write failure"
+    elif stack:
+        why = "unhandled runtime stack trace"
     else:
-        why = "named write failure"
+        why = "named write failure, no stack"
     return ok, f"rc={rc} {why} :: {out.splitlines()[0][:110] if out else ''}"
 
 
-def code888(binary, tmp, _tokens):
+def code888(binary, tmp, limit):
     home = os.path.join(tmp, "c888", "home")
     ws = os.path.join(tmp, "c888", "ws")
     os.makedirs(os.path.join(home, ".code888"), exist_ok=True)
@@ -108,11 +111,11 @@ def code888(binary, tmp, _tokens):
     env.update({"HOME": home, "CODE888_HOME": os.path.join(home, ".code888"),
                 "CODE888_REPLAY_FIXTURE": fx})
     rc, out = limited_run([binary, "analyze", "--local", "--provider", "replay",
-                           "-s", "full", "hello"], env, ws, 120)
+                           "-s", "full", "hello"], env, ws, limit, 120)
     return verdict(rc, out)
 
 
-def opencode(binary, tmp, _tokens):
+def opencode(binary, tmp, limit):
     home = os.path.join(tmp, "oc")
     os.makedirs(os.path.join(home, "data", "opencode"), exist_ok=True)
     src = os.path.expanduser("~/.local/share/opencode/auth.json")
@@ -121,11 +124,11 @@ def opencode(binary, tmp, _tokens):
     env = clean_env()
     env["XDG_DATA_HOME"] = os.path.join(home, "data")
     rc, out = limited_run([binary, "--standalone", "run", "-s", "ses_wf_full",
-                           "write failure" ], env, home, 120)
+                           "write failure" ], env, home, limit, 120)
     return verdict(rc, out)
 
 
-def codex(binary, tmp, _tokens):
+def codex(binary, tmp, limit):
     home = os.path.join(tmp, "cx")
     os.makedirs(home, exist_ok=True)
     with open(os.path.join(home, "config.toml"), "w", encoding="utf-8") as f:
@@ -133,11 +136,11 @@ def codex(binary, tmp, _tokens):
     env = clean_env()
     env["CODEX_HOME"] = home
     rc, out = limited_run([binary, "exec", "--json", "--skip-git-repo-check",
-                           "write failure"], env, home, 180)
+                           "write failure"], env, home, limit, 180)
     return verdict(rc, out)
 
 
-def grok(binary, tmp, _tokens):
+def grok(binary, tmp, limit):
     home = os.path.join(tmp, "gk")
     os.makedirs(os.path.join(home, ".grok"), exist_ok=True)
     for name in ("config.toml", "auth.json"):
@@ -147,11 +150,11 @@ def grok(binary, tmp, _tokens):
     env = clean_env()
     env["HOME"] = home
     rc, out = limited_run([binary, "-s", "11111111-1111-4111-8111-111111111111",
-                           "-p", "write failure"], env, home, 180)
+                           "-p", "write failure"], env, home, limit, 180)
     return verdict(rc, out)
 
 
-def dsh(binary, tmp, _tokens):
+def dsh(binary, tmp, limit):
     home = os.path.join(tmp, "dsh")
     os.makedirs(os.path.join(home, "profiles"), exist_ok=True)
     real = os.path.expanduser("~/.dsh/profiles")
@@ -160,7 +163,7 @@ def dsh(binary, tmp, _tokens):
             os.symlink(os.path.join(real, name), os.path.join(home, "profiles", name))
     env = clean_env()
     env["DSH_HOME"] = home
-    rc, out = limited_run([binary, "headless", "write failure"], env, home, 180)
+    rc, out = limited_run([binary, "headless", "write failure"], env, home, limit, 180)
     return verdict(rc, out)
 
 
@@ -178,28 +181,39 @@ def main():
 
     tmp = tempfile.mkdtemp(prefix="c888-wf-")
     try:
-        print(f"capability: write failure (RLIMIT_FSIZE={LIMIT}) names the cause,"
-              " never disappears silently")
-        checks = [("code888", lambda: code888(binary, tmp, None))]
+        print("capability: write failure (RLIMIT_FSIZE=512 and 128) names the"
+              " cause, no runtime stack, no signal")
         fn = {"opencode": opencode, "codex": codex, "grok-build": grok, "dsh": dsh}
         rivals = {n: getattr(args, n) for n in DEFAULT_RIVALS}
-        for name, path in rivals.items():
-            if not os.path.exists(path):
-                checks.append((name, lambda: (False, "binary not found")))
-            else:
-                checks.append((name, lambda n=name, p=path: fn[n](p, tmp, None)))
+
+        def run_product(name, func):
+            ok_all = True
+            parts = []
+            for limit in LIMITS:
+                sub = os.path.join(tmp, f"{name}-{limit}")
+                os.makedirs(sub, exist_ok=True)
+                ok, detail = func(sub, limit)
+                parts.append(f"{limit}:{'PASS' if ok else 'FAIL'} {detail}")
+                ok_all = ok_all and ok
+            return ok_all, " | ".join(parts)
 
         results = {}
-        for name, call in checks:
-            ok, detail = call()
+        ok, detail = run_product("code888", lambda sub, l: code888(binary, sub, l))
+        results["code888"] = ok
+        print(f"  {'PASS' if ok else 'FAIL'} code888      {detail}")
+        for name, path in rivals.items():
+            if not os.path.exists(path):
+                ok, detail = False, "binary not found"
+            else:
+                ok, detail = run_product(name, lambda sub, l, n=name, p=path: fn[n](p, sub, l))
             results[name] = ok
             print(f"  {'PASS' if ok else 'FAIL'} {name:12s} {detail}")
 
         if args.do_assert and not results.get("code888"):
-            print("FAILED: write-failure-capability code888 does not name the write failure")
+            print("FAILED: write-failure-capability code888 is not clean at both limits")
             return 1
-        print("PASS: write-failure-capability (code888 names the cause;"
-              f" {sum(results.values())}/{len(results)} products do)"
+        print("PASS: write-failure-capability (code888 is clean at 512+128;"
+              f" {sum(results.values())}/{len(results)} products are)"
               if args.do_assert else "measured: write-failure-capability")
         return 0
     finally:

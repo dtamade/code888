@@ -21371,3 +21371,10 @@
 - opencode：坏 JSON → debug config rc0 静默（FAIL）；dsh 隔离 profile 未生效（N/A）。
 - 门 `check-config-corruption-capability` PASS；`--bin /bin/true` 负向 FAIL。
 - 账本：3/5 并列/部分，能力计数仍 5。
+
+## R158 — 写失败诊断强化：512+128B（2026-12-21）
+
+- 512B：code888 + dsh PASS（2/5，与 R153 一致）。
+- 128B：dsh 变 `node:fs` 栈；codex/grok SIGXFSZ；opencode 通用；code888 仍干净。
+- 512+128 同时干净 = **1/5（code888）** → 记为**窄条件领先**，不加入 5 项计数。
+- 门 `check-write-failure-capability` PASS；`--bin /bin/true` 负向 FAIL。

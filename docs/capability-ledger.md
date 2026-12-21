@@ -932,7 +932,7 @@ verify `ok=TRUE errors=0`，两条 `not_in_track` 是回退后旧录制的诚实
 **结论：这一维五家并列，不是能力领先；能力计数仍为 5。** 它排除的是一个可能的
 假领先——code888 的锁不是独有优势，但也没有静默丢失。
 
-### 3.2.8 部分领先/并列：写失败诊断（R153，2/5）
+### 3.2.8 部分/窄条件：写失败诊断（R153/R158）
 
 判据：`RLIMIT_FSIZE=512` 写会话；PASS = 非信号退出 + 非空输出点名原因
 （`space` / `too large` / `file size` / `quota` / `EFBIG`）。
@@ -946,9 +946,12 @@ verify `ok=TRUE errors=0`，两条 `not_in_track` 是回退后旧录制的诚实
 | grok-build | FAIL | **rc=-25（SIGXFSZ）**，零输出 |
 
 门 `make check-write-failure-capability`（断言 code888，逐条打印五方）；
-负向 `/bin/true` → FAIL。**结论：2/5 通过，不是对四家的领先（dsh 同过），
-不计入 5 项能力领先。** 但 code888 与 dsh 明显优于另外三家：后三者被信号杀死
-或只报通用错误，用户无法知道是写失败。
+负向 `/bin/true` → FAIL。
+
+**R158 追加 128B 压力位**：code888 在 512/128 都干净；dsh 512 干净但 128 出
+`node:fs` 栈；codex/grok 两档 SIGXFSZ；opencode 两档通用。**512B 单独是 2/5
+（code888+dsh）；512+128B 同时干净是 1/5（只有 code888）**。这是**窄条件领先**，
+**不计入 5 项全四家能力计数**；整体判断不变。
 
 同轮修复：`check-disk-full` 在 HEAD 上曾红（只报 `short write`，`RecoveryHint`
 从未打印）；CLI 现在打印 hint，门复绿。
