@@ -4231,6 +4231,11 @@ A 建会话 `shared`，从 B `-r shared`：旧 code888 **rc0**，把 `second in 
 并提示 `CODE888_ALLOW_WORKSPACE_MISMATCH=1` 显式覆盖（覆盖时 stderr 告警）。
 子目录/同 root 放行；空 root（旧会话）放行。
 
+daemon-up 路径同样关闭：`CliAnalyzeRpcAttempt` 在 RPC 前用新增的
+`TrySessionRootById`（只读 meta，不装载事件）做同一守卫，避免 daemon 放宽
+root 时绕过。实测 daemon 在跑、A 建会话、B `-r`：rc1，A 的 events 中
+`second in B` 计数 0。
+
 ### 五方实测（A 建、B resume）
 
 | 产品 | 结果 | 实测 |

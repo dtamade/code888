@@ -161,6 +161,27 @@ begin
   Result := not PathWithinRoot(Root, Cwd);
 end;
 
+{ R168：守卫 IO 面（本地与 daemon-prefight 共用）。True=放行；False=已打印
+  fail-closed 错误。显式 env 覆盖时打印 warning 并放行。 }
+function SessionWorkspaceGuard(const ASessionId, ASessionRoot: string): Boolean;
+begin
+  Result := True;
+  if not SessionWorkspaceMismatch(ASessionRoot, GetCwd) then
+    Exit;
+  if GetEnv('CODE888_ALLOW_WORKSPACE_MISMATCH') = '1' then
+  begin
+    WriteLn(StdErr, 'warning: session ' + ASessionId + ' belongs to ' +
+      ASessionRoot + '; continuing in ' + GetCwd +
+      ' (CODE888_ALLOW_WORKSPACE_MISMATCH=1)');
+    Exit;
+  end;
+  WriteLn(StdErr, 'error: session ' + ASessionId +
+    ' belongs to workspace ' + ASessionRoot + ', not ' + GetCwd);
+  WriteLn(StdErr, 'hint: run from the session workspace, start a fresh ' +
+    'session (-s), or set CODE888_ALLOW_WORKSPACE_MISMATCH=1 to override');
+  Result := False;
+end;
+
 { L2-A 内点：经 UDS 走 daemon turn 一次（D3 同连接两阶段：先 `state/get`
   单快照形暖加载触发 daemon 侧磁盘真相载入（server 会话内存逐连接隔离，
   跨连接暖加载无效），再同连接 `turn/run`；会话消解纯本地零写，FindRecent
@@ -212,7 +233,7 @@ end;
 function CliAnalyzeRpcAttempt(const APrompt: string; ASessMode: TCliSessionMode;
   const ASessId: string): Integer;
 var
-  Home, WKey, SessIdEff, Recent, Sock, Tok, Txt, Err: string;
+  Home, WKey, SessIdEff, Recent, Sock, Tok, Txt, Err, GuardRoot: string;
   Turn: TUdsRpcResult;
 begin
   Home := Code888Home;
@@ -221,7 +242,14 @@ begin
     csmSessionId:
       SessIdEff := ASessId;
     csmResume:
-      SessIdEff := ASessId;
+      begin
+        SessIdEff := ASessId;
+        { R168：RPC 先于本地装载；daemon 若允许宽松 root，必须在这里
+          先做同一守卫，否则 `-r` 会绕过 fail-closed。只读 meta，不装载事件。 }
+        if TrySessionRootById(Home, ASessId, GuardRoot) then
+          if not SessionWorkspaceGuard(ASessId, GuardRoot) then
+            Exit(1);
+      end;
     csmContinue:
       begin
         Recent := FindRecentSessionId(Home, WKey);
@@ -573,21 +601,8 @@ begin
   try
     { R168：跨工作区 resume 默认 fail-closed。会话 root 不覆盖当前 cwd 时，
       拒绝把 B 的 turn 追加进 A 的会话；显式 env 覆盖才放行并告警。 }
-    if SessionWorkspaceMismatch(Sess.Root, GetCwd) then
-    begin
-      if GetEnv('CODE888_ALLOW_WORKSPACE_MISMATCH') = '1' then
-        WriteLn(StdErr, 'warning: session ' + Sess.Id + ' belongs to ' +
-          Sess.Root + '; continuing in ' + GetCwd +
-          ' (CODE888_ALLOW_WORKSPACE_MISMATCH=1)')
-      else
-      begin
-        WriteLn(StdErr, 'error: session ' + Sess.Id +
-          ' belongs to workspace ' + Sess.Root + ', not ' + GetCwd);
-        WriteLn(StdErr, 'hint: run from the session workspace, start a fresh ' +
-          'session (-s), or set CODE888_ALLOW_WORKSPACE_MISMATCH=1 to override');
-        Exit(1);
-      end;
-    end;
+    if not SessionWorkspaceGuard(Sess.Id, Sess.Root) then
+      Exit(1);
     try
       MainProv := ResolveNamedProvider(EffProviderName);
       { R113：**把选中的模型真正下发**。

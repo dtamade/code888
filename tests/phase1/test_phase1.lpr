@@ -4241,6 +4241,7 @@ var
   Home, OldCwd, DirA, DirB: string;
   NameAnsi, HomeAnsi, OvAnsi: AnsiString;
   Sess: TSession;
+  Root: string;
   N: Integer;
 begin
   CheckFalse(SessionWorkspaceMismatch('', '/b'), 'empty root allowed');
@@ -4271,6 +4272,9 @@ begin
     finally
       Sess.Free;
     end;
+    CheckTrue(TrySessionRootById(Home, 'guard', Root), 'root by id found');
+    CheckEqual(PathNormalize(DirA), PathNormalize(Root), 'root by id matches A');
+    CheckFalse(TrySessionRootById(Home, 'ghost', Root), 'root by id missing');
     CheckTrue(SetCurrentDir(DirB), 'guard chdir B');
     CheckEqual(Int64(1), Int64(RunCli(['-r', 'guard', 'analyze', 'second',
       '--provider', 'replay'])), 'cross-workspace resume -> 1');

@@ -21461,6 +21461,8 @@
 - 缺陷：A 建会话，B `-r` 旧版静默把 B 的 turn 追加进 A。
 - 修法：`SessionWorkspaceMismatch` fail-closed rc1；`CODE888_ALLOW_WORKSPACE_MISMATCH=1`
   显式覆盖并告警；子目录放行。
+- daemon-up：RPC 前用 `TrySessionRootById`（只读 meta）做同一守卫；实测 B `-r` rc1，
+  A 的 events 中 B 消息计数 0。
 - 五方：code888 + dsh 拒绝；codex/opencode/grok 混写 → **2/5**。
 - 门 `check-workspace-resume-capability` PASS；`/bin/true` rc=2；
   `test-phase1` **254/0/0**。

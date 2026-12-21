@@ -130,6 +130,9 @@ function ForkPreview(const AHome, ASourceId, ABeforeMessageId: string; out P: TF
 function LoadSessionById(const AHome, ASessionId: string): TSession; inline;
 { A05d：只读解析变体（`usage` 等纯读命令；不刷新 meta.updated_at）。 }
 function LoadSessionByIdReadOnly(const AHome, ASessionId: string): TSession; inline;
+{ R168：只读解析会话 root（不装载事件；未找到/坏 id → False）。 }
+function TrySessionRootById(const AHome, ASessionId: string;
+  out ARoot: string): Boolean; inline;
 { R908：工作区优先解析（本地目录在即认本地；否则回退全局）。 }
 function LoadSessionByIdInWorkspace(const AHome, AWorkspaceKey,
   ASessionId: string): TSession; inline;
@@ -341,6 +344,12 @@ end;
 function LoadSessionByIdReadOnly(const AHome, ASessionId: string): TSession; inline;
 begin
   Result := code888.session.core.LoadSessionByIdReadOnly(AHome, ASessionId);
+end;
+
+function TrySessionRootById(const AHome, ASessionId: string;
+  out ARoot: string): Boolean; inline;
+begin
+  Result := code888.session.core.TrySessionRootById(AHome, ASessionId, ARoot);
 end;
 
 function LoadSessionByIdInWorkspace(const AHome, AWorkspaceKey,

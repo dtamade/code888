@@ -450,6 +450,10 @@ function LoadSessionById(const AHome, ASessionId: string): TSession;
 { A05d：只读解析变体（`usage` 等纯读命令用；与可写变体同一路径解析，
   但装载后任何字段变化都不落盘——meta.updated_at 不被读操作刷新）。 }
 function LoadSessionByIdReadOnly(const AHome, ASessionId: string): TSession;
+{ R168：只读解析会话 root（与 LoadSessionById 同一“最近更新”选择规则），
+  不装载事件；用于 daemon RPC 前的跨工作区守卫。未找到/坏 id → False。 }
+function TrySessionRootById(const AHome, ASessionId: string;
+  out ARoot: string): Boolean;
 { R908：工作区优先解析。当前工作区存在同 id 会话（目录在即算，含损坏档，
   避免损坏时静默漂到别的 workspace）→ 只认本地；本地没有 → 回退既有
   跨 workspace 全枚举（保留 `-r` / 全局快照的便利语义）。
@@ -3617,22 +3621,25 @@ begin
     Result := List[0].Id;
 end;
 
-function LoadSessionByIdInternal(const AHome, ASessionId: string;
-  AReadOnly: Boolean): TSession;
+function FindSessionMetaById(const AHome, ASessionId: string;
+  out AWKey, ARoot: string): Boolean;
 var
   Root: string;
   Entries: TDirEntryArray;
   I: Integer;
-  Candidate, MetaP, MetaText, Err: string;
-  BestWKey, BestUpdated: string;
+  Candidate, MetaP, MetaText, Err, CandidateRoot: string;
+  BestUpdated: string;
   M: TSessionMeta;
   Found: Boolean;
 begin
-  RequireValidSessionId(ASessionId, 'LoadSessionById');
+  AWKey := '';
+  ARoot := '';
+  Result := False;
+  if (AHome = '') or (not IsValidSessionId(ASessionId)) then
+    Exit;
   Root := PathJoin2(AHome, 'sessions');
   if not IsDir(Root) then
-    raise ESessionNotFound.Create('SessionNotFound: ' + ASessionId);
-  BestWKey := '';
+    Exit;
   BestUpdated := '';
   Found := False;
   Entries := ReadDir(Root);
@@ -3648,24 +3655,45 @@ begin
     Found := True;
     MetaP := PathJoin2(Candidate, 'meta.json');
     M.UpdatedAt := '';
+    CandidateRoot := '';
     if Exists(MetaP) then
     begin
       MetaText := ReadFileText(MetaP);
-      if not TryMetaFromJSON(MetaText, M, Err) then
+      if TryMetaFromJSON(MetaText, M, Err) then
+        CandidateRoot := M.Root
+      else
         M.UpdatedAt := '';
     end;
-    if (BestWKey = '') or (M.UpdatedAt > BestUpdated) then
+    if (AWKey = '') or (M.UpdatedAt > BestUpdated) then
     begin
-      BestWKey := Entries[I].Name;
+      AWKey := Entries[I].Name;
       BestUpdated := M.UpdatedAt;
+      ARoot := CandidateRoot;
     end;
   end;
-  if not Found then
+  Result := Found;
+end;
+
+function TrySessionRootById(const AHome, ASessionId: string;
+  out ARoot: string): Boolean;
+var
+  WKey: string;
+begin
+  Result := FindSessionMetaById(AHome, ASessionId, WKey, ARoot);
+end;
+
+function LoadSessionByIdInternal(const AHome, ASessionId: string;
+  AReadOnly: Boolean): TSession;
+var
+  WKey, ARoot: string;
+begin
+  RequireValidSessionId(ASessionId, 'LoadSessionById');
+  if not FindSessionMetaById(AHome, ASessionId, WKey, ARoot) then
     raise ESessionNotFound.Create('SessionNotFound: ' + ASessionId);
   if AReadOnly then
-    Result := LoadSessionReadOnly(AHome, BestWKey, ASessionId)
+    Result := LoadSessionReadOnly(AHome, WKey, ASessionId)
   else
-    Result := LoadSession(AHome, BestWKey, ASessionId);
+    Result := LoadSession(AHome, WKey, ASessionId);
 end;
 
 function LoadSessionById(const AHome, ASessionId: string): TSession;
