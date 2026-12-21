@@ -1397,6 +1397,9 @@ check-config-value-validation-capability: code888
 check-credential-permission-capability: code888
 	python3 probes/credential_permission_capability.py --bin $(BIN_DIR)/code888 --assert
 
+check-secret-redaction-capability: code888
+	python3 probes/secret_redaction_capability.py --bin $(BIN_DIR)/code888 --assert
+
 scorecard:
 	python3 scripts/check_capability_scorecard.py
 

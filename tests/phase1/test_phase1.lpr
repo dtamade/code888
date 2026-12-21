@@ -33,6 +33,7 @@ uses
   code888.protocol,
   code888.protocol.filechanges,
   code888.session,
+  code888.secrets,
   code888.provider,
   code888.provider.fake,
   code888.runtime,
@@ -3740,6 +3741,24 @@ begin
     AAddr, APort, AUds, HasTcp, AErr), 'uds+addr rejected');
   CheckFalse(ParseServerDaemonOptions(['--port', '8080', '--uds', PathJoin2(GetTempDir, 'a.sock')],
     AAddr, APort, AUds, HasTcp, AErr), 'uds+port rejected');
+end;
+
+{ R174：密钥文件路径的诊断脱敏。普通路径保持可读；secret-like 值只留末 4。 }
+procedure TestSecretDisplayPath;
+begin
+  CheckEqual('/home/u/.keys/openai', SecretDisplayPath('/home/u/.keys/openai'),
+    'ordinary absolute path unchanged');
+  CheckEqual('keys/openai', SecretDisplayPath('keys/openai'),
+    'ordinary relative path unchanged');
+  CheckEqual('****', SecretDisplayPath('sk-1'), 'short sk value fully masked');
+  CheckEqual('****************1b4d', SecretDisplayPath('sk-LIVE-9f3a7c2e1b4d'),
+    'sk value keeps last 4');
+  CheckEqual('***_abc', SecretDisplayPath('ghp_abc'), 'short ghp value keeps last 4');
+  CheckTrue(Pos('Bearer', SecretDisplayPath('Bearer abcdefgh')) = 0,
+    'bearer prefix hidden');
+  CheckTrue(Pos('token=', SecretDisplayPath('token=abcdefgh')) = 0,
+    'token= prefix hidden');
+  CheckEqual('mykey', SecretDisplayPath('mykey'), 'bare filename unchanged');
 end;
 
 procedure TestCliM11Completion;
@@ -15324,6 +15343,7 @@ begin
   T.Test('cli safe port parse (B94)', @TestStrToUInt16Safe);
   T.Test('cli loopback address (B100)', @TestIsLoopbackAddress);
   T.Test('cli daemon options strict (B164)', @TestParseServerDaemonOptions);
+  T.Test('R174 secret path redaction', @TestSecretDisplayPath);
   T.Test('cli lan bind class (M14-L5-2)', @TestLanBindClass);
   T.Test('cli lan dial host (M14-L5-2)', @TestLanDialHost);
   T.Test('cli lan non-loopback parity (M14-L5-2)', @TestLanBindIsNonLoopback);

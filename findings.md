@@ -4416,3 +4416,49 @@ CLI 只在**未显式 TCP**且无 `--uds` 时走默认 UDS。现 TCP 模式恢�
   `make check-daemon-lifecycle` PASS（含 `--port 0` 真端口）。
 - 负向 `python3 scripts/check_daemon_lifecycle.py /bin/true` → **rc=1**
   （SIGTERM/restart/SIGKILL/TCP 全红）。
+
+---
+
+## 2026-12-21 R174 — 诊断密钥脱敏：修复 code888 真实泄漏（4/4 + N/A）
+
+### 先发现的真实泄漏
+
+把唯一 marker `sk-LIVE-9f3a7c2e1b4d` 放进 `provider.key_file`（本应是路径，
+误配成密钥值），旧 code888 直接回显：
+
+```text
+error: config: provider.key_file not found: sk-LIVE-9f3a7c2e1b4d
+```
+
+这是凭据值泄漏到 stderr/CI 日志。
+
+### 修法
+
+`code888.secrets` 新增纯函数 `SecretDisplayPath`：普通路径原样保留；
+含 `sk-`/`sk_`/`ghp_`/`xoxb-`/`Bearer`/`token=` 的值只留末 4 位。
+`SecretFileReadChecked` 的 not-found / must-be-0600 / cannot-read / empty
+四腿统一用该显示形。修复后：
+
+```text
+error: config: provider.key_file not found: ****************1b4d
+```
+
+普通路径 `/no/such/keyfile` 仍原样显示，避免过度脱敏。
+
+### 五方实测
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS（修复后）** | marker 不回显，末 4 位保留；普通路径可见 |
+| codex | PASS | marker 放 `experimental_bearer_token`，`doctor`/`--print-startup-config` 0 命中 |
+| grok-build | PASS | marker 放 model `api_key`，`grok inspect` 0 命中 |
+| opencode | PASS | marker 放 provider `settings.apiKey`，`debug config` 0 命中 |
+| dsh | N/A | 无回显该值的诊断面 |
+
+**4/4 + N/A 并列，不是领先**；修掉的是 code888 自己的真实泄漏。
+
+### 门与负向
+
+- `make check-secret-redaction-capability` PASS（secret 腿 + normal 腿）。
+- `--bin /bin/true` → **rc=2**。
+- `test-phase1` **255/0/0**（新增 `TestSecretDisplayPath` 8 界）。

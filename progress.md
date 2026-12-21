@@ -21506,3 +21506,11 @@
   显式 TCP 现在真的绑定并报端口。
 - lifecycle gate 增 SIGKILL 残留 socket 腿，PASS；`/bin/true` 负向 rc1。
 - 结论：4/4 + N/A 并列，不是领先。
+
+## R174 — 诊断密钥脱敏：修复 code888 真实泄漏（2026-12-21）
+
+- 旧 code888 对 `provider.key_file = sk-LIVE-...` 回显完整 marker。
+- 新增 `SecretDisplayPath`，四腿错误统一掩码；普通路径仍可读。
+- codex/grok/opencode 均不泄漏；dsh N/A → 4/4 + N/A 并列，不是领先。
+- 门 check-secret-redaction-capability PASS；/bin/true rc2；
+  test-phase1 255/0/0。

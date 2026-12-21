@@ -84,6 +84,9 @@ function SecretOriginName(AOrigin: TSecretOrigin): string;
   implementation. ALabel prefixes the error text. }
 function SecretFileReadChecked(const APath, ALabel: string;
   out ASecret, AError: string): Boolean;
+{ R174: display form for a secret-bearing path. Ordinary paths stay readable;
+  values carrying sk-/sk_/ghp_/xoxb-/Bearer/token= are masked to the last 4. }
+function SecretDisplayPath(const APath: string): string;
 
 implementation
 
@@ -193,34 +196,57 @@ begin
   Result := PathJoin(Dir, AAccount + '.secret');
 end;
 
+function SecretDisplayPath(const APath: string): string;
+var
+  L: string;
+  I: Integer;
+begin
+  Result := APath;
+  if APath = '' then
+    Exit;
+  L := LowerCase(APath);
+  if (Pos('sk-', L) = 0) and (Pos('sk_', L) = 0) and
+     (Pos('ghp_', L) = 0) and (Pos('xoxb-', L) = 0) and
+     (Pos('bearer ', L) = 0) and (Pos('token=', L) = 0) then
+    Exit;
+  if System.Length(APath) <= 4 then
+    Exit('****');
+  Result := '';
+  for I := 1 to System.Length(APath) - 4 do
+    Result := Result + '*';
+  Result := Result + System.Copy(APath, System.Length(APath) - 3, 4);
+end;
+
 function SecretFileReadChecked(const APath, ALabel: string;
   out ASecret, AError: string): Boolean;
 var
   LInfo: TFileInfo;
+  LDisplay: string;
 begin
   Result := False;
   ASecret := '';
   AError := '';
+  LDisplay := SecretDisplayPath(APath);
   if not FileExists(APath) then
   begin
-    AError := ALabel + ' not found: ' + APath;
+    AError := ALabel + ' not found: ' + LDisplay;
     Exit;
   end;
   LInfo := Stat(APath);
   if Integer(LInfo.Permission) <> Integer(PermOwnerRead or PermOwnerWrite) then
   begin
-    AError := ALabel + ' must be 0600: ' + APath;
+    AError := ALabel + ' must be 0600: ' + LDisplay;
     Exit;
   end;
   try
     ASecret := Trim(ReadFileText(APath));
   except
-    AError := ALabel + ' cannot be read: ' + APath;
+    AError := ALabel + ' cannot be read: ' + LDisplay;
     Exit;
   end;
   if ASecret = '' then
   begin
-    AError := ALabel + ' is empty: ' + APath;
+    AError := ALabel + ' is empty: ' + LDisplay;
     Exit;
   end;
   Result := True;

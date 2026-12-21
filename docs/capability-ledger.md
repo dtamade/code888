@@ -740,6 +740,7 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
 | 真实 ENOSPC 写满 | **能**（5/5 都点名） | R167 |
 | 跨工作区 resume | **部分**（code888+dsh 拒绝；其余混写） | R168 |
 | 配置数值越界 fail-closed | **能**（1/5；四家静默接受） | R169 |
+| 诊断密钥脱敏 | **能**（4/4 可比；dsh N/A） | R174 |
 | 损坏派生缓存/索引 | **能**（4/4 可比：code888/dsh 自愈；grok/codex contained；opencode N/A） | R154/R172 |
 | GBK 文件里的中文检索 | **能**（5/5，`iconv`/`--text` 绕过） | R161 |
 | CR-only 文件的行号 | **部分**（code888 归一化；其余 line 1，`tr` 可绕过） | R162 |
@@ -1179,6 +1180,22 @@ code888 默认 `Validate` 四类全 exit 3，合法配置 rc0。
 
 门：`make check-config-value-validation-capability` PASS；
 `--bin /bin/true` → **rc=2**。
+
+### 3.2.22 并列：诊断密钥脱敏（R174，4/4 + N/A）
+
+把 marker `sk-LIVE-9f3a7c2e1b4d` 放进凭据/密钥字段，触发诊断：
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS（修复后）** | `provider.key_file` 错误显示 `****************1b4d`；普通路径仍可见 |
+| codex | PASS | bearer token marker 在 `doctor`/startup 0 命中 |
+| grok-build | PASS | model `api_key` marker 在 `inspect` 0 命中 |
+| opencode | PASS | provider `settings.apiKey` marker 在 `debug config` 0 命中 |
+| dsh | N/A | 无回显该值的诊断面 |
+
+**4/4 + N/A 并列，不是领先**。R174 修的是 code888 自己的真实泄漏：
+旧输出完整回显 `sk-LIVE-...`。门 `check-secret-redaction-capability` PASS；
+`/bin/true` rc=2。
 
 ### 3.3 为什么这个目标是错的
 
