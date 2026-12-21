@@ -1373,6 +1373,9 @@ check-corrupt-cache-capability: code888
 check-mcp-schema-capability: code888
 	python3 probes/mcp_schema_capability.py --bin $(BIN_DIR)/code888 --assert
 
+check-config-corruption-capability: code888
+	python3 probes/config_corruption_capability.py --bin $(BIN_DIR)/code888 --assert
+
 check-parallel-tools: code888
 	python3 probes/parallel_tools.py --bin $(BIN_DIR)/code888
 

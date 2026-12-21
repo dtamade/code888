@@ -3868,3 +3868,30 @@ detail `config load failed: <原文>`。缺文件仍是 `not found (optional)`�
 
 **4/4 可比产品全部拒收（dsh 无 mcp 命令，N/A）**：这是**并列，不是领先**。
 能力计数仍为 **5**。
+
+---
+
+## 2026-12-21 R157 — 损坏配置 fail-closed：3/5（并列/部分）
+
+### 判据
+
+隔离 HOME 下写入坏 TOML/JSON，跑会读配置的产品命令：必须非信号退出、
+非空输出、点名配置解析/加载错误；`rc=0` 且无提示 = 静默回落（FAIL）。
+
+### 五方实测（`probes/config_corruption_capability.py`）
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | 坏 TOML + `analyze --provider replay` → **exit 3**，`config load failed ... TOML parse error` |
+| **codex** | **PASS** | 坏 TOML + `doctor` → **rc1**，`config could not be loaded` |
+| **grok-build** | **PASS** | 坏 TOML + `sessions list` → **rc1**，`TOML parse error` |
+| opencode | **FAIL** | 坏 JSON + `debug config` → **rc0 静默**（无解析错误） |
+| dsh | **N/A** | 隔离 profile 副本未被 launcher 读取；无独立配置诊断命令 |
+
+门：`make check-config-corruption-capability` PASS（断言 code888）；
+负向 `--bin /bin/true` → FAIL。
+
+### 结论
+
+**3/5 fail-closed，不是对四家的领先**：code888 与 codex/grok 并列；
+opencode 静默回落；dsh 不可判。能力计数仍为 **5**。

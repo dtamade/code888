@@ -21363,3 +21363,11 @@
   **4/4 并列，不是领先**。
 - 门 `check-mcp-schema-capability` PASS；`--bin /bin/true` 负向 FAIL。
 - 账本：4/4 并列，能力计数仍 5。
+
+## R157 — 损坏配置 fail-closed：3/5（2026-12-21）
+
+- code888：坏 TOML → analyze exit 3 + `config load failed ... TOML parse error`。
+- codex：doctor rc1 `config could not be loaded`；grok：sessions list rc1 `TOML parse error`。
+- opencode：坏 JSON → debug config rc0 静默（FAIL）；dsh 隔离 profile 未生效（N/A）。
+- 门 `check-config-corruption-capability` PASS；`--bin /bin/true` 负向 FAIL。
+- 账本：3/5 并列/部分，能力计数仍 5。

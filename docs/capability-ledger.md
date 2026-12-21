@@ -992,6 +992,22 @@ doctor 真正解析；坏 TOML → `ok=false` + `config load failed`，好 → `
 门 `make check-mcp-schema-capability`（断言 code888+grok）；负向 `/bin/true` → FAIL。
 **4/4 可比产品全部拒收（dsh N/A）；这是并列，不是领先**；能力计数仍 5。
 
+### 3.2.12 部分/并列：损坏配置 fail-closed（R157，3/5）
+
+隔离 HOME + 坏 TOML/JSON，跑读配置的命令；`rc=0` 且无提示 = 静默回落。
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | 坏 TOML + analyze → exit 3，`config load failed ... TOML parse error` |
+| **codex** | **PASS** | 坏 TOML + doctor → rc1，`config could not be loaded` |
+| **grok-build** | **PASS** | 坏 TOML + sessions list → rc1，`TOML parse error` |
+| opencode | **FAIL** | 坏 JSON + debug config → rc0 静默 |
+| dsh | **N/A** | 隔离 profile 未被 launcher 读取；无配置诊断命令 |
+
+门 `make check-config-corruption-capability`（断言 code888）；`/bin/true` → FAIL。
+**3/5，不是对四家的领先**：codex/grok 与 code888 并列；opencode 静默；dsh 不可判。
+能力计数仍 5。
+
 ### 3.3 为什么这个目标是错的
 
 原定目标「让 code888 超越 opencode/codex/grok-build/dsh」**无法达成**，
