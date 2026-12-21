@@ -31,7 +31,7 @@
 | 长度截断策略 | 2 | parity | R121 |
 | 写失败诊断（真实 ENOSPC） | 3 | parity | R167（五方都点名） |
 | 损坏派生缓存 | 2 | partial | R154 |
-| 配置损坏 fail-closed | 2 | partial | R157 |
+| 配置损坏 fail-closed | 2 | partial | R157/R170 |
 | 配置数值越界 fail-closed | 2 | lead | R169 |
 | daemon 传输/鉴权 | 2 | partial | R160 |
 | 会话 store 可观测性 | 1 | partial | R163 |
@@ -56,7 +56,7 @@
 2. **大仓检索（parity，权重 3）**：五家全对，纯速度/无差异。
 3. **真实 ENOSPC（parity，权重 3）**：五家都点名；R158 的 128B 才是 w1 窄领先。
 4. **长会话压缩保持（parity，权重 3）**：R166 五方均压缩并召回 key。
-5. **配置损坏 fail-closed（partial，权重 2）**：坏语法 3/5；数值越界已单列为
+5. **配置损坏 fail-closed（partial，权重 2）**：坏语法/不可读 3/5；数值越界已单列为
    R169 的 1/5 领先。
 
 R166 把压缩保持从 unmeasured 落成 5/5 并列；R167 证明真实 ENOSPC 也是

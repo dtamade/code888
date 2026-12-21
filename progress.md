@@ -21475,3 +21475,11 @@
 - 边界：坏语法 3/5、类型/枚举混合；只主张数值范围校验。
 - 门 `check-config-value-validation-capability` PASS；`/bin/true` rc2。
 - 能力领先从 6 项增至 **7 项**；score **0.449 / NOT DONE**。
+
+## R170 — 不可读配置：3/5 并列（2026-12-21）
+
+- code888/codex/grok：chmod 000 → 非 0 + 点名读取/权限错误。
+- opencode：静默回落默认模型，auth 错误未点名配置。
+- dsh：rc0 正常回答，完全忽略不可读 settings。
+- 结论：3/5 并列，不是领先；配置损坏仍 partial。
+- 现有 gate 增加不可读腿，PASS；`/bin/true` 负向 rc=1。

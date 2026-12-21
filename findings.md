@@ -4296,3 +4296,31 @@ root 时绕过。实测 daemon 在跑、A 建会话、B `-r`：rc1，A 的 event
 - `make check-config-value-validation-capability` PASS
   （四类坏值全 exit 3；合法值 rc0）。
 - `--bin /bin/true` → **rc=2**（真值对每类都 rc0）。
+
+---
+
+## 2026-12-21 R170 — 不可读配置：3/5（并列，不是领先）
+
+### 判据
+
+配置文件存在但 `chmod 000`（读失败 EACCES）。必须非 0 退出并点名读取/
+权限/配置错误；`rc=0` 正常回答 = 静默忽略。
+
+### 五方实测
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | exit 3，`config load failed ... read file failed (13) ... Permission denied` |
+| codex | PASS | rc1，`Failed to read config file ... Permission denied` |
+| grok-build | PASS | rc1，`Failed to load config ... Permission denied` |
+| opencode | **FAIL** | rc1，但静默回落 `muse-ember-1.1-free` 后报 `Reconnect OpenCode Console`，未点名配置 |
+| dsh | **FAIL** | **rc0**，正常回答 “OK”（完全忽略不可读 settings） |
+
+**3/5 并列，不是领先**：code888 与 codex/grok 同级；opencode 错误归因错，
+dsh 静默忽略。配置损坏维度仍是 partial，不计入领先。
+
+### 门与负向
+
+现有 `probes/config_corruption_capability.py` 增加不可读腿：
+`make check-config-corruption-capability` PASS（code888 语法 + 不可读都 exit 3）；
+`--bin /bin/true` → **rc=1**（真值两腿都 rc0）。

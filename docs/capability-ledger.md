@@ -1019,7 +1019,11 @@ doctor 真正解析；坏 TOML → `ok=false` + `config load failed`，好 → `
 
 门 `make check-config-corruption-capability`（断言 code888）；`/bin/true` → FAIL。
 **3/5，不是对四家的领先**：codex/grok 与 code888 并列；opencode 静默；dsh 不可判。
-能力计数仍 5。
+
+**R170 补充（不可读配置）**：`chmod 000` 后 code888/codex/grok 都非 0 并点名
+读取/权限错误；opencode 静默回落默认模型后报 auth 错（未点名配置）；dsh
+**rc0** 正常回答。仍是 **3/5 并列**，不是领先。门增加不可读腿，PASS；
+`/bin/true` 负向 rc=1。当前能力总账为 7 项（见 §3.2.21）。
 
 ### 3.2.13 能力领先：daemon 后台作业跨重启（R159）
 

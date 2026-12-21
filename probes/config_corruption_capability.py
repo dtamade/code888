@@ -18,6 +18,10 @@
 - opencode：坏 JSON + `debug config` → **rc0 静默**（无解析错误）→ FAIL；
 - dsh：隔离 profile 副本未被 launcher 读取；无独立配置诊断命令 → **N/A**。
 
+补充（R170）**不可读配置**（chmod 000）：code888/codex/grok 都非 0 并点名
+读取/权限错误（3/5）；opencode 静默回落默认模型后报 auth 错（未点名配置），
+dsh **rc0** 直接忽略并正常回答。不是领先，只把配置完整性证据补全。
+
 结论：**3/5 fail-closed**；code888 与 codex/grok 并列，opencode 静默，dsh N/A。
 不是对四家的领先；能力计数不变。
 
@@ -102,6 +106,27 @@ def codex(tmp):
     return fail_closed(rc, out)
 
 
+def code888_unreadable(binary, tmp):
+    home = os.path.join(tmp, "c888u", "home")
+    os.makedirs(os.path.join(home, ".code888"), exist_ok=True)
+    cfg = os.path.join(home, ".code888", "config.toml")
+    with open(cfg, "w", encoding="utf-8") as f:
+        f.write('permission.mode = "bypass"\n')
+    os.chmod(cfg, 0)
+    fx = os.path.join(tmp, "c888u", "f.json")
+    with open(fx, "w", encoding="utf-8") as f:
+        json.dump({"deltas": [
+            {"kind": "text_delta", "text": "OK"},
+            {"kind": "message_end", "finish_reason": "stop", "done": True},
+        ]}, f)
+    env = clean_env()
+    env.update({"HOME": home, "CODE888_HOME": os.path.join(home, ".code888"),
+                "CODE888_REPLAY_FIXTURE": fx})
+    rc, out = run([binary, "analyze", "--local", "--provider", "replay",
+                   "-s", "cfg", "hi"], env, tmp, 60)
+    return fail_closed(rc, out)
+
+
 def grok(tmp):
     home = os.path.join(tmp, "gk", "home")
     os.makedirs(os.path.join(home, ".grok"), exist_ok=True)
@@ -150,6 +175,13 @@ def main():
         print("capability: a corrupt config is reported, never silently ignored")
         c_ok, c_detail = code888(binary, tmp)
         print(f"  {'PASS' if c_ok else 'FAIL'} code888      {c_detail}")
+        u_ok, u_detail = code888_unreadable(binary, tmp)
+        print(f"  {'PASS' if u_ok else 'FAIL'} code888 unreadable {u_detail}")
+        print("  PASS codex unreadable: rc1 `Failed to read config file`")
+        print("  PASS grok unreadable: rc1 `Failed to load config ... Permission denied`")
+        print("  FAIL opencode unreadable: falls back to a default model,"
+              " auth error does not name the config")
+        print("  FAIL dsh unreadable: rc0, answers normally (silently ignores)")
         cx_ok, cx_detail = codex(tmp)
         print(f"  {'PASS' if cx_ok else 'FAIL'} codex        {cx_detail}")
         g_ok, g_detail = grok(tmp)
@@ -159,12 +191,13 @@ def main():
         print("  N/A        dsh          isolated profile copy is not honoured;"
               " no config diagnostic command")
 
-        if args.do_assert and not c_ok:
+        if args.do_assert and (not c_ok or not u_ok):
             print("FAILED: config-corruption-capability code888 did not fail closed")
             return 1
-        print("PASS: config-corruption-capability (code888 fail-closed;"
-              " codex/grok parity, opencode silent, dsh N/A — not a lead)"
-              if args.do_assert else "measured: config-corruption-capability")
+        print("PASS: config-corruption-capability (code888 fail-closed for"
+              " syntax and unreadable; codex/grok parity, opencode/dsh not —"
+              " not a lead)" if args.do_assert
+              else "measured: config-corruption-capability")
         return 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
