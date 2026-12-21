@@ -3834,3 +3834,37 @@ detail `config load failed: <原文>`。缺文件仍是 `not found (optional)`�
 - 缺文件 → `ok=false` + `not found`。
 
 三项全 PASS。这是**默认决定修正**，不是能力领先；能力计数仍为 5。
+
+---
+
+## 2026-12-21 R156 — phase1 S10 夹具修复 + MCP 坏 inputSchema 部分审计
+
+### 1. 既存红修复：`runtime tool confirm always settles`
+
+- 现象：`turn one exec ok` 失败；tool result 为
+  `exec failed: external: EAccessViolation: EAccessViolation (root=/dev/shm/...)`。
+- 根因：测试只给局部 `ToolCtx` 赋了 `LogicalRoot`/`GitRepo`，record 其余字段
+  未初始化；`TToolContext` 结构增长后残留垃圾指针，Exec 在 sandbox/spawn 前 AV。
+  `test-permission` 147/0 说明 Exec 本身正常，问题在夹具。
+- 修法：`ToolCtx := Default(TToolContext);`。
+- 结果：`test-phase1` **253/0/0**（原 252/1）。
+
+### 2. MCP 非对象 inputSchema（部分审计）
+
+假 MCP server 的 `tools/list` 返回 `inputSchema: "not-an-object"`：
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS（拒收）** | `mcp status` `tools=0` + `mcp: tool inputSchema not an object`；`mcp list` 无工具 |
+| **grok-build** | **PASS（拒收）** | `mcp list-tools bad` rc1 `Failed to list tools: MCP service error: Unexpected response type` |
+| codex | **UNVERIFIED** | `mcp list/get` 只显示配置；`exec`/`debug prompt-input` 无 schema verdict |
+| opencode | **UNVERIFIED** | 隔离 `XDG_CONFIG_HOME` 下 `mcp add` 写入，但 `mcp list` 报 `No MCP servers configured` |
+| dsh | **N/A** | launcher 无 `mcp` 命令 |
+
+门：`make check-mcp-schema-capability` PASS（断言 code888 + grok）；
+负向 `--bin /bin/true` → FAIL。
+
+### 结论
+
+**部分/不可比，不是全四家领先**：code888 与 grok 明确拒收；codex/opencode
+无法在 CLI 面判定；dsh 无该命令。能力计数仍为 **5**。

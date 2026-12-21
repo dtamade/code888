@@ -7705,6 +7705,7 @@ begin
     PermCtx.Rules[0] := MakePermRule('', 'echo *', prdConfirm);
     Rt.Assembly.SetPermissionContext(PermCtx);
 
+    ToolCtx := Default(TToolContext);
     ToolCtx.LogicalRoot := TmpDir;
     ToolCtx.GitRepo := nil;
     Rt.Assembly.SetToolContext(ToolCtx);

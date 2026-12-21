@@ -21353,3 +21353,12 @@
 - 门 `check_doctor_config.py`：坏→false+load failed；好→true；缺失→optional。PASS。
 - 另：R154 codex 检查先删 SQLite -wal/-shm，避免 WAL 恢复导致不稳定；门复跑 PASS。
 - 账本：能力计数仍 5（这是默认决定修正）。
+
+## R156 — phase1 S10 修复 + MCP 坏 schema 部分审计（2026-12-21）
+
+- phase1 红根因：ToolCtx 局部 record 未初始化，结构增长后 Exec AV；
+  加 `Default(TToolContext)` → test-phase1 **253/0/0**。
+- MCP `inputSchema` 非 object：code888 拒收（tools=0 + 明确错误）、grok 拒收
+  （list-tools rc1）；codex/opencode 无法在 CLI 判定；dsh N/A。
+- 门 `check-mcp-schema-capability` PASS；`--bin /bin/true` 负向 FAIL。
+- 账本：部分/不可比，能力计数仍 5。
