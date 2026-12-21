@@ -736,6 +736,7 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
 | 长会话压缩后保住关键值 | **测不到**（对手 `compactions=0`） | R116/R117 |
 | 离线逐字节重放模型流 | **不能**（四家只有记录/导出） | R146 |
 | 同一会话并发写入 | **能**（串行化或具名拒绝） | R152 |
+| 写失败（RLIMIT_FSIZE/SIGXFSZ） | **部分**（code888/dsh 具名；其余无诊断） | R153 |
 
 **R146–R151 补了五格此前没追问过的：**
 
@@ -929,6 +930,27 @@ verify `ok=TRUE errors=0`，两条 `not_in_track` 是回退后旧录制的诚实
 门 `make check-session-concurrency-capability`（5/5 SAFE）；负向 `/bin/true` → FAIL。
 **结论：这一维五家并列，不是能力领先；能力计数仍为 5。** 它排除的是一个可能的
 假领先——code888 的锁不是独有优势，但也没有静默丢失。
+
+### 3.2.8 部分领先/并列：写失败诊断（R153，2/5）
+
+判据：`RLIMIT_FSIZE=512` 写会话；PASS = 非信号退出 + 非空输出点名原因
+（`space` / `too large` / `file size` / `quota` / `EFBIG`）。
+
+| 产品 | 结果 | 证据 |
+|---|---|---|
+| **code888** | **PASS** | rc=2，`File too large — Check disk permissions` |
+| **dsh** | **PASS** | rc=1，`EFBIG: file too large` |
+| opencode | FAIL | rc=1，仅 `Standalone server exited before reporting readiness` |
+| codex | FAIL | **rc=-25（SIGXFSZ）**，零输出 |
+| grok-build | FAIL | **rc=-25（SIGXFSZ）**，零输出 |
+
+门 `make check-write-failure-capability`（断言 code888，逐条打印五方）；
+负向 `/bin/true` → FAIL。**结论：2/5 通过，不是对四家的领先（dsh 同过），
+不计入 5 项能力领先。** 但 code888 与 dsh 明显优于另外三家：后三者被信号杀死
+或只报通用错误，用户无法知道是写失败。
+
+同轮修复：`check-disk-full` 在 HEAD 上曾红（只报 `short write`，`RecoveryHint`
+从未打印）；CLI 现在打印 hint，门复绿。
 
 ### 3.3 为什么这个目标是错的
 

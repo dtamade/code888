@@ -21324,3 +21324,15 @@
   opencode/grok 两边 rc0 且两个 token 都在。
 - 门 `check-session-concurrency-capability` PASS（5/5 SAFE）；`--bin /bin/true` 负向 FAIL。
 - 账本：**并列**维度（不是领先），能力计数仍为 5；排除一个假领先。
+
+## R153 — 写失败诊断 + disk-full 回归修复（2026-12-21）
+
+- 现有 `check-disk-full` 在 HEAD 红：只报 `append events.jsonl short write`；
+  `ESessionOpFailed.RecoveryHint` 从未被 CLI 打印。加 `CliSessionErrText(E)` 重载，
+  analyze 三处捕获改用；门复绿（rc2 + `Check disk space ...`）。
+- 五方 RLIMIT_FSIZE=512：code888 PASS、dsh PASS（EFBIG）、opencode FAIL（通用）、
+  codex/grok FAIL（rc=-25 SIGXFSZ 零输出）。**2/5，不是全四家领先**；记为部分/并列。
+- 门 `check-write-failure-capability` PASS；`--bin /bin/true` 负向 FAIL。
+- test-phase1 250/3 → **252/1**：修两处 schema 计数漂移（95 键/85 allowed）；
+  剩余 runtime confirm 是既存红，与本次改动无关。
+- 账本：不增加能力领先计数（仍 5）。

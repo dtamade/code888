@@ -351,7 +351,7 @@ begin
         end;
         on E: ESessionError do
         begin
-          WriteLn(StdErr, CliSessionErrText(E.Message));
+          WriteLn(StdErr, CliSessionErrText(E));
           Exit(1);
         end;
         on E: Exception do
@@ -409,7 +409,7 @@ begin
       end;
       on E: ESessionError do
       begin
-        WriteLn(StdErr, CliSessionErrText(E.Message));
+        WriteLn(StdErr, CliSessionErrText(E));
         Exit(1);
       end;
       on E: Exception do
@@ -748,7 +748,7 @@ begin
       end;
       on E: ESessionError do
       begin
-        WriteLn(StdErr, CliSessionErrText(E.Message));
+        WriteLn(StdErr, CliSessionErrText(E));
         Exit(2);
       end;
       on E: Exception do

@@ -28,6 +28,7 @@ const
 function CliSessionNotFoundText(const AMsg: string): string;
 function CliSessionCorruptText(const AMsg: string): string;
 function CliSessionErrText(const AMsg: string): string;
+function CliSessionErrText(const E: ESessionError): string; overload;
 
 function BuildCliConfigSchema: TConfigSchema;
 { F01：`code888 permission explain --tool <name> [--class C] [--input S]
@@ -110,6 +111,13 @@ end;
 function CliSessionErrText(const AMsg: string): string;
 begin
   Result := kCliSessionErrPrefix + AMsg;
+end;
+
+function CliSessionErrText(const E: ESessionError): string;
+begin
+  Result := CliSessionErrText(E.Message);
+  if (E is ESessionOpFailed) and (ESessionOpFailed(E).RecoveryHint <> '') then
+    Result := Result + ' — ' + ESessionOpFailed(E).RecoveryHint;
 end;
 
 function BuildCliConfigSchema: TConfigSchema;

@@ -3766,7 +3766,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(94, Length(S), 'schema 94 keys (schema_version1 + 39 + write_allowlist1 + permission.mode1 + permission.rules1 + L6 hub5/exec2 + E quota1 + F-B oom1 + T-25 34 + T4.5 keybinds2 + F05a compaction6)');
+  CheckEqual(95, Length(S), 'schema 95 keys (schema_version1 + 39 + write_allowlist1 + permission.profile1 + permission.mode1 + permission.rules1 + L6 hub5/exec2 + E quota1 + F-B oom1 + T-25 34 + T4.5 keybinds2 + F05a compaction6)');
   ClosedCount := 0;
   AllowedCount := 0;
   for I := 0 to High(S) do
@@ -3781,7 +3781,7 @@ begin
       Inc(AllowedCount);
     end;
   CheckEqual(10, ClosedCount, 'ten closed keys (+ schema_version + permission.rules/mode)');
-  CheckEqual(84, AllowedCount, 'eighty-four allowed keys (42 + T-25 34 + T4.5 2 + F05a 6)');
+  CheckEqual(85, AllowedCount, 'eighty-five allowed keys (42 + permission.profile 1 + T-25 34 + T4.5 2 + F05a 6)');
 end;
 
 { === L6 codeServer888：七键 schema 面（存在性 + 钳制 + 枚举 + 计数 46） ===
@@ -3805,7 +3805,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(94, Length(S), 'schema 94 keys (schema_version1 + write_allowlist1 + permission.mode1 + permission.rules1 + F-B oom1 + T-25 34 + T4.5 2 + F05a 6)');
+  CheckEqual(95, Length(S), 'schema 95 keys (schema_version1 + write_allowlist1 + permission.profile1 + permission.mode1 + permission.rules1 + F-B oom1 + T-25 34 + T4.5 2 + F05a 6)');
   CheckTrue(FindRule('tools.write_allowlist').Kind = cvStrArray,
     'write_allowlist str array');
   CheckTrue(FindRule('hub.transport').Kind = cvStr, 'transport str');

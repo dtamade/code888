@@ -3723,3 +3723,49 @@ turn 收尾之前新增 `RunJournalCrashProbe('tool_committed')`。这样同一�
 **这一维是 5/5 并列，不是能力领先。** 五家要么串行化，要么明确拒绝第二个写者，
 没有一家静默丢失历史。能力计数仍为 **5 项**；本审计的价值是**排除一个可能的
 假领先**，并把它写进账本。
+
+---
+
+## 2026-12-21 R153 — 写失败诊断：code888 回归修复 + 五方 2/5
+
+### 先发现一个真实回归
+
+在 HEAD 上跑现有 `check_disk_full.py`：**FAIL**。RLIMIT_FSIZE=512 时只报
+
+```
+error: session: SessionOpFailed: append events.jsonl short write
+```
+
+`ESessionOpFailed` 一直带 `RecoveryHint`（"Check disk space, permissions, and
+CODE888_HOME path"），但 CLI 从没打印它——用户仍不知道该修什么。修法：
+`CliSessionErrText(E: ESessionError)` 重载，打印 `RecoveryHint`；`analyze` 三处
+`ESessionError` 捕获改用它。门复绿。
+
+### 五方写失败（RLIMIT_FSIZE=512，code888 既有门的同一方法）
+
+| 产品 | 结果 | 实测证据 |
+|---|---|---|
+| **code888** | **PASS** | rc=2，`... File too large — Check disk permissions ...` |
+| **dsh** | **PASS** | rc=1，`dsh: EFBIG: file too large, write` |
+| opencode | **FAIL** | rc=1，只报 `Standalone server exited before reporting readiness` |
+| codex | **FAIL** | **rc=-25（SIGXFSZ），零输出** |
+| grok-build | **FAIL** | **rc=-25（SIGXFSZ），零输出** |
+
+### 结论（不冒充领先）
+
+**2/5 通过，不是对四家的领先**（dsh 也通过）。但 code888 与 dsh 明显优于另外三家：
+codex/grok 被 SIGXFSZ 直接杀死、用户看不到原因；opencode 只报通用启动失败。
+因此本维记为**部分/并列**，**不计入 5 项能力领先**。
+
+门：`make check-write-failure-capability` PASS（断言 code888；逐条打印五方）；
+负向 `--bin /bin/true` → FAIL（rc=0 且零输出）。这些测试都隔离了各家的会话存储
+（code888 replay、opencode 空 XDG_DATA_HOME + auth、codex 最小 CODEX_HOME、
+grok 空 HOME + config/auth、dsh DSH_HOME + profiles 符号链接）。
+
+### 顺带修掉的测试漂移
+
+`test-phase1` 两处 schema 计数仍按 `permission.profile` 之前的 94/84 写：
+实际是 **95 键 / 85 allowed**（F01 加的 `permission.profile` 是 allowed 键）。
+已改测试计数与公式文本；`test-phase1` 从 250/3 变为 **252/1**。
+剩余 `runtime tool confirm always settles` 是既存红（`turn one exec ok`），
+本次改动只碰 CLI 错误渲染与测试计数，未触 runtime/permission 执行路径。
