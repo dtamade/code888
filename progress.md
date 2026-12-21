@@ -21562,3 +21562,10 @@
 - grok export 泄漏×2、opencode export 泄漏×1；codex/dsh 无产品导出 → N/A。
 - 2/4+N/A 窄条件，不是领先；score 仍 0.451。
 - 门 check-session-export-redaction-capability PASS；/bin/true rc2。
+
+## R182 — MCP server 崩溃恢复：4/4 + N/A 并列（2026-12-21）
+
+- 夹具在 tools/call 时 os._exit(7)。
+- code888 `mcp stdio eof, child exit=7`；codex/opencode/grok 也都具名返回。
+- dsh headless 未暴露 MCP 工具 → N/A；4/4+N/A 并列，不是领先。
+- 门 check-mcp-crash-recovery-capability PASS；/bin/true rc2。

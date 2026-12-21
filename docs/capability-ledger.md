@@ -1243,6 +1243,21 @@ failover；链式 finish+usage 合并为单个 `message_end`（否则第二个 e
 **2/4 + N/A，窄条件，不是领先**。门
 `check-session-export-redaction-capability` PASS；`/bin/true` rc=2。
 
+### 3.2.25 并列：MCP server 崩溃恢复（R182，4/4 + N/A）
+
+MCP stdio server 在 `tools/call` 时 `os._exit(7)`：
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | `mcp stdio eof, child exit=7`；rc0 |
+| codex | PASS | `Transport closed`；rc0 |
+| opencode | PASS | `MCP server process exited with code 7`；rc0 |
+| grok-build | PASS | `Tool crash__crash failed: Transport closed`；rc0 |
+| dsh | N/A | headless 未暴露 settings.mcp 工具 |
+
+**4/4 + N/A 并列，不是领先**。门
+`check-mcp-crash-recovery-capability` PASS；`/bin/true` rc=2。
+
 ### 3.3 为什么这个目标是错的
 
 原定目标「让 code888 超越 opencode/codex/grok-build/dsh」**无法达成**，

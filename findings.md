@@ -4645,3 +4645,30 @@ note: using local model server "magpie" at http://127.0.0.1:3425/v1
 
 - `make check-session-export-redaction-capability` PASS（默认脱敏 + `--raw` 保留）。
 - `--bin /bin/true` → **rc=2**。
+
+---
+
+## 2026-12-21 R182 — MCP server 崩溃恢复：4/4 + N/A 并列
+
+### 夹具
+
+MCP stdio server 握手/列工具正常，`tools/call` 时 `os._exit(7)`（硬崩、
+无 JSON-RPC error）。产品必须返回具名工具错误、不挂死、会话继续完成。
+
+### 五方实测
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | `mcp wire: transport failure: mcp: tools/call failed: mcp stdio eof, child exit=7`；rc0 |
+| codex | PASS | `tool call failed for crash/crash ... Transport closed`；rc0 |
+| opencode | PASS | `MCP server process exited with code 7`；rc0 |
+| grok-build | PASS | `Tool crash__crash failed via use_tool: Transport closed`；rc0 |
+| dsh | N/A | headless 未暴露 settings.mcp 工具（工具列表无 crash） |
+
+**4/4 + N/A 并列，不是领先**；MCP schema 维度仍 parity。
+
+### 门与负向
+
+- `make check-mcp-crash-recovery-capability` PASS（code888 具名 crash 错误）。
+- `--bin /bin/true` → **rc=2**。
+- 夹具 `e2e/mcp_crash_server.py` 已入库。
