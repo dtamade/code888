@@ -3526,3 +3526,46 @@ code888 十一步全过（实测输出）：
   其余维度仍按账本 §3.1（检索/错误恢复/同输入等 5/5 并列）。
 - 「四家做不到」指**没有产品命令**；用户自行写脚本审计日志不属产品能力。
 - codex `doctor` 是安装/配置/认证/运行时体检，不审计会话事件源。
+
+---
+
+## 2026-12-21 R148 — 能力维：持久工具意图台账 + SIGKILL 后 in-flight 判定（四家都没有产品路径）
+
+### 能力定义（不是「能 resume」）
+
+工具执行前先把 intent **fsync** 落盘；崩溃后产品必须回答：**每个工具调用的副作用
+到底提交了没有？** 未决项显式报 in-flight，不谎报已提交；`recover --retry` 用
+supersede 标记「旧 turn 已被显式重试取代」，不猜「应该执行了/没执行」。
+
+### 五方实测（`probes/tool_ledger_capability.py`）
+
+| 产品 | 结果 | 最近似产品路径 |
+|---|---|---|
+| **code888** | **PASS** | `session verify` / `recover --retry` |
+| opencode | **NO** | `session export/import`；`restart.ts` 自述 recovery 是 at-least-once |
+| codex | **NO** | `resume`/`doctor`；`otel/README.md` 明说 no exactly-once guarantee |
+| grok-build | **NO** | `sessions list/search/delete`；指南明说 resume is not exactly-once |
+| dsh | **NO** | `headless --session-id` 续跑；文档明说 exactly-once delivery is not guaranteed |
+
+code888 五步全过（复用 `scripts/check_crash_matrix.py` 的确定性 SIGKILL 注入）：
+
+1. `CODE888_CRASH_STAGE=tool_inflight` + ready 文件 → 真实 SIGKILL；
+2. `session verify --format json`：`in_flight=1`、`commits=0`、
+   `warns=['unresolved_call']`；
+3. `session recover`：`t1 messages=0 latest=1 prompt=crash at tool_inflight`；
+4. `session recover --retry t1`：rc=0；
+5. post-verify：`in_flight=0`、`superseded=1`、`committed=10`、`errors=0`、
+   无 `unresolved_call`（余下 `not_in_track` 是重试替换旧录制后的诚实告警）。
+
+### 门与负向
+
+- `make check-tool-ledger-capability`：PASS（code888 五步 + 四家无 verify/recover）。
+- 门自身负向：`--bin /bin/true` → **FAIL**（ready 文件不出现，SIGKILL 注入不成立）。
+- 四家的「无」由精确 `--help` 断言，并在源码里打印自述证据；任一家补上 verdict，门红。
+
+### 诚实边界
+
+- 这是第 **3** 项能力领先（离线重放、完整性审计/修复、工具意图判定）；
+  **整体仍不是「超过四家」**：其余维度按账本 §3.1（5/5 并列）。
+- `not_in_track` 是飞行记录与重试后真源不同步的告警，不是「副作用已提交」；
+  能力只承诺「未决可见」，不承诺 exactly-once 副作用。

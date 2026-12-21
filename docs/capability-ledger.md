@@ -736,7 +736,7 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
 | 长会话压缩后保住关键值 | **测不到**（对手 `compactions=0`） | R116/R117 |
 | 离线逐字节重放模型流 | **不能**（四家只有记录/导出） | R146 |
 
-**R146/R147 补了两格此前没追问过的：**
+**R146–R148 补了三格此前没追问过的：**
 
 - **离线逐字节重放**：四家只有记录/导出（codex rollout、grok trace、opencode
   export/import、dsh 会话快照），没有产品命令离线重放并逐字节校验；
@@ -744,12 +744,15 @@ R121/R123 立下的规矩：任何「领先」都要经得起一句反问——
 - **会话完整性审计/修复**：四家只有续跑/导出（codex `doctor` 只查安装/配置/认证/运行时，
   opencode 无 verify，grok `sessions` 只有 list/search/delete，dsh 只有 `--session-id`），
   没有产品命令审计事件源并安全修复；code888 `session verify --repair-plan/--apply` 做到。
+- **工具意图台账 + SIGKILL 后 in-flight 判定**：四家只有 resume/export，且源码自述
+  at-least-once / no exactly-once；code888 在 dispatch 前 fsync intent，崩溃后
+  `session verify` 报 in-flight、`recover --retry` 以 supersede 标记，做到。
 
-**当前能力领先 2 项；整体仍不是「超过四家」——其余维度 5/5 并列。**
+**当前能力领先 3 项；整体仍不是「超过四家」——其余维度 5/5 并列。**
 
 **所以准确的定位是：**
 
-> **code888 不是「超过四家」**（能力面有 2 项例外：离线逐字节重放、会话完整性审计/修复）。
+> **code888 不是「超过四家」**（能力面有 3 项例外：离线逐字节重放、会话完整性审计/修复、工具意图 in-flight 判定）。
 > 它在少数**默认决定**上与它们不同，并在若干可测环节上**更快**
 > （R145：同机 `--version` 启动 **8.26ms**，对四家 **64.36–315.14ms**，**7.79–38.15×**）；
 > 在其余方面，五家能力相当。
@@ -832,6 +835,29 @@ repair-plan exit 2 `refuse repair`、零写无备份。门 `make check-integrity
 
 边界：第 2 项能力领先，仍不是整体超越；其余维度按 §3.1。
 
+### 3.2.4 能力领先：工具意图台账 + SIGKILL in-flight 判定（R148）
+
+定义：工具 dispatch 前 intent **fsync**；SIGKILL 后 `session verify` 必须报
+`in_flight`/`commits`，未决项显式告警；`recover --retry` 以 supersede 标记，
+**不猜副作用是否发生**。续跑不等于判定。
+
+| 产品 | 最近似路径 | in-flight 判定 |
+|---|---|---|
+| **code888** | `session verify` / `recover --retry` | **有** |
+| opencode | `session export/import`；`restart.ts` 自述 at-least-once | 无 |
+| codex | `resume`/`doctor`；`otel/README.md` 明说 no exactly-once guarantee | 无 |
+| grok-build | `sessions list/search/delete`；指南明说 resume is not exactly-once | 无 |
+| dsh | `headless --session-id`；文档明说 exactly-once delivery is not guaranteed | 无 |
+
+实测（`probes/tool_ledger_capability.py`，复用崩溃矩阵的确定性 SIGKILL 注入）：
+SIGKILL at `tool_inflight` → `in_flight=1 commits=0 warnings=['unresolved_call']`；
+`recover` 暴露 `t1`；`--retry t1` → `in_flight=0 superseded=1 committed=10`，
+post-verify 无 `unresolved_call`（余下 `not_in_track` 是重试替换旧录制的诚实告警）。
+门 `make check-tool-ledger-capability`；负向 `--bin /bin/true` → FAIL。
+
+边界：第 3 项能力领先，仍不是整体超越；能力只承诺「未决可见」，不承诺
+exactly-once 副作用。
+
 ### 3.3 为什么这个目标是错的
 
 原定目标「让 code888 超越 opencode/codex/grok-build/dsh」**无法达成**，
@@ -861,9 +887,10 @@ repair-plan exit 2 `refuse repair`、零写无备份。门 `make check-integrity
 3. **没有对手可比的那部分**——例如「数据不出机」（R110：grok/dsh 也零外网，
    所以这也不是独有），或长会话记忆保持（R116/R117：对手测不到，
    我方 6/6）——**这一格只能记「我方做到」，不能记「对手做不到」**。
-4. **能力领先 2 项**——离线逐字节重放（R146）、会话完整性审计/修复（R147）：
-   四家只有记录/导出/续跑，没有产品命令离线重放校验或审计修复。
-   **这两项是能力领先；其余维度仍并列，所以仍不是整体超越。**
+4. **能力领先 3 项**——离线逐字节重放（R146）、会话完整性审计/修复（R147）、
+   工具意图台账 + SIGKILL in-flight 判定（R148）：四家只有记录/导出/续跑，
+   没有产品命令离线重放校验、安全修复或副作用判定。
+   **这三项是能力领先；其余维度仍并列，所以仍不是整体超越。**
 
 **建议**：把目标改写为**「在可度量环节上更快，并把默认决定做对」**。
 这听起来不如「超越四家」有力，但它是**唯一能被现有证据支撑的说法**。

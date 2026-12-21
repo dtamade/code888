@@ -21277,3 +21277,14 @@
   仅 list/search/delete；dsh `--session-id` 续跑。
 - 门：`make check-integrity-capability` PASS；`--bin /bin/true` 负向 FAIL。
 - 账本：能力领先 **2 项**（离线重放 + 完整性审计/修复），仍不等于整体超越。
+
+## R148 — 能力维：工具意图台账 + SIGKILL in-flight 判定（2026-12-21）
+
+- 复用崩溃矩阵的确定性注入：SIGKILL at tool_inflight。
+- code888：verify in_flight=1 commits=0 unresolved_call；recover t1；retry 后
+  in_flight=0 superseded=1 committed=10、无 unresolved_call（not_in_track 为诚实告警）。
+- 四家 NO：opencode export/import（recovery at-least-once）、codex resume/doctor
+  （no exactly-once）、grok sessions（resume not exactly-once）、dsh --session-id
+  （exactly-once not guaranteed）；源码自述证据已打印。
+- 门：`make check-tool-ledger-capability` PASS；`--bin /bin/true` 负向 FAIL。
+- 账本：能力领先 **3 项**，仍不等于整体超越。
