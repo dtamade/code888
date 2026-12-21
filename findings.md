@@ -3386,7 +3386,14 @@ nil 表”的退出口。
 
 ---
 
-## 2026-12-21 R145 — 五方同机启动对局：code888 8.34ms vs 114.75–315.28ms（13.8–37.8×）
+## 2026-12-21 R145 — 五方同机启动对局：code888 8.26ms vs 64.36–315.14ms（7.79–38.15×）
+
+### 更正（同日发现）
+
+上一版把 `/usr/bin/grok-build` 当成了 Grok Build，实际它是 **Cursor 3.32.25**；
+真正的 Grok Build TUI 是 `~/.grok/bin/grok`（1.0.112，输出 `Grok Build TUI`）。
+探针已改为真实路径，并在测量前打印每家 `--version` 首行，防止再拿错二进制。
+更正后 grok 从 214.88ms 降到 **64.36ms**，领先倍数从 13.8–37.8× 改为 **7.79–38.15×**。
 
 ### 目标
 
@@ -3407,20 +3414,21 @@ grok-build `3.32.25`、dsh `0.3.0-rc.4`。
 
 | 产品 | 中位 | 最小 | p90 | 相对 code888 |
 |---|---|---|---|---|
-| **code888** | **8.34 ms** | 7.99 | 8.53 | **1.00×** |
-| codex | 114.75 ms | 114.28 | 115.14 | 13.77× |
-| opencode | 114.91 ms | 114.40 | 165.21 | 13.78× |
-| grok-build | 214.88 ms | 214.51 | 215.18 | 25.78× |
-| dsh | 315.28 ms | 314.85 | 315.71 | 37.82× |
+| **code888** | **8.26 ms** | 7.79 | 8.54 | **1.00×** |
+| grok-build | 64.36 ms | 64.12 | 64.73 | 7.79× |
+| codex | 114.63 ms | 114.28 | 115.02 | 13.88× |
+| opencode | 164.51 ms | 114.22 | 165.17 | 19.92× |
+| dsh | 315.14 ms | 314.74 | 365.23 | 38.15× |
 
-全部退出码 0。两次复测排名不变：60 轮空 HOME **8.17 vs 114.60–364.87ms**、
-30 轮真实 HOME **8.58 vs 115.02–315.50ms**。
+全部退出码 0。复测：30 轮真实 HOME **8.20 vs grok 114.38 / codex 114.60 / opencode 164.54 /
+dsh 315.47ms**（13.95–38.49×，排名不变；grok 真实 HOME 加载用户配置后多约 50ms，
+所以**保守口径取空 HOME 的 7.79×**）。
 
 ### 门与负向
 
-- `make check-startup-lead`：PASS（13.77×，阈值 3×）。
-- 负向：`--code888` 指向 codex 自身 → 1.00× → **FAIL**
-  （`needs <= 38.28ms`），证明门不是恒真。
+- `make check-startup-lead`：PASS（7.79×，阈值 3×）。
+- 负向：`--code888` 指向 codex 自身 → 0.56× → **FAIL**
+  （`needs <= 21.44ms`），证明门不是恒真。
 
 ### 诚实边界
 
@@ -3428,3 +3436,45 @@ grok-build `3.32.25`、dsh `0.3.0-rc.4`。
   这正是该维要测的成本。它不是「整体超越」——能力面仍按账本 §3.1 判。
 - 对手无法靠写配置消除（要换原生实现/缩小启动链），但也不排除未来某家做懒加载。
 - 账本已更新：§3.2.1 记入该维（速度领先），§3.4「更快」补数字；不写成能力领先。
+
+---
+
+## 2026-12-21 R146 — 能力维：离线逐字节重放（四家都没有产品路径）
+
+### 能力定义（不是「有没有日志」）
+
+**录制真实模型流 → 不启 provider、不联网 → 重新折叠并与会话真源逐字节比对。**
+codex 有 rollout、grok 有 trace、opencode 有 session export/import、dsh 有会话快照——
+它们都能**记录/导出**，但都没有产品命令把记录**离线重放并校验**。
+
+### 五方实测（`probes/replay_capability.py`）
+
+| 产品 | 结果 | 实测证据（最近似命令） |
+|---|---|---|
+| **code888** | **PASS** | `session replay --verify` → `ok turn=…`；`--all --against-session` → `ok turns=1` |
+| opencode | **NO** | `session --help`：只有 list/delete/export/import，无 replay/verify |
+| codex | **NO** | `debug replay --help` → `unrecognized subcommand 'replay'`（exit 2） |
+| grok-build | **NO** | `trace --help`：只做 export/upload trace，无 replay/verify |
+| dsh | **NO** | `headless --session-id` 是续跑；help 无 replay/verify |
+
+code888 五步全过：
+
+1. `CODE888_REPLAY_FIXTURE`（`text_delta(PONG)+message_end(stop)`）→
+   `analyze --provider replay -s capstone` 落一条真实 turn；
+2. `session replay capstone --verify` → **`ok turn=msg-capstone-9 deltas=2`**，exit 0；
+3. `session replay capstone --all --against-session` → **`ok turns=1`**，exit 0；
+4. 把录制体一个字节改掉 → **`load_failed:crc_mismatch`，exit 2**；
+5. 还原 → 再次 `ok turn=…`，exit 0。
+
+### 门与负向
+
+- `make check-replay-capability`：PASS（code888 五步 + 四家各自无产品路径）。
+- 门自身负向：`--bin /bin/true` → **FAIL**（正向第 2 步失败）。
+- 四家的「无」由**精确命令与输出**断言；任一家未来补上 replay/verify，本门会红。
+
+### 诚实边界
+
+- 这是当前**唯一一项**对四家的能力领先（1 项）；**整体仍不是「超过四家」**：
+  其余维度仍按账本 §3.1（检索/错误恢复/同输入等 5/5 并列）。
+- 「四家做不到」指**没有产品命令**；用户自行写脚本解析日志不属产品能力。
+- dsh 的 replay 只出现在测试夹具（`apps/web/tests`），不是产品路径。

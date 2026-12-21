@@ -1346,6 +1346,9 @@ check-startup-budget: code888
 check-startup-lead: code888
 	python3 probes/startup_five_way.py --code888 $(BIN_DIR)/code888 --assert-lead
 
+check-replay-capability: code888
+	python3 probes/replay_capability.py --bin $(BIN_DIR)/code888 --assert-lead
+
 check-parallel-tools: code888
 	python3 probes/parallel_tools.py --bin $(BIN_DIR)/code888
 

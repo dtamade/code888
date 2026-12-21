@@ -49,7 +49,7 @@ DEFAULT_CODE888 = os.path.join(ROOT, "build/bin/code888")
 DEFAULT_RIVALS = {
     "opencode": "/home/dtamade/.opencode/bin/opencode",
     "codex": "/home/dtamade/.local/node24/bin/codex",
-    "grok-build": "/usr/bin/grok-build",
+    "grok-build": "/home/dtamade/.grok/bin/grok",
     "dsh": "/home/dtamade/.local/bin/dsh",
 }
 
@@ -111,6 +111,18 @@ def main():
                 envs[name] = dict(base_env)
 
         names = list(tools)
+        print("tool versions (first line of --version):")
+        for name in names:
+            p = subprocess.run([tools[name], "--version"], capture_output=True,
+                               text=True, cwd=cwds[name], env=envs[name],
+                               stdin=subprocess.DEVNULL, timeout=30)
+            line = (p.stdout or p.stderr).strip().splitlines()
+            line = line[0][:90] if line else "(no output)"
+            print(f"  {name:12s} rc={p.returncode}  {line}")
+            if p.returncode != 0:
+                print(f"FAIL: startup-lead {name} --version exited {p.returncode}")
+                return 1
+
         for name in names:
             for _ in range(2):
                 measure(tools[name], cwds[name], envs[name])

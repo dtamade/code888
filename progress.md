@@ -21250,8 +21250,20 @@
 ## R145 — 五方同机启动对局（2026-12-21）
 
 - 方法：`probes/startup_five_way.py`，`--version`，空 HOME/交错 40 轮，门要求 ≥3×。
-- 结果：code888 8.34ms vs codex 114.75 / opencode 114.91 / grok-build 214.88 / dsh 315.28ms
-  → 13.77–37.82×；60 轮空 HOME、30 轮真实 HOME 两次复测排名一致。
-- 门：`make check-startup-lead` PASS；负向把 code888 指到 codex（1.00×）→ FAIL。
+- 结果：code888 8.26ms vs grok-build 64.36 / codex 114.63 / opencode 164.51 / dsh 315.14ms
+  → 7.79–38.15×；30 轮真实 HOME 复测排名一致（8.20 vs 114.38–315.47ms）。
+- 更正：`/usr/bin/grok-build` 是 Cursor 3.32.25，真实 Grok Build 是 `~/.grok/bin/grok` 1.0.112；
+  探针已改路径并打印版本行。
+- 门：`make check-startup-lead` PASS（7.79×）；负向把 code888 指到 codex（0.56×）→ FAIL。
 - 账本：§3.2.1 新维（速度领先，非能力领先）；§3.1/§3.4 补数字。
 - 边界：只证进程启动一维，不是整体超越。
+
+## R146 — 能力维：离线逐字节重放（2026-12-21）
+
+- 定义：录制真实模型流 → 不启 provider/不联网 → 重折并与会话真源逐字节比对。
+- code888 五步：录制→`--verify` ok→`--all --against-session` ok turns=1→篡改 exit 2
+  crc_mismatch→还原 ok。
+- 四家 NO：opencode 只有 export/import；codex `debug replay` unrecognized；grok trace
+  export/upload；dsh `--session-id` 续跑。
+- 门：`make check-replay-capability` PASS；`--bin /bin/true` 负向 FAIL。
+- 账本：能力领先 1 项（离线重放），**不等于整体超越**；其余 5/5 并列。
