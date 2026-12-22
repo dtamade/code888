@@ -18,8 +18,9 @@
 | **节奏** | **0.1.0 已完成（RELEASED）**：`v0.1.0` annotated tag 指向 `40af81d7`，`FULL=1 make release-check` 在该 HEAD 上 RC=0/PASS。完成判据单源 = [`docs/plans/RELEASE-0.1.0.md`](./RELEASE-0.1.0.md)。**主线不再以「修门/打磨」为节奏**；tag 之后的提交默认归 0.2，按 §3 后继项立项或由新目标驱动。历史每刀流水线保持不变。 |
 | **模块主干** | M1–M13 DONE；M14 codelink 适配轨仍受外部 hub 窗口约束；**0.3.0 R03/R04 走自持远程（LAN/tailnet/SSH + TLS/配对 + PWA），hub 不再是唯一路径**。见 §1.3 / §4 与 [`docs/remediation.md`](../remediation.md) 顶部 0.3.0 Plan。 |
 | **编辑器整改弧** | **已合入 main**（R986 起短命分支每刀即合）：63 张整改卡 **61 DONE / 0 BLOCKED / 1 WIP / 1 TODO**；T5.1–T5.3、T6 LSP 全弧、T7.1–T7.4、T8.1–T8.7、T3.6/T3.7/T3.8 已收口。**唯一可读站位表 = [`docs/tui/STATUS.md`](../tui/STATUS.md)**；执行计划单源 = [`docs/tui/remediation.md`](../tui/remediation.md)；逐文件审计 = [`docs/tui/AUDIT-PROGRESS.md`](../tui/AUDIT-PROGRESS.md)。T3.2 已过 L0–L7；查找栏控制器 + 补全弹层绘制/几何下沉后 `session.editor` 冻结 **6521L/257M**（T7.1 基线 6878/257；L6 -222、L7 -135），剩余 completion 候选状态/paint/问题面板等状态簇，后续继续只许减；T7.4 语义 diff/三方冲突/多 agent 队列已收口。 |
-| **当前轮** | **R196 / 损坏配置可恢复副本（2026-12-22）**：坏配置 rc3 fail-closed，同时留 `*.corrupt.bak`（0600、原样、不覆盖）并在错误点名；opencode 静默 rc0、codex/grok 无副本、dsh 崩溃/无副本 → **1/4**。门 `check-corrupt-config-backup-capability` PASS；`/bin/true` rc2；test-config 75/0、phase1 255/0。score **0.684→0.693**；严格规则仍 NOT DONE。 |
-| **上轮** | **R195 / 端到端五方任务矩阵（2026-12-22）**：code888 5/5，四家各 1/5；套件胜出；严格记分卡 0.684 NOT DONE。 |
+| **当前轮** | **R197 / 坏配置回滚到 last-good（2026-12-22）**：成功校验后留 last-good（0600）；坏配置 `config recover --yes` 原子恢复并保留 corrupt 副本；`config` 自救。五方：code888 1/4（opencode 静默、codex/grok 无回滚、dsh 仅 quarantine）。门 PASS；/bin/true rc2；test-config 76/0、phase1 255/0。**清掉配置损坏 partial**；score 0.693→**0.707**，partial 4→3。 |
+| **上轮** | **R196 / 损坏配置可恢复副本（2026-12-22）**：坏配置留 0600 原样副本；四家无 → 1/4；score 0.684→0.693。 |
+| **更早** | **R195 / 端到端五方任务矩阵（2026-12-22）**：code888 5/5，四家各 1/5；套件胜出；严格记分卡 0.684 NOT DONE。 |
 | **更早** | **R194 / 端到端共享 bugfix：5/5 都修好（2026-12-22）**：一般 agent 工作 parity；严格记分卡 0.684 NOT DONE。 |
 | **更早** | **R191 / local-only zero-config 升 lead（2026-12-22）**：离线 + 全新 HOME + dsh profile 屏蔽；code888 1/4；score 0.596→0.640。 |
 | **更早** | **R190 / zero-config 空 HOME 复测（2026-12-22）**：在线 3/5、离线 2/5；dsh 机器级 profile 未隔离 → 仍 parity；score 0.596。 |

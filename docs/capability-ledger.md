@@ -1573,3 +1573,24 @@ profile 用 `unshare -Ur -m` + bind 到临时副本，不碰真实目录。
 
 与 §3.2.12「配置损坏 fail-closed」分开：那一维 code888=codex=grok 并列；
 这一维是**可恢复副本**，只有 code888 有。score **0.684 → 0.693**。
+
+### 3.2.31 领先：坏配置回滚到 last-good（R197，1/4）
+
+在上一次成功校验后把用户配置留一份 `config.toml.last-good.bak`（0600）；坏
+配置时 `code888 config recover --yes` 原子恢复，同时保留 `.corrupt.bak`。
+`config` 是自救命令，坏配置下仍可跑。
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | seed rc0；坏配置 `recover` 无 --yes rc1 不写；--yes 恢复后 `doctor` rc0；corrupt/last-good 均 0600 |
+| opencode | FAIL | 无 last-good / recover；坏 JSON 静默 rc0 |
+| codex | FAIL | 无 last-good / recover；坏 TOML rc1 |
+| grok-build | FAIL | 无 last-good / recover；坏 TOML rc1 |
+| dsh | FAIL | 只有 profile quarantine，无 last-good 恢复命令 |
+
+门 `check-config-last-good-capability` PASS；`/bin/true` rc=2；
+`test-config` 76/0、`test-phase1` 255/0。
+
+这清掉了 §3.2.12 的「配置损坏 fail-closed」partial：codex/grok 仍只 fail-closed，
+code888 多了 last-good 回滚。score **0.693 → 0.707**；partial 4→3，w3 仍只剩
+压缩保持 parity。

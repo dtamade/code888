@@ -31,7 +31,7 @@
 | 长度截断策略 | 2 | parity | R121 |
 | 写失败诊断/保护（真实 ENOSPC） | 3 | lead | R167/R186（失败不改旧文件；四家直接写） |
 | 损坏派生缓存 | 2 | parity | R154/R172 |
-| 配置损坏 fail-closed | 2 | partial | R157/R170/R178 |
+| 配置损坏 fail-closed/回滚 | 2 | lead | R157/R170/R178/R197（codex/grok 只 fail-closed；code888 留 last-good 并可恢复） |
 | 损坏配置可恢复副本 | 2 | lead | R196（fail-closed + 0600 原样副本；opencode/codex/grok/dsh 均无） |
 | 配置数值越界 fail-closed | 2 | lead | R169 |
 | provider 自动 fallback | 2 | lead | R177 |
@@ -101,8 +101,8 @@
    在真实 ENOSPC 下保住原文件（写前空间门 + temp/rename），其余四家直接写。
    R158 的 128B 仍是 w1 窄领先。
 4. **长会话压缩保持（parity，权重 3）**：R166 五方均压缩并召回 key。
-5. **配置损坏 fail-closed（partial，权重 2）**：坏语法/不可读 3/5；数值越界已单列为
-   R169 的 1/5 领先。
+5. **配置损坏 fail-closed/回滚（lead，权重 2）**：坏语法/不可读 3/5 并列；
+   R197 补 last-good 恢复（code888 唯一），该 partial 已清。
 6. **凭据文件权限（partial，权重 2）**：code888 强制 0600；codex/grok/opencode
    接受 0644；dsh N/A（R171）。
 

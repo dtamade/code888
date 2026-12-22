@@ -419,7 +419,10 @@ begin
       Inc(I);
       Continue;
     end;
-    Exit((Args[I] = 'help') or (Args[I] = 'version') or (Args[I] = 'doctor'));
+    { `config recover` 必须在坏配置下可跑（自救）；migrate/schema 也不依赖
+      已加载配置。 }
+    Exit((Args[I] = 'help') or (Args[I] = 'version') or
+      (Args[I] = 'doctor') or (Args[I] = 'config'));
   end;
   Result := False;
 end;
@@ -830,6 +833,7 @@ begin
       WriteLn(StdErr, 'error: ', CfgErr);
       Exit(3);
     end;
+    KeepLastGoodConfig(PathJoinN([Code888Home, 'config.toml']));
   end;
   ProfileParsed := PermissionProfileFromConfig(Cfg);
   if Cfg <> nil then

@@ -64,6 +64,9 @@ function CliSafeEndpoint(const AUrl: string): string;
   返回 '' = 成功 / 具名错（不打印 key）；fail-closed，缺 key_file 或权限
   不合规即报错，不静默回落（借 codex env_key 语义：配置只存路径）。 }
 function ApplyProviderConfig(ACfg: TConfig): string;
+{ R197：成功加载/校验后把用户配置留一份 last-good（0600），供
+  `config recover` 在坏配置 fail-closed 后回滚；失败静默，不阻塞启动。 }
+procedure KeepLastGoodConfig(const APath: string);
 { R-B60：清除 config 层 provider 注入（RunCli 边界前置复位）。
   config 注入是进程级单值，跨 RunCli 调用存活会把上一次的端点/模型
   泄漏给下一次（`test-phase1` 10 条 analyze 红的真实根因）。RunCli
@@ -1234,6 +1237,45 @@ end;
 procedure ResetProviderInjection;
 begin
   ClearOpenAIProviderConfig;
+end;
+
+
+procedure KeepLastGoodConfig(const APath: string);
+var
+  Data, Old: TBytes;
+  Tmp: string;
+  Same: Boolean;
+  I: Integer;
+begin
+  try
+    if not FileExists(APath) then
+      Exit;
+    Data := ReadFile(APath);
+    Same := False;
+    if FileExists(APath + '.last-good.bak') then
+    begin
+      Old := ReadFile(APath + '.last-good.bak');
+      Same := Length(Old) = Length(Data);
+      if Same then
+        for I := 0 to High(Data) do
+          if Old[I] <> Data[I] then
+          begin
+            Same := False;
+            Break;
+          end;
+    end;
+    if Same then
+      Exit;
+    Tmp := APath + '.last-good.tmp';
+    WriteFile(Tmp, Data, TFilePermission($180));
+    Rename(Tmp, APath + '.last-good.bak');
+  except
+    try
+      if FileExists(APath + '.last-good.tmp') then
+        Remove(APath + '.last-good.tmp');
+    except
+    end;
+  end;
 end;
 
 end.

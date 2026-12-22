@@ -303,6 +303,106 @@ begin
   Result := MigrateConfig(Path, AFmt, Write);
 end;
 
+{ R197：坏配置 fail-closed 后从 `.last-good.bak` 回滚；--yes 才写。 }
+function CliConfigRecover(const ARest: array of string;
+  const AFmt: string): Integer;
+var
+  Path, OptPath: string;
+  Yes, Raised: Boolean;
+  Errs: TStringArray;
+  I: Integer;
+  Cfg: TConfig;
+  Data, Bad: TBytes;
+  Tmp: string;
+begin
+  OptPath := '';
+  Yes := False;
+  I := 1;
+  while I <= High(ARest) do
+  begin
+    if ARest[I] = '--yes' then
+      Yes := True
+    else if ARest[I] = '--path' then
+    begin
+      if I >= High(ARest) then
+      begin
+        WriteLn(StdErr, 'error: config recover --path requires a value');
+        Exit(1);
+      end;
+      Inc(I);
+      OptPath := ARest[I];
+    end
+    else
+    begin
+      WriteLn(StdErr, 'error: config recover unknown option: ', ARest[I]);
+      Exit(1);
+    end;
+    Inc(I);
+  end;
+  if OptPath = '' then
+    Path := PathJoinN([Code888Home, 'config.toml'])
+  else
+    Path := OptPath;
+  if not FileExists(Path) then
+  begin
+    WriteLn(StdErr, 'error: config recover: no such file: ', Path);
+    Exit(2);
+  end;
+  if not FileExists(Path + '.last-good.bak') then
+  begin
+    WriteLn(StdErr, 'error: config recover: no last-good copy at ',
+      Path + '.last-good.bak');
+    Exit(2);
+  end;
+  Raised := False;
+  try
+    Cfg := TConfig.Create(Path);
+    try
+      Errs := Cfg.Validate(BuildCliConfigSchema, True);
+    finally
+      Cfg.Free;
+    end;
+  except
+    on E: Exception do
+    begin
+      Raised := True;
+      Errs := nil;
+    end;
+  end;
+  if (not Raised) and (Length(Errs) = 0) then
+  begin
+    WriteLn(StdErr, 'error: config recover: config is valid; refusing');
+    Exit(1);
+  end;
+  if not Yes then
+  begin
+    WriteLn('would restore ', Path, ' from ', Path + '.last-good.bak');
+    WriteLn(StdErr, 'refusing to write without --yes');
+    Exit(1);
+  end;
+  try
+    Bad := ReadFile(Path);
+    if not FileExists(Path + '.corrupt.bak') then
+    begin
+      Tmp := Path + '.corrupt.bak.tmp';
+      WriteFile(Tmp, Bad, TFilePermission($180));
+      Rename(Tmp, Path + '.corrupt.bak');
+    end;
+    Data := ReadFile(Path + '.last-good.bak');
+    Tmp := Path + '.recover.tmp';
+    WriteFile(Tmp, Data, TFilePermission($180));
+    Rename(Tmp, Path);
+  except
+    on E: Exception do
+    begin
+      WriteLn(StdErr, 'error: config recover: ', E.Message);
+      Exit(2);
+    end;
+  end;
+  WriteLn('recovered ', Path, ' from ', Path + '.last-good.bak');
+  Result := 0;
+end;
+
 function CliConfig(const ARest: array of string; const AFmt: string): Integer;
 var
   Schema: TConfigSchema;
@@ -333,6 +433,8 @@ begin
   end;
   if ARest[0] = 'migrate' then
     Exit(CliConfigMigrate(ARest, AFmt));
+  if ARest[0] = 'recover' then
+    Exit(CliConfigRecover(ARest, AFmt));
   WriteLn(StdErr, 'error: config unknown subcommand: ' + ARest[0]);
   Result := 1;
 end;

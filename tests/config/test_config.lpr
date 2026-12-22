@@ -1905,6 +1905,31 @@ end;
 
 { === D8：首坏文案脱敏（坏 TOML 含疑似密钥行：带路径行列，无明文回显） === }
 { R196：坏配置必须留一份 0600 原样副本；已有副本不覆盖。 }
+{ R197：成功校验后保存 last-good；内容相同不重写；变化则更新。 }
+procedure TestR197KeepLastGoodConfig;
+var
+  P, Lg: string;
+  Mode: Integer;
+begin
+  P := PathJoinN([CfgBase(), 'r197-last-good.toml']);
+  Lg := P + '.last-good.bak';
+  if FileExists(Lg) then
+    Remove(Lg);
+  if FileExists(P) then
+    Remove(P);
+  WriteFileText(P, 'a=1' + #10, PermDefault);
+  KeepLastGoodConfig(P);
+  CheckTrue(FileExists(Lg), 'last-good created');
+  CheckEqual('a=1' + #10, ReadFileText(Lg), 'bytes equal');
+  Mode := Int64(Stat(Lg).Permission and $1FF);
+  CheckEqual(Int64($180), Int64(Mode), 'last-good 0600');
+  WriteFileText(P, 'a=2' + #10, PermDefault);
+  KeepLastGoodConfig(P);
+  CheckEqual('a=2' + #10, ReadFileText(Lg), 'last-good updated');
+  Remove(Lg);
+  Remove(P);
+end;
+
 procedure TestR196CorruptConfigBackup;
 var
   P, Bak, Bad: string;
@@ -2595,6 +2620,7 @@ begin
   T.Test('flat merge alias + version strip (D5)', @TestFlatMergeAliasVerStrip);
   T.Test('bad toml error redacted (D8)', @TestBadTomlErrorRedacted);
   T.Test('R196 corrupt config backup', @TestR196CorruptConfigBackup);
+  T.Test('R197 last-good config copy', @TestR197KeepLastGoodConfig);
   T.Test('F05 compaction config/threshold', @TestF05CompactionConfig);
   T.Test('R185 safe endpoint redaction', @TestR185CliSafeEndpoint);
   T.Test('T-25 key table single source', @TestT25KeyTable);

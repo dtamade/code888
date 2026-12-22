@@ -352,6 +352,8 @@ begin
   WriteLn('  server schema    Print server JSON-RPC schema (--out <file>)');
   WriteLn('  config schema    Print the effective config key table (--format plain|json)');
   WriteLn('  config migrate   Add schema_version=1 to a config file (--path <f> [--write])');
+  WriteLn('  config recover [--path <f>] --yes  Restore a corrupt config from the');
+  WriteLn('                   last-good copy kept after the last successful validation');
   WriteLn('  models [--provider <name>] [--format plain|json]');
   WriteLn('                   List the builtin model catalog (unknown models stay passthrough)');
   WriteLn('  init [--provider <name>] [--non-interactive] [--force] [--offline]');

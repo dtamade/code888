@@ -5112,3 +5112,41 @@ dsh 的 profile 用 `unshare -Ur -m` + bind 到临时副本隔离，不碰真实
 
 score **0.684 → 0.693**（lead 44 / parity 17 / partial 9）。严格规则仍红：
 压缩 w3 parity、4 个 w2 partial；本条不清它们，只新增可恢复副本维度。
+
+---
+
+## 2026-12-22 R197 — 坏配置回滚到 last-good（清掉一个 partial）
+
+### 实现
+
+- 成功加载/校验后，`KeepLastGoodConfig` 把用户 `config.toml` 原子保存为
+  `config.toml.last-good.bak`（0600；内容相同不重写）。
+- `code888 config recover [--path <f>] --yes`：坏配置时从 last-good 原子恢复；
+  无 --yes 只出计划；当前配置合法则拒绝；恢复前保留 `.corrupt.bak`。
+- `config` 加入自救命令集合（`SelfRescueRequested`），坏配置下 recover 仍可跑。
+
+### 五方（`probes/config_last_good_capability.py`）
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | seed rc0；plan rc1 不写；recover rc0 后 `doctor` rc0；两副本 0600 |
+| opencode | FAIL | 无 last-good/recover；坏 JSON 静默 rc0 |
+| codex | FAIL | 无 last-good/recover；坏 TOML rc1 |
+| grok-build | FAIL | 无 last-good/recover；坏 TOML rc1 |
+| dsh | FAIL | 仅 profile quarantine，无 last-good 恢复 |
+
+门 `check-config-last-good-capability` PASS；`/bin/true` rc=2；
+`test-config` **76/0**（新增 last-good 0600/更新）；`test-phase1` **255/0**。
+
+### 记分卡
+
+「配置损坏 fail-closed」partial → **lead**（改名 fail-closed/回滚）：
+codex/grok 只 fail-closed；code888 多了 last-good 恢复。
+
+```text
+dimensions=33 lead=21 parity=8 partial=4 lag=0
+weighted: lead=46 parity=17 partial=7
+score=0.707   （0.693 → 0.707）
+```
+
+partial 4→3；w3 仍只剩压缩保持 parity。严格规则仍 NOT DONE。

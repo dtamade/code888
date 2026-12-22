@@ -1054,7 +1054,8 @@ begin
     { LR-44：配置面工具。schema=键表机器可读出口；migrate=格式版本迁移。
       子式缺失/未知即 usage 错误（exit 1），不猜。 }
     if (PCount >= 2) and
-      ((Positional[1] = 'schema') or (Positional[1] = 'migrate')) then
+      ((Positional[1] = 'schema') or (Positional[1] = 'migrate') or
+       (Positional[1] = 'recover')) then
     begin
       Cmd := ccConfig;
       N := PCount - 1;

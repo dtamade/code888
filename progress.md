@@ -21664,3 +21664,11 @@
 - 五方：code888 唯一；opencode 静默、codex/grok 无副本、dsh 崩溃无副本。
 - 门 PASS；/bin/true rc2；test-config 75/0、phase1 255/0。
 - score 0.684 → 0.693；严格规则仍 NOT DONE。
+
+## R197 — 坏配置回滚到 last-good（2026-12-22）
+
+- 成功校验后存 `config.toml.last-good.bak`（0600）；`config recover --yes` 恢复。
+- `config` 自救：坏配置下 recover 可跑；无 --yes 只出计划。
+- 五方 1/4：opencode 静默、codex/grok 无回滚、dsh 仅 quarantine。
+- 门 PASS；/bin/true rc2；test-config 76/0、phase1 255/0。
+- 清掉配置损坏 partial；score 0.693 → 0.707；partial 4→3。
