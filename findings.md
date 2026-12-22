@@ -5716,14 +5716,18 @@ test-phase1：255/0
 | 产品 | 结果 | 实测 |
 |---|---|---|
 | **code888** | **PASS** | 摘要请求 3 次 500；turn2/3 继续，key 召回 |
+| **grok-build** | **PASS** | 输出 `Auto-compact failed … retry on the next turn`，继续完成；key 召回 |
 | opencode | FAIL | turn 直接报 `summarizer unavailable`，无法继续 |
 | codex | FAIL | 反复重试 `pre-sampling compact`，turn 失败（high demand 错误） |
-| grok-build | 未测 | 需改真实 HOME 的 provider 端点/压缩旋钮 |
-| dsh | 未测 | 本机 `dsh` shim 当前要求 desktop profile，headless 启动受阻 |
+| dsh | 未测 | 本轮未打通 dsh 的压缩旋钮/端点 |
 
-code888 的行为：压缩失败 fail-closed，保留完整历史，继续未压缩运行。
-这是“长会话压缩保持”在**摘要失败**分支上的真实差异，但只有 2/4 对手实测
-失败，不满足严格 lead 的“四家全败”，不新增/改判维度。
+grok 的验证方式：把 `~/.grok/config.toml` 临时备份后加一个 `base_url` 指向
+失败代理的模型 + `[session] auto_compact_threshold_percent=1`，跑完立即
+还原（`cmp` 校验一致）。
+
+code888 与 grok 的行为：压缩失败 fail-closed，保留完整历史，继续未压缩运行。
+**2/5 通过、2/4 对手失败**（opencode/codex），不满足严格 lead 的“四家全败”，
+不新增/改判维度。这个 property 也不能关闭 w3。
 
 门 `check-compaction-failure-safety` PASS（`--bin /bin/true` rc=2）。
 score 仍 **0.750 / done rc=1**。

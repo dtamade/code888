@@ -139,10 +139,11 @@ session/create(root=cwd) → 重试 state/get → turn/run。新会话第一个�
 文本）。门 `daemon_first_turn_tools` PASS，`/bin/true` rc=2；`test-server`
 全绿。属修 bug/对齐，不新增维度。
 
-R220 测“压缩摘要请求 500 时历史是否还在”：code888 保留完整历史、继续并
-召回 key；opencode 直接 `summarizer unavailable` 失败，codex 反复重试
-`pre-sampling compact` 后失败。**2/4 对手失败，grok/dsh 未测**，不满足
-四家全败，不升维度。门 `check-compaction-failure-safety` PASS。
+R220 测“压缩摘要请求 500 时历史是否还在”：code888 **与 grok 都通过**
+（保留历史、继续并召回 key）；opencode `summarizer unavailable`、codex
+反复重试 `pre-sampling compact` 后失败；dsh 未测。**2/5 通过、2/4 对手
+失败**，不满足四家全败，不能关闭 w3。门 `check-compaction-failure-safety`
+PASS。
 
 R202 顺带修了中性任务暴露的真实 bug：`--profile full-access` 仍被默认 Exec
 白名单挡住，`python3 -m pytest` 被拒；现 full-access 对单条命令不再受默认

@@ -21812,3 +21812,9 @@
 - grok/dsh 未测（端点/压缩旋钮、dsh shim 环境问题）。
 - 门 check-compaction-failure-safety PASS；/bin/true rc=2。
 - 2/4 不构成严格 lead；score 0.750 / done rc=1。
+
+## R221 — 压缩摘要失败：grok 也通过，property 不构成 lead（2026-12-23）
+
+- grok 摘要 500 后输出 Auto-compact failed，继续并召回 key。
+- code888/grok 2/5 通过；opencode/codex 失败；dsh 未测。
+- 2/4 对手失败 → 不关闭 w3、不加维度；score 0.750。
