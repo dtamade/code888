@@ -5185,3 +5185,36 @@ R125 的「codex 明确要求后能拉起」是**能力**；本门测的是**默
 
 score **0.707 → 0.721**：lead 48 / parity 17 / partial 5，strict 仍 NOT DONE
 （压缩 w3 parity；daemon、local-sources、session store 三个 partial）。
+
+---
+
+## 2026-12-22 R199 — 中性共享任务五方：2/2 全并列，整体超越未证明
+
+### 题面（产物字节判定，不看模型自述）
+
+- **data transform**：读 `data.csv`，写 `result.json`（`total=60`、`top=carol`），
+  不改输入；
+- **search-and-edit**：`src/` 里 3 处 `NEEDLE_OLD`（a.txt 1、b.txt 2）全换成
+  `NEEDLE_NEW`，其余文件字节不变。
+
+### 结果
+
+| 任务 | code888 | opencode | codex | grok | dsh |
+|---|---|---|---|---|---|
+| data transform | P | P | P | P | P |
+| search-and-edit | P | P | P | P | P |
+| **shared total** | **2/2** | **2/2** | **2/2** | **2/2** | **2/2** |
+
+加上 R194 的共享 bugfix（5/5），三个中性共享任务都是 **5/5 并列**。
+code888 没有在任何共享任务上严格胜出；**整体超越未证明**。
+
+门：`make check-five-way-neutral` PASS（两题各五方，约 10 分钟）。
+第一次跑暴露了两个测量错误并修正：opencode 硬编码模型名不可用（改用其默认
+模型）；search-and-edit 的计分错把 a.txt 当“不该改”（题面是 every
+occurrence，3 处都该改）。修正后全 5/5。
+
+### 与能力门的关系
+
+code888 的 lead 仍在**独有产品面**（autostart 默认、离线零配置、有界检索、
+ENOSPC 原子写、last-turn undo、MCP 导入、last-good 回滚…）；一般 agent 工作
+是并列。严格记分卡 **0.721 / NOT DONE**，不因这个套件改口径。

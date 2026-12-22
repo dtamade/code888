@@ -21679,3 +21679,10 @@
 - dsh 用 patch 指向 11434 仍不启动；codex 仅明确要求后可（R125）。
 - 门 check-autostart-ability PASS（env 指向本机 ollama 缓存）。
 - autostart partial→lead；score 0.707 → 0.721；partial 3。
+
+## R199 — 中性共享任务五方：2/2 全并列（2026-12-22）
+
+- data transform、search-and-edit 产物字节判定；五方都 2/2。
+- 加 R194 bugfix，三个中性共享任务 5/5 并列。
+- 整体超越未证明；严格 score 0.721 NOT DONE 不变。
+- 门 check-five-way-neutral PASS；修正 opencode 模型名与 edit 计分错误。

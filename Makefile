@@ -1459,6 +1459,10 @@ check-five-way-bugfix: code888
 check-five-way-suite: code888
 	python3 probes/five_way_suite.py --bin $(BIN_DIR)/code888 --assert
 
+# 中性共享任务（真实模型；~10 分钟）：data transform + search-and-edit。
+check-five-way-neutral: code888
+	python3 probes/five_way_neutral_tasks.py --bin $(BIN_DIR)/code888 --assert
+
 check-special-files: code888
 	python3 probes/special_files.py --bin $(BIN_DIR)/code888
 
