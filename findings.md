@@ -5218,3 +5218,37 @@ occurrence，3 处都该改）。修正后全 5/5。
 code888 的 lead 仍在**独有产品面**（autostart 默认、离线零配置、有界检索、
 ENOSPC 原子写、last-turn undo、MCP 导入、last-good 回滚…）；一般 agent 工作
 是并列。严格记分卡 **0.721 / NOT DONE**，不因这个套件改口径。
+
+---
+
+## 2026-12-22 R202 — 4 题中性共享套件 5/5 并列；顺带修 full-access exec 白名单
+
+### 中性 4 题（产物字节 / pytest 判定）
+
+| 任务 | code888 | opencode | codex | grok | dsh |
+|---|---|---|---|---|---|
+| data transform | P | P | P | P | P |
+| search-and-edit | P | P | P | P | P |
+| multi-file refactor | P | P | P | P | P |
+| structured extraction | P | P | P | P | P |
+| **total** | **4/4** | **4/4** | **4/4** | **4/4** | **4/4** |
+
+加 R194 共享 bugfix（5/5）：**一般 agent 工作四题全并列，整体超越未证明**。
+
+### 套件暴露的真实 bug（已修）
+
+首跑 multi-file refactor：四家全过，**code888 失败**——`--profile full-access`
+仍被默认命令白名单挡住，模型要跑 `python3 -m pytest` 被
+`command not in allowlist` 拒绝。文档把 full-access + sandbox=none 定义为
+“最松组合”，但实现只放开 write/meta，没放开 exec。
+
+修法：`StrategyExec` 中 full-access 对**单条命令**不再检查默认 allowlist；
+命令链（`&&`/`|`/`>`…）、显式 denylist、git 风险门仍保留。旧测试
+“full-access 仍守白名单”改为新语义，并新增 `R202 full-access any exec`
+（python3 放行、workspace 仍拒、链仍拒）。
+
+验证：`test-permission` **149/0**、`test-phase1` **255/0**；
+`check-five-way-neutral` **PASS**（4/4 五方）。顺带修了 fixture 未建目录与
+`--only` 断言计数。
+
+score 不变 **0.721 / NOT DONE**：这是对齐修复，不是新领先。

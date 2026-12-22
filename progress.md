@@ -21686,3 +21686,11 @@
 - 加 R194 bugfix，三个中性共享任务 5/5 并列。
 - 整体超越未证明；严格 score 0.721 NOT DONE 不变。
 - 门 check-five-way-neutral PASS；修正 opencode 模型名与 edit 计分错误。
+
+## R202 — 4 题中性套件 5/5 并列；修 full-access exec（2026-12-22）
+
+- data transform/search-edit/refactor/extraction 五方全 4/4 → 整体超越未证明。
+- 首跑 refactor code888 失败：full-access 仍被默认 Exec 白名单拒 python3；
+  修为单条命令放行（链/denylist/git 风险门保留）。
+- test-permission 149/0、test-phase1 255/0；neutral gate PASS。
+- score 0.721 NOT DONE 不变。

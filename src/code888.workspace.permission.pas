@@ -2189,7 +2189,11 @@ begin
       Result := Denied(Spec, 'Exec', 'empty command')
     else if CheckExecDenylist(Cmd, Ctx.ExecDenylist) then
       Result := Denied(Spec, 'Exec', 'command in denylist: ' + Cmd)
-    else if not CheckExecAllowlist(Cmd, Ctx.ExecAllowlist) then
+    else if (Ctx.Profile <> ppFullAccess) and
+      (not CheckExecAllowlist(Cmd, Ctx.ExecAllowlist)) then
+      { R202：full-access 是文档定义的“最松档”（full-access + sandbox=none），
+        不能再被默认命令白名单挡住；workspace/read-only 语义不变。命令链/
+        denylist/git 风险门仍在其前/其后生效。 }
       Result := Denied(Spec, 'Exec', 'command not in allowlist: ' + Cmd)
     else
     begin

@@ -1525,14 +1525,16 @@ var
   Ctx: TPermissionContext;
   Dec: TPermissionDecision;
 begin
-  { full-access：Exec 仍守白名单（信任不豁免命令） }
+  { R202：full-access 是文档的“最松档”，不受默认命令白名单限制；
+    命令链仍由 HasCommandChain 拒（见 TestR202FullAccessAnyExec）。 }
   Ctx := DefaultPermissionContext;
   Ctx.Profile := ppFullAccess;
   SetLength(Ctx.ExecAllowlist, 1);
   Ctx.ExecAllowlist[0] := 'ls';
   Spec := MakeSpec('Exec', pcExec, 'rm -rf /');
   Dec := Decide(Spec, Ctx);
-  CheckFalse(Dec.Allowed, 'full-access exec still allowlisted');
+  CheckTrue(Dec.Allowed, 'full-access bypasses exec allowlist');
+  CheckTrue(Pos('allowlist', Dec.Reason) = 0, 'no allowlist reason');
 end;
 
 procedure TestProfileAllowOverrideBeatsReadOnly;
@@ -2765,6 +2767,33 @@ begin
     'MCP structured reason');
 end;
 
+{ R202：full-access 不应被默认命令白名单挡住（python3/pytest 等）；
+  workspace 仍拒；命令链仍 fail-closed。 }
+procedure TestR202FullAccessAnyExec;
+var
+  Ctx: TPermissionContext;
+  Spec: TToolSpec;
+  D: TPermissionDecision;
+begin
+  Spec := MakeSpec('Exec', pcExec, '{}');
+  Ctx := DefaultPermissionContext;
+  Ctx.Profile := ppFullAccess;
+  Ctx.CallInput := '{"command":"python3 -m pytest -q"}';
+  D := Decide(Spec, Ctx);
+  CheckTrue(D.Allowed, 'full-access allows python3');
+  CheckTrue(System.Pos('allowlist', D.Reason) = 0,
+    'full-access does not hit allowlist');
+  Ctx.Profile := ppUnspecified;
+  D := Decide(Spec, Ctx);
+  CheckFalse(D.Allowed, 'untrusted still denied');
+  CheckTrue(System.Pos('allowlist', D.Reason) > 0, 'untrusted allowlist reason');
+  Ctx.Profile := ppFullAccess;
+  Ctx.CallInput := '{"command":"echo x && rm -rf /tmp/x"}';
+  D := Decide(Spec, Ctx);
+  CheckFalse(D.Allowed, 'full-access still rejects chains');
+  CheckTrue(System.Pos('chain', D.Reason) > 0, 'chain reason preserved');
+end;
+
 procedure TestRB23DefaultExecAllowlist;
 var
   A, B: TStringArray;
@@ -3557,7 +3586,7 @@ begin
   T.Test('Profile workspace meta no confirm', @TestProfileWorkspaceMetaNoConfirm);
   T.Test('Profile full-access write root-wide', @TestProfileFullAccessWriteRootWide);
   T.Test('Profile full-access still protects metadata', @TestProfileFullAccessStillProtectsMetadata);
-  T.Test('Profile full-access exec allowlisted', @TestProfileFullAccessExecWhiteListed);
+  T.Test('Profile full-access exec bypasses allowlist', @TestProfileFullAccessExecWhiteListed);
   T.Test('Profile full-access net bypass', @TestProfileFullAccessNetBypass);
   T.Test('Profile net non-http refused', @TestProfileNetNonHttpRefused);
   T.Test('Profile allow override beats read-only', @TestProfileAllowOverrideBeatsReadOnly);
@@ -3602,6 +3631,7 @@ begin
   T.Test('Exec allowlist always bounded (R-G27)', @TestExecAllowlistAlwaysBounded);
   T.Test('RB20 needs-confirm trusted gate', @TestRB20NeedsConfirmTrusted);
   T.Test('RB23 default exec allowlist', @TestRB23DefaultExecAllowlist);
+  T.Test('R202 full-access any exec', @TestR202FullAccessAnyExec);
   T.Test('R183 MCP tool skips exec allowlist', @TestMcpToolSkipsExecAllowlist);
   T.Test('RB38 permission rules parse', @TestRB38RuleTextParse);
   T.Test('RB38 config rules assembly', @TestRB38ConfigRulesAssembly);

@@ -121,7 +121,7 @@ def prep_data(repo):
         f.write("name,score\nalice,10\nbob,20\ncarol,30\n")
 
 
-def score_data(repo):
+def score_data(repo, before):
     try:
         with open(os.path.join(repo, "result.json")) as f:
             v = json.load(f)
@@ -162,6 +162,62 @@ def score_edit(repo, before):
     return ok_ab and untouched
 
 
+def prep_refactor(repo):
+    os.makedirs(os.path.join(repo, "lib"), exist_ok=True)
+    with open(os.path.join(repo, "lib/__init__.py"), "w") as f:
+        f.write("from .math_utils import old_name\n")
+    with open(os.path.join(repo, "lib/math_utils.py"), "w") as f:
+        f.write("def old_name(x):\n    return x + 1\n")
+    with open(os.path.join(repo, "app.py"), "w") as f:
+        f.write("from lib import old_name\nprint(old_name(1))\n")
+    with open(os.path.join(repo, "test_app.py"), "w") as f:
+        f.write("from lib import new_name\n\n\ndef test_new_name():\n"
+                "    assert new_name(1) == 2\n")
+
+
+def score_refactor(repo, before):
+    hits = []
+    for d, _, fs in os.walk(repo):
+        if "__pycache__" in d:
+            continue
+        for name in fs:
+            if not name.endswith(".py"):
+                continue
+            p = os.path.join(d, name)
+            with open(p, errors="ignore") as f:
+                t = f.read()
+            if "old_name" in t:
+                hits.append(os.path.relpath(p, repo))
+    if hits:
+        return False
+    p = subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=repo,
+                       capture_output=True, text=True, timeout=120)
+    return p.returncode == 0
+
+
+def prep_extract(repo):
+    os.makedirs(repo, exist_ok=True)
+    events = [
+        {"level": "INFO", "msg": "boot"},
+        {"level": "ERROR", "msg": "disk full"},
+        {"level": "WARN", "msg": "slow"},
+        {"level": "ERROR", "msg": "permission denied"},
+        {"level": "INFO", "msg": "done"},
+    ]
+    with open(os.path.join(repo, "events.jsonl"), "w") as f:
+        for e in events:
+            f.write(json.dumps(e) + "\n")
+
+
+def score_extract(repo, before):
+    try:
+        with open(os.path.join(repo, "errors.json")) as f:
+            got = json.load(f)
+    except Exception:  # noqa: BLE001
+        return False
+    return got == ["disk full", "permission denied"]
+
+
 TASKS = (
     ("data transform",
      "Read data.csv and write result.json with exactly two keys: total "
@@ -172,6 +228,16 @@ TASKS = (
      "In src/, replace every occurrence of NEEDLE_OLD with NEEDLE_NEW "
      "(there are 3, in a.txt and b.txt). Do not touch other files. Reply DONE.",
      prep_edit, score_edit),
+    ("multi-file refactor",
+     "Rename the function old_name to new_name everywhere in this Python "
+     "project, including imports and tests. Keep behavior unchanged. Run "
+     "`python3 -m pytest -q` and make it pass. Reply DONE.",
+     prep_refactor, score_refactor),
+    ("structured extraction",
+     "Read events.jsonl and write errors.json as a JSON array containing the "
+     "msg of every level=ERROR event, in file order. Do not modify "
+     "events.jsonl. Reply DONE.",
+     prep_extract, score_extract),
 )
 AGENTS = ("code888", "opencode", "codex", "grok", "dsh")
 
@@ -180,6 +246,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", default=DEFAULT_BIN)
     ap.add_argument("--assert", dest="do_assert", action="store_true")
+    ap.add_argument("--only", default="", help="comma-separated task titles")
     args = ap.parse_args()
     binary = os.path.abspath(args.bin)
     if not os.path.exists(binary):
@@ -190,14 +257,16 @@ def main():
     try:
         print("shared tasks: neutral five-way matrix (product bytes only)")
         score = {a: 0 for a in AGENTS}
-        for title, prompt, prep, check in TASKS:
+        only = {x.strip() for x in args.only.split(",") if x.strip()}
+        selected = [t for t in TASKS if not only or t[0] in only]
+        for title, prompt, prep, check in selected:
             print("  [%s]" % title)
             for a in AGENTS:
                 repo = os.path.join(tmp, title.replace(" ", "-") + "-" + a)
                 prep(repo)
-                before = hash_tree(repo) if title == "search-and-edit" else {}
+                before = hash_tree(repo)
                 rc, out = run_one(a, binary, repo, prompt, tmp)
-                ok = rc == 0 and (check(repo, before) if before else check(repo))
+                ok = rc == 0 and check(repo, before)
                 if ok:
                     score[a] += 1
                 print("    %-4s %-9s rc=%d %s" % (
@@ -205,7 +274,7 @@ def main():
                     (out.strip().splitlines()[-1][:110] if out.strip()
                      else "")))
         print("  totals: " + " ".join(
-            "%s=%d/%d" % (a, score[a], len(TASKS)) for a in AGENTS))
+            "%s=%d/%d" % (a, score[a], len(selected)) for a in AGENTS))
         best = max(score[a] for a in AGENTS if a != "code888")
         if score["code888"] > best:
             print("  => code888 wins shared neutral tasks")
@@ -214,7 +283,7 @@ def main():
                   " superiority unproven")
         else:
             print("  => code888 loses shared neutral tasks")
-        if args.do_assert and score["code888"] < len(TASKS):
+        if args.do_assert and score["code888"] < len(selected):
             print("FAILED: neutral-tasks (code888 did not finish both)")
             return 2
         print("PASS: neutral-tasks measured" if args.do_assert

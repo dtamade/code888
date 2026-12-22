@@ -68,7 +68,7 @@
 | `--stdio / --uds <path>` | Server transport (server lsp / daemon; mutually exclusive with TCP) |
 | `--format plain\|json\|jsonl` | Output format (analyze: all three; doctor/session list/session rewind/session recover/session replay/session verify/mcp/workflow/init/login/logout/auth: plain\|json; worktree: plain only) |
 | `--allow/--deny <class>` | Permission class override (read\|write\|exec\|net\|meta\|pure) |
-| `--profile <p>` | Explicit exec identity (read-only\|workspace\|full-access; analyze/init/ permission explain; mismatch with session record -> reject) |
+| `--profile <p>` | Explicit exec identity (read-only\|workspace\|full-access; analyze/init/ permission explain; mismatch with session record -> reject). `full-access` also bypasses the default Exec command allowlist for single commands; command chains, explicit denylists and git risk gates still apply (R202). |
 | `--sandbox <s>` | Explicit sandbox identity (none\|workspace\|devbox\|read-only\|strict; bwrap\|off compat; analyze/init, same check) |
 | `--provider <name>` | Model provider (fake\|anthropic\|openai\|openai_compat\|gemini\|grok\|xai\| openai_responses\|replay; analyze/workflow run/tui/server daemon; default from config/env) |
 | `--model <name>` | Model for this run (analyze/tui; family-qualified form <family>/<model> accepted; invalid family -> fail-fast) |

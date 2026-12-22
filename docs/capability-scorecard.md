@@ -85,11 +85,18 @@
 |---|---|---|---|---|---|
 | data transform（CSV→JSON） | P | P | P | P | P |
 | search-and-edit（3 处替换） | P | P | P | P | P |
-| **共享总分** | **2/2** | **2/2** | **2/2** | **2/2** | **2/2** |
+| multi-file refactor（rename+pytest） | P | P | P | P | P |
+| structured extraction（JSONL→数组） | P | P | P | P | P |
+| **共享总分** | **4/4** | **4/4** | **4/4** | **4/4** | **4/4** |
 
-加 R194 的共享 bugfix（5/5），三个中性共享任务全部并列。**code888 在一般
+加 R194 的共享 bugfix（5/5），四个中性共享任务全部并列。**code888 在一般
 agent 工作上没有严格胜出，整体超越未证明**。R195 的 5/5-vs-1/5 是“能力门”
 矩阵，不能替代这组中性任务。
+
+R202 顺带修了中性任务暴露的真实 bug：`--profile full-access` 仍被默认 Exec
+白名单挡住，`python3 -m pytest` 被拒；现 full-access 对单条命令不再受默认
+allowlist 限制（链/denylist/git 风险门保留），`test-permission` 149/0。修复后
+四题才全部通过；这是对齐四家，不是领先。
 
 ## 最大未解决
 
