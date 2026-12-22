@@ -21750,3 +21750,10 @@
 - 对 dsh 成对胜场 11/18 → 无稳定耗时优势；单次 14.8s 不具代表性。
 - 新增 probes/neutral_latency_report.py（多 log 配对统计）。
 - score 仍 0.743；done rc=1。
+
+## R210/R211 — 编码与 symlink 通用任务仍 5/5（2026-12-22）
+
+- UTF-16 BOM + GBK 替换并保持编码：五方全 PASS。
+- symlink 路径编辑 + target 0640 + 链接不变：五方全 PASS。
+- 新 probes 只断言 code888 PASS 并打印 PARITY；不新增维度。
+- score 0.743 / done rc=1 不变。

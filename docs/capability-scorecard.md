@@ -110,6 +110,15 @@ R209 做三次完整重复（18 样本/家，全部 18/18 通过）并配对计�
 （中位差 −2.2s，但分布翻转）。grok 明显更慢，opencode/codex 略慢。结论仍是
 “正确性五方并列、效率无稳定优势”。
 
+R210/R211 另测两类真实文件语义任务（判 pytest + 测试未改）：
+- **遗留编码编辑**：UTF-16LE+BOM 与 GBK 文件替换 token、保持编码、UTF-8 对照
+  不动——五方 5/5；
+- **符号链接/权限保持**：经 symlink 路径编辑 target，链接仍是 symlink、target
+  仍 0640——五方 5/5。
+
+即一般 agent 工作的并列范围已扩到 6 题 ×3 轮 + 编码 + symlink/权限，仍无
+通用任务领先。
+
 R202 顺带修了中性任务暴露的真实 bug：`--profile full-access` 仍被默认 Exec
 白名单挡住，`python3 -m pytest` 被拒；现 full-access 对单条命令不再受默认
 allowlist 限制（链/denylist/git 风险门保留），`test-permission` 149/0。修复后

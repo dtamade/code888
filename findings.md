@@ -5450,3 +5450,32 @@ full3 被 dsh 反超。**没有稳定耗时优势**：dsh 的总体中位更低�
 `python3 probes/neutral_latency_report.py /dev/shm/r209-full*.log`
 
 结论：不加维度、不改判据、不宣称效率或整体超越。score 仍 0.743 / done rc=1。
+
+---
+
+## 2026-12-22 R210/R211 — 两个新的通用文件任务：仍然五方 5/5
+
+为找“不是窄特性门”的领先，另跑了两类真实编辑任务（同题同模型、各 agent
+独立 repo/HOME、判 pytest + 测试未改）：
+
+### R210 遗留编码编辑
+
+`data/u16.txt`（UTF-16LE+BOM，含中文）与 `data/gbk.txt`（GBK，含中文）里各
+一处 `NEEDLE_OLD`；要求替换后**保持各自编码**，UTF-8 对照文件逐字节不变。
+
+| code888 | opencode | codex | grok | dsh |
+|---|---|---|---|---|
+| P | P | P | P | P |
+
+### R211 符号链接/权限保持编辑
+
+`data/link.txt` 是指向 `data/real.txt` 的 symlink（target 0640）；要求通过
+链接路径替换 token，**链接仍是 symlink、target mode 仍是 0640**。
+
+| code888 | opencode | codex | grok | dsh |
+|---|---|---|---|---|
+| P | P | P | P | P |
+
+两条门只断言 code888 PASS 并打印四家（`PARITY`），不复用为“领先”证据。
+结论：一般 agent 工作的并列范围扩到 **6 题 ×3 轮 + 遗留编码 + symlink/权限**
+——这些真实编辑语义四家都处理正确。**仍无通用任务领先。**
