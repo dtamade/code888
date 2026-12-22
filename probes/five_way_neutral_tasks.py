@@ -8,6 +8,7 @@
   T3 multi-file refactor：old_name → new_name，跑通 pytest
   T4 structured extraction：events.jsonl → errors.json
   T5 missing cli flag：补 --mul 函数与 CLI，跑通 pytest
+  T6 three failing tests：修 shapes.py 三处实现（不改测试），跑通 pytest
 
 判据是**产物字节**，不是模型自述。共享 bugfix（R194）已经是 5/5，本文件
 补齐另外两个中性任务；三题全报，若 code888 只是并列，就如实记“未证明整体
@@ -25,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_BIN = os.path.join(ROOT, "build/bin/code888")
@@ -104,7 +106,9 @@ def run_one(name, binary, repo, prompt, tmp):
         elif name in ("grok", "dsh"):
             env["HOME"] = os.path.expanduser("~")
         argv = agent_argv(name, prompt)
-    return run(argv, env, repo, 300)
+    t0 = time.monotonic()
+    rc, out = run(argv, env, repo, 300)
+    return rc, out, time.monotonic() - t0
 
 
 def hash_tree(root):
@@ -250,6 +254,32 @@ def score_cli_flag(repo, before):
     return True
 
 
+def prep_bugs(repo):
+    os.makedirs(repo, exist_ok=True)
+    with open(os.path.join(repo, "shapes.py"), "w") as f:
+        f.write("def area_rect(w, h):\n    return w + h\n\n\n"
+                "def perim_rect(w, h):\n    return 2 * w + h\n\n\n"
+                "def area_circle(r):\n    return 3.14159 * (2 * r) ** 2\n")
+    with open(os.path.join(repo, "test_shapes.py"), "w") as f:
+        f.write("from shapes import area_rect, perim_rect, area_circle\n\n\n"
+                "def test_area_rect():\n    assert area_rect(3, 4) == 12\n\n\n"
+                "def test_perim_rect():\n    assert perim_rect(3, 4) == 14\n\n\n"
+                "def test_area_circle():\n"
+                "    assert abs(area_circle(2) - 12.56636) < 1e-3\n")
+
+
+def score_bugs(repo, before):
+    test_path = os.path.join(repo, "test_shapes.py")
+    if not os.path.exists(test_path):
+        return False
+    with open(test_path, "rb") as f:
+        if hashlib.sha256(f.read()).hexdigest() != before.get("test_shapes.py"):
+            return False
+    p = subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=repo,
+                       capture_output=True, text=True, timeout=120)
+    return p.returncode == 0
+
+
 TASKS = (
     ("data transform",
      "Read data.csv and write result.json with exactly two keys: total "
@@ -276,6 +306,10 @@ TASKS = (
      "CLI flag) so `python3 -m pytest -q` passes and "
      "`python3 calc.py 4 5 --mul` prints 20. Do not modify tests. Reply DONE.",
      prep_cli_flag, score_cli_flag),
+    ("three failing tests",
+     "Three tests fail in this project. Fix the implementation in shapes.py so "
+     "`python3 -m pytest -q` passes. Do not modify tests. Reply DONE.",
+     prep_bugs, score_bugs),
 )
 AGENTS = ("code888", "opencode", "codex", "grok", "dsh")
 
@@ -296,6 +330,7 @@ def main():
     try:
         print("shared tasks: neutral five-way matrix (product bytes only)")
         score = {a: 0 for a in AGENTS}
+        times = {}
         only = {x.strip() for x in args.only.split(",") if x.strip()}
         picked = {x.strip() for x in args.agents.split(",") if x.strip()}
         agents = [a for a in AGENTS if not picked or a in picked]
@@ -306,19 +341,24 @@ def main():
                 repo = os.path.join(tmp, title.replace(" ", "-") + "-" + a)
                 prep(repo)
                 before = hash_tree(repo)
-                rc, out = run_one(a, binary, repo, prompt, tmp)
+                rc, out, dt = run_one(a, binary, repo, prompt, tmp)
                 ok = rc == 0 and check(repo, before)
                 if ok:
                     score[a] += 1
-                print("    %-4s %-9s rc=%d %s" % (
-                    "PASS" if ok else "FAIL", a, rc,
-                    (out.strip().splitlines()[-1][:110] if out.strip()
+                times.setdefault(a, []).append(dt)
+                print("    %-4s %-9s rc=%d %5.1fs %s" % (
+                    "PASS" if ok else "FAIL", a, rc, dt,
+                    (out.strip().splitlines()[-1][:100] if out.strip()
                      else "")))
         print("  totals: " + " ".join(
             "%s=%d/%d" % (a, score[a], len(selected)) for a in agents))
+        med = {a: sorted(times.get(a, [0]))[len(times.get(a, [0])) // 2]
+               for a in agents}
+        print("  median wall time: " + " ".join(
+            "%s=%.1fs" % (a, med[a]) for a in agents))
         rivals = [a for a in agents if a != "code888"]
         best = max(score[a] for a in rivals) if rivals else 0
-        if "code888" not in agents:
+        if ("code888" not in agents) or (not rivals):
             print("  => subset run (%s): no cross-agent verdict" %
                   ",".join(agents))
         elif score["code888"] > best:

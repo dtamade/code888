@@ -5422,3 +5422,31 @@ PASS；`/bin/true` rc=2。维度状态不变（lead），分数不变 0.743。
 
 门 `check-session-import` PASS；`/bin/true` rc=2；`test-session` 269/0；
 `test-phase1` 255/0；`check-cli-docs` PASS。score 仍 **0.743**（同一维度）。
+
+---
+
+## 2026-12-22 R209 — 中性 6 题 × 3 轮：18/18 全并列；耗时无稳定领先
+
+### 正确性
+
+六个中性任务（data transform / search-and-edit / multi-file refactor /
+structured extraction / missing cli flag / three failing tests）跑三次完整
+重复：五方每家 **18/18** 全通过。一般 agent 工作仍是严格并列。
+
+### 配对耗时（18 样本/家）
+
+| 指标 | code888 | dsh | opencode | codex | grok |
+|---|---|---|---|---|---|
+| 通过 | 18/18 | 18/18 | 18/18 | 18/18 | 18/18 |
+| 中位耗时 | 19.8s | **17.6s** | 20.9s | 21.4s | 31.9s |
+| code888 逐对胜场 | — | **11/18** | 13/18 | 14/18 | 17/18 |
+| 中位配对差 | — | −2.2s | −3.2s | −4.8s | −17.9s |
+
+单次运行里 code888 曾以 14.8s 最低（full1），但 full2 被 opencode/codex 反超、
+full3 被 dsh 反超。**没有稳定耗时优势**：dsh 的总体中位更低，code888 对 dsh
+的成对胜场不过半。grok 稳定慢，opencode/codex 略慢。
+
+报告命令：
+`python3 probes/neutral_latency_report.py /dev/shm/r209-full*.log`
+
+结论：不加维度、不改判据、不宣称效率或整体超越。score 仍 0.743 / done rc=1。

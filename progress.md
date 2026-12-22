@@ -21742,3 +21742,11 @@
 - 导入夹具三份（codex/opencode/grok）：code888 3/3，四家 0/3。
 - 门 PASS；/bin/true rc=2；test-session 269/0；phase1 255/0；cli-docs PASS。
 - score 仍 0.743；done rc=1。
+
+## R209 — 中性 6 题 ×3 轮 18/18；耗时无稳定领先（2026-12-22）
+
+- 六题三次重复：五方每家 18/18 通过。
+- 中位耗时 code888 19.8s vs dsh 17.6s、opencode 20.9s、codex 21.4s、grok 31.9s。
+- 对 dsh 成对胜场 11/18 → 无稳定耗时优势；单次 14.8s 不具代表性。
+- 新增 probes/neutral_latency_report.py（多 log 配对统计）。
+- score 仍 0.743；done rc=1。
