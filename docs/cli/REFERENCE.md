@@ -23,7 +23,7 @@
 | `session replay <id> [--list] [--turn <assistantId>] [--verify]` | Deterministic replay: re-fold the recorded model stream offline and byte-compare the assistant message (--list shows recorded turns; --turn selects one; default = latest; --all verifies every turn; --against-session also compares events.jsonl; plain\|json) |
 | `session verify --session <id>` | Integrity check across event source, meta, index, flight recorder and run journal (plain\|json; exit 0/1/2) --repair-plan: dry-run safe repairs; --apply: write (backups first) |
 | `session migrate --session <id> [--write]` | Add session_format=1 to a legacy session meta (dry-run default; future formats refused) |
-| `session import --from codex\|opencode\|jsonl <file> [--session <id>] [--title <t>]` | Import another agent's transcript as a resumable code888 session (codex rollout, opencode export or JSONL); prints the imported session id for -r |
+| `session import --from codex\|opencode\|grok\|jsonl <file> [--session <id>] [--title <t>]` | Import another agent's transcript as a resumable code888 session (codex rollout, opencode/grok transcripts, JSONL); prints the imported session id for -r |
 | `session fork <id> [--title <t>] [--message <msg-id>]` | Branch a session (whole session, or from one message); prints the new session id for -r |
 | `session delete <id> --yes` | Delete one session (active sessions refused; audited) |
 | `session gc <--older-than 7d \| --max-size 1g> [--dry-run] [--yes]` | Delete inactive sessions by age/total size; at least one policy is required (a bare gc must never mean "delete everything"). Dry-run previews; active and unknown-age sessions are never deleted |

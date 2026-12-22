@@ -13,7 +13,10 @@ unit code888.session.import;
  *   2. `opencode` —— OpenCode `session export` 的 JSON：
  *      `messages[]` 里 user.text / assistant.content[].text（跳过 reasoning、
  *      tool、idle 等非对话项）。
- *   3. `jsonl` —— 通用一行一消息：`{"role":"user|assistant","content":"…"}`；
+ *   3. `grok` —— Grok CLI 会话目录里的 `chat_history.jsonl`：
+ *      `type=user|assistant`；content 可为字符串或 `[{type:text,text:…}]`；
+ *      跳过 system 与 grok 注入的 `<system-reminder>` / `<user_info>` 包装。
+ *   4. `jsonl` —— 通用一行一消息：`{"role":"user|assistant","content":"…"}`；
  *      content 也接受 `[{"type":"text","text":"…"}]` 数组。
  *
  * fail-closed：任一行不是合法 JSON、角色未知、或结果为空 → False + AErr。
@@ -33,7 +36,7 @@ type
   end;
   TImportTurns = array of TImportTurn;
 
-{ 支持的格式名（大小写不敏感）：codex / opencode / jsonl。 }
+{ 支持的格式名（大小写不敏感）：codex / opencode / grok / jsonl。 }
 function ImportFormatSupported(const AName: string): Boolean;
 
 { 解析整份文本；成功时 ATurns 至少含一条 user 与一条非空文本。 }
@@ -67,7 +70,8 @@ var
   N: string;
 begin
   N := LowerAscii(AName);
-  Result := (N = 'codex') or (N = 'opencode') or (N = 'jsonl');
+  Result := (N = 'codex') or (N = 'opencode') or (N = 'grok') or
+    (N = 'jsonl');
 end;
 
 function JsonFieldStr(const AObj: TJsonValue; const AKey: string): string;
@@ -313,6 +317,76 @@ begin
   Result := True;
 end;
 
+{ Grok CLI 的会话转录 `chat_history.jsonl`：type=user|assistant，content 为
+  字符串或 [{type:text,text}]。跳过 system 与 grok 自己注入的上下文包装。 }
+function GrokInjected(const AText: string): Boolean;
+var
+  T: string;
+begin
+  T := Trim(AText);
+  Result := (Pos('<system-reminder>', T) = 1) or (Pos('<user_info>', T) = 1);
+end;
+
+function ParseGrok(const AText: string; out ATurns: TImportTurns;
+  out AErr: string): Boolean;
+var
+  Lines: TStringArray;
+  I: Integer;
+  Doc: IJsonDocument;
+  Root, Content: TJsonValue;
+  MType, T: string;
+  R: TMessageRole;
+  Users: Integer;
+begin
+  ATurns := nil;
+  AErr := '';
+  if not SplitLines(AText, Lines) then
+  begin
+    AErr := 'empty transcript';
+    Exit(False);
+  end;
+  Users := 0;
+  for I := 0 to High(Lines) do
+  begin
+    Doc := JsonParse(Lines[I]);
+    if Doc.HasError then
+    begin
+      AErr := 'invalid JSON at line ' + IntToStr(I + 1);
+      Exit(False);
+    end;
+    Root := Doc.Root;
+    if not (Root.IsValid and Root.IsObject) then
+    begin
+      AErr := 'not a JSON object at line ' + IntToStr(I + 1);
+      Exit(False);
+    end;
+    MType := LowerAscii(JsonFieldStr(Root, 'type'));
+    if MType = 'user' then
+      R := mrUser
+    else if MType = 'assistant' then
+      R := mrAssistant
+    else
+      Continue;
+    Content := Root.ObjectGet('content');
+    T := ContentText(Content);
+    if (R = mrUser) and GrokInjected(T) then
+      Continue;
+    if PushTurn(ATurns, R, T) and (R = mrUser) then
+      Inc(Users);
+  end;
+  if Length(ATurns) = 0 then
+  begin
+    AErr := 'no user/assistant messages found (grok chat_history)';
+    Exit(False);
+  end;
+  if Users = 0 then
+  begin
+    AErr := 'no user message found (grok chat_history)';
+    Exit(False);
+  end;
+  Result := True;
+end;
+
 function ParseJsonl(const AText: string; out ATurns: TImportTurns;
   out AErr: string): Boolean;
 var
@@ -380,6 +454,8 @@ begin
     Exit(ParseCodex(AText, ATurns, AErr));
   if N = 'opencode' then
     Exit(ParseOpencode(AText, ATurns, AErr));
+  if N = 'grok' then
+    Exit(ParseGrok(AText, ATurns, AErr));
   if N = 'jsonl' then
     Exit(ParseJsonl(AText, ATurns, AErr));
   ATurns := nil;

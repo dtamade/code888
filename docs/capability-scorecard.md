@@ -37,7 +37,7 @@
 | provider 自动 fallback | 2 | lead | R177 |
 | 跨 agent 配置发现/导入 | 2 | lead | R185 |
 | 跨 agent MCP 配置导入 | 2 | lead | R187 |
-| 跨 agent 会话导入（codex rollout / opencode export → 可接续） | 2 | lead | R206/R207 |
+| 跨 agent 会话导入（codex / opencode / grok 原生格式 → 可接续） | 2 | lead | R206/R207/R208 |
 | 最后 turn 文件回滚 | 3 | lead | R189（grok 仅会话级） |
 | daemon 传输/鉴权 | 2 | partial | R160/R171/R173 |
 | 会话 store 可观测性 | 1 | partial | R163/R181 |
@@ -89,11 +89,13 @@
 | search-and-edit（3 处替换） | P | P | P | P | P |
 | multi-file refactor（rename+pytest） | P | P | P | P | P |
 | structured extraction（JSONL→数组） | P | P | P | P | P |
-| **共享总分** | **4/4** | **4/4** | **4/4** | **4/4** | **4/4** |
+| missing cli flag（补 `--mul` + tests） | P | P | P | P | P |
+| **共享总分** | **5/5** | **5/5** | **5/5** | **5/5** | **5/5** |
 
-加 R194 的共享 bugfix（5/5），四个中性共享任务全部并列。**code888 在一般
+加 R194 的共享 bugfix（5/5），五个中性共享任务全部并列。**code888 在一般
 agent 工作上没有严格胜出，整体超越未证明**。R195 的 5/5-vs-1/5 是“能力门”
-矩阵，不能替代这组中性任务。
+矩阵，不能替代这组中性任务。R208 新增第 5 题（`--mul` 端到端）复跑：
+opencode 首次 300s 超时，重跑通过；最终仍五方 5/5，超时按抖动记录，不算差距。
 
 R202 顺带修了中性任务暴露的真实 bug：`--profile full-access` 仍被默认 Exec
 白名单挡住，`python3 -m pytest` 被拒；现 full-access 对单条命令不再受默认

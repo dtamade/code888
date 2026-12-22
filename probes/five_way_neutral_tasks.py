@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""R199 中性共享任务：data transform + search-and-edit（五方同一题）。
+"""R199/R208 中性共享任务（五方同题、判产物）。
 
 不挑 code888 的强项：两个任务都是普通 agent 工作，任何一家都应能做。
 
   T1 data transform：读 data.csv，写 result.json（total / top），不改输入
   T2 search-and-edit：把 src/ 下 NEEDLE_OLD 全换成 NEEDLE_NEW，不改别的文件
+  T3 multi-file refactor：old_name → new_name，跑通 pytest
+  T4 structured extraction：events.jsonl → errors.json
+  T5 missing cli flag：补 --mul 函数与 CLI，跑通 pytest
 
 判据是**产物字节**，不是模型自述。共享 bugfix（R194）已经是 5/5，本文件
 补齐另外两个中性任务；三题全报，若 code888 只是并列，就如实记“未证明整体
@@ -218,6 +221,35 @@ def score_extract(repo, before):
     return got == ["disk full", "permission denied"]
 
 
+def prep_cli_flag(repo):
+    os.makedirs(repo, exist_ok=True)
+    with open(os.path.join(repo, "calc.py"), "w") as f:
+        f.write('"""Tiny calculator CLI."""\n\nimport argparse\n\n\ndef add(a, b):\n    return a + b\n\n\ndef main(argv=None):\n    p = argparse.ArgumentParser()\n    p.add_argument("a", type=int)\n    p.add_argument("b", type=int)\n    p.add_argument("--add", action="store_true")\n    p.add_argument("--mul", action="store_true")\n    args = p.parse_args(argv)\n    if args.add:\n        print(add(args.a, args.b))\n    elif args.mul:\n        print(mul(args.a, args.b))\n    else:\n        p.error("choose --add or --mul")\n\n\nif __name__ == "__main__":\n    main()\n')
+    with open(os.path.join(repo, "test_calc.py"), "w") as f:
+        f.write('from calc import add, mul, main\n\n\ndef test_add():\n    assert add(2, 3) == 5\n\n\ndef test_mul():\n    assert mul(2, 3) == 6\n\n\ndef test_cli_mul(capsys):\n    main(["2", "3", "--mul"])\n    assert capsys.readouterr().out.strip() == "6"\n\n\ndef test_cli_add(capsys):\n    main(["2", "3", "--add"])\n    assert capsys.readouterr().out.strip() == "5"\n')
+    with open(os.path.join(repo, "README.md"), "w") as f:
+        f.write("# calc\n\nFlags: --add, --mul.\n")
+
+
+def score_cli_flag(repo, before):
+    test_path = os.path.join(repo, "test_calc.py")
+    if not os.path.exists(test_path):
+        return False
+    with open(test_path, "rb") as f:
+        if hashlib.sha256(f.read()).hexdigest() != before.get("test_calc.py"):
+            return False
+    p = subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=repo,
+                       capture_output=True, text=True, timeout=120)
+    if p.returncode != 0:
+        return False
+    for args, want in ((["4", "5", "--mul"], "20"), (["4", "5", "--add"], "9")):
+        q = subprocess.run([sys.executable, "calc.py"] + args, cwd=repo,
+                           capture_output=True, text=True, timeout=30)
+        if q.returncode != 0 or q.stdout.strip() != want:
+            return False
+    return True
+
+
 TASKS = (
     ("data transform",
      "Read data.csv and write result.json with exactly two keys: total "
@@ -238,6 +270,12 @@ TASKS = (
      "msg of every level=ERROR event, in file order. Do not modify "
      "events.jsonl. Reply DONE.",
      prep_extract, score_extract),
+    ("missing cli flag",
+     "The project's tests and CLI expect a --mul flag, but calc.py only "
+     "implements --add. Implement multiplication end to end (function and "
+     "CLI flag) so `python3 -m pytest -q` passes and "
+     "`python3 calc.py 4 5 --mul` prints 20. Do not modify tests. Reply DONE.",
+     prep_cli_flag, score_cli_flag),
 )
 AGENTS = ("code888", "opencode", "codex", "grok", "dsh")
 
@@ -247,6 +285,7 @@ def main():
     ap.add_argument("--bin", default=DEFAULT_BIN)
     ap.add_argument("--assert", dest="do_assert", action="store_true")
     ap.add_argument("--only", default="", help="comma-separated task titles")
+    ap.add_argument("--agents", default="", help="comma-separated agent names")
     args = ap.parse_args()
     binary = os.path.abspath(args.bin)
     if not os.path.exists(binary):
@@ -258,10 +297,12 @@ def main():
         print("shared tasks: neutral five-way matrix (product bytes only)")
         score = {a: 0 for a in AGENTS}
         only = {x.strip() for x in args.only.split(",") if x.strip()}
+        picked = {x.strip() for x in args.agents.split(",") if x.strip()}
+        agents = [a for a in AGENTS if not picked or a in picked]
         selected = [t for t in TASKS if not only or t[0] in only]
         for title, prompt, prep, check in selected:
             print("  [%s]" % title)
-            for a in AGENTS:
+            for a in agents:
                 repo = os.path.join(tmp, title.replace(" ", "-") + "-" + a)
                 prep(repo)
                 before = hash_tree(repo)
@@ -274,16 +315,20 @@ def main():
                     (out.strip().splitlines()[-1][:110] if out.strip()
                      else "")))
         print("  totals: " + " ".join(
-            "%s=%d/%d" % (a, score[a], len(selected)) for a in AGENTS))
-        best = max(score[a] for a in AGENTS if a != "code888")
-        if score["code888"] > best:
+            "%s=%d/%d" % (a, score[a], len(selected)) for a in agents))
+        rivals = [a for a in agents if a != "code888"]
+        best = max(score[a] for a in rivals) if rivals else 0
+        if "code888" not in agents:
+            print("  => subset run (%s): no cross-agent verdict" %
+                  ",".join(agents))
+        elif score["code888"] > best:
             print("  => code888 wins shared neutral tasks")
         elif score["code888"] == best:
             print("  => code888 ties shared neutral tasks: overall"
                   " superiority unproven")
         else:
             print("  => code888 loses shared neutral tasks")
-        if args.do_assert and score["code888"] < len(selected):
+        if args.do_assert and "code888" in agents and score["code888"] < len(selected):
             print("FAILED: neutral-tasks (code888 did not finish both)")
             return 2
         print("PASS: neutral-tasks measured" if args.do_assert

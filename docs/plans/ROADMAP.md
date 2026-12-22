@@ -18,8 +18,9 @@
 | **节奏** | **0.1.0 已完成（RELEASED）**：`v0.1.0` annotated tag 指向 `40af81d7`，`FULL=1 make release-check` 在该 HEAD 上 RC=0/PASS。完成判据单源 = [`docs/plans/RELEASE-0.1.0.md`](./RELEASE-0.1.0.md)。**主线不再以「修门/打磨」为节奏**；tag 之后的提交默认归 0.2，按 §3 后继项立项或由新目标驱动。历史每刀流水线保持不变。 |
 | **模块主干** | M1–M13 DONE；M14 codelink 适配轨仍受外部 hub 窗口约束；**0.3.0 R03/R04 走自持远程（LAN/tailnet/SSH + TLS/配对 + PWA），hub 不再是唯一路径**。见 §1.3 / §4 与 [`docs/remediation.md`](../remediation.md) 顶部 0.3.0 Plan。 |
 | **编辑器整改弧** | **已合入 main**（R986 起短命分支每刀即合）：63 张整改卡 **61 DONE / 0 BLOCKED / 1 WIP / 1 TODO**；T5.1–T5.3、T6 LSP 全弧、T7.1–T7.4、T8.1–T8.7、T3.6/T3.7/T3.8 已收口。**唯一可读站位表 = [`docs/tui/STATUS.md`](../tui/STATUS.md)**；执行计划单源 = [`docs/tui/remediation.md`](../tui/remediation.md)；逐文件审计 = [`docs/tui/AUDIT-PROGRESS.md`](../tui/AUDIT-PROGRESS.md)。T3.2 已过 L0–L7；查找栏控制器 + 补全弹层绘制/几何下沉后 `session.editor` 冻结 **6521L/257M**（T7.1 基线 6878/257；L6 -222、L7 -135），剩余 completion 候选状态/paint/问题面板等状态簇，后续继续只许减；T7.4 语义 diff/三方冲突/多 agent 队列已收口。 |
-| **当前轮** | **R207 / 会话导入扩到 opencode 原生导出（2026-12-22）**：`--from opencode` 吃 `session export` JSON（messages[] 的 user.text / assistant.content[].text，跳过 reasoning/tool/idle）。五方跨 agent 覆盖：code888 **2/2**（codex+opencode），opencode **0/2**（只收自身 schema），codex/grok/dsh 0/2。test-session 268/0；门 PASS，`/bin/true` rc=2。维度维持 lead，score 仍 **0.743**，done rc=1。 |
-| **上轮** | **R206 / 跨 agent 会话导入**：codex rollout → 可接续；五方 1/0；修 tools→ws 分层回归，check-modules PASS；score 0.736→0.743。 |
+| **当前轮** | **R208 / 中性第 5 题 5/5 + 导入扩到 grok（2026-12-22）**：新增 `missing cli flag`（补 `--mul` + tests），五方全 PASS（opencode 首跑超时、重跑通过，记抖动）。`session import --from grok` 吃 `chat_history.jsonl`；三份原生夹具 code888 **3/3**、opencode/codex/grok/dsh **0/3**。test-session 269/0、phase1 255/0；门 PASS、`/bin/true` rc=2。score 仍 **0.743**，done rc=1。 |
+| **上轮** | **R207 / 会话导入扩到 opencode export**：code888 2/2，四家 0/2；test-session 268/0；score 0.743。 |
+| **更早** | **R206 / 跨 agent 会话导入**：codex rollout → 可接续；五方 1/0；修 tools→ws 分层回归，check-modules PASS；score 0.736→0.743。 |
 | **更早** | **R205 / 用户裁决：接受 0.736 NOT DONE**：不修订判据；结论固定为 23 项能力 lead、一般 agent 工作并列、整体超越未证明。 |
 | **更早** | **R204 / 严格 DONE 的结构判定**：codex daemon 合法 PASS、opencode 100 条事实并列 → 不改判据 done 恒 rc=1。 |
 | **更早** | **R203 / 原生 env provider 覆盖 2/3 vs dsh 1/3**：`--local-sources` partial→lead；score 0.721→0.736，partial 3→2。 |

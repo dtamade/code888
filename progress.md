@@ -21734,3 +21734,11 @@
 - 五方：code888 2/2；opencode 0/2（只收自身 schema）；codex/grok/dsh 0/2。
 - test-session 268/0；check-session-import PASS；/bin/true rc=2。
 - 分数不变 0.743（同一维度），strict done 仍 rc=1。
+
+## R208 — 中性第 5 题 5/5；导入扩到 grok（2026-12-22）
+
+- 新中性题 `missing cli flag`：五方全 PASS；opencode 首跑超时、重跑通过（抖动）。
+- `session import --from grok`：chat_history.jsonl（跳过 system/user_info）。
+- 导入夹具三份（codex/opencode/grok）：code888 3/3，四家 0/3。
+- 门 PASS；/bin/true rc=2；test-session 269/0；phase1 255/0；cli-docs PASS。
+- score 仍 0.743；done rc=1。

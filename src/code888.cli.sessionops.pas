@@ -54,7 +54,7 @@ function CliSessionVerify(const ARest: array of string;
   const Fmt: string): Integer;
 { LR-44：会话格式迁移（缺 session_format 的旧档补 1；未来版本拒绝；
   默认 dry-run，--write 才落盘）。 }
-{ R206：`session import --from codex|opencode|jsonl <file> [--session <id>] [--title <t>]`
+{ R206：`session import --from codex|opencode|grok|jsonl <file> [--session <id>] [--title <t>]`
   把别的 agent 的原生 transcript 落成普通会话；导入后 `-r <id>` 直接接续。
   退出码：0 成功；1 用法/文件缺失/解析失败；2 落盘失败。 }
 function CliSessionImport(const ARest: array of string;
@@ -2148,13 +2148,13 @@ begin
   end;
   if From = '' then
   begin
-    WriteLn(StdErr, 'error: session import requires --from codex|opencode|jsonl');
+    WriteLn(StdErr, 'error: session import requires --from codex|opencode|grok|jsonl');
     Exit(1);
   end;
   if not ImportFormatSupported(From) then
   begin
     WriteLn(StdErr, 'error: session import unsupported format: ', From,
-      ' (known: codex, opencode, jsonl)');
+      ' (known: codex, opencode, grok, jsonl)');
     Exit(1);
   end;
   if Path = '' then

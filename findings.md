@@ -5391,3 +5391,34 @@ R206 只吃 Codex rollout；本轮把 OpenCode `session export` 也纳入同一�
 
 `test-session` 268/0（新增 opencode parser 用例）；门 `check-session-import`
 PASS；`/bin/true` rc=2。维度状态不变（lead），分数不变 0.743。
+
+---
+
+## 2026-12-22 R208 — 中性第 5 题五方 5/5；会话导入扩到 grok（3/3）
+
+### 中性共享任务（新增第 5 题）
+
+| 任务 | code888 | opencode | codex | grok | dsh |
+|---|---|---|---|---|---|
+| data transform | P | P | P | P | P |
+| search-and-edit | P | P | P | P | P |
+| multi-file refactor | P | P | P | P | P |
+| structured extraction | P | P | P | P | P |
+| missing cli flag（补 `--mul` 端到端） | P | P | P | P | P |
+| **total** | **5/5** | **5/5** | **5/5** | **5/5** | **5/5** |
+
+第 5 题首跑 opencode 300s 超时、重跑通过 → 按抖动记录，不是能力差距。
+**一般 agent 工作仍是五方并列，整体超越未证明。**
+
+### 会话导入扩到 grok 原生 `chat_history.jsonl`
+
+- `type=user|assistant`，content 字符串或 `[{type:text}]`；跳过 system 与
+  grok 注入的 `<system-reminder>` / `<user_info>` 包装。
+- 五方夹具三份原生格式（codex rollout / opencode export / grok chat_history），
+  各含随机 key；`-r` 后三份都要逐字召回。
+- code888 **3/3**；opencode 0/3（只收自身 schema）、codex/grok/dsh 0/3。
+- dsh 的会话是 zstd 压缩 `session.v4.jsonl.zstd` 且无导入命令，不把“手工
+  先解压”算成它的能力。
+
+门 `check-session-import` PASS；`/bin/true` rc=2；`test-session` 269/0；
+`test-phase1` 255/0；`check-cli-docs` PASS。score 仍 **0.743**（同一维度）。

@@ -11304,6 +11304,28 @@ begin
   CheckEqual('OK', Turns[1].Text, 'opencode text part only');
 end;
 
+{ R206/R208：grok chat_history 跳过 system 与注入包装，content 字符串/数组都收。 }
+procedure TestR208ImportGrokTurns;
+const
+  TXT =
+    '{"type":"system","content":"you are grok"}' + #10 +
+    '{"type":"user","content":[{"type":"text","text":"<user_info>ctx</user_info>"}]}' + #10 +
+    '{"type":"user","content":[{"type":"text","text":"<user_query>handoff GK-1</user_query>"}]}' + #10 +
+    '{"type":"assistant","content":"OK"}' + #10 +
+    '{"type":"assistant","content":[{"type":"text","text":"more"}],"tool_calls":[]}';
+var
+  Turns: TImportTurns;
+  Err: string;
+begin
+  CheckTrue(ParseImportText('grok', TXT, Turns, Err), 'grok parse: ' + Err);
+  CheckEqual(3, Length(Turns), 'grok skips system + injected user_info');
+  CheckTrue(Turns[0].Role = mrUser, 'grok user');
+  CheckEqual('<user_query>handoff GK-1</user_query>', Turns[0].Text, 'query kept');
+  CheckTrue(Turns[1].Role = mrAssistant, 'grok assistant string');
+  CheckEqual('OK', Turns[1].Text, 'string content');
+  CheckEqual('more', Turns[2].Text, 'array content');
+end;
+
 procedure TestR206ImportRejects;
 var
   Turns: TImportTurns;
@@ -11328,6 +11350,7 @@ begin
   T.Test('R206 import codex rollout', @TestR206ImportCodexTurns);
   T.Test('R206 import jsonl', @TestR206ImportJsonlTurns);
   T.Test('R206 import opencode export', @TestR206ImportOpencodeTurns);
+  T.Test('R208 import grok transcript', @TestR208ImportGrokTurns);
   T.Test('R206 import rejects', @TestR206ImportRejects);
   T.Test('R906 flightrec roundtrip', @TestFlightRecRoundtrip);
   T.Test('R906 flightrec crc rejects tamper', @TestFlightRecCrcRejectsTamper);

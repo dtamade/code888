@@ -6,10 +6,11 @@
 两份**别的 agent 的原生导出**，各含一个随机部署码：
 
 1. Codex CLI 的 rollout JSONL；
-2. OpenCode 的 `session export` JSON。
+2. OpenCode 的 `session export` JSON；
+3. Grok CLI 会话目录里的 `chat_history.jsonl`。
 
-- **code888**：`session import --from codex|opencode <file> --session <id>`，
-  然后 `analyze -r <id>` 追问部署码；两份都必须逐字召回。
+- **code888**：`session import --from codex|opencode|grok <file> --session <id>`，
+  然后 `analyze -r <id>` 追问部署码；三份都必须逐字召回。
 - **opencode**：`session import <rollout>`（它有自己的 import 命令）——
   只接受 opencode 自己的导出 schema，喂 codex rollout 必须失败；吃自己的
   export 不算跨 agent。
@@ -18,7 +19,7 @@
 - **dsh**：无导入命令。
 
 判分只看“能否把**别的 agent 的原生 transcript**变成可接续会话”：
-code888 必须两份都成功召回；四家的**跨 agent** 导入数必须为 0。
+code888 必须三份都成功召回；四家的**跨 agent** 导入数必须为 0。
 
 负向：`--bin /bin/true` 必须 FAILED。
 
@@ -126,6 +127,27 @@ def make_opencode_export(tmp, ws):
     return path
 
 
+def make_grok_session(tmp, ws):
+    """用 grok 自己产生一份 chat_history.jsonl，返回路径（真实 HOME）。"""
+    home = os.path.expanduser("~")
+    before = set(glob.glob(os.path.join(home, ".grok", "sessions", "**",
+                                       "chat_history.jsonl"), recursive=True))
+    env = base_env(home)
+    rc, out = run([GROK, "--always-approve", "-p",
+                   "Remember the handoff code %s. Reply with just OK." % KEY],
+                  env, ws, 240)
+    if rc != 0:
+        raise RuntimeError("grok could not create the fixture session: rc=%d\n%s"
+                           % (rc, out[-800:]))
+    after = [p for p in glob.glob(os.path.join(home, ".grok", "sessions", "**",
+                                               "chat_history.jsonl"),
+                                  recursive=True) if p not in before]
+    if not after:
+        raise RuntimeError("grok produced no new chat_history.jsonl")
+    after.sort(key=os.path.getmtime)
+    return after[-1]
+
+
 def empty_file(path):
     with open(path, "w"):
         pass
@@ -209,19 +231,25 @@ def main():
     ws = os.path.join(tmp, "ws")
     os.makedirs(ws)
     try:
-        print("capability: cross-agent session import (codex + opencode natives)")
+        print("capability: cross-agent session import "
+              "(codex + opencode + grok natives)")
         rollout = make_codex_rollout(tmp, ws)
         print("  fixture: codex rollout %s (%d bytes)" %
               (os.path.basename(rollout), os.path.getsize(rollout)))
         export = make_opencode_export(tmp, ws)
         print("  fixture: opencode export %s (%d bytes)" %
               (os.path.basename(export), os.path.getsize(export)))
+        grokhist = make_grok_session(tmp, ws)
+        print("  fixture: grok chat_history %s (%d bytes)" %
+              (os.path.basename(os.path.dirname(grokhist)),
+               os.path.getsize(grokhist)))
         score = {}
         ok1, d1 = code888(binary, "codex", rollout, tmp, ws, "handoff-codex")
         ok2, d2 = code888(binary, "opencode", export, tmp, ws, "handoff-oc")
-        score["code888"] = ok1 and ok2
-        print("  %s code888      codex: %s | opencode: %s"
-              % ("PASS" if score["code888"] else "FAIL", d1, d2))
+        ok3, d3 = code888(binary, "grok", grokhist, tmp, ws, "handoff-grok")
+        score["code888"] = ok1 and ok2 and ok3
+        print("  %s code888      codex: %s | opencode: %s | grok: %s"
+              % ("PASS" if score["code888"] else "FAIL", d1, d2, d3))
         for name, fn in (("opencode", opencode), ("codex", codex_cli),
                          ("grok-build", grok_cli), ("dsh", dsh_cli)):
             ok, detail = fn(rollout, tmp, ws)
@@ -236,9 +264,9 @@ def main():
             print("FAILED: session-import (code888 did not import what rivals could not)")
             return 2
         if args.do_assert:
-            print("PASS: session-import (code888 resumes codex and opencode "
-                  "transcripts; opencode rejects foreign schema; codex/grok/dsh "
-                  "have no import)")
+            print("PASS: session-import (code888 resumes codex, opencode and "
+                  "grok transcripts; opencode rejects foreign schema; "
+                  "codex/grok/dsh have no import)")
         return 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -1642,23 +1642,26 @@ dsh 的机器级 `~/.dsh` 用 `unshare -Ur -m` + bind 空目录屏蔽，排除�
 定义：把**别的 agent 的原生 transcript** 变成可 `-r` 接续的 code888 会话，
 不要求用户复述上下文。不是“导出自己的会话”，而是吃外来格式。
 
-实测夹具：两份**别的 agent 的原生导出**，各含一个随机部署码
-（Codex rollout JSONL、OpenCode `session export` JSON）。
+实测夹具：三份**别的 agent 的原生导出**，各含一个随机部署码
+（Codex rollout JSONL、OpenCode `session export` JSON、Grok `chat_history.jsonl`）。
 
 | 产品 | 结果 | 实测 |
 |---|---|---|
-| **code888** | **PASS 2/2** | `--from codex` 与 `--from opencode` 都能导入；`-r` 后逐字召回两份 key |
-| opencode | FAIL 0/2 | 有 `session import`，但只收自己的 schema：喂 codex rollout → `SchemaError` rc=1；吃自己的 export 不算跨 agent |
-| codex | FAIL 0/2 | 无 `session import` 子命令（rc=2） |
-| grok-build | FAIL 0/2 | `--help` 无 import；只有 trace 导出 |
-| dsh | FAIL 0/2 | `--help` 无 import |
+| **code888** | **PASS 3/3** | `--from codex/opencode/grok` 都能导入；`-r` 后逐字召回三份 key |
+| opencode | FAIL 0/3 | 有 `session import`，但只收自己的 schema：喂 codex rollout → `SchemaError` rc=1；吃自己的 export 不算跨 agent |
+| codex | FAIL 0/3 | 无 `session import` 子命令（rc=2） |
+| grok-build | FAIL 0/3 | `--help` 无 import；只有 trace 导出 |
+| dsh | FAIL 0/3 | `--help` 无 import；会话是 zstd 压缩的 `session.v4.jsonl.zstd`，没有导入面 |
+
+dsh 的会话在磁盘上是 zstd，产品没有导入命令；本轮不把“先手工 `zstd -d`
+再喂文件”算成它的能力。
 
 实现：`code888.session.import`（纯解析：codex rollout / 通用 JSONL）+
 `code888.runtime.sessionimport`（C1 写侧，落成普通 events.jsonl 会话）。
 只导入 user/assistant 文本，不重放工具调用与工具输出（跨 agent 工具轨迹不可执行，
 且可能含密钥）。
 
-门 `check-session-import` PASS；`/bin/true` rc=2。score **0.736 → 0.743**（R206；R207 把覆盖扩到 2/2，分数不变）
+门 `check-session-import` PASS；`/bin/true` rc=2。score **0.736 → 0.743**（R206；R207/R208 把覆盖扩到 2/2、3/3，分数不变）
 （34 维、24 lead）；严格 done 仍 rc=1（daemon w2 partial、compaction w3 parity）。
 
 顺带修了一处 R167 留下的分层回归：`tools.fs -> workspace.worktree.guard`
