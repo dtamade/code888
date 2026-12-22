@@ -21791,3 +21791,10 @@
   输出 `<run_shell>` 文本且不执行；daemon RPC analyze 同样缺工具 schema。
 - 网关随后 403；未验证改动全部回退，工作树干净。
 - 下一步先修 daemon RPC 工具面，再做 cancel 五方门；score 0.750 / done rc=1。
+
+## R218 — turn/cancel 修好并验证（2026-12-22）
+
+- 根因：daemon 需 `--provider`；新 session 首轮回退本地（本地无 tools）。
+- 服务端 stateless broadcast cancel；客户端去预载；tool_use 半截帧不落盘。
+- 门 turn_cancel_capability：cancel + 同会话写 CANCEL-OK PASS；/bin/true rc=2。
+- codex 用 SIGINT+resume 也过 → 并列，不是新 lead；score 0.750 不变。

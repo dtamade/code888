@@ -1247,8 +1247,7 @@ begin
     if (AMethod = 'code888/breakpoint/set') or
        (AMethod = 'code888/breakpoint/clear') or
        (AMethod = 'code888/breakpoint/list') or
-       (AMethod = 'code888/jobs/list') or
-       (AMethod = 'code888/turn/cancel') then
+       (AMethod = 'code888/jobs/list') then
     begin
       Res := TcpSessionPrimeAndCall(AAddr, APort, Tok, AMethod, AParamsJson);
       if not Res.Reached then
@@ -1303,8 +1302,7 @@ begin
   if (not AHasTcp) and ((AMethod = 'code888/breakpoint/set') or
      (AMethod = 'code888/breakpoint/clear') or
      (AMethod = 'code888/breakpoint/list') or
-     (AMethod = 'code888/jobs/list') or
-     (AMethod = 'code888/turn/cancel')) then
+     (AMethod = 'code888/jobs/list')) then
   begin
     Res := UdsSessionPrimeAndCall(Sock, Tok, AMethod, AParamsJson);
     if not Res.Reached then

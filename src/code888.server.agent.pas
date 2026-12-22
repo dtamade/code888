@@ -6123,6 +6123,21 @@ begin
       ServerSessionIdRequiredText, AResponse, AHasResponse);
     Exit;
   end;
+  { R216/R217：turn/cancel 走无状态路径。运行中的 turn 持有会话写锁，先
+    CreateOrGet/load 会恰好在最需要取消时返回 "session is busy"。
+    取消只依赖跨连接共享的 gate 表：按 sessionId 广播即可。 }
+  if AMsg.Method = 'code888/turn/cancel' then
+  begin
+    if FGates <> nil then
+    begin
+      FGates.RequestQueuedCancel(SessId, CancelOwner);
+      FGates.MarkCancelled(SessId, CancelOwner);
+      FGates.BroadcastCancel(SessId);
+    end;
+    EmitEvent(SessId, 'turn-cancelled', '{"by":"' + CancelOwner + '"}');
+    RespondResult(AMsg, 'null', AResponse, AHasResponse);
+    Exit;
+  end;
   Ent := Find(SessId);
   if Ent < 0 then
   begin

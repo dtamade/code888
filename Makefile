@@ -1396,6 +1396,10 @@ check-session-import: code888
 check-crash-autoresume: code888
 	python3 probes/five_way_crash_resume.py --bin $(BIN_DIR)/code888 --assert
 
+# R218 取消运行中的 turn 并继续同一会话（code888 门；~1 分钟）。
+check-turn-cancel: code888
+	python3 probes/turn_cancel_capability.py --bin $(BIN_DIR)/code888 --assert
+
 # R214 工具挂起 300s 的超时恢复（五方；~10 分钟，慢门）。
 check-hang-recovery: code888
 	python3 probes/five_way_hang_recovery.py --bin $(BIN_DIR)/code888 --assert

@@ -129,6 +129,10 @@ R214 测试“工具挂起后自动超时继续”（`sleep 300`，210s 墙钟�
 code888/codex/dsh 恢复并写 `HANG-OK`；opencode/grok 也写了文件但进程不退出
 （rc=124）→ **2/4 对手 PASS，不是领先**。
 
+R218 把 `turn cancel` 修好（运行中不再 `session is busy`；取消不落带
+tool_use 的半截帧）：daemon 慢测试中取消后，同会话可继续写 `CANCEL-OK`。
+但 **codex 用 SIGINT + resume 也能完成同一件事** → 仍是并列，不新增维度。
+
 R202 顺带修了中性任务暴露的真实 bug：`--profile full-access` 仍被默认 Exec
 白名单挡住，`python3 -m pytest` 被拒；现 full-access 对单条命令不再受默认
 allowlist 限制（链/denylist/git 风险门保留），`test-permission` 149/0。修复后

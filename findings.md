@@ -5621,3 +5621,44 @@ dimensions=35 lead=25 parity=8 partial=2
 否则五方 cancel 门没有意义。
 
 本轮不新增维度、不宣称领先。0.750 / NOT DONE 仍是最终诚实状态。
+
+---
+
+## 2026-12-22 R218 — turn/cancel 修好并验证：code888 过，codex 用 SIGINT 也过 → 并列
+
+### 先定位 R217 的“daemon 无工具”
+
+不是工具面缺失，而是测试路径不完整：
+
+- `server daemon` 必须带 `--provider openai_compat`，否则 runtime 落 fake；
+- `analyze` 对新 session 的**首轮**会回退本地（RPC 未创建会话），本地无
+  `--tools` 时模型拿不到工具，于是输出 `<run_shell>` 文本；
+- 让 session 先存在（先跑一轮 seed），第二轮走 daemon，工具正常送达
+  （stub 日志 `has_tools=true`，工具名含 Exec/WriteFile）。
+  daemon 首轮回退本地是另一个待修 bug，本轮不扩大。
+
+### cancel 的实现与验证
+
+- 服务端 `turn/cancel` 无状态：不再 `CreateOrGet`/load（否则 `session is
+  busy`），直接经共享 gate 表 `BroadcastCancel(sessionId)`；
+- 客户端对 cancel 去掉 auth→load 预载；
+- 取消保留**纯文本** partial（R-B82 不变），带 tool_use 的半截帧不落盘
+  （避免悬空工具调用污染下一轮）。
+
+门 `turn_cancel_capability.py`：
+
+```text
+seed 会话 → pytest 内写 tests_started 后 sleep 60
+→ turn cancel（rc=0）
+→ analyze 退出（30s 内）
+→ 同会话 WriteFile done.txt=CANCEL-OK
+PASS code888
+/bin/true --assert rc=2
+```
+
+**codex 对照**：SIGINT 进程组 + `codex exec resume --last` 写 write 指令，
+同样得到 `CANCEL-OK`。因此 cancel 是**与 codex 并列**的通用可靠性能力，
+不是四家全败的新 lead；不新增维度。
+
+回归：`test-runtime` 全绿（R-B82 cancel keeps partial output 仍过）、
+`test-phase1` 255/0。score 仍 **0.750 / done rc=1**。

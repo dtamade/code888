@@ -1998,7 +1998,11 @@ end;
 
 procedure TTurnMachine.RecordCancelledPartial;
 begin
+  { R-B82：取消保留**已完成的文本** partial；但带 tool_use 的半截帧不落盘——
+    工具调用没有对应结果，写进历史会让下一轮请求出现悬空调用。 }
   if (not FAsst.Cancelled) or (Length(FAsst.Parts) = 0) then
+    Exit;
+  if Length(CollectToolUses(FAsst)) > 0 then
     Exit;
   FRunner.FCtx.Session.RecordMessage(FAsst, 'runtime');
 end;
