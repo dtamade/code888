@@ -21651,3 +21651,9 @@
 - 同一 repo/模型/题；五家都修好失败测试，code888 30.0s（dsh 17.6s 最快）。
 - 共享 agent 工作是 parity，不支持整体超越。
 - 门 `check-five-way-bugfix` PASS；R193 已回滚，严格 score 0.684 NOT DONE。
+
+## R195 — 端到端五方任务矩阵：5/5 vs 1/5（2026-12-22）
+
+- 共享 bugfix + 慢仓有界检索 + 离线零配置 + last-turn undo + MCP 导入。
+- code888 5/5；opencode/codex/grok/dsh 各 1/5（仅共享 bugfix）。
+- 门 `check-five-way-suite` PASS；严格 scorecard 仍 0.684 NOT DONE（未改口径）。

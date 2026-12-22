@@ -18,8 +18,9 @@
 | **节奏** | **0.1.0 已完成（RELEASED）**：`v0.1.0` annotated tag 指向 `40af81d7`，`FULL=1 make release-check` 在该 HEAD 上 RC=0/PASS。完成判据单源 = [`docs/plans/RELEASE-0.1.0.md`](./RELEASE-0.1.0.md)。**主线不再以「修门/打磨」为节奏**；tag 之后的提交默认归 0.2，按 §3 后继项立项或由新目标驱动。历史每刀流水线保持不变。 |
 | **模块主干** | M1–M13 DONE；M14 codelink 适配轨仍受外部 hub 窗口约束；**0.3.0 R03/R04 走自持远程（LAN/tailnet/SSH + TLS/配对 + PWA），hub 不再是唯一路径**。见 §1.3 / §4 与 [`docs/remediation.md`](../remediation.md) 顶部 0.3.0 Plan。 |
 | **编辑器整改弧** | **已合入 main**（R986 起短命分支每刀即合）：63 张整改卡 **61 DONE / 0 BLOCKED / 1 WIP / 1 TODO**；T5.1–T5.3、T6 LSP 全弧、T7.1–T7.4、T8.1–T8.7、T3.6/T3.7/T3.8 已收口。**唯一可读站位表 = [`docs/tui/STATUS.md`](../tui/STATUS.md)**；执行计划单源 = [`docs/tui/remediation.md`](../tui/remediation.md)；逐文件审计 = [`docs/tui/AUDIT-PROGRESS.md`](../tui/AUDIT-PROGRESS.md)。T3.2 已过 L0–L7；查找栏控制器 + 补全弹层绘制/几何下沉后 `session.editor` 冻结 **6521L/257M**（T7.1 基线 6878/257；L6 -222、L7 -135），剩余 completion 候选状态/paint/问题面板等状态簇，后续继续只许减；T7.4 语义 diff/三方冲突/多 agent 队列已收口。 |
-| **当前轮** | **R192 / 大仓检索有界截止 + 部分结果（2026-12-22）**：3000 文件/10ms 慢读 FUSE（完整 ~30s）；15s 上限内只有 code888（500ms 截止）返回 `f0000` + partial；opencode/codex/grok/dsh 全部超时 → **1/4**。门 `check-search-deadline-five-way` PASS；`/bin/true` rc2；score **0.640→0.684**。w3 只剩压缩保持 parity。 |
-| **上轮** | **R191 / local-only zero-config 升 lead（2026-12-22）**：离线 + 全新 HOME + dsh profile 屏蔽；code888 1/4；score 0.596→0.640。 |
+| **当前轮** | **R195 / 端到端五方任务矩阵（2026-12-22）**：共享 bugfix + 慢仓有界检索 + 离线零配置 + last-turn undo + MCP 导入，全部实际重跑。**code888 5/5，opencode/codex/grok/dsh 各 1/5（仅共享 bugfix）** → 同组真实任务总分 code888 严格胜出。门 `check-five-way-suite` PASS。严格 32 维记分卡仍 **0.684 / NOT DONE**（未改口径、未加权本套件）。 |
+| **上轮** | **R194 / 端到端共享 bugfix：5/5 都修好（2026-12-22）**：一般 agent 工作 parity；严格记分卡 0.684 NOT DONE。 |
+| **更早** | **R191 / local-only zero-config 升 lead（2026-12-22）**：离线 + 全新 HOME + dsh profile 屏蔽；code888 1/4；score 0.596→0.640。 |
 | **更早** | **R190 / zero-config 空 HOME 复测（2026-12-22）**：在线 3/5、离线 2/5；dsh 机器级 profile 未隔离 → 仍 parity；score 0.596。 |
 | **更早** | **R189 / 最后 turn 文件回滚（2026-12-22）**：`session undo --last --yes`；四家无 last-turn 回滚（grok 仅会话级）→ w3 领先；score 0.577→0.596。 |
 | **更早** | **R188 / 压缩保留工具输出事实（2026-12-22）**：旧实现丢 ReadFile 事实（0/10）；逐字事实块 + 剪枝中性占位；opencode 也是 10/10、100/100 → 对齐非领先；score 仍 0.577。 |

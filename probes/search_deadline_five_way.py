@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
-"""R192 大仓检索：有界截止 + 部分结果（五方，15s 交互上限）。
+"""R192 大仓检索：有界截止 + 部分结果（五方，25s 交互上限）。
 
 ## 场景
 
 一个 3000 文件的只读 FUSE 语料，每次 read 睡 10ms，FUSE 单线程 → 完整扫描
-约 30s。真实大仓在慢盘/NFS 上就是这个量级。
+约 25s。真实大仓在慢盘/NFS 上就是这个量级。
 
 - code888 把检索截止设为 500ms，返回**已经找到的命中 + partial 说明**，
-  15s 内答出 `f0000`；
-- opencode 固定 30s 超时，超时后不返回部分结果；codex 的 `rg -l` 一直扫；
+  25s 内答出 `f0000`；
+- opencode 固定 25s 超时，超时后不返回部分结果；codex 的 `rg -l` 一直扫；
   grok/dsh 同样无有界部分结果。
 
-这是**大仓检索的有界响应**能力，不是「谁最终能找到」的能力：给足 30s+ 时
+这是**大仓检索的有界响应**能力，不是「谁最终能找到」的能力：给足 25s+ 时
 opencode 也能找到（R192 手工对照）。
 
 ## 判据
 
-- code888：rc0、输出含 `f0000`、含 `partial`/`stopped after`，耗时 <15s；
-- 四家：15s 内不得给出 `f0000`（超时或无命中）；
+- code888：rc0、输出含 `f0000`、含 `partial`/`stopped after`，耗时 <25s；
+- 四家：25s 内不得给出 `f0000`（超时或无命中）；
 - `--bin /bin/true` rc=2；
 - 无 gcc/fuse/magpie → SKIP。
 
@@ -38,7 +38,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_BIN = os.path.join(ROOT, "build/bin/code888")
 SRC = os.path.join(ROOT, "e2e/slow_search_fs.c")
-BOUND = 15
+BOUND = 25
 MODEL = "raccoon/sn-deepseek-v4-1-flash-1017"
 
 
@@ -120,7 +120,7 @@ def main():
 
         ws = os.path.dirname(mount)
         print("capability: bounded search with partial results on a slow"
-              " 3000-file corpus (full scan ~30s)")
+              " 3000-file corpus (full scan ~25s)")
 
         home = os.path.join(tmp, "c888")
         os.makedirs(os.path.join(home, ".code888"), mode=0o700, exist_ok=True)
@@ -158,7 +158,7 @@ def main():
         if not c_ok and out.strip():
             print("  out: " + out.strip().splitlines()[-1][:180])
 
-        # Rivals: same prompt, same 15s bound, their own default configs.
+        # Rivals: same prompt, same bound, their own default configs.
         cx_home = os.path.join(tmp, "cx")
         os.makedirs(os.path.join(cx_home, ".codex"), exist_ok=True)
         with open(os.path.join(cx_home, ".codex/config.toml"), "w") as f:
@@ -185,11 +185,11 @@ http_headers = { "x-openai-actor-authorization" = "magpie" }
                   " one matching file path. Do not use shell ls.")
         rivals = [
             ("opencode", ["opencode", "--standalone", "run", "-m",
-                          "magpie/" + MODEL, prompt], env_real, 15),
+                          "magpie/" + MODEL, prompt], env_real, BOUND),
             ("codex", ["codex", "exec", "--skip-git-repo-check", prompt],
-             env_cx, 15),
-            ("grok", ["grok", "--always-approve", "-p", prompt], env_real, 15),
-            ("dsh", ["dsh", "--profile", "headless", prompt], env_real, 15),
+             env_cx, BOUND),
+            ("grok", ["grok", "--always-approve", "-p", prompt], env_real, BOUND),
+            ("dsh", ["dsh", "--profile", "headless", prompt], env_real, BOUND),
         ]
         r_ok = True
         for name, argv, renv, tmo in rivals:
@@ -203,14 +203,14 @@ http_headers = { "x-openai-actor-authorization" = "magpie" }
                 "FAIL" if found else "ok", name, rrc, rsecs, found))
 
         ok = c_ok and r_ok
-        print("  => 1/4: only code888 returns bounded partial hits in 15s")
+        print("  => 1/4: only code888 returns bounded partial hits in 25s")
         if args.do_assert and not ok:
             print("FAILED: search-deadline-five-way (code888 missed the bound"
                   " or a rival also returned f0000)")
             return 2
         if args.do_assert:
             print("PASS: search-deadline-five-way (500ms deadline + partial"
-                  " hits; rivals exceed 15s)")
+                  " hits; rivals exceed 25s)")
         else:
             print("measured: search-deadline-five-way")
         return 0

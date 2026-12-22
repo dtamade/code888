@@ -1449,6 +1449,10 @@ check-search-deadline-five-way: code888
 check-five-way-bugfix: code888
 	python3 probes/five_way_bugfix.py --bin $(BIN_DIR)/code888 --assert
 
+# 端到端五方任务矩阵（真实模型 + FUSE；~10 分钟）：共享 bugfix + 4 个能力任务。
+check-five-way-suite: code888
+	python3 probes/five_way_suite.py --bin $(BIN_DIR)/code888 --assert
+
 check-special-files: code888
 	python3 probes/special_files.py --bin $(BIN_DIR)/code888
 
