@@ -21805,3 +21805,10 @@
 - 首轮 stub has_tools=True 且 Exec 执行；-r 未知仍不创建。
 - L2-A 首轮测试改为 daemon 落盘语义；test-server 全绿、phase1 255/0。
 - 门 daemon_first_turn_tools PASS；/bin/true rc=2；score 0.750 不变。
+
+## R220 — 压缩摘要失败不丢历史：code888 过，2/4 对手失败（2026-12-22）
+
+- 代理只失败摘要请求：code888 继续并召回 key；opencode/codex 的 turn 失败。
+- grok/dsh 未测（端点/压缩旋钮、dsh shim 环境问题）。
+- 门 check-compaction-failure-safety PASS；/bin/true rc=2。
+- 2/4 不构成严格 lead；score 0.750 / done rc=1。

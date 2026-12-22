@@ -5700,3 +5700,30 @@ test-phase1：255/0
 
 这是修 bug/对齐（对手首轮本就有工具），不新增维度；score 仍
 **0.750 / done rc=1**。
+
+---
+
+## 2026-12-22 R220 — 压缩摘要失败不丢历史：code888 过，opencode/codex 失败（2/4，未测 grok/dsh）
+
+### 题面
+
+在 agent 与网关之间放代理，**只把压缩摘要请求打成 HTTP 500**，普通对话
+正常转发：turn1 记 key → turn2 灌 >1 万 token 触发压缩（摘要失败）→ turn3
+问 key。
+
+### 结果
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | 摘要请求 3 次 500；turn2/3 继续，key 召回 |
+| opencode | FAIL | turn 直接报 `summarizer unavailable`，无法继续 |
+| codex | FAIL | 反复重试 `pre-sampling compact`，turn 失败（high demand 错误） |
+| grok-build | 未测 | 需改真实 HOME 的 provider 端点/压缩旋钮 |
+| dsh | 未测 | 本机 `dsh` shim 当前要求 desktop profile，headless 启动受阻 |
+
+code888 的行为：压缩失败 fail-closed，保留完整历史，继续未压缩运行。
+这是“长会话压缩保持”在**摘要失败**分支上的真实差异，但只有 2/4 对手实测
+失败，不满足严格 lead 的“四家全败”，不新增/改判维度。
+
+门 `check-compaction-failure-safety` PASS（`--bin /bin/true` rc=2）。
+score 仍 **0.750 / done rc=1**。

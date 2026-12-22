@@ -1404,6 +1404,10 @@ check-turn-cancel: code888
 check-daemon-first-turn-tools: code888
 	python3 probes/daemon_first_turn_tools.py --bin $(BIN_DIR)/code888 --assert
 
+# R220 摘要请求失败时历史不丢（code888 门；~1 分钟，需 magpie 网关）。
+check-compaction-failure-safety: code888
+	python3 probes/compaction_failure_safety.py --bin $(BIN_DIR)/code888 --assert
+
 # R214 工具挂起 300s 的超时恢复（五方；~10 分钟，慢门）。
 check-hang-recovery: code888
 	python3 probes/five_way_hang_recovery.py --bin $(BIN_DIR)/code888 --assert
