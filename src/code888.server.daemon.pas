@@ -17,6 +17,7 @@ uses
   nextpas.core.net,
   nextpas.core.net.intf,
   nextpas.core.net.sync,
+  nextpas.core.net.uds.peer,
   nextpas.core.exception,
   nextpas.core.thread,
   nextpas.core.time.cpu,
@@ -2027,6 +2028,32 @@ end;
   只占提交瞬间；queue/reject 统一按 shed 处理）→ 提交。
   任一步失败 → 关闭连接 + 归还已占位 + 计数；accept 线程永不阻塞
   （只用 TryEnter，不用 Enter）。Result=True=已提交；False=已 shed 关闭。 }
+{ R200：UDS 对端 UID 必须等于本进程 euid（SO_PEERCRED）。默认 0700/0600
+  已经挡住异 UID；这里防的是权限被误放宽（或代理转发）时 token 仍可被
+  异 UID 使用。TCP 上 getsockopt 不返回 ucred，TryUdsPeerCred=False 放行。
+  reactor 路径与池路径共用本函数（单一拒绝点）。 }
+function RejectForeignPeer(const AConn: ITcpStream;
+  const ARt: ITcpStreamRuntime): Boolean;
+var
+  Cred: TUdsPeerCred;
+begin
+  Result := False;
+  if (ARt = nil) or (not TryUdsPeerCred(ARt.NativeSocketHandle, Cred)) then
+    Exit;
+  if UdsPeerIsSelf(Cred) then
+    Exit;
+  WriteLn(StdErr, 'code888 daemon: peer rejected: uid=', IntToStr(Cred.Uid),
+    ' expected=', IntToStr(UdsCurrentUid), ' pid=', IntToStr(Cred.Pid),
+    ' (SO_PEERCRED)');
+  try
+    AConn.Close;
+  except
+    on E: TObject do
+      ;
+  end;
+  Result := True;
+end;
+
 function TrySubmitAcceptedConn(const Pool: IThreadPool;
   const Gates: TSessionGateTable; const AConn: ITcpStream; const AHome: string;
   const AAuthToken: string; const ACfg: TConfig; const AToolsEnabled: Boolean;
@@ -2041,8 +2068,13 @@ var
   Slot: PConnSlotArgs;
   Reason: string;
   D: TSchedDecision;
+  Rt: ITcpStreamRuntime;
+  Cred: TUdsPeerCred;
 begin
   Result := False;
+  if AConn.QueryInterface(ITcpStreamRuntime, Rt) = 0 then
+    if RejectForeignPeer(AConn, Rt) then
+      Exit(False);
   if (ConnGate <> nil) and (not ConnGate.TryEnter) then
   begin
     StatsMu.Acquire;
@@ -2811,6 +2843,8 @@ var
   D: TSchedDecision;
 begin
   Result := False;
+  if RejectForeignPeer(AConn, ARt) then
+    Exit(False);
   if (ConnGate <> nil) and (not ConnGate.TryEnter) then
   begin
     StatsMu.Acquire;
