@@ -1205,6 +1205,17 @@ begin
         Rest[I - 2] := Positional[I];
       Exit;
     end;
+    if (PCount >= 2) and (Positional[1] = 'import') then
+    begin
+      { R206：跨 agent 会话导入（codex rollout / 通用 jsonl）。
+        导入后落成普通会话，-r <id> 直接接续。 }
+      Cmd := ccSessionImport;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
     if (PCount >= 2) and (Positional[1] = 'migrate') then
     begin
       { LR-44：会话格式迁移（缺 session_format 的旧档补 1；未来版本拒绝）。 }

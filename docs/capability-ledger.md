@@ -1636,3 +1636,31 @@ dsh 的机器级 `~/.dsh` 用 `unshare -Ur -m` + bind 空目录屏蔽，排除�
 
 门 `check-env-provider-coverage` PASS；`/bin/true` rc=2。
 `--local-sources` partial → lead；score **0.721 → 0.736**，partial 3→2。
+
+### 3.2.34 领先：跨 agent 会话导入（R206，1/4）
+
+定义：把**别的 agent 的原生 transcript** 变成可 `-r` 接续的 code888 会话，
+不要求用户复述上下文。不是“导出自己的会话”，而是吃外来格式。
+
+实测夹具：同一份 Codex CLI rollout JSONL（含 user/assistant 文本与一个随机
+部署码 `HANDOFF-9081-KLM`）。
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | `session import --from codex` → 3 turns；`-r` 后逐字召回部署码 |
+| opencode | FAIL | 有 `session import`，但只收自己的 schema：喂 codex rollout → `SchemaError` rc=1 |
+| codex | FAIL | 无 `session import` 子命令（rc=2） |
+| grok-build | FAIL | `--help` 无 import；只有 trace 导出 |
+| dsh | FAIL | `--help` 无 import |
+
+实现：`code888.session.import`（纯解析：codex rollout / 通用 JSONL）+
+`code888.runtime.sessionimport`（C1 写侧，落成普通 events.jsonl 会话）。
+只导入 user/assistant 文本，不重放工具调用与工具输出（跨 agent 工具轨迹不可执行，
+且可能含密钥）。
+
+门 `check-session-import` PASS；`/bin/true` rc=2。score **0.736 → 0.743**
+（34 维、24 lead）；严格 done 仍 rc=1（daemon w2 partial、compaction w3 parity）。
+
+顺带修了一处 R167 留下的分层回归：`tools.fs -> workspace.worktree.guard`
+（tools→ws 只许 permission）。`DiskFreeBytes` 下沉 `code888.shared.diskfree`，
+guard 与 tools.fs 共用；`check-modules` 从红转 **PASS**（all rules + allowlist v2）。

@@ -34,6 +34,7 @@ uses
   code888.session.phase,
   code888.session.checkpoint,
   code888.session.export,
+  code888.session.import,
   nextpas.core.json,
   nextpas.core.json.types,
   nextpas.core.json.value,
@@ -11247,11 +11248,65 @@ begin
   end;
 end;
 
+{ R206：codex rollout 只取 user/assistant 文本消息，跳过 developer/工具事件。 }
+procedure TestR206ImportCodexTurns;
+const
+  TXT =
+    '{"type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"skip me"}]}}' + #10 +
+    '{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hello key=Z"}]}}' + #10 +
+    '{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}}' + #10 +
+    '{"type":"event_msg","payload":{"type":"token_count"}}';
+var
+  Turns: TImportTurns;
+  Err: string;
+begin
+  CheckTrue(ParseImportText('codex', TXT, Turns, Err), 'codex parse: ' + Err);
+  CheckEqual(2, Length(Turns), 'codex skips developer/system');
+  CheckTrue(Turns[0].Role = mrUser, 'user first');
+  CheckEqual('hello key=Z', Turns[0].Text, 'user text');
+  CheckTrue(Turns[1].Role = mrAssistant, 'assistant second');
+  CheckEqual('ok', Turns[1].Text, 'assistant text');
+end;
+
+procedure TestR206ImportJsonlTurns;
+const
+  TXT =
+    '{"role":"user","content":"first"}' + #10 +
+    '{"role":"assistant","content":[{"type":"text","text":"a"},{"type":"text","text":"b"}]}';
+var
+  Turns: TImportTurns;
+  Err: string;
+begin
+  CheckTrue(ParseImportText('jsonl', TXT, Turns, Err), 'jsonl parse: ' + Err);
+  CheckEqual(2, Length(Turns), 'jsonl two turns');
+  CheckEqual('first', Turns[0].Text, 'string content');
+  CheckEqual('a' + #10 + 'b', Turns[1].Text, 'array content joined');
+end;
+
+procedure TestR206ImportRejects;
+var
+  Turns: TImportTurns;
+  Err: string;
+begin
+  CheckFalse(ParseImportText('jsonl', 'not json', Turns, Err), 'bad json rejected');
+  CheckTrue(Pos('invalid JSON', Err) > 0, 'bad json reason: ' + Err);
+  CheckFalse(ParseImportText('jsonl', '{"role":"system","content":"x"}', Turns, Err),
+    'unknown role rejected');
+  CheckTrue(Pos('unknown role', Err) > 0, 'unknown role reason: ' + Err);
+  CheckFalse(ParseImportText('codex', '{"type":"session_meta"}', Turns, Err),
+    'codex without messages rejected');
+  CheckTrue(Pos('no user', Err) > 0, 'codex empty reason: ' + Err);
+  CheckFalse(ParseImportText('nope', '{}', Turns, Err), 'unsupported format');
+end;
+
 begin
   Randomize;
   GHome := '';
   T := TTestSuite.Create('code888.session');
   T.Test('file changes persist and isolate', @TestFileChangesPersistAndIsolate);
+  T.Test('R206 import codex rollout', @TestR206ImportCodexTurns);
+  T.Test('R206 import jsonl', @TestR206ImportJsonlTurns);
+  T.Test('R206 import rejects', @TestR206ImportRejects);
   T.Test('R906 flightrec roundtrip', @TestFlightRecRoundtrip);
   T.Test('R906 flightrec crc rejects tamper', @TestFlightRecCrcRejectsTamper);
   T.Test('R906 flightrec expected mismatch', @TestFlightRecExpectedMismatch);

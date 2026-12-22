@@ -1388,6 +1388,10 @@ check-background-job-capability: code888
 check-daemon-transport-capability: code888
 	python3 probes/daemon_transport_capability.py --bin $(BIN_DIR)/code888 --assert
 
+# R206 跨 agent 会话导入（codex rollout -> 可 -r 接续）；五方，~1 分钟。
+check-session-import: code888
+	python3 probes/five_way_session_import.py --bin $(BIN_DIR)/code888 --assert
+
 check-session-observability-capability: code888
 	python3 probes/session_observability_capability.py --bin $(BIN_DIR)/code888 --assert
 

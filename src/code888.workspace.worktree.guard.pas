@@ -21,6 +21,7 @@ uses
   nextpas.core.text,
   nextpas.core.text.conv,
   code888.workspace.permission,
+  code888.shared.diskfree,
   code888.workspace.worktree.util;
 
 { 存在性稳定规范化：存在段走 PathAbs（解析 symlink），不存在尾段原样拼接。
@@ -95,39 +96,10 @@ begin
 end;
 
 function DiskFreeBytes(const ARepoRoot, APath: string): Int64;
-var
-  Out: TProcessOutput;
-  Lines: string;
-  P, StartP, Col, FieldStart: Integer;
-  NumStr: string;
 begin
-  Result := -1;
-  try
-    Out := RunIn(DfExecutablePath, ['-B1', APath], ARepoRoot);
-    if Out.ExitCode <> 0 then Exit;
-    Lines := Out.Stdout;
-    P := Pos(#10, Lines);
-    if P = 0 then Exit;
-    StartP := P + 1;
-    P := StartP;
-    while (P <= Length(Lines)) and (Lines[P] = ' ') do Inc(P);
-    Col := 0;
-    while P <= Length(Lines) do
-    begin
-      Inc(Col);
-      FieldStart := P;
-      while (P <= Length(Lines)) and (Lines[P] <> ' ') and (Lines[P] <> #10) do Inc(P);
-      if Col = 4 then
-      begin
-        NumStr := Copy(Lines, FieldStart, P - FieldStart);
-        Result := StrToInt64Def(NumStr, -1);
-        Exit;
-      end;
-      while (P <= Length(Lines)) and (Lines[P] = ' ') do Inc(P);
-      if (P > Length(Lines)) or (Lines[P] = #10) then Exit;
-    end;
-  except
-  end;
+  { R206 分层修复：实现下沉 code888.shared.diskfree（tools.fs 也消费，
+    直接 uses 本单元会破坏 tools→ws 的域边界）。 }
+  Result := code888.shared.diskfree.DiskFreeBytes(ARepoRoot, APath);
 end;
 
 end.

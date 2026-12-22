@@ -51,6 +51,7 @@ const
   ccSessionReplay = code888.cli.base.ccSessionReplay;
   ccSessionVerify = code888.cli.base.ccSessionVerify;
   ccSessionMigrate = code888.cli.base.ccSessionMigrate;
+  ccSessionImport = code888.cli.base.ccSessionImport;
   ccSessionDelete = code888.cli.base.ccSessionDelete;
   ccSessionFork = code888.cli.base.ccSessionFork;
   ccSessionUndo = code888.cli.base.ccSessionUndo;
@@ -1224,6 +1225,8 @@ begin
       Exit(CliSessionVerify(Rest, Fmt));
     ccSessionMigrate:
       Exit(CliSessionMigrate(Rest, Fmt));
+    ccSessionImport:
+      Exit(CliSessionImport(Rest, Fmt));
     ccSessionFork:
       Exit(CliSessionFork(Rest));
     ccSessionUndo:

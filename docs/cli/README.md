@@ -55,6 +55,7 @@ type
     ccSessionRecover, // code888 session recover --session <id> [--retry <turn>|--abandon <turn>]（T-32：kill -9 未收尾 turn 的列表/重跑/放弃；retry 走独立子进程，退出 0/1/2）
     ccSessionVerify,  // code888 session verify --session <id>（R910：五面完整性体检；plain|json；退出 0/1/2）
     ccSessionMigrate, // code888 session migrate --session <id> [--write]（LR-44：旧档补 session_format=1；未来版本拒绝）
+    ccSessionImport,  // code888 session import --from codex|jsonl <file> [--session][--title]（R206：外来 transcript → 可 -r 接续）
     ccSessionDelete,  // code888 session delete <id> --yes（P02：活跃租约拒绝；原子删除 + 索引清理 + 审计）
     ccSessionFork,    // code888 session fork <id> [--title] [--message]（0.3.0：整会或从单条消息分支）
     ccSessionUndo,    // code888 session undo --session <id> [--last] [--force] [--yes]（R189：只回最后 turn 的 file_changes）

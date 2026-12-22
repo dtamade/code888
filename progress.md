@@ -21717,3 +21717,12 @@
 - 不修订判据；daemon(w2)/compaction(w3) 保持 partial/parity。
 - 结论固定：23 lead、一般 agent 工作并列、整体超越未证明。
 - done rc=1 为诚实状态。
+
+## R206 — 跨 agent 会话导入（2026-12-22）
+
+- `session import --from codex|jsonl <file>`：导入后 `-r` 直接接续。
+- 五方：code888 P；opencode SchemaError；codex/grok/dsh 无 import。
+- 门 check-session-import PASS；/bin/true rc=2。
+- test-session 267/0、test-tools 427/0、phase1 255/0、ENOSPC 门 PASS。
+- 顺带修 tools.fs→workspace.worktree.guard 分层回归；check-modules PASS。
+- score 0.736→0.743；strict done 仍 rc=1。

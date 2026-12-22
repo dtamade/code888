@@ -35,6 +35,7 @@ type
     ccSessionReplay,
     ccSessionVerify,
     ccSessionMigrate,
+    ccSessionImport,
     ccSessionDelete,
     ccSessionFork,
     ccSessionUndo,

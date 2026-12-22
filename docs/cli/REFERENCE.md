@@ -18,12 +18,15 @@
 | `session list` | List sessions under the current workspace |
 | `session state --session <id>` | Show one session snapshot (RPC-first when daemon up) |
 | `session rewind --session <id> --to <n>` | Drop trailing user turns (keep first n; --format plain\|json) |
+| `session undo --session <id> [--last] [--force] [--yes]` | Revert file changes made by the latest user turn only (create→remove, update/delete→restore old text; plan without --yes) |
 | `session recover --session <id> [--retry <turn> \| --abandon <turn>]` | Inspect/retry/abandon turns left unfinished by a killed process (--retry drops the partial tail and reruns the stored prompt; plain\|json) |
 | `session replay <id> [--list] [--turn <assistantId>] [--verify]` | Deterministic replay: re-fold the recorded model stream offline and byte-compare the assistant message (--list shows recorded turns; --turn selects one; default = latest; --all verifies every turn; --against-session also compares events.jsonl; plain\|json) |
 | `session verify --session <id>` | Integrity check across event source, meta, index, flight recorder and run journal (plain\|json; exit 0/1/2) --repair-plan: dry-run safe repairs; --apply: write (backups first) |
 | `session migrate --session <id> [--write]` | Add session_format=1 to a legacy session meta (dry-run default; future formats refused) |
+| `session import --from codex\|jsonl <file> [--session <id>] [--title <t>]` | Import another agent's transcript as a resumable code888 session (codex rollout or generic JSONL); prints the imported session id for -r |
+| `session fork <id> [--title <t>] [--message <msg-id>]` | Branch a session (whole session, or from one message); prints the new session id for -r |
 | `session delete <id> --yes` | Delete one session (active sessions refused; audited) |
-| `session gc [--dry-run] [--older-than 7d] [--max-size 1g] [--yes]` | Delete inactive sessions by age/total size (dry-run previews; active and unknown-age sessions are never deleted) |
+| `session gc <--older-than 7d \| --max-size 1g> [--dry-run] [--yes]` | Delete inactive sessions by age/total size; at least one policy is required (a bare gc must never mean "delete everything"). Dry-run previews; active and unknown-age sessions are never deleted |
 | `export --session <id> [--out <file>] [--raw] [--share-link]` | Sanitized full-session export (sanitize on by default; --raw disables; --share-link always refused: no relay) |
 | `permission rules` | Print effective permission rules (D33 audit export) |
 | `permission explain --tool <name> [--class C] [--input S] [--mode M]` | Explain one allow/ask/deny verdict (pure; no execution) |
@@ -49,8 +52,9 @@
 | `server schema` | Print server JSON-RPC schema (--out <file>) |
 | `config schema` | Print the effective config key table (--format plain\|json) |
 | `config migrate` | Add schema_version=1 to a config file (--path <f> [--write]) |
+| `config recover [--path <f>] --yes` | Restore a corrupt config from the last-good copy kept after the last successful validation |
 | `models [--provider <name>] [--format plain\|json]` | List the builtin model catalog (unknown models stay passthrough) |
-| `init [--provider <name>] [--non-interactive] [--force] [--offline]` | First-run wizard: detect host, choose provider/model/profile, atomically write ~/.code888/config.toml, fake smoke |
+| `init [--provider <name>] [--non-interactive] [--force] [--offline]` | [--import opencode] First-run wizard: detect host, choose provider/model/profile, atomically write ~/.code888/config.toml, fake smoke; --import copies an OpenAI-compatible endpoint from another agent |
 | `login [provider] [--api-key-stdin\|--device]` | Store a provider credential (hidden TTY input; --device uses RFC 8628) |
 | `logout [provider\|--all]` | Delete local provider credentials (keyring/file) |
 | `auth status [provider] [--format plain\|json]` | Show provider/source/scopes/expiry/healthy without leaking secrets |
@@ -66,9 +70,9 @@
 | `--session-id <-s> <id>` | Load existing or create id under workspace-key |
 | `--output-last-message` | Compatibility flag for analyze (plain is already last-message) |
 | `--stdio / --uds <path>` | Server transport (server lsp / daemon; mutually exclusive with TCP) |
-| `--format plain\|json\|jsonl` | Output format (analyze: all three; doctor/session list/session rewind/session recover/session replay/session verify/mcp/workflow/init/login/logout/auth: plain\|json; worktree: plain only) |
+| `--format plain\|json\|jsonl` | Output format (analyze: all three; doctor/session list/session rewind/session undo/session recover/session replay/session verify/mcp/workflow/init/login/logout/auth: plain\|json; worktree: plain only) |
 | `--allow/--deny <class>` | Permission class override (read\|write\|exec\|net\|meta\|pure) |
-| `--profile <p>` | Explicit exec identity (read-only\|workspace\|full-access; analyze/init/ permission explain; mismatch with session record -> reject). `full-access` also bypasses the default Exec command allowlist for single commands; command chains, explicit denylists and git risk gates still apply (R202). |
+| `--profile <p>` | Explicit exec identity (read-only\|workspace\|full-access; analyze/init/ permission explain; mismatch with session record -> reject); full-access bypasses the default Exec allowlist for single commands (command chains, explicit denylists and git risk gates still apply) |
 | `--sandbox <s>` | Explicit sandbox identity (none\|workspace\|devbox\|read-only\|strict; bwrap\|off compat; analyze/init, same check) |
 | `--provider <name>` | Model provider (fake\|anthropic\|openai\|openai_compat\|gemini\|grok\|xai\| openai_responses\|replay; analyze/workflow run/tui/server daemon; default from config/env) |
 | `--model <name>` | Model for this run (analyze/tui; family-qualified form <family>/<model> accepted; invalid family -> fail-fast) |

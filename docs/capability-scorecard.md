@@ -37,6 +37,7 @@
 | provider 自动 fallback | 2 | lead | R177 |
 | 跨 agent 配置发现/导入 | 2 | lead | R185 |
 | 跨 agent MCP 配置导入 | 2 | lead | R187 |
+| 跨 agent 会话导入（codex rollout → 可接续） | 2 | lead | R206 |
 | 最后 turn 文件回滚 | 3 | lead | R189（grok 仅会话级） |
 | daemon 传输/鉴权 | 2 | partial | R160/R171/R173 |
 | 会话 store 可观测性 | 1 | partial | R163/R181 |
@@ -49,8 +50,8 @@
 
 ## 当前判定（R198）
 
-**NOT DONE**：33 维中 **23 lead / 8 parity / 2 partial / 0 lag**；加权
-**lead 50 / parity 17 / partial 3**，score **0.736**。
+**NOT DONE**：34 维中 **24 lead / 8 parity / 2 partial / 0 lag**；加权
+**lead 52 / parity 17 / partial 3**，score **0.743**。
 
 - w3：离线重放、完整性、工具意图、有界检索、ENOSPC 保护、last-turn undo、
   local-only zero-config 为 lead；**压缩保持 parity**（5/5，规则 3 唯一红点）。
@@ -76,7 +77,7 @@
 | **总分** | **5/5** | **1/5** | **1/5** | **1/5** | **1/5** |
 
 这是「同一组真实任务总分」证据：code888 严格高于每一家。它**不**改变上面的
-33 维严格判定（仍 NOT DONE），也不塞进权重，避免重复计分。
+34 维严格判定（仍 NOT DONE），也不塞进权重，避免重复计分。
 
 ## 中性共享任务（R199，不参与权重）
 
@@ -116,8 +117,8 @@ allowlist 限制（链/denylist/git 风险门保留），`test-permission` 149/0
 
 **接受 `0.736 / NOT DONE`，不修订判据。** 结论按严格口径固定为：
 
-- **能力面**：23 项 lead / 8 项 parity / 2 项 partial，加权
-  lead 50 / parity 17 / partial 3；这是“多项能力领先”，**不是整体超越**。
+- **能力面**：24 项 lead / 8 项 parity / 2 项 partial，加权
+  lead 52 / parity 17 / partial 3；这是“多项能力领先”，**不是整体超越**。
 - **一般 agent 工作**：共享 bugfix、data transform、search-and-edit、
   multi-file refactor、structured extraction 全部五方并列（5/5、4/4）。
 - **严格 done 不可达的结构原因**：

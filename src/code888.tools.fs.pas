@@ -65,7 +65,7 @@ uses
   nextpas.core.path,
   nextpas.core.time,
   code888.workspace.permission,
-  code888.workspace.worktree.guard,
+  code888.shared.diskfree,
   code888.tools.errors,
   code888.tools.truncate,
   code888.tools.filechanges;

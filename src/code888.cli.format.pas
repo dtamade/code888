@@ -306,6 +306,10 @@ begin
   WriteLn('                   --repair-plan: dry-run safe repairs; --apply: write (backups first)');
   WriteLn('  session migrate --session <id> [--write]  Add session_format=1 to a legacy');
   WriteLn('                   session meta (dry-run default; future formats refused)');
+  WriteLn('  session import --from codex|jsonl <file> [--session <id>] [--title <t>]');
+  WriteLn('                   Import another agent''s transcript as a resumable');
+  WriteLn('                   code888 session (codex rollout or generic JSONL);');
+  WriteLn('                   prints the imported session id for -r');
   WriteLn('  session fork <id> [--title <t>] [--message <msg-id>]');
   WriteLn('                   Branch a session (whole session, or from one message);');
   WriteLn('                   prints the new session id for -r');
@@ -378,7 +382,9 @@ begin
   WriteLn('  --format plain|json|jsonl  Output format (analyze: all three; doctor/session list/session rewind/session undo/session recover/session replay/session verify/mcp/workflow/init/login/logout/auth: plain|json; worktree: plain only)');
   WriteLn('  --allow/--deny <class>     Permission class override (read|write|exec|net|meta|pure)');
   WriteLn('  --profile <p>              Explicit exec identity (read-only|workspace|full-access; analyze/init/');
-  WriteLn('                             permission explain; mismatch with session record -> reject)');
+  WriteLn('                             permission explain; mismatch with session record -> reject);');
+  WriteLn('                             full-access bypasses the default Exec allowlist for single commands');
+  WriteLn('                             (command chains, explicit denylists and git risk gates still apply)');
   WriteLn('  --sandbox <s>              Explicit sandbox identity (none|workspace|devbox|read-only|strict; bwrap|off compat; analyze/init, same check)');
   WriteLn('  --provider <name>          Model provider (fake|anthropic|openai|openai_compat|gemini|grok|xai|');
   WriteLn('                             openai_responses|replay; analyze/workflow run/tui/server daemon; default from config/env)');

@@ -54,6 +54,11 @@ function CliSessionVerify(const ARest: array of string;
   const Fmt: string): Integer;
 { LR-44：会话格式迁移（缺 session_format 的旧档补 1；未来版本拒绝；
   默认 dry-run，--write 才落盘）。 }
+{ R206：`session import --from codex|jsonl <file> [--session <id>] [--title <t>]`
+  把别的 agent 的原生 transcript 落成普通会话；导入后 `-r <id>` 直接接续。
+  退出码：0 成功；1 用法/文件缺失/解析失败；2 落盘失败。 }
+function CliSessionImport(const ARest: array of string;
+  const Fmt: string): Integer;
 function CliSessionMigrate(const ARest: array of string;
   const Fmt: string): Integer;
 { 0.3.0：`session fork <id> [--title <t>] [--message <msg-id>]`
@@ -145,6 +150,8 @@ uses
   code888.session.flightrec,
   code888.session.integrity,
   code888.session.export,
+  code888.session.import,
+  code888.runtime.sessionimport,
   code888.runtime.journal,
   code888.runtime.tooljournal,
   code888.session.undo,
@@ -2087,6 +2094,114 @@ begin
   AFormat := Integer(StrToIntDef(S, -1));
   AHas := AFormat >= 0;
   Result := AFormat >= 0;
+end;
+
+function CliSessionImport(const ARest: array of string;
+  const Fmt: string): Integer;
+var
+  I: Integer;
+  From, Path, SessId, Title, Text, Err: string;
+  Home, Root, NewId: string;
+  N: Integer;
+begin
+  From := '';
+  Path := '';
+  SessId := '';
+  Title := '';
+  I := 0;
+  while I <= High(ARest) do
+  begin
+    if (ARest[I] = '--from') or (ARest[I] = '--session') or
+      (ARest[I] = '--title') then
+    begin
+      if I >= High(ARest) then
+      begin
+        WriteLn(StdErr, 'error: session import ', ARest[I], ' requires a value');
+        Exit(1);
+      end;
+      Inc(I);
+      if ARest[I - 1] = '--from' then
+        From := ARest[I]
+      else if ARest[I - 1] = '--session' then
+        SessId := ARest[I]
+      else
+        Title := ARest[I];
+    end
+    else if (Length(ARest[I]) > 0) and (ARest[I][1] = '-') then
+    begin
+      WriteLn(StdErr, 'error: session import unknown option: ', ARest[I]);
+      Exit(1);
+    end
+    else if Path = '' then
+      Path := ARest[I]
+    else
+    begin
+      WriteLn(StdErr, 'error: session import takes one transcript file');
+      Exit(1);
+    end;
+    Inc(I);
+  end;
+  if (Fmt <> 'plain') and (Fmt <> 'json') then
+  begin
+    WriteLn(StdErr, 'error: session import only supports --format plain|json');
+    Exit(1);
+  end;
+  if From = '' then
+  begin
+    WriteLn(StdErr, 'error: session import requires --from codex|jsonl');
+    Exit(1);
+  end;
+  if not ImportFormatSupported(From) then
+  begin
+    WriteLn(StdErr, 'error: session import unsupported format: ', From,
+      ' (known: codex, jsonl)');
+    Exit(1);
+  end;
+  if Path = '' then
+  begin
+    WriteLn(StdErr, 'error: session import requires a transcript file');
+    Exit(1);
+  end;
+  if not FileExists(Path) then
+  begin
+    WriteLn(StdErr, 'error: session import: file not found: ', Path);
+    Exit(1);
+  end;
+  try
+    Text := ReadFileText(Path);
+  except
+    on E: Exception do
+    begin
+      WriteLn(StdErr, 'error: session import: read: ', E.Message);
+      Exit(2);
+    end;
+  end;
+  Home := Code888Home;
+  Root := GetCwd;
+  case ImportTranscript(Home, Root, SessId, Title, From, Text, NewId, N, Err) of
+    ioOk: ;
+    ioParse:
+      begin
+        WriteLn(StdErr, 'error: session import: ', Err);
+        Exit(1);
+      end;
+    ioBadId:
+      begin
+        WriteLn(StdErr, 'error: session import: ', Err);
+        Exit(1);
+      end;
+    ioStore:
+      begin
+        WriteLn(StdErr, 'error: session import: store: ', Err);
+        Exit(2);
+      end;
+  end;
+  if Fmt = 'json' then
+    WriteLn('{"status":"imported","sessionId":"', NewId, '","turns":', N,
+      ',"source":"', From, '"}')
+  else
+    WriteLn('imported ', NewId, ' turns=', N, ' (from ', From, ')');
+  Result := 0;
 end;
 
 function CliSessionMigrate(const ARest: array of string;

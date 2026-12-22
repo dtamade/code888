@@ -5349,3 +5349,27 @@ codex 0.166 的 app-server 控制面：
 - 后续若继续，只接受“新执行证据”改变维度状态。
 
 据此不再追 done；0.736 是当前真实分数。
+
+---
+
+## 2026-12-22 R206 — 跨 agent 会话导入：code888 1/4（新 lead）
+
+题面：把同一份 Codex rollout 变成可 `-r` 接续的会话，并逐字召回其中的
+`HANDOFF-9081-KLM`。
+
+| 产品 | 结果 | 证据 |
+|---|---|---|
+| code888 | PASS | `session import --from codex` 3 turns；`-r` 召回 key |
+| opencode | FAIL | 有 import 但只收自身 schema：`SchemaError` rc=1 |
+| codex | FAIL | 无 import 子命令 rc=2 |
+| grok | FAIL | help 无 import |
+| dsh | FAIL | help 无 import |
+
+门 `check-session-import` PASS；`/bin/true` rc=2。新单元：
+`session.import`（纯解析）+ `runtime.sessionimport`（C1 允许的写侧）。
+`test-session` 267/0（新增 3 条 parser 测试）、`test-tools` 427/0、
+`test-phase1` 255/0；`check-write-atomic-capability` PASS。
+
+顺带修 R167 的分层回归 `tools.fs -> workspace.worktree.guard`：`DiskFreeBytes`
+下沉 `code888.shared.diskfree`，guard 薄转发；`check-modules` PASS。
+score **0.736 → 0.743**（34 维，24 lead / 8 parity / 2 partial）；done 仍 rc=1。
