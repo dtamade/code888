@@ -21701,3 +21701,13 @@
 - code888 2/3；dsh 1/3（DeepSeek）；codex/opencode/grok 0/3。
 - dsh profile 用 mount ns 屏蔽；opencode 的 PONG 无 stub 请求不计。
 - 门 PASS；/bin/true rc2；--local-sources partial→lead；score 0.721→0.736，partial 3→2。
+
+## R204 — 严格 DONE 不可达的结构判定（2026-12-22）
+
+- 12 条事实压缩保持：code888 12/12（真实压缩）；codex 12/12 但未压缩
+  （默认 1M，需显式 auto_compact 阈值）。
+- R188 的 100 条事实：code888 与 opencode 均 100/100 → compaction 只能 parity。
+- codex daemon：固定 /tmp/codex-daemon-<uid> 0700，非 0700 时 fail-closed；
+  socket 0600，无 token 握手 → 按现有判据仍 PASS，改判即换判据。
+- 故 daemon(w2) 不能 lead、compaction(w3) 不能 lead → 不改规则则 DONE 恒为 rc=1。
+- score 保持 0.736 / NOT DONE。

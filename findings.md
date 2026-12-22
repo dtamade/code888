@@ -5283,3 +5283,55 @@ score 不变 **0.721 / NOT DONE**：这是对齐修复，不是新领先。
 `--local-sources` 从 partial 升 lead（单一 OpenAI 环境是两家并列；原生 env
 family 覆盖是 code888 2/3 严格高于每家）。score **0.721→0.736**；partial
 3→2（daemon、session store）。
+
+---
+
+## 2026-12-22 R204 — 结构判定：严格 DONE 在当前规则下不可达（负结果）
+
+本轮只做两件**可证伪**的实验，结果都是负的，不升分。
+
+### 实验 1：12 条事实的压缩保持
+
+code888（`agent.compaction_token_budget=500`，tail/preserve=1）：turn 1 给
+`NODE01..NODE12`，turn 2 灌 520×filler 后要求逐字列出 → **12/12**，事件
+`compaction_start/summary/end` 齐全。
+
+codex（默认 1M 上下文，`exec` + `exec resume --last`）：同样 12/12，但
+rollout **没有 `compacted` 事件**（28,056 tokens，未触发压缩）。要让 codex
+压缩必须显式 `model_auto_compact_token_limit`（R166 就是这么做的）；默认
+配置下这一格不构成“压缩后保持”的证据。
+
+R188 已把同一题扩到 **100 条**：code888 与 opencode 都是 **100/100**。
+所以 12 条/100 条事实保持是**与 opencode 并列**，不是可升 lead 的判据。
+
+### 实验 2：codex daemon 的“鉴权”是否可判 FAIL
+
+codex 0.166 的 app-server 控制面：
+
+- 固定 socket 根 `/tmp/codex-daemon-<uid>`，要求 **0700 + owner**；不满足时
+  启动 **fail-closed**：`app-server socket directory must be a user-owned
+  directory with mode 0700`（实测把目录改成 0755 即拒绝启动）；
+- socket 文件本身 `srw-------`（0600），连接后协议层**没有 token 握手**
+  （发 `initialize` 得到空帧/关闭）。
+
+也就是说：codex 把“同用户”做在 **文件权限 + 启动时 fail-closed**，code888
+做在同样权限之上再加 token/peer-cred。按记分卡已写的“非 TCP + 本地鉴权”
+判据，codex 仍算 PASS；把它改判 FAIL 等于换判据（把“文件权限不算鉴权”），
+不做。
+
+### 结论（结构性）
+
+严格规则要求：
+
+1. 权重 ≥2 的维度不得 partial → **daemon 传输/鉴权（w2）** 必须 lead；
+2. 权重 3 必须全 lead → **长会话压缩保持（w3）** 必须 lead。
+
+但：
+
+- daemon：opencode（0.0.0.0 TCP）、dsh（TCP）确实 FAIL，grok 无 daemon；
+  唯独 **codex 以 0700+fail-closed 合法通过同一判据** → 只能 partial/parity；
+- compaction：opencode 在 100 条事实保持上与 code888 完全并列 → 不能 lead。
+
+因此在**不改判据**的前提下，`--assert-done` 永远 rc=1。这不是还差一轮实现，
+而是“四家全失败”的存在性前提对这两个维度不成立。要改变结论只能由用户裁决
+规则（N/A 或“文件权限不算鉴权”），或接受 NOT DONE。
