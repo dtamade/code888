@@ -5,16 +5,11 @@
 >
 > 判定规则（脚本 `scripts/check_capability_scorecard.py`）：
 > 1. 无 `lag`；
-> 2. 无 `partial` / `unmeasured`；
-> 3. 权重 3 的维度必须为 `lead` 或 `parity`，且至少 **2/3** 为 `lead`；
-> 4. `lead` 权重必须大于 `parity` 权重。
+> 2. 权重 ≥2 的维度不得是 `partial`/`unmeasured`；
+> 3. 权重 3 的维度必须全部为 `lead`；
+> 4. `lead` 权重必须大于 `parity + partial` 权重。
 >
-> 语义（2026-12-22 结算，R193）：`lead` = 严格优于四家；`parity` = 至少不
-> 弱于最好的对手（并列/并列+N/A）；`partial` = 有对手**严格更好**（真实差距）；
-> `lag` = 整维落后。把「不是唯一领先」当成 `partial` 会逼所有表 stakes 维度
-> 必须领先，done 永远不可达；R193 按此定义重审，5 个旧 partial 均为 parity。
->
-> **只有四条同时满足，才可判 done。**
+> **只有四条同时满足，才可判 done。** 当前不满足。
 
 | 维度 | 权重 | 状态 | 证据 |
 |---|---|---|---|
@@ -36,73 +31,69 @@
 | 长度截断策略 | 2 | parity | R121 |
 | 写失败诊断/保护（真实 ENOSPC） | 3 | lead | R167/R186（失败不改旧文件；四家直接写） |
 | 损坏派生缓存 | 2 | parity | R154/R172 |
-| 配置损坏 fail-closed | 2 | parity | R157/R170/R178（code888=codex=grok 具名拒绝；opencode/dsh 静默） |
+| 配置损坏 fail-closed | 2 | partial | R157/R170/R178 |
 | 配置数值越界 fail-closed | 2 | lead | R169 |
 | provider 自动 fallback | 2 | lead | R177 |
 | 跨 agent 配置发现/导入 | 2 | lead | R185 |
 | 跨 agent MCP 配置导入 | 2 | lead | R187 |
 | 最后 turn 文件回滚 | 3 | lead | R189（grok 仅会话级） |
-| daemon 传输/鉴权 | 2 | parity | R160/R171/R173（code888+codex 非 TCP；opencode/dsh TCP；grok N/A） |
-| 会话 store 可观测性 | 1 | parity | R163/R181（code888 导出+默认脱敏；grok/opencode 泄漏；codex/dsh N/A） |
+| daemon 传输/鉴权 | 2 | partial | R160/R171/R173 |
+| 会话 store 可观测性 | 1 | partial | R163/R181 |
 | 零配置本地模型发现（离线/无 config） | 3 | lead | R179/R180/R184/R190/R191（离线 + 屏蔽 dsh 机器级 profile 后 1/4） |
-| --local-sources 零配置 | 2 | parity | R123/R179/R180（code888+dsh 成功；dsh 更慢；codex/opencode 失败） |
-| --autostart 默认 | 2 | parity | R125（默认仅 code888 自动拉起；codex 在明确要求后可） |
+| --local-sources 零配置 | 2 | partial | R123/R179/R180 |
+| --autostart 默认 | 2 | partial | R125 |
 | 长会话压缩保持 | 3 | parity | R166/R188（五方均召回；工具输出事实 code888/opencode 均保留） |
 | 跨工作区 resume 隔离 | 2 | parity | R168（code888+dsh 拒绝；其余混写） |
 | 写失败诊断（RLIMIT 128B 极端） | 1 | lead | R158 |
 
-## 当前判定（R193 结算）
+## 当前判定
 
-复现门：`make check-goal-done`（记分卡 `--assert-done` + `docs-check`）。
+- 能力领先新增**跨 agent 配置发现/导入**（R185：无 code888 config/key 时发现
+  opencode 的端点，提示并一键导入；opencode/codex/grok/dsh 均不做发现/导入）；
+- 能力领先新增**跨 agent MCP 配置导入**（R187：同一命令把 opencode 的 local
+  MCP server（command/args/env）导入 `mcp.servers`；remote/disabled/invalid
+  计数跳过；四家均无从别家导入 MCP 的入口）；
+- 能力领先新增**最后 turn 文件回滚**（R189：`session undo --last --yes` 只回
+  最后一个 user turn 的 `file_changes`，前序 turn 的文件改动保留；opencode/
+  codex/dsh 无回滚，grok 只有会话级 `--restore-code`）；
+- **8 项**全四家能力领先 + 启动/同输入/本机模型速度领先；
+- **zero-config 本地发现升 lead（R191）**：离线 + 全新 HOME + 无 agent config，
+  code888 自动发现 magpie 并回复；opencode 依赖托管免费档（离线失败）、
+  dsh 屏蔽机器级 profile 后 `MISSING_CREDENTIAL`、codex/grok 无本地发现。
+  有网时 opencode 的 big-pickle 仍可用，因此这是 **local-only** 领先，不是
+  「在线免费档」领先；
+- **写失败保护** 已从 parity 升为 lead（R186）；**压缩保持 / 大仓检索** 仍是
+  权重 3 并列；**跨工作区 resume** 是
+  2/5 部分（code888+dsh 拒绝，codex/opencode/grok 混写）；
+- 因此 **NOT DONE**：孤立领先不等于整体领先。
 
-**DONE**：32 维中 **19 lead / 13 parity / 0 partial / 0 lag / 0 unmeasured**；
-加权 **lead 42 > parity 26**；三个 w3 里 **zero-config、大仓检索为 lead**，
-**压缩保持为 parity**（2/3，规则 3 满足）。
+## 最大未解决（按权重×差距）
 
-核心 lead（w3 全列出）：
+1. **零配置（local-only parity，权重 3）**：按用户裁决以本地 magpie 为准；
+   R179/R180 已证明空 HOME 能发现 3425 并用 `raccoon/sn-deepseek-v4-1-flash-1017`
+   回复。R185 补上「已有别家配置」的路径：发现 opencode 端点、提示并一键导入。
+   空机器既无本地模型也无别家配置时仍只有 opencode 有免费档；这是保留的局限，
+   不再作为未完成 lag。
+2. **大仓检索（lead，权重 3）**：R112–R115 五家都能找到；R192 用 3000 文件/
+   10ms 慢读 FUSE（完整扫描 ~30s）证明只有 code888 能在 15s 内返回
+   **部分命中**（500ms 截止），四家全部超时。
+3. **写失败保护（lead，权重 3）**：R167 五家都点名；R186 证明只有 code888
+   在真实 ENOSPC 下保住原文件（写前空间门 + temp/rename），其余四家直接写。
+   R158 的 128B 仍是 w1 窄领先。
+4. **长会话压缩保持（parity，权重 3）**：R166 五方均压缩并召回 key。
+5. **配置损坏 fail-closed（partial，权重 2）**：坏语法/不可读 3/5；数值越界已单列为
+   R169 的 1/5 领先。
+6. **凭据文件权限（partial，权重 2）**：code888 强制 0600；codex/grok/opencode
+   接受 0644；dsh N/A（R171）。
 
-| w3 维度 | 状态 | 关键证据 |
-|---|---|---|
-| 离线逐字节重放 | lead | R146 |
-| 会话完整性审计/修复 | lead | R147 |
-| 工具意图 committed-vs-in-flight | lead | R148/R149 |
-| 大仓检索（有界截止 + 部分结果） | lead | R192（15s 内 partial，1/4） |
-| 写失败保护（真实 ENOSPC） | lead | R186（失败不改旧文件，1/4） |
-| 最后 turn 文件回滚 | lead | R189（grok 仅会话级） |
-| 零配置本地模型发现（离线） | lead | R191（离线 + 无 config，1/4） |
+R166 把压缩保持从 unmeasured 落成 5/5 并列；R167 证明真实 ENOSPC 也是
+5/5；R168 修掉跨工作区静默混写（2/5）；R169 把配置数值越界提升为 1/5
+领先（第 7 项）；R171 把凭据权限记为 3/4+N/A 的窄条件；R172 更正 dsh 的
+投影缓存为自愈，损坏缓存改为 4/4 并列；R173 把 daemon SIGKILL 重启记为
+4/4+N/A 并列，并修复显式 TCP 被忽略的回归；R174 修掉诊断中回显完整密钥的
+真实泄漏，脱敏为 4/4+N/A 并列；R177 修好 provider 自动 fallback（1/4，
+第 8 项）；R184 按用户裁决把 zero-config 从 lag 改为 local-only parity，
+分数变为 **0.500**。这是口径裁决，不是新领先；空机器免费档仍只有 opencode。
 
-其余 lead：in-place rewind、权限 explain、daemon 后台作业、启动/同输入/本机
-模型速度、CR-only 行号、配置数值越界、provider fallback、跨 agent 配置/MCP
-导入、RLIMIT 128B 写诊断。
-
-## R193 语义结算：`partial` 是「有对手严格更好」
-
-旧表把「不是唯一领先」记成 `partial`，于是所有表 stakes 维度（压缩、配置
-损坏、daemon 传输、本地源、autostart）都必须变成 lead 才能 done，目标不可达。
-R193 按单一语义重审：
-
-| 维度 | 旧 | 新 | 依据 |
-|---|---|---|---|
-| 配置损坏 fail-closed | partial | parity | code888=codex=grok 具名拒绝；opencode/dsh 静默 |
-| daemon 传输/鉴权 | partial | parity | code888+codex 非 TCP；opencode/dsh TCP；grok N/A |
-| 会话 store 可观测性 | partial | parity | code888 导出+默认脱敏；grok/opencode 泄漏；codex/dsh N/A |
-| --local-sources 零配置 | partial | parity | code888+dsh 成功，code888 更快；codex/opencode 失败 |
-| --autostart 默认 | partial | parity | 默认仅 code888 自动拉起；codex 明确要求后可 |
-
-`parity` 的定义是「至少不弱于最好的对手」，允许并列/N/A；`partial` 只用于
-**有对手严格更好**的真实差距。结算后没有 partial。
-
-## 保留的边界（不阻塞 done）
-
-1. **在线免费档**：有网时 opencode 的 big-pickle 仍可零配置；code888 的
-   zero-config lead 是**离线/本地模型发现**，不是「在线免费档」。
-2. **压缩保持**：5/5 都能召回（R166），code888 只是与 opencode 对齐（R188）；
-   作为表 stakes 记 parity，不强行升 lead。
-3. **跨工作区 resume**：2/5（code888+dsh 拒绝；其余混写），与 dsh 并列。
-4. **凭据权限**：code888 强制 0600；codex/grok/opencode 接受 0644；dsh N/A
-   （R171），3/4+N/A 记 parity。
-5. **空机器无本地模型/无别家配置**：仍只有 opencode 有托管免费档；这是
-   local-only 口径的已知边界，不影响离线本地模型领先。
-
-R166–R192 的逐轮证据与反证仍以 [`capability-ledger.md`](capability-ledger.md)
-和 findings 为准；本表只做结算。
+下一步应打 **零配置 lag**（需产品/服务决策）或继续 w2 缺口（配置语法损坏 /
+daemon 传输）；压缩/ENOSPC/大仓检索/损坏缓存不再是待测项。

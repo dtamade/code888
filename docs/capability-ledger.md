@@ -1429,14 +1429,6 @@ env 只写 0600 config，不打印。
 门：`make check-session-undo-capability` PASS；`/bin/true` rc=2；
 `test-phase1` 255/0。**w3 领先，但规则 3 仍要求其余三个 w3 也 lead。**
 
-### 3.3 历史论证：为什么旧判据下达不成（R193 已结算）
-
-> **R193 结算**：下面的论证基于旧记分卡「所有 w3 必须 lead + partial 表示
-> 不领先」。这两个语义使表 stakes 维度（压缩等）永远无法 done。R193 把
-> `partial` 纠正为「有对手严格更好」，并允许 w3 表 stakes 记 parity
-> （2/3 w3 lead 即可）。按此语义，19 lead / 13 parity / 0 partial，done。
-> 本节保留为当时的方法论记录，不再是当前结论。
-
 ### 3.3 为什么这个目标是错的
 
 原定目标「让 code888 超越 opencode/codex/grok-build/dsh」**无法达成**，
@@ -1527,25 +1519,16 @@ make check-first-run-baseline --autostart
 | --local-model 的出站流量 | `make check-egress-parity` |
 | dsh 的速度差归因 | `make check-dsh-env-only` |
 | --autostart | `make check-autostart-ability` |
-| 本地模型零配置（离线） | `make check-zero-config-local-capability` |
-| 大仓检索有界结果 | `make check-search-deadline-five-way` |
-| 最后 turn 文件回滚 | `make check-session-undo-capability` |
 
 ## 6. 统一记分卡（R164）
 
 派生完成判据见 [`capability-scorecard.md`](capability-scorecard.md)：32 维、权重 1–3。
-
-**R193 语义结算**：`partial` 只表示「有对手严格更好」，不是「不是唯一领先」。
-按此重审，配置损坏 / daemon 传输 / session store / --local-sources /
---autostart 五项都是 **parity**（至少不弱于最好的对手），不是 partial。
-修正后：**19 lead / 13 parity / 0 partial / 0 lag**；加权
-**lead 42 > parity 26**；w3 中 zero-config、大仓检索为 lead，压缩保持为
-parity（2/3）。四条规则全绿；`make check-goal-done`（scorecard-done + docs-check）
-**rc=0**，score **0.618**。
-
-保留边界（不阻塞）：有网时 opencode 的 big-pickle 仍可零配置；压缩保持五家
-都能；跨工作区 resume 2/5 与 dsh 并列；空机器无本地模型时仍只有 opencode
-有托管免费档。
+当前 **score 0.684，NOT DONE**：无 lag；w3 只剩 1 个 parity（压缩保持），
+5 个 partial（配置损坏、daemon 传输、session store、--local-sources、
+--autostart）。规则 4 已满足
+（**lead 42 > parity+partial 26**），但规则 2（w2 partial 未清）与规则 3
+（w3 未全 lead）仍红。`make scorecard` 打印；`make scorecard-done` 当前 rc=1。
+只有记分卡四条规则全部满足才可判 done。
 
 ## 7. 更新规则
 

@@ -1436,10 +1436,6 @@ scorecard:
 scorecard-done:
 	python3 scripts/check_capability_scorecard.py --assert-done
 
-# 目标收口门：记分卡 DONE + 文档一致；任一回归即红。
-check-goal-done: scorecard-done docs-check
-	@echo "GOAL DONE: scorecard proves an overall lead; docs are consistent"
-
 check-parallel-tools: code888
 	python3 probes/parallel_tools.py --bin $(BIN_DIR)/code888
 
