@@ -53,6 +53,8 @@
 
 ## 当前判定（R193 结算）
 
+复现门：`make check-goal-done`（记分卡 `--assert-done` + `docs-check`）。
+
 **DONE**：32 维中 **19 lead / 13 parity / 0 partial / 0 lag / 0 unmeasured**；
 加权 **lead 42 > parity 26**；三个 w3 里 **zero-config、大仓检索为 lead**，
 **压缩保持为 parity**（2/3，规则 3 满足）。

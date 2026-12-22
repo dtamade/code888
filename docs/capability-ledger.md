@@ -1540,7 +1540,8 @@ make check-first-run-baseline --autostart
 --autostart 五项都是 **parity**（至少不弱于最好的对手），不是 partial。
 修正后：**19 lead / 13 parity / 0 partial / 0 lag**；加权
 **lead 42 > parity 26**；w3 中 zero-config、大仓检索为 lead，压缩保持为
-parity（2/3）。四条规则全绿，`make scorecard-done` **rc=0**，score **0.618**。
+parity（2/3）。四条规则全绿；`make check-goal-done`（scorecard-done + docs-check）
+**rc=0**，score **0.618**。
 
 保留边界（不阻塞）：有网时 opencode 的 big-pickle 仍可零配置；压缩保持五家
 都能；跨工作区 resume 2/5 与 dsh 并列；空机器无本地模型时仍只有 opencode
