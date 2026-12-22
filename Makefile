@@ -1445,6 +1445,10 @@ check-search-deadline: code888
 check-search-deadline-five-way: code888
 	python3 probes/search_deadline_five_way.py --bin $(BIN_DIR)/code888 --assert
 
+# 端到端共享任务（真实模型；~4 分钟）：五方修同一个失败测试。
+check-five-way-bugfix: code888
+	python3 probes/five_way_bugfix.py --bin $(BIN_DIR)/code888 --assert
+
 check-special-files: code888
 	python3 probes/special_files.py --bin $(BIN_DIR)/code888
 

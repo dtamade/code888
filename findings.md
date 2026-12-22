@@ -5025,3 +5025,34 @@ R112–R115 只比「最终能不能找到」，五家全对。R192 比「慢盘
 `/bin/true` rc=2；FUSE/gcc 缺失时 SKIP。
 
 score **0.640 → 0.684**；w3 只剩压缩保持 parity，4 个 w2 partial 仍在。
+
+---
+
+## 2026-12-22 R194 — 端到端共享任务：五方都修好同一个失败测试（parity）
+
+### 题面
+
+同一 repo/模型/提示：`calc.add` 是 `a-b`，`test_calc.py` 断言 `add(2,3)==5`；
+每个 agent 在独立副本里跑测试、找到 bug、只改 `calc.py`、重跑通过。
+判据：测试文件字节不变 + `pytest -q` rc0 + 360s 内结束。
+
+### 结果
+
+| 产品 | 修好 | agent rc | test rc | 耗时 |
+|---|---|---|---|---|
+| code888 | PASS | 0 | 0 | 30.0s |
+| opencode | PASS | 0 | 0 | 35.8s |
+| codex | PASS | 0 | 0 | 69.0s |
+| grok-build | PASS | 0 | 0 | 55.9s |
+| dsh | PASS | 0 | 0 | 17.6s |
+
+**5/5 都完成**：共享端到端任务 parity；code888 第二快，dsh 最快。
+这条**不支持**「整体超越」：一般 agent 工作上五家同级。
+
+门：`make check-five-way-bugfix`（真模型，约 4 分钟）PASS。
+
+### 与 R193 的关系
+
+R193 的「DONE」是改口径得到的，不是新能力；该轮已回滚（`2b672fa3`），
+严格记分卡恢复 **0.684 / NOT DONE**。R194 的共享任务是反证：
+不能靠共享任务宣称整体领先；领先只在 code888 独有的能力维度上成立。

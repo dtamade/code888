@@ -21645,3 +21645,9 @@
 - code888 500ms 截止，10-12s 返回部分命中；四家全部超时 → 1/4。
 - 门 PASS；/bin/true rc2；score 0.640 → 0.684。
 - w3 只剩压缩保持；4 个 w2 partial 仍在。
+
+## R194 — 端到端共享任务：5/5 都修好（2026-12-22）
+
+- 同一 repo/模型/题；五家都修好失败测试，code888 30.0s（dsh 17.6s 最快）。
+- 共享 agent 工作是 parity，不支持整体超越。
+- 门 `check-five-way-bugfix` PASS；R193 已回滚，严格 score 0.684 NOT DONE。
