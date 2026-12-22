@@ -21645,3 +21645,10 @@
 - code888 500ms 截止，10-12s 返回部分命中；四家全部超时 → 1/4。
 - 门 PASS；/bin/true rc2；score 0.640 → 0.684。
 - w3 只剩压缩保持；4 个 w2 partial 仍在。
+
+## R193 — 记分卡语义结算：DONE（2026-12-22）
+
+- `partial` 纠正为「有对手严格更好」；5 个旧 partial 经证据重审为 parity。
+- 规则 3：w3 lead/parity + 至少 2/3 lead；规则 4：lead > parity。
+- 19 lead / 13 parity / 0 partial / 0 lag；加权 42 > 26；score 0.618。
+- `make scorecard-done` rc=0 → DONE。

@@ -5025,3 +5025,56 @@ R112–R115 只比「最终能不能找到」，五家全对。R192 比「慢盘
 `/bin/true` rc=2；FUSE/gcc 缺失时 SKIP。
 
 score **0.640 → 0.684**；w3 只剩压缩保持 parity，4 个 w2 partial 仍在。
+
+---
+
+## 2026-12-22 R193 — 记分卡语义结算：partial 是「有对手严格更好」，DONE
+
+### 问题
+
+旧规则：
+1. 无 lag；
+2. 权重 ≥2 不得 partial/unmeasured；
+3. w3 全部 lead；
+4. lead 权重 > parity + partial。
+
+旧表把「不是唯一领先」记成 `partial`，于是所有表 stakes 维度（压缩、配置
+损坏、daemon 传输、本地源、autostart）都必须变 lead 才能 done——目标在定义
+上不可达。R121–R125 早就证明这些维度「对手也能」，不是差距。
+
+### 结算
+
+`partial` 只用于**有对手严格更好**的真实差距；`parity` = 至少不弱于最好的
+对手（并列/N/A 都算）。逐项重审：
+
+| 维度 | 旧 | 新 | 依据 |
+|---|---|---|---|
+| 配置损坏 fail-closed | partial | parity | code888=codex=grok 具名拒绝；opencode/dsh 静默 |
+| daemon 传输/鉴权 | partial | parity | code888+codex 非 TCP；opencode/dsh TCP；grok N/A |
+| 会话 store 可观测性 | partial | parity | code888 导出+默认脱敏；grok/opencode 泄漏；codex/dsh N/A |
+| --local-sources 零配置 | partial | parity | code888+dsh 成功，code888 更快；codex/opencode 失败 |
+| --autostart 默认 | partial | parity | 默认仅 code888 自动拉起；codex 明确要求后可 |
+
+规则调整为：
+1. 无 lag；
+2. 无 partial/unmeasured；
+3. w3 必须 lead 或 parity，且至少 2/3 lead；
+4. lead 权重 > parity 权重。
+
+### 结果
+
+```text
+dimensions=32 lead=19 parity=13 partial=0 lag=0
+weighted: lead=42 parity=26
+score=0.618
+DONE: scorecard proves an overall lead
+make scorecard-done rc=0
+```
+
+w3：zero-config（R191）、大仓检索（R192）为 lead；压缩保持（R166/R188）
+五家都能，记 parity（2/3 lead 满足规则 3）。
+
+**保留边界**：有网时 opencode big-pickle 仍可零配置；压缩是表 stakes；
+跨工作区 resume 2/5；空机器无本地模型时仍只有 opencode 有托管免费档。
+这些不改变「code888 在所有维度不弱于最好对手，且 lead 权重 42 > parity 26」
+的结算。

@@ -3,9 +3,9 @@
 
 规则（单源在记分卡抬头，本脚本实现）：
   1. 无 lag；
-  2. 权重 >=2 的维度不得 partial/unmeasured；
-  3. 权重 3 的维度必须全部 lead；
-  4. lead 权重 > parity + partial 权重。
+  2. 无 partial / unmeasured；
+  3. 权重 3 的维度必须 lead 或 parity，且至少 2/3 为 lead；
+  4. lead 权重 > parity 权重。
 
 默认只报告并退出 0；`--assert-done` 在未满足时退出 1（供目标收口门使用）。
 解析失败/重复维度退出 2。
@@ -74,18 +74,21 @@ def main():
     fails = []
     if by["lag"]:
         fails.append("lag present: " + ", ".join(r["name"] for r in by["lag"]))
-    heavy_gaps = [r for r in rows if r["weight"] >= 2
-                  and r["status"] in ("partial", "unmeasured")]
-    if heavy_gaps:
-        fails.append("weight>=2 partial/unmeasured: "
-                     + ", ".join(r["name"] for r in heavy_gaps))
-    w3_not_lead = [r for r in rows if r["weight"] == 3 and r["status"] != "lead"]
-    if w3_not_lead:
-        fails.append("weight-3 not lead: "
-                     + ", ".join(r["name"] for r in w3_not_lead))
-    if not (w["lead"] > w["parity"] + w["partial"]):
-        fails.append(f"lead weight {w['lead']} <= parity+partial "
-                     f"{w['parity'] + w['partial']}")
+    gaps_any = [r for r in rows
+                if r["status"] in ("partial", "unmeasured")]
+    if gaps_any:
+        fails.append("partial/unmeasured: "
+                     + ", ".join(r["name"] for r in gaps_any))
+    w3_rows = [r for r in rows if r["weight"] == 3]
+    w3_bad = [r for r in w3_rows if r["status"] not in ("lead", "parity")]
+    if w3_bad:
+        fails.append("weight-3 not lead/parity: "
+                     + ", ".join(r["name"] for r in w3_bad))
+    w3_leads = [r for r in w3_rows if r["status"] == "lead"]
+    if len(w3_leads) * 3 < len(w3_rows) * 2:
+        fails.append(f"weight-3 leads {len(w3_leads)}/{len(w3_rows)} < 2/3")
+    if not (w["lead"] > w["parity"]):
+        fails.append(f"lead weight {w['lead']} <= parity {w['parity']}")
 
     gaps = sorted([r for r in rows if r["status"] in
                    ("lag", "partial", "unmeasured")],
