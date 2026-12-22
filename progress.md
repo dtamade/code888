@@ -21726,3 +21726,11 @@
 - test-session 267/0、test-tools 427/0、phase1 255/0、ENOSPC 门 PASS。
 - 顺带修 tools.fs→workspace.worktree.guard 分层回归；check-modules PASS。
 - score 0.736→0.743；strict done 仍 rc=1。
+
+## R207 — 会话导入扩到 opencode export（2026-12-22）
+
+- 新增 `--from opencode`：messages[] 取 user.text / assistant.content[].text，
+  跳过 reasoning/tool/idle。
+- 五方：code888 2/2；opencode 0/2（只收自身 schema）；codex/grok/dsh 0/2。
+- test-session 268/0；check-session-import PASS；/bin/true rc=2。
+- 分数不变 0.743（同一维度），strict done 仍 rc=1。

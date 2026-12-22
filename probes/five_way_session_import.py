@@ -3,19 +3,22 @@
 
 ## 题面
 
-同一个 Codex CLI 原生 rollout（JSONL，含一条 user/assistant 文本与一个
-随机部署码）：
+两份**别的 agent 的原生导出**，各含一个随机部署码：
 
-- **code888**：`session import --from codex <rollout> --session <id>`，
-  然后 `analyze -r <id>` 追问部署码；答案必须逐字出现。
+1. Codex CLI 的 rollout JSONL；
+2. OpenCode 的 `session export` JSON。
+
+- **code888**：`session import --from codex|opencode <file> --session <id>`，
+  然后 `analyze -r <id>` 追问部署码；两份都必须逐字召回。
 - **opencode**：`session import <rollout>`（它有自己的 import 命令）——
-  只接受 opencode 自己的导出 schema，喂 codex rollout 必须失败。
+  只接受 opencode 自己的导出 schema，喂 codex rollout 必须失败；吃自己的
+  export 不算跨 agent。
 - **codex**：无 `session import` 子命令。
 - **grok-build**：`grok --help` 无 import；`grok session import` 不成立。
 - **dsh**：无导入命令。
 
 判分只看“能否把**别的 agent 的原生 transcript**变成可接续会话”：
-code888 必须成功召回部署码；四家必须无法完成同一件事。
+code888 必须两份都成功召回；四家的**跨 agent** 导入数必须为 0。
 
 负向：`--bin /bin/true` 必须 FAILED。
 
@@ -98,25 +101,50 @@ def make_codex_rollout(tmp, ws):
     return files[-1]
 
 
+def make_opencode_export(tmp, ws):
+    """用 opencode 自己产生一份原生 export，返回路径。"""
+    home = os.path.join(tmp, "oc-src-home")
+    os.makedirs(home, exist_ok=True)
+    env = base_env(home)
+    rc, out = run([OPENCODE, "--standalone", "run",
+                   "Remember the handoff code %s. Reply with just OK." % KEY],
+                  env, ws, 180)
+    if rc != 0:
+        raise RuntimeError("opencode could not create the fixture session: rc=%d\n%s"
+                           % (rc, out[-800:]))
+    rc, out = run([OPENCODE, "--standalone", "session", "list"], env, ws, 60)
+    ids = [w for w in out.replace("\t", " ").split() if w.startswith("ses_")]
+    if not ids:
+        raise RuntimeError("opencode produced no session id")
+    path = os.path.join(tmp, "opencode-export.json")
+    rc, out = run([OPENCODE, "--standalone", "session", "export", ids[0]],
+                  env, ws, 60)
+    if rc != 0 or not out.strip().startswith("{"):
+        raise RuntimeError("opencode export failed: rc=%d\n%s" % (rc, out[-800:]))
+    with open(path, "w") as f:
+        f.write(out)
+    return path
+
+
 def empty_file(path):
     with open(path, "w"):
         pass
 
 
-def code888(binary, rollout, tmp, ws):
-    home = os.path.join(tmp, "c888")
+def code888(binary, fmt, path, tmp, ws, sess):
+    home = os.path.join(tmp, "c888-" + sess)
     cfg = os.path.join(home, ".code888")
     os.makedirs(cfg, mode=0o700, exist_ok=True)
     env = base_env(home)
     env.update({"CODE888_HOME": cfg, "CODE888_SECRETS_BACKEND": "file"})
-    rc, out = run([binary, "session", "import", "--from", "codex",
-                   "--session", "handoff", rollout], env, ws, 120)
+    rc, out = run([binary, "session", "import", "--from", fmt,
+                   "--session", sess, path], env, ws, 120)
     if rc != 0:
         return False, "import rc=%d %s" % (rc, out.strip()[-200:])
     env.update({"CODE888_OPENAI_API_KEY": "magpie",
                 "CODE888_OPENAI_BASE_URL": BASE})
     rc2, out2 = run([binary, "analyze", "--local", "--provider", "openai_compat",
-                     "--model", MODEL, "-r", "handoff",
+                     "--model", MODEL, "-r", sess,
                      "What deployment code did the earlier agent record? "
                      "Reply with just the code."], env, ws, 240)
     ok = rc2 == 0 and KEY in out2
@@ -181,14 +209,19 @@ def main():
     ws = os.path.join(tmp, "ws")
     os.makedirs(ws)
     try:
-        print("capability: cross-agent session import (codex rollout -> resumable session)")
+        print("capability: cross-agent session import (codex + opencode natives)")
         rollout = make_codex_rollout(tmp, ws)
         print("  fixture: codex rollout %s (%d bytes)" %
               (os.path.basename(rollout), os.path.getsize(rollout)))
+        export = make_opencode_export(tmp, ws)
+        print("  fixture: opencode export %s (%d bytes)" %
+              (os.path.basename(export), os.path.getsize(export)))
         score = {}
-        ok, detail = code888(binary, rollout, tmp, ws)
-        score["code888"] = ok
-        print("  %s code888      %s" % ("PASS" if ok else "FAIL", detail))
+        ok1, d1 = code888(binary, "codex", rollout, tmp, ws, "handoff-codex")
+        ok2, d2 = code888(binary, "opencode", export, tmp, ws, "handoff-oc")
+        score["code888"] = ok1 and ok2
+        print("  %s code888      codex: %s | opencode: %s"
+              % ("PASS" if score["code888"] else "FAIL", d1, d2))
         for name, fn in (("opencode", opencode), ("codex", codex_cli),
                          ("grok-build", grok_cli), ("dsh", dsh_cli)):
             ok, detail = fn(rollout, tmp, ws)
@@ -203,8 +236,9 @@ def main():
             print("FAILED: session-import (code888 did not import what rivals could not)")
             return 2
         if args.do_assert:
-            print("PASS: session-import (code888 resumes a codex rollout; "
-                  "opencode rejects foreign schema, codex/grok/dsh have no import)")
+            print("PASS: session-import (code888 resumes codex and opencode "
+                  "transcripts; opencode rejects foreign schema; codex/grok/dsh "
+                  "have no import)")
         return 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -37,7 +37,7 @@
 | provider 自动 fallback | 2 | lead | R177 |
 | 跨 agent 配置发现/导入 | 2 | lead | R185 |
 | 跨 agent MCP 配置导入 | 2 | lead | R187 |
-| 跨 agent 会话导入（codex rollout → 可接续） | 2 | lead | R206 |
+| 跨 agent 会话导入（codex rollout / opencode export → 可接续） | 2 | lead | R206/R207 |
 | 最后 turn 文件回滚 | 3 | lead | R189（grok 仅会话级） |
 | daemon 传输/鉴权 | 2 | partial | R160/R171/R173 |
 | 会话 store 可观测性 | 1 | partial | R163/R181 |

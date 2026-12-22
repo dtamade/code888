@@ -5373,3 +5373,21 @@ codex 0.166 的 app-server 控制面：
 顺带修 R167 的分层回归 `tools.fs -> workspace.worktree.guard`：`DiskFreeBytes`
 下沉 `code888.shared.diskfree`，guard 薄转发；`check-modules` PASS。
 score **0.736 → 0.743**（34 维，24 lead / 8 parity / 2 partial）；done 仍 rc=1。
+
+---
+
+## 2026-12-22 R207 — 会话导入扩到 opencode 原生导出（2/2 vs 0/4）
+
+R206 只吃 Codex rollout；本轮把 OpenCode `session export` 也纳入同一入口
+（`--from opencode`），判分变成“两份外来原生格式都要能接续”：
+
+| 产品 | codex rollout | opencode export | 跨 agent 覆盖 |
+|---|---|---|---|
+| code888 | P | P | **2/2** |
+| opencode | F（SchemaError） | P（自己的格式，不算跨 agent） | 0/2 |
+| codex | F（无命令） | F | 0/2 |
+| grok | F（无命令） | F | 0/2 |
+| dsh | F（无命令） | F | 0/2 |
+
+`test-session` 268/0（新增 opencode parser 用例）；门 `check-session-import`
+PASS；`/bin/true` rc=2。维度状态不变（lead），分数不变 0.743。

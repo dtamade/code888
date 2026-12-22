@@ -11283,6 +11283,27 @@ begin
   CheckEqual('a' + #10 + 'b', Turns[1].Text, 'array content joined');
 end;
 
+{ R206：opencode export 走 messages[]；assistant 只取 content[].type=text。 }
+procedure TestR206ImportOpencodeTurns;
+const
+  TXT = '{"info":{"id":"ses_x"},"messages":[' +
+    '{"id":"m1","type":"user","text":"handoff key OC-1"},' +
+    '{"id":"m2","type":"assistant","content":[' +
+    '{"type":"reasoning","text":"think"},' +
+    '{"type":"text","text":"OK"}]},' +
+    '{"id":"m3","type":"idle","outcome":"succeeded"}]}';
+var
+  Turns: TImportTurns;
+  Err: string;
+begin
+  CheckTrue(ParseImportText('opencode', TXT, Turns, Err), 'opencode parse: ' + Err);
+  CheckEqual(2, Length(Turns), 'opencode skips idle');
+  CheckTrue(Turns[0].Role = mrUser, 'opencode user');
+  CheckEqual('handoff key OC-1', Turns[0].Text, 'opencode user text');
+  CheckTrue(Turns[1].Role = mrAssistant, 'opencode assistant');
+  CheckEqual('OK', Turns[1].Text, 'opencode text part only');
+end;
+
 procedure TestR206ImportRejects;
 var
   Turns: TImportTurns;
@@ -11306,6 +11327,7 @@ begin
   T.Test('file changes persist and isolate', @TestFileChangesPersistAndIsolate);
   T.Test('R206 import codex rollout', @TestR206ImportCodexTurns);
   T.Test('R206 import jsonl', @TestR206ImportJsonlTurns);
+  T.Test('R206 import opencode export', @TestR206ImportOpencodeTurns);
   T.Test('R206 import rejects', @TestR206ImportRejects);
   T.Test('R906 flightrec roundtrip', @TestFlightRecRoundtrip);
   T.Test('R906 flightrec crc rejects tamper', @TestFlightRecCrcRejectsTamper);

@@ -306,9 +306,9 @@ begin
   WriteLn('                   --repair-plan: dry-run safe repairs; --apply: write (backups first)');
   WriteLn('  session migrate --session <id> [--write]  Add session_format=1 to a legacy');
   WriteLn('                   session meta (dry-run default; future formats refused)');
-  WriteLn('  session import --from codex|jsonl <file> [--session <id>] [--title <t>]');
+  WriteLn('  session import --from codex|opencode|jsonl <file> [--session <id>] [--title <t>]');
   WriteLn('                   Import another agent''s transcript as a resumable');
-  WriteLn('                   code888 session (codex rollout or generic JSONL);');
+  WriteLn('                   code888 session (codex rollout, opencode export or JSONL);');
   WriteLn('                   prints the imported session id for -r');
   WriteLn('  session fork <id> [--title <t>] [--message <msg-id>]');
   WriteLn('                   Branch a session (whole session, or from one message);');
