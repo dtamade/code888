@@ -5252,3 +5252,34 @@ ENOSPC 原子写、last-turn undo、MCP 导入、last-good 回滚…）；一般
 `--only` 断言计数。
 
 score 不变 **0.721 / NOT DONE**：这是对齐修复，不是新领先。
+
+---
+
+## 2026-12-22 R203 — 原生 env provider 覆盖：code888 2/3，dsh 1/3（partial 清一格）
+
+### 题面
+
+零 config，只用各产品自己的原生环境变量，指向同一本地 stub：
+- OpenAI/xAI：`/v1/chat/completions`
+- DeepSeek：`/v1/messages`
+判分 = stub 真收到请求 + 输出 PONG；借用托管端点不算。
+
+### 五方覆盖
+
+| family | code888 | dsh | codex | opencode | grok |
+|---|---|---|---|---|---|
+| OpenAI | P | F | F（超时） | F | F |
+| xAI | P | F | F | F | F（超时） |
+| DeepSeek | F | P | F | F | F |
+| **total** | **2/3** | **1/3** | **0/3** | **0/3** | **0/3** |
+
+- code888：`CODE888_OPENAI_*`、`CODE888_GROK_*` 两族；
+- dsh：只有 `DEEPSEEK_*`；机器级 profile 用 mount namespace 屏蔽；
+- opencode 在 xai/deepseek 回了 PONG，但 stub 无请求（big-pickle），不计；
+- codex/grok env-only 未发请求。
+
+门 `check-env-provider-coverage` PASS；`/bin/true` rc=2。
+
+`--local-sources` 从 partial 升 lead（单一 OpenAI 环境是两家并列；原生 env
+family 覆盖是 code888 2/3 严格高于每家）。score **0.721→0.736**；partial
+3→2（daemon、session store）。

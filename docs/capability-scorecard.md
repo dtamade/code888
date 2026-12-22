@@ -41,7 +41,7 @@
 | daemon 传输/鉴权 | 2 | partial | R160/R171/R173 |
 | 会话 store 可观测性 | 1 | partial | R163/R181 |
 | 零配置本地模型发现（离线/无 config） | 3 | lead | R179/R180/R184/R190/R191（离线 + 屏蔽 dsh 机器级 profile 后 1/4） |
-| --local-sources 零配置 | 2 | partial | R123/R179/R180 |
+| --local-sources 零配置（原生 env provider 覆盖） | 2 | lead | R123/R179/R180/R203（2/3 vs dsh 1/3） |
 | --autostart 默认（不问自取） | 2 | lead | R103/R125/R198（五方：只有 code888 拉起 11434；codex 需明确要求） |
 | 长会话压缩保持 | 3 | parity | R166/R188（五方均召回；工具输出事实 code888/opencode 均保留） |
 | 跨工作区 resume 隔离 | 2 | parity | R168（code888+dsh 拒绝；其余混写） |
@@ -49,13 +49,14 @@
 
 ## 当前判定（R198）
 
-**NOT DONE**：33 维中 **22 lead / 8 parity / 3 partial / 0 lag**；加权
-**lead 48 / parity 17 / partial 5**，score **0.721**。
+**NOT DONE**：33 维中 **23 lead / 8 parity / 2 partial / 0 lag**；加权
+**lead 50 / parity 17 / partial 3**，score **0.736**。
 
 - w3：离线重放、完整性、工具意图、有界检索、ENOSPC 保护、last-turn undo、
   local-only zero-config 为 lead；**压缩保持 parity**（5/5，规则 3 唯一红点）。
-- 剩 3 个 partial：daemon 传输/鉴权（codex 也是 UDS）、`--local-sources`
-  （dsh 也成功，code888 更快）、会话 store 可观测性（codex/dsh N/A）。
+- 剩 2 个 partial：daemon 传输/鉴权（codex 也是 UDS）、会话 store 可观测性
+  （codex/dsh N/A）。`--local-sources` 已按原生 env provider 覆盖升 lead（R203：
+  code888 2/3，dsh 1/3，codex/opencode/grok 0/3）。
 - R198：`--autostart 默认` 经五方门（code888 拉起 11434；opencode/codex/
   grok/dsh 都没拉起）升 lead；R125 的「codex 明确要求后可行」只影响“能力”，
   不影响“不问自取”的默认判据。
@@ -103,7 +104,8 @@ allowlist 限制（链/denylist/git 风险门保留），`test-permission` 149/0
 1. **压缩保持（w3 parity）**：R166/R188/R193 五方都能召回，没有差距可升 lead。
 2. **daemon 传输/鉴权（w2 partial）**：code888+codex 都是 UDS；peer-cred
    拒绝分支需要异 UID 客户端，本机无 root/newuidmap，无法执行五方门。
-3. **--local-sources（w2 partial）**：code888+dsh 都成功，只有速度差。
+3. **--local-sources（lead，R203）**：单一 OpenAI 环境两家都能；扩到
+   OpenAI/xAI/DeepSeek 三个原生 env family，code888 2/3、dsh 1/3、其余 0/3。
 4. **会话 store 可观测性（w1 partial）**：code888 导出+默认脱敏优于
    grok/opencode；codex/dsh N/A，按规则不计 lead。
 

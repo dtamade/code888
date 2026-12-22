@@ -1502,6 +1502,10 @@ check-egress-parity: code888
 check-dsh-env-only: code888
 	python3 scripts/check_dsh_env_only.py $(BIN_DIR)/code888
 
+# 原生 env provider 覆盖（OpenAI/xAI/DeepSeek），五方；~3 分钟。
+check-env-provider-coverage: code888
+	python3 probes/env_provider_coverage_capability.py --bin $(BIN_DIR)/code888 --assert
+
 check-env-only: code888
 	python3 scripts/check_env_only.py $(BIN_DIR)/code888
 

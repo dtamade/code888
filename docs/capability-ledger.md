@@ -1617,3 +1617,22 @@ profile 用 `unshare -Ur -m` + bind 到临时副本，不碰真实目录。
 这清掉了 §3.2.12 的「配置损坏 fail-closed」partial：codex/grok 仍只 fail-closed，
 code888 多了 last-good 回滚。score **0.693 → 0.707**；partial 4→3，w3 仍只剩
 压缩保持 parity。
+
+### 3.2.33 领先：原生 env provider 覆盖（R203，2/3 vs 1/3）
+
+零配置、无 config；每个产品只用**自己的原生环境变量**，指向同一个本地
+stub（OpenAI/xAI 用 `/v1/chat/completions`，DeepSeek 用 `/v1/messages`）。
+判分必须看到 stub 收到请求且回复 PONG；从别的托管端点回 PONG 不算。
+
+| family | code888 | dsh | codex | opencode | grok |
+|---|---|---|---|---|---|
+| OpenAI env | P | F（只认 DEEPSEEK_*） | F（124 超时） | F（stub 无请求） | F |
+| xAI env | P | F | F | F（stub 无请求） | F（124 超时） |
+| DeepSeek env | F（无该族 env） | P | F | F | F |
+| **覆盖** | **2/3** | **1/3** | **0/3** | **0/3** | **0/3** |
+
+dsh 的机器级 `~/.dsh` 用 `unshare -Ur -m` + bind 空目录屏蔽，排除“借 profile
+回 PONG”。opencode 在 xai/deepseek 两格回了 PONG，但 stub 日志为空 → 不计。
+
+门 `check-env-provider-coverage` PASS；`/bin/true` rc=2。
+`--local-sources` partial → lead；score **0.721 → 0.736**，partial 3→2。

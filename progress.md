@@ -21694,3 +21694,10 @@
   修为单条命令放行（链/denylist/git 风险门保留）。
 - test-permission 149/0、test-phase1 255/0；neutral gate PASS。
 - score 0.721 NOT DONE 不变。
+
+## R203 — 原生 env provider 覆盖 2/3 vs 1/3（2026-12-22）
+
+- 零 config，只原生 env；OpenAI/xAI/DeepSeek 三族本地 stub。
+- code888 2/3；dsh 1/3（DeepSeek）；codex/opencode/grok 0/3。
+- dsh profile 用 mount ns 屏蔽；opencode 的 PONG 无 stub 请求不计。
+- 门 PASS；/bin/true rc2；--local-sources partial→lead；score 0.721→0.736，partial 3→2。
