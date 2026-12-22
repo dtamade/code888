@@ -21757,3 +21757,9 @@
 - symlink 路径编辑 + target 0640 + 链接不变：五方全 PASS。
 - 新 probes 只断言 code888 PASS 并打印 PARITY；不新增维度。
 - score 0.743 / done rc=1 不变。
+
+## R212 — 工具执行中途 SIGKILL 后续跑 3/5（2026-12-22）
+
+- code888/opencode/codex PASS；grok（无 session）/dsh（无持久 id）FAIL。
+- 不是领先：opencode/codex 同样恢复；假设“opencode 悬空工具调用会失败”被否定。
+- 新增 probes/five_way_crash_resume.py；score 0.743 / done rc=1 不变。

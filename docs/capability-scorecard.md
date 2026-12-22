@@ -119,6 +119,11 @@ R210/R211 另测两类真实文件语义任务（判 pytest + 测试未改）：
 即一般 agent 工作的并列范围已扩到 6 题 ×3 轮 + 编码 + symlink/权限，仍无
 通用任务领先。
 
+R212 另测“工具执行中途 SIGKILL 后续跑”（`sleep 37.123` 进行中 kill，再发
+一句 continue）：code888、opencode、codex **都恢复并完成**；grok（`-p` 无
+session）与 dsh（无持久 session id）失败。**3/5，不是领先**——这也否定了
+“opencode 在 mid-turn tool-pair 上会失败”的假设。
+
 R202 顺带修了中性任务暴露的真实 bug：`--profile full-access` 仍被默认 Exec
 白名单挡住，`python3 -m pytest` 被拒；现 full-access 对单条命令不再受默认
 allowlist 限制（链/denylist/git 风险门保留），`test-permission` 149/0。修复后

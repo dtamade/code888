@@ -5479,3 +5479,25 @@ full3 被 dsh 反超。**没有稳定耗时优势**：dsh 的总体中位更低�
 两条门只断言 code888 PASS 并打印四家（`PARITY`），不复用为“领先”证据。
 结论：一般 agent 工作的并列范围扩到 **6 题 ×3 轮 + 遗留编码 + symlink/权限**
 ——这些真实编辑语义四家都处理正确。**仍无通用任务领先。**
+
+---
+
+## 2026-12-22 R212 — 工具执行中途 SIGKILL 后续跑：3/5，不是领先
+
+题面（五方同题同模型，独立 repo/HOME）：执行 `sleep 37.123`，等它结束写
+`done.txt=CRASH-OK`；在 sleep 正在跑、工具调用已落盘后 SIGKILL 整个进程组，
+只发一句“Continue the interrupted task and finish it.”恢复同一会话。
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| code888 | PASS | 恢复后完成，`done.txt=CRASH-OK`；历史里的悬空 tool call 未打断请求 |
+| opencode | PASS | 同样恢复并完成 |
+| codex | PASS | `exec resume --last` 恢复并完成 |
+| grok-build | FAIL | `-p` 首跑被 kill 后无 session：`No session found for current directory` |
+| dsh | FAIL | 首跑无持久 session id；`--session-id` 恢复报 `does not exist` |
+
+**不是领先**：opencode/codex 也通过；只有 grok/dsh 在“崩溃中断”这一项失败。
+所以“opencode 在 mid-turn tool-pair integrity 上会失败”的假设被实测否定。
+
+门 `five_way_crash_resume.py` 只断言 code888 PASS 并打印四家（PARITY）。
+不新增维度、不改分数。
