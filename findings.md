@@ -5555,3 +5555,19 @@ score **0.743 → 0.75**（35 维，25 lead）；done 仍 rc=1。
 pass），不新增维度。
 
 门 `five_way_hang_recovery.py` 只断言 code888 PASS；score 仍 0.750 / done rc=1。
+
+---
+
+## 2026-12-22 R215 — 用户裁决：接受 0.750 / NOT DONE（最终）
+
+在 R213（崩溃后无 prompt 自动续跑，1/5 lead）与 R214（工具挂起恢复，
+2/4 对手也通过 → parity）之后，用户再次确认：**接受 0.750 / NOT DONE，
+不修订判据**。
+
+最终口径：
+
+- 能力面 25 lead / 8 parity / 2 partial；加权 lead 54 / parity 17 / partial 3。
+- 通用工作：6 题 ×3 轮 18/18；编码/symlink 5/5；崩溃续跑 3/5；挂起恢复 3/5。
+- daemon（w2）与 compaction（w3）保持 partial/parity；不再为 done 造判据、
+  改 N/A 或拆维度。
+- `--assert-done` 维持 rc=1；0.750 是最终诚实分数。

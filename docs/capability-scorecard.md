@@ -147,14 +147,17 @@ allowlist 限制（链/denylist/git 风险门保留），`test-permission` 149/0
 已知边界：有网时 opencode 的 big-pickle 仍可零配置；空机器无本地模型/无别家
 配置时只有 opencode 有托管免费档。这些保留，不冒充领先。
 
-## 裁决（2026-12-22，用户确认）
+## 裁决（2026-12-22，R205 与 R215 两次用户确认）
 
-**接受 `0.736 / NOT DONE`，不修订判据。** 结论按严格口径固定为：
+**接受 `0.750 / NOT DONE`，不修订判据。** 结论按严格口径固定为：
 
 - **能力面**：25 项 lead / 8 项 parity / 2 项 partial，加权
   lead 54 / parity 17 / partial 3；这是“多项能力领先”，**不是整体超越**。
-- **一般 agent 工作**：共享 bugfix、data transform、search-and-edit、
-  multi-file refactor、structured extraction 全部五方并列（5/5、4/4）。
+- **一般 agent 工作**：6 题 × 3 轮每家 **18/18**；遗留编码、symlink/权限
+  各 **5/5**；工具中途 SIGKILL 后续跑 **3/5**（code888/opencode/codex）；
+  工具挂起 300s 恢复 **3/5**（code888/codex/dsh）。均无四家全败。
+- R213 的“崩溃后无 prompt 自动续跑”是真实的 1/5 通用可靠性 lead；
+  R214 的挂起恢复只有 2/4 对手失败，仍是 parity。
 - **严格 done 不可达的结构原因**：
   - `daemon 传输/鉴权`（w2）：codex 用固定 `/tmp/codex-daemon-<uid>`
     0700 + 启动 fail-closed + socket 0600，按已写判据合法通过；改判失败

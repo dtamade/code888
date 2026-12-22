@@ -21777,3 +21777,9 @@
 - 210s 墙钟 + done.txt 判定：code888/codex/dsh PASS；opencode/grok 写了文件但进程不退出。
 - 不是领先（2/4 rivals 也 PASS）；不新增维度。
 - 新增 probes/five_way_hang_recovery.py；score 0.750 / done rc=1。
+
+## R215 — 用户裁决：接受 0.750 / NOT DONE（2026-12-22）
+
+- R205/R215 两次确认不修订判据。
+- 能力面 25 lead；通用任务无四家全败；daemon/compaction 仍 partial/parity。
+- score 0.750 / done rc=1 冻结。
