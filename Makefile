@@ -1376,6 +1376,9 @@ check-mcp-schema-capability: code888
 check-config-corruption-capability: code888
 	python3 probes/config_corruption_capability.py --bin $(BIN_DIR)/code888 --assert
 
+check-corrupt-config-backup-capability: code888
+	python3 probes/corrupt_config_backup_capability.py --bin $(BIN_DIR)/code888 --assert
+
 check-background-job-capability: code888
 	python3 probes/background_job_capability.py --bin $(BIN_DIR)/code888 --assert
 

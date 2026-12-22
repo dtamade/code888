@@ -628,11 +628,38 @@ begin
   Rebuild;
 end;
 
+{ R196：解析失败时把原文件逐字节留一份 0600 副本（不覆盖已有副本），
+  让用户能改回来；失败不改变 fail-closed 语义。 }
+function TryKeepCorruptConfig(const APath: string; out ABackup, AErr: string): Boolean;
+var
+  Data: TBytes;
+begin
+  Result := False;
+  ABackup := '';
+  AErr := '';
+  if not FileExists(APath) then
+    Exit;
+  ABackup := APath + '.corrupt.bak';
+  try
+    if not FileExists(ABackup) then
+    begin
+      Data := ReadFile(APath);
+      WriteFile(ABackup, Data, TFilePermission($180));
+    end;
+    Result := True;
+  except
+    on E: Exception do
+      AErr := E.Message;
+    on E: TObject do
+      AErr := 'backup failed';
+  end;
+end;
+
 procedure TConfig.Rebuild;
 var
   I: Integer;
   Err: string;
-  LPath: string;
+  LPath, LBackup, LBackupErr: string;
   NewLayers: array of CoreTConfig;
   NewCfg: CoreTConfig;
   LEnvKeys: TStringArray;
@@ -656,7 +683,12 @@ begin
         { C8：首坏定位保持 LPath:Err；值回显脱敏在 Validate 侧经 ConfigRedactValue，
           解析器 Err 仅语法上下文，不含配置值明文 }
         LPath := FLayers[I];
-        raise EConfigError.Create('config load failed: ' + LPath + ': ' + Err);
+        if TryKeepCorruptConfig(LPath, LBackup, LBackupErr) then
+          raise EConfigError.Create('config load failed: ' + LPath + ': ' +
+            Err + '; corrupt copy kept at ' + LBackup)
+        else
+          raise EConfigError.Create('config load failed: ' + LPath + ': ' +
+            Err + '; could not keep corrupt copy: ' + LBackupErr);
       end;
       NewCfg.MergeFrom(NewLayers[I]);
     end;

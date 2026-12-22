@@ -1904,6 +1904,43 @@ begin
 end;
 
 { === D8：首坏文案脱敏（坏 TOML 含疑似密钥行：带路径行列，无明文回显） === }
+{ R196：坏配置必须留一份 0600 原样副本；已有副本不覆盖。 }
+procedure TestR196CorruptConfigBackup;
+var
+  P, Bak, Bad: string;
+  C: TConfig;
+  Raised: Boolean;
+begin
+  P := PathJoinN([CfgBase(), 'r196-bad.toml']);
+  Bak := P + '.corrupt.bak';
+  if FileExists(Bak) then
+    Remove(Bak);
+  Bad := 'key = [unclosed' + #10;
+  WriteFileText(P, Bad, PermDefault);
+  Raised := False;
+  try
+    C := TConfig.Create(P);
+    C.Free;
+  except
+    on E: EConfigError do
+      Raised := True;
+  end;
+  CheckTrue(Raised, 'bad toml raises');
+  CheckTrue(FileExists(Bak), 'corrupt copy kept');
+  CheckEqual(Bad, ReadFileText(Bak), 'copy is byte-identical');
+  CheckEqual(Int64($180), Int64(Stat(Bak).Permission and $1FF),
+    'copy is 0600');
+  WriteFileText(P, 'key = [another' + #10, PermDefault);
+  try
+    C := TConfig.Create(P);
+    C.Free;
+  except
+    on E: EConfigError do ;
+  end;
+  CheckEqual(Bad, ReadFileText(Bak), 'first copy not overwritten');
+  Remove(Bak);
+end;
+
 procedure TestBadTomlErrorRedacted;
 var
   P, Msg: string;
@@ -2557,6 +2594,7 @@ begin
   T.Test('layer keys index (D4)', @TestLayerKeysIndex);
   T.Test('flat merge alias + version strip (D5)', @TestFlatMergeAliasVerStrip);
   T.Test('bad toml error redacted (D8)', @TestBadTomlErrorRedacted);
+  T.Test('R196 corrupt config backup', @TestR196CorruptConfigBackup);
   T.Test('F05 compaction config/threshold', @TestF05CompactionConfig);
   T.Test('R185 safe endpoint redaction', @TestR185CliSafeEndpoint);
   T.Test('T-25 key table single source', @TestT25KeyTable);

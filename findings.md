@@ -5085,3 +5085,30 @@ R193 的「DONE」是改口径得到的，不是新能力；该轮已回滚（`2
 - 按「32 维逐项全 lead + 无 partial」：仍未满足（压缩表 stakes、4 个并列项）。
 
 不把 R195 塞进记分卡权重，避免重复计分或改定义。
+
+---
+
+## 2026-12-22 R196 — 损坏配置可恢复副本（第 20 项 lead，w2）
+
+### 缺口
+
+坏配置 fail-closed 只是不跑；用户的原文件仍可能丢/难找回。R196：解析失败时把
+原文件逐字节留一份 `*.corrupt.bak`（0600，不覆盖已有副本），错误文本点名路径。
+
+### 五方（`probes/corrupt_config_backup_capability.py`）
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | rc3；副本 0600、字节原样；错误含路径 |
+| opencode | FAIL | 坏 JSON 静默 rc0，无副本 |
+| codex | FAIL | rc1 parse error，无副本 |
+| grok-build | FAIL | rc1 parse error，无副本 |
+| dsh | FAIL | 隔离 profile 副本坏 patch → rc1 stack，无副本 |
+
+dsh 的 profile 用 `unshare -Ur -m` + bind 到临时副本隔离，不碰真实目录。
+
+门 `check-corrupt-config-backup-capability` PASS；`/bin/true` rc=2；
+`test-config` 75/0（新增 R196 副本/0600/不覆盖）；`test-phase1` 255/0。
+
+score **0.684 → 0.693**（lead 44 / parity 17 / partial 9）。严格规则仍红：
+压缩 w3 parity、4 个 w2 partial；本条不清它们，只新增可恢复副本维度。

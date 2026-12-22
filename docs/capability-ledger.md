@@ -1554,3 +1554,22 @@ make check-first-run-baseline --autostart
 
 这不改变 32 维严格记分卡（仍 0.684 / NOT DONE：压缩 w3 parity、4 个 w2
 partial）；本套件不参与权重，避免重复计分/改定义。
+
+### 3.2.30 领先：损坏配置可恢复副本（R196，1/4）
+
+坏配置不只要求 fail-closed，还要**把原文件留一份**让用户能改回来。给每个
+agent 自身配置写坏 TOML/JSON/YAML，跑会加载它的命令：
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | rc3 + `config.toml.corrupt.bak` 0600、字节原样、错误点名路径 |
+| opencode | FAIL | 坏 JSON 静默忽略，rc0，无副本 |
+| codex | FAIL | rc1 报 parse error，无副本 |
+| grok-build | FAIL | rc1 报 parse error，无副本 |
+| dsh | FAIL | 隔离 profile 副本里坏 `cordis.patch.yml` → rc1 stack，无副本 |
+
+门 `check-corrupt-config-backup-capability` PASS；`/bin/true` rc=2。dsh 的
+profile 用 `unshare -Ur -m` + bind 到临时副本，不碰真实目录。
+
+与 §3.2.12「配置损坏 fail-closed」分开：那一维 code888=codex=grok 并列；
+这一维是**可恢复副本**，只有 code888 有。score **0.684 → 0.693**。

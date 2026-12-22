@@ -32,6 +32,7 @@
 | 写失败诊断/保护（真实 ENOSPC） | 3 | lead | R167/R186（失败不改旧文件；四家直接写） |
 | 损坏派生缓存 | 2 | parity | R154/R172 |
 | 配置损坏 fail-closed | 2 | partial | R157/R170/R178 |
+| 损坏配置可恢复副本 | 2 | lead | R196（fail-closed + 0600 原样副本；opencode/codex/grok/dsh 均无） |
 | 配置数值越界 fail-closed | 2 | lead | R169 |
 | provider 自动 fallback | 2 | lead | R177 |
 | 跨 agent 配置发现/导入 | 2 | lead | R185 |
@@ -56,6 +57,9 @@
 - 能力领先新增**最后 turn 文件回滚**（R189：`session undo --last --yes` 只回
   最后一个 user turn 的 `file_changes`，前序 turn 的文件改动保留；opencode/
   codex/dsh 无回滚，grok 只有会话级 `--restore-code`）；
+- 能力领先新增**损坏配置可恢复副本**（R196：坏配置 rc3 fail-closed，同时留
+  `config.toml.corrupt.bak` 0600 原样副本并在错误里点名；opencode 静默 rc0、
+  codex/grok 只报错不留副本、dsh 崩溃/无副本）；
 - **8 项**全四家能力领先 + 启动/同输入/本机模型速度领先；
 - **zero-config 本地发现升 lead（R191）**：离线 + 全新 HOME + 无 agent config，
   code888 自动发现 magpie 并回复；opencode 依赖托管免费档（离线失败）、

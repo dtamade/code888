@@ -21657,3 +21657,10 @@
 - 共享 bugfix + 慢仓有界检索 + 离线零配置 + last-turn undo + MCP 导入。
 - code888 5/5；opencode/codex/grok/dsh 各 1/5（仅共享 bugfix）。
 - 门 `check-five-way-suite` PASS；严格 scorecard 仍 0.684 NOT DONE（未改口径）。
+
+## R196 — 损坏配置可恢复副本（2026-12-22）
+
+- 坏配置 rc3 + `*.corrupt.bak` 0600 原样 + 错误点名；不覆盖已有副本。
+- 五方：code888 唯一；opencode 静默、codex/grok 无副本、dsh 崩溃无副本。
+- 门 PASS；/bin/true rc2；test-config 75/0、phase1 255/0。
+- score 0.684 → 0.693；严格规则仍 NOT DONE。
