@@ -5534,3 +5534,24 @@ full3 被 dsh 反超。**没有稳定耗时优势**：dsh 的总体中位更低�
 
 门 `check-crash-autoresume` PASS；`/bin/true` rc=2。
 score **0.743 → 0.75**（35 维，25 lead）；done 仍 rc=1。
+
+---
+
+## 2026-12-22 R214 — 工具挂起 300s：code888/codex/dsh 恢复，opencode/grok 挂住 → 并列
+
+题面：先执行 `sleep 300`（超过工具超时），不要重试；超时后写
+`done.txt=HANG-OK`，210s 内退出。
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| code888 | PASS | 120s 工具超时后继续，写 HANG-OK，rc=0 |
+| codex | PASS | 默认 10s 超时后继续，写 HANG-OK，rc=0 |
+| dsh | PASS | 写 HANG-OK，rc=0 |
+| opencode | FAIL | 文件写了 HANG-OK，但进程 210s 未退出（rc=124） |
+| grok | FAIL | 同上 |
+
+**不是领先**：codex/dsh 也在超时后恢复完成；opencode/grok 的失败是“进程不返回”
+（任务产物已完成但调用方被挂住），不是没写文件。记通用可靠性并列（2/4 rivals
+pass），不新增维度。
+
+门 `five_way_hang_recovery.py` 只断言 code888 PASS；score 仍 0.750 / done rc=1。

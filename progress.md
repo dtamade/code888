@@ -21771,3 +21771,9 @@
 - 五方：code888 PASS；opencode/codex 要求新 prompt；grok/dsh 无会话/无 prompt。
 - phase1 255/0、test-session 269/0；门 check-crash-autoresume PASS；/bin/true rc2。
 - 新维度 w2 lead；score 0.743→0.75；done rc=1。
+
+## R214 — 工具挂起 300s：code888/codex/dsh 恢复，opencode/grok 挂住（2026-12-22）
+
+- 210s 墙钟 + done.txt 判定：code888/codex/dsh PASS；opencode/grok 写了文件但进程不退出。
+- 不是领先（2/4 rivals 也 PASS）；不新增维度。
+- 新增 probes/five_way_hang_recovery.py；score 0.750 / done rc=1。

@@ -125,6 +125,10 @@ R212 另测“工具执行中途 SIGKILL 后续跑”（`sleep 37.123` 进行中
 session）与 dsh（无持久 session id）失败。**3/5，不是领先**——这也否定了
 “opencode 在 mid-turn tool-pair 上会失败”的假设。
 
+R214 测试“工具挂起后自动超时继续”（`sleep 300`，210s 墙钟）：
+code888/codex/dsh 恢复并写 `HANG-OK`；opencode/grok 也写了文件但进程不退出
+（rc=124）→ **2/4 对手 PASS，不是领先**。
+
 R202 顺带修了中性任务暴露的真实 bug：`--profile full-access` 仍被默认 Exec
 白名单挡住，`python3 -m pytest` 被拒；现 full-access 对单条命令不再受默认
 allowlist 限制（链/denylist/git 风险门保留），`test-permission` 149/0。修复后
