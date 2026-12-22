@@ -34,6 +34,8 @@ type
 { 类型化请求构造（id 调用方给；params 经 JSON 构造非拼串） }
 function ClientAuth(const AId, AToken: string): string;
 function ClientSessionCreate(const AId: string): string;
+{ R219：带 id/root 的会话创建（daemon 首轮 RPC 用；同连接 create→turn）。 }
+function ClientSessionCreateIn(const ARpcId, ASessionId, ARoot: string): string;
 { P2-28 会话预载查询形（id!；磁盘有即载入本连接，无即 -32602；
   纯 load 语义，见 server.agent HandleSessionLoad）。 }
 function ClientSessionLoad(const AId, ASessionId: string): string;
@@ -96,6 +98,24 @@ begin
   B.BeginObject;
   B.EndObject;
   Result := EncodeReq(AId, 'code888/session/create', B.ToString);
+end;
+
+function ClientSessionCreateIn(const ARpcId, ASessionId, ARoot: string): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(128);
+  B.BeginObject;
+  if ASessionId <> '' then
+  begin
+    B.Key('id'); B.Str(ASessionId);
+  end;
+  if ARoot <> '' then
+  begin
+    B.Key('root'); B.Str(ARoot);
+  end;
+  B.EndObject;
+  Result := EncodeReq(ARpcId, 'code888/session/create', B.ToString);
 end;
 
 { P2-28：session/load 预载实现（见上注；与 ClientStateGet 同键形，

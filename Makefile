@@ -1400,6 +1400,10 @@ check-crash-autoresume: code888
 check-turn-cancel: code888
 	python3 probes/turn_cancel_capability.py --bin $(BIN_DIR)/code888 --assert
 
+# R219 新会话首轮 RPC 必须在 daemon 上带工具（stub 断言；~5s）。
+check-daemon-first-turn-tools: code888
+	python3 probes/daemon_first_turn_tools.py --bin $(BIN_DIR)/code888 --assert
+
 # R214 工具挂起 300s 的超时恢复（五方；~10 分钟，慢门）。
 check-hang-recovery: code888
 	python3 probes/five_way_hang_recovery.py --bin $(BIN_DIR)/code888 --assert

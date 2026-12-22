@@ -114,7 +114,8 @@ function UdsSessionPrimeAndCall(const ASockPath, AToken, AMethod,
   server 内存逐连接隔离，跨连接暖加载无效）再 `turn/run`；
   暖加载未命中即回该错（调用方回退本地，不发 turn）；
   长读限时见 kUdsTurnReadTimeoutMs，写限时与短命令同值）。 }
-function UdsAnalyzeTurn(const ASockPath, AToken, ASessionId, AText: string): TUdsRpcResult;
+function UdsAnalyzeTurn(const ASockPath, AToken, ASessionId, AText: string;
+  const ACreateRoot: string = ''): TUdsRpcResult;
 
 type
   { P2-161 W4：事件流长连接单帧轮询终态。
@@ -669,7 +670,8 @@ begin
   end;
 end;
 
-function UdsAnalyzeTurn(const ASockPath, AToken, ASessionId, AText: string): TUdsRpcResult;
+function UdsAnalyzeTurn(const ASockPath, AToken, ASessionId, AText: string;
+  const ACreateRoot: string): TUdsRpcResult;
 var
   Conn: ITcpStream;
   Resp: string;
@@ -692,6 +694,31 @@ begin
         Exit;
       end;
       UdsFillResult(Resp, Result);
+      { R219：新会话首轮 unknown → 同连接 create(root) 再重试 state/get；
+        不另开连接，避免直接驱动 accept 循环的测试/客户端时序变化。 }
+      if (not Result.Ok) and (ACreateRoot <> '') then
+      begin
+        if not UdsTransact(Conn, '',
+          ClientSessionCreateIn('uds-c', ASessionId, ACreateRoot), Resp) then
+        begin
+          Result.Ok := False;
+          Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
+          Result.ErrorMessage := UDS_NO_RESPONSE_TEXT;
+          Exit;
+        end;
+        UdsFillResult(Resp, Result);
+        if not Result.Ok then
+          Exit;
+        if not UdsTransact(Conn, '',
+          ClientStateGet('uds-2', ASessionId), Resp) then
+        begin
+          Result.Ok := False;
+          Result.ErrorCode := JSONRPC_INTERNAL_ERROR;
+          Result.ErrorMessage := UDS_NO_RESPONSE_TEXT;
+          Exit;
+        end;
+        UdsFillResult(Resp, Result);
+      end;
       if not Result.Ok then
         Exit;
       { 二阶段：turn/run（同连接，会话条目可见；token 已鉴权，不再重发）。 }

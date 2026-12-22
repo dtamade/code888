@@ -255,6 +255,7 @@ function CliAnalyzeRpcAttempt(const APrompt: string; ASessMode: TCliSessionMode;
   const ASessId: string): Integer;
 var
   Home, WKey, SessIdEff, Recent, Sock, Tok, Txt, Err, GuardRoot: string;
+  CreateRoot: string;
   Turn: TUdsRpcResult;
 begin
   Home := Code888Home;
@@ -288,7 +289,12 @@ begin
   if Sock = '' then
     Exit(kAnalyzeFallbackLocal);
   Tok := UdsLocalToken(Home);
-  Turn := UdsAnalyzeTurn(Sock, Tok, SessIdEff, APrompt);
+  { R219：`-s <新 id>` 首轮允许 daemon 用 cwd 建会话（同连接 create→turn），
+    这样首轮就有工具；`-r` 未知仍不创建（resume 语义是 load）。 }
+  CreateRoot := '';
+  if ASessMode = csmSessionId then
+    CreateRoot := GetCwd;
+  Turn := UdsAnalyzeTurn(Sock, Tok, SessIdEff, APrompt, CreateRoot);
   if not Turn.Reached then
     Exit(kAnalyzeFallbackLocal);
   if Turn.Ok then

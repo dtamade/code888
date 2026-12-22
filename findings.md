@@ -5665,31 +5665,38 @@ PASS code888
 
 ---
 
-## 2026-12-22 R219 — daemon 首轮工具面：定位到根因，但修复回退（仍待修）
+## 2026-12-22 R219 — daemon 新会话首轮工具面修好（同连接 create→turn）
 
-### 定位事实（保留）
+### 根因
 
-- `server daemon` 必须带 `--provider openai_compat`，否则 runtime 落 fake；
-- 工具面本身正常：已有会话 + `--provider` 时 stub 日志 `has_tools=true`，
-  工具表含 `Exec/WriteFile`；
-- `analyze -s <新 id>` 首轮先走 RPC，daemon 报 unknown → CLI 回退本地；本地
-  没有 `--tools`，模型拿不到工具，输出 `<run_shell>` 文本。
+`analyze -s <新 id>` 首轮先走 RPC；daemon 报 unknown → CLI 回退本地。本地
+没有 `--tools`，首轮模型拿不到工具（实测输出 `<run_shell>` 文本）。daemon
+本身工具面正常：`--provider openai_compat` + 已有会话时 stub 日志
+`has_tools=true`。
 
-### 尝试
+### 修法（关键：不新开连接）
 
-`-s` 新 id unknown 时先 `session/create(id, root=cwd)` 再重试 turn。stub
-验证首轮 `has_tools=true` 且 Exec 正常执行。
+- `UdsAnalyzeTurn` 增加 `ACreateRoot`：state/get 失败且给了 root 时，在
+  **同一条连接**上 `session/create(id, root=cwd)` → 重试 state/get →
+  turn/run；
+- CLI 仅对 `-s` 传 cwd root；`-r` 未知仍不创建（resume=load）；
+- 服务端 `HandleSessionCreate` 原本就校验 root（ValidateSessionRoot）。
 
-### 为什么回退
+此前“另开一条连接 create”的版本破坏了 3 条直接驱动 accept 循环的 server
+e2e 时序；同连接版本无需新增连接，L2-A 用例只改首轮预期（daemon 家落盘、
+CLI 家零会话），其余两条原样通过。
 
-server e2e 直接驱动 `CliAnalyze`/自建 UDS accept 循环，新增的 create 连接
-改变了它们的连接时序；`L2-A analyze via daemon rpc`、`L2-A hard error`、
-`L2-3 state snapshot` 三个用例失败/超时。修复需要同时重构这三条测试夹具
-（连接数、首轮语义），改动面超出本轮，**未验证改动已全部回退**。
+### 证据
 
-### 当前状态
+```text
+daemon_first_turn_tools：
+  PASS code888 rc=0 first_has_tools=True
+  names=['ReadFile','ListDir','GitStatus','GitDiff','WriteFile','Exec']
+  stub 的 Exec 工具调用被执行，最终 TOOL_DONE
+  /bin/true --assert rc=2
+test-server：14/95/10/20/23/6 组全绿（0 failed）
+test-phase1：255/0
+```
 
-- daemon 首轮仍回退本地、仍无工具：**待修**；
-- 已保留的独立修复：`test_http` 的 `ParseServerDaemonOptions` 旧签名编译错
-  （test-server 此前根本编不过）；
-- score 仍 0.750 / done rc=1。
+这是修 bug/对齐（对手首轮本就有工具），不新增维度；score 仍
+**0.750 / done rc=1**。

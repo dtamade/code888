@@ -21799,9 +21799,9 @@
 - 门 turn_cancel_capability：cancel + 同会话写 CANCEL-OK PASS；/bin/true rc=2。
 - codex 用 SIGINT+resume 也过 → 并列，不是新 lead；score 0.750 不变。
 
-## R219 — daemon 首轮工具面定位，修复回退（2026-12-22）
+## R219 — daemon 新会话首轮工具面修好（2026-12-22）
 
-- 确认 daemon 需 `--provider`；已有会话工具面正常。
-- 新会话首轮仍 unknown → 本地、无 tools。
-- session/create 修复在 stub 上通过，但破坏 3 条 server e2e；已回退。
-- 保留 test_http 的 ParseServerDaemonOptions 签名修复；score 0.750。
+- 同连接 state/get → session/create(root=cwd) → 重试 → turn；不新开连接。
+- 首轮 stub has_tools=True 且 Exec 执行；-r 未知仍不创建。
+- L2-A 首轮测试改为 daemon 落盘语义；test-server 全绿、phase1 255/0。
+- 门 daemon_first_turn_tools PASS；/bin/true rc=2；score 0.750 不变。

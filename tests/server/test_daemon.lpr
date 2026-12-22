@@ -3020,7 +3020,7 @@ const
   LA_RUN2 = 'second hello';
 var
   PC: TClient;
-  I, Rc1, Rc2, J: Integer;
+  I, Rc1, Rc2: Integer;
   Sess: TSession;
   Msg: TMessage;
   LastUser: string;
@@ -3028,9 +3028,7 @@ var
   Res: TUdsRpcResult;
   D: TJsonRpcDecodeResult;
   Root: TJsonValue;
-  CliHome, CliKey, SrcDir, DstDir: string;
-  Entries: TDirEntryArray;
-  Copied: Integer;
+  CliHome, CliKey: string;
 begin
   GHome := TestTempHome('l2a-dmn');
   if Exists(GHome) then
@@ -3079,32 +3077,16 @@ begin
       [], [], '', '', '', False, ppUnspecified, False, False);
     CheckEqual(Int64(0), Int64(Rc1), 'l2a-cli run1 fallback ok');
     CliKey := EncodeWorkspaceKey(GetCwd);
-    Sess := LoadSessionById(CliHome, LA_SESS);
+    { R219：新 id 首轮不再回退本地；同连接 create(root=cwd) + 重试 turn。
+      断言 daemon 家已落 2 条，CLI 家零会话。 }
+    Sess := LoadSessionById(GHome, LA_SESS);
     try
-      CheckEqual(Int64(2), Int64(Sess.MessageCount), 'l2a-cli run1 local persisted turn');
+      CheckEqual(Int64(2), Int64(Sess.MessageCount), 'l2a-cli run1 daemon persisted turn');
     finally
       Sess.Free;
     end;
-    { 分家播种：CLI 家会话 dir 整体拷入 daemon 家同 key（两文件；只读拷贝，
-      不碰 daemon 家其余；daemon 侧暖加载即见磁盘真相） }
-    SrcDir := SessionPersistPath(CliHome, CliKey, LA_SESS);
-    DstDir := SessionPersistPath(GHome, CliKey, LA_SESS);
-    MkdirAll(DstDir);
-    Entries := ReadDir(SrcDir);
-    Copied := 0;
-    { 只拷真源两文件（meta/events）；events.jsonl.lock 等 sidecar 是运行期
-      锁/派生文件，不属于会话真相，且会让「两文件」判据失真。 }
-    for J := 0 to High(Entries) do
-    begin
-      if Entries[J].IsDir then
-        Continue;
-      if (Entries[J].Name <> 'meta.json') and
-        (Entries[J].Name <> 'events.jsonl') then
-        Continue;
-      if CopyFile(SrcDir + '/' + Entries[J].Name, DstDir + '/' + Entries[J].Name) >= 0 then
-        Inc(Copied);
-    end;
-    CheckEqual(Int64(2), Int64(Copied), 'l2a-cli seeded meta+events');
+    CheckFalse(SessionExists(CliHome, CliKey, LA_SESS),
+      'l2a-cli run1 created no local session');
     { run2：同 id 暖加载命中 daemon 家磁盘真相 → turn 经 RPC }
     Rc2 := CliAnalyze([LA_RUN2], csmSessionId, LA_SESS, nil, 'plain', False,
       [], [], '', '', '', False, ppUnspecified, False, False);
@@ -3136,13 +3118,9 @@ begin
       Sess.Free;
     end;
     CheckEqual(LA_RUN2, LastUser, 'l2a-cli run2 text landed in daemon home');
-    { CLI 家仍 2 条（RPC 零回写；回退本地则变 4，此处即红） }
-    Sess := LoadSessionById(CliHome, LA_SESS);
-    try
-      CheckEqual(Int64(2), Int64(Sess.MessageCount), 'l2a-cli run2 wrote nothing to cli home');
-    finally
-      Sess.Free;
-    end;
+    { CLI 家零会话（RPC 零回写；回退本地/首轮本地会建盘，此处即红） }
+    CheckFalse(SessionExists(CliHome, CliKey, LA_SESS),
+      'l2a-cli run2 wrote nothing to cli home');
     CheckTrue(Pool.WaitAllTimeout(10000000000), 'l2a-cli direct serve drained');
   finally
     SetEnv('CODE888_HOME', OldHome);
