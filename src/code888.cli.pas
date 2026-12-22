@@ -448,6 +448,7 @@ var
   Err: TStringArray;
   ToolsWanted: Boolean;
   LspStdio: Boolean;
+  RecoverRc: Integer;
   LocalWanted: Boolean;
   LocalSeen: Boolean;
   ExplicitConfig: Boolean;
@@ -1189,10 +1190,20 @@ begin
     ccSessionId:
       Exit(CliSessionId(SessId));
     ccAnalyze:
-      Exit(CliAnalyze(Rest, SessMode, SessId, Cfg, Fmt, ToolsWanted,
-        AllowCls, DenyCls, ReqProfile, ReqSandbox, ReqProvider,
-        ProvSeen, ProfileParsed, LocalWanted, ExplicitConfig,
-        ReqModel, ReqEffort, ProviderSwitchJustified));
+      begin
+        { R213：`-c`/`-r` 且没有新 prompt → 若有 latest 未收尾 turn，自动重跑；
+          没有可恢复 turn 时保持原“缺 prompt”错误路径。 }
+        if (Length(Rest) = 0) and (SessMode <> csmNone) then
+        begin
+          RecoverRc := CliAutoRecover(SessMode, SessId, ToolsWanted, ReqProfile, ReqSandbox);
+          if RecoverRc >= 0 then
+            Exit(RecoverRc);
+        end;
+        Exit(CliAnalyze(Rest, SessMode, SessId, Cfg, Fmt, ToolsWanted,
+          AllowCls, DenyCls, ReqProfile, ReqSandbox, ReqProvider,
+          ProvSeen, ProfileParsed, LocalWanted, ExplicitConfig,
+          ReqModel, ReqEffort, ProviderSwitchJustified));
+      end;
     ccServerLsp:
       Exit(CliServerLsp(Rest, Cfg, LspStdio, ToolsWanted));
     ccServerDaemon:

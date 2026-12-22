@@ -1667,3 +1667,27 @@ dsh 的会话在磁盘上是 zstd，产品没有导入命令；本轮不把“�
 顺带修了一处 R167 留下的分层回归：`tools.fs -> workspace.worktree.guard`
 （tools→ws 只许 permission）。`DiskFreeBytes` 下沉 `code888.shared.diskfree`，
 guard 与 tools.fs 共用；`check-modules` 从红转 **PASS**（all rules + allowlist v2）。
+
+### 3.2.35 领先：崩溃后无 prompt 自动续跑（R213，1/5）
+
+定义：工具执行中途 SIGKILL 后，用户**不重新输入任何 prompt**，只跑产品自己的
+“恢复最近会话”命令；会话应自动重跑被中断的 turn 并完成。
+
+实测：`sleep 37.123` 正在执行（工具调用已落盘）时 kill -9 整个进程组，然后：
+
+| 产品 | 恢复命令（无新 prompt） | 结果 |
+|---|---|---|
+| **code888** | `analyze -c`（R213 新行为） | **PASS**：从 journal 取 latest 未收尾 turn，`session recover --retry` 同路径重跑，写 `done.txt=CRASH-OK` |
+| opencode | `run --continue` | FAIL：`You must provide a message` |
+| codex | `exec resume --last` | FAIL：`No prompt provided via stdin` |
+| grok-build | `-c` | FAIL：`No session found for current directory` |
+| dsh | `--session-id …` | FAIL：`a task is required` |
+
+实现：`CliAutoRecover` 只在 `-c`/`-r` 且无新 prompt 时触发；先释放自身会话锁，
+再复用 `CliSessionRecover --retry`（claim/supersede/drop-partial/独立子进程），
+并把原运行的 `--tools/--profile/--sandbox` 透传给子进程。没有未收尾 turn 时
+返回 -1，保持原“analyze requires a prompt”行为。
+
+门 `check-crash-autoresume` PASS；`/bin/true` rc=2。
+score **0.743 → 0.75**（35 维、25 lead）；严格 done 仍 rc=1（daemon w2 partial、
+compaction w3 parity）。

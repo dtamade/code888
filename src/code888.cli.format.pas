@@ -273,6 +273,7 @@ begin
   WriteLn('Session flags (D23, mutually exclusive):');
   WriteLn('  -r, --resume <id>   Load existing session; missing → exit 1; corrupt → 2');
   WriteLn('  -c, --continue      Resume most recent under workspace-key; empty → 1; corrupt → 2');
+  WriteLn('  -r/-c, no prompt    Auto-retry the latest interrupted turn (R213)');
   WriteLn('  -s, --session-id <id>  Load existing or create id under workspace-key');
   WriteLn;
   WriteLn('Commands:');

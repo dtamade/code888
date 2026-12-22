@@ -21763,3 +21763,11 @@
 - code888/opencode/codex PASS；grok（无 session）/dsh（无持久 id）FAIL。
 - 不是领先：opencode/codex 同样恢复；假设“opencode 悬空工具调用会失败”被否定。
 - 新增 probes/five_way_crash_resume.py；score 0.743 / done rc=1 不变。
+
+## R213 — 实现崩溃后无 prompt 自动续跑 1/5（2026-12-22）
+
+- `analyze -c|-r` 无新 prompt：自动 find latest 未收尾 turn → recover --retry。
+- 透传 --tools/--profile/--sandbox；释放父进程会话锁再起子进程。
+- 五方：code888 PASS；opencode/codex 要求新 prompt；grok/dsh 无会话/无 prompt。
+- phase1 255/0、test-session 269/0；门 check-crash-autoresume PASS；/bin/true rc2。
+- 新维度 w2 lead；score 0.743→0.75；done rc=1。

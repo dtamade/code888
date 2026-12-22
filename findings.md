@@ -5501,3 +5501,36 @@ full3 被 dsh 反超。**没有稳定耗时优势**：dsh 的总体中位更低�
 
 门 `five_way_crash_resume.py` 只断言 code888 PASS 并打印四家（PARITY）。
 不新增维度、不改分数。
+
+---
+
+## 2026-12-22 R213 — 实现“崩溃后无 prompt 自动续跑”：1/5，通用可靠性 lead
+
+用户问“能不能实现一把”。能：把 `-c`/`-r` 无新 prompt 的路径接上 journal
+自动重跑，而不是只提示“有未收尾 turn”。
+
+### 五方实测（工具中途 SIGKILL，恢复命令不给新 prompt）
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | `analyze -c` 自动 claim latest turn → `session recover --retry` → 写 `done.txt=CRASH-OK` |
+| opencode | FAIL | `run --continue`：`You must provide a message` |
+| codex | FAIL | `exec resume --last`：`No prompt provided via stdin` |
+| grok | FAIL | `-c`：`No session found for current directory` |
+| dsh | FAIL | 无 prompt：`a task is required` |
+
+这不是窄旗标：它是“崩溃后重启即完成”的通用可靠性行为；四家都要求在恢复时
+重新给任务，或根本没有可恢复会话。
+
+### 实现
+
+- `CliAutoRecover`：`-c`/`-r` 且无 prompt → 找 latest 未收尾 turn；没有则返回
+  -1（原错误路径不变）。
+- 先释放本进程会话锁，再复用 `CliSessionRecover --retry` 的
+  claim/supersede/drop-partial/独立子进程路径。
+- `BuildRecoverArgs` 透传原 `--tools/--profile/--sandbox`，避免用默认工具/权限
+  重跑；`session recover` 的旧调用零改。
+- 回归：`test-phase1` 255/0（T-32 recover e2e 仍绿）、`test-session` 269/0。
+
+门 `check-crash-autoresume` PASS；`/bin/true` rc=2。
+score **0.743 → 0.75**（35 维，25 lead）；done 仍 rc=1。

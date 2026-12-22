@@ -39,6 +39,7 @@
 | 跨 agent MCP 配置导入 | 2 | lead | R187 |
 | 跨 agent 会话导入（codex / opencode / grok 原生格式 → 可接续） | 2 | lead | R206/R207/R208 |
 | 最后 turn 文件回滚 | 3 | lead | R189（grok 仅会话级） |
+| 崩溃后无 prompt 自动续跑（工具中途 SIGKILL） | 2 | lead | R213（opencode/codex/grok/dsh 均要求新 prompt 或无会话） |
 | daemon 传输/鉴权 | 2 | partial | R160/R171/R173 |
 | 会话 store 可观测性 | 1 | partial | R163/R181 |
 | 零配置本地模型发现（离线/无 config） | 3 | lead | R179/R180/R184/R190/R191（离线 + 屏蔽 dsh 机器级 profile 后 1/4） |
@@ -48,10 +49,10 @@
 | 跨工作区 resume 隔离 | 2 | parity | R168（code888+dsh 拒绝；其余混写） |
 | 写失败诊断（RLIMIT 128B 极端） | 1 | lead | R158 |
 
-## 当前判定（R198）
+## 当前判定（R213）
 
-**NOT DONE**：34 维中 **24 lead / 8 parity / 2 partial / 0 lag**；加权
-**lead 52 / parity 17 / partial 3**，score **0.743**。
+**NOT DONE**：35 维中 **25 lead / 8 parity / 2 partial / 0 lag**；加权
+**lead 54 / parity 17 / partial 3**，score **0.75**。
 
 - w3：离线重放、完整性、工具意图、有界检索、ENOSPC 保护、last-turn undo、
   local-only zero-config 为 lead；**压缩保持 parity**（5/5，规则 3 唯一红点）。
@@ -77,7 +78,7 @@
 | **总分** | **5/5** | **1/5** | **1/5** | **1/5** | **1/5** |
 
 这是「同一组真实任务总分」证据：code888 严格高于每一家。它**不**改变上面的
-34 维严格判定（仍 NOT DONE），也不塞进权重，避免重复计分。
+35 维严格判定（仍 NOT DONE），也不塞进权重，避免重复计分。
 
 ## 中性共享任务（R199，不参与权重）
 
@@ -146,8 +147,8 @@ allowlist 限制（链/denylist/git 风险门保留），`test-permission` 149/0
 
 **接受 `0.736 / NOT DONE`，不修订判据。** 结论按严格口径固定为：
 
-- **能力面**：24 项 lead / 8 项 parity / 2 项 partial，加权
-  lead 52 / parity 17 / partial 3；这是“多项能力领先”，**不是整体超越**。
+- **能力面**：25 项 lead / 8 项 parity / 2 项 partial，加权
+  lead 54 / parity 17 / partial 3；这是“多项能力领先”，**不是整体超越**。
 - **一般 agent 工作**：共享 bugfix、data transform、search-and-edit、
   multi-file refactor、structured extraction 全部五方并列（5/5、4/4）。
 - **严格 done 不可达的结构原因**：

@@ -1392,6 +1392,10 @@ check-daemon-transport-capability: code888
 check-session-import: code888
 	python3 probes/five_way_session_import.py --bin $(BIN_DIR)/code888 --assert
 
+# R213 崩溃后无 prompt 自动续跑（工具中途 SIGKILL；五方，~2 分钟）。
+check-crash-autoresume: code888
+	python3 probes/five_way_crash_resume.py --bin $(BIN_DIR)/code888 --assert
+
 check-session-observability-capability: code888
 	python3 probes/session_observability_capability.py --bin $(BIN_DIR)/code888 --assert
 

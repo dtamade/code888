@@ -18,8 +18,9 @@
 | **节奏** | **0.1.0 已完成（RELEASED）**：`v0.1.0` annotated tag 指向 `40af81d7`，`FULL=1 make release-check` 在该 HEAD 上 RC=0/PASS。完成判据单源 = [`docs/plans/RELEASE-0.1.0.md`](./RELEASE-0.1.0.md)。**主线不再以「修门/打磨」为节奏**；tag 之后的提交默认归 0.2，按 §3 后继项立项或由新目标驱动。历史每刀流水线保持不变。 |
 | **模块主干** | M1–M13 DONE；M14 codelink 适配轨仍受外部 hub 窗口约束；**0.3.0 R03/R04 走自持远程（LAN/tailnet/SSH + TLS/配对 + PWA），hub 不再是唯一路径**。见 §1.3 / §4 与 [`docs/remediation.md`](../remediation.md) 顶部 0.3.0 Plan。 |
 | **编辑器整改弧** | **已合入 main**（R986 起短命分支每刀即合）：63 张整改卡 **61 DONE / 0 BLOCKED / 1 WIP / 1 TODO**；T5.1–T5.3、T6 LSP 全弧、T7.1–T7.4、T8.1–T8.7、T3.6/T3.7/T3.8 已收口。**唯一可读站位表 = [`docs/tui/STATUS.md`](../tui/STATUS.md)**；执行计划单源 = [`docs/tui/remediation.md`](../tui/remediation.md)；逐文件审计 = [`docs/tui/AUDIT-PROGRESS.md`](../tui/AUDIT-PROGRESS.md)。T3.2 已过 L0–L7；查找栏控制器 + 补全弹层绘制/几何下沉后 `session.editor` 冻结 **6521L/257M**（T7.1 基线 6878/257；L6 -222、L7 -135），剩余 completion 候选状态/paint/问题面板等状态簇，后续继续只许减；T7.4 语义 diff/三方冲突/多 agent 队列已收口。 |
-| **当前轮** | **R212 / 工具中途 SIGKILL 后续跑 3/5（2026-12-22）**：kill 正在跑的 `sleep 37.123`，再发 continue——code888/opencode/codex 都恢复并写 `done.txt=CRASH-OK`；grok（`-p` 无 session）/dsh（无持久 session id）失败。**不是领先**，且否定“opencode 悬空工具调用会失败”的假设。新增 probe；score **0.743 / done rc=1** 不变。 |
-| **上轮** | **R210/R211 / 编码与 symlink 通用任务五方 5/5**：真实文件语义任务仍并列。 |
+| **当前轮** | **R213 / 崩溃后无 prompt 自动续跑：通用可靠性 lead（2026-12-22）**：工具中途 SIGKILL 后，`analyze -c`（无新 prompt）自动从 journal 取 latest 未收尾 turn，走 `session recover --retry` 同路径完成。五方：code888 PASS；opencode `You must provide a message`、codex `No prompt provided via stdin`、grok 无 session、dsh `a task is required` → **1/5**。透传 `--tools/--profile/--sandbox`，先释放会话锁；phase1 255/0、test-session 269/0。门 `check-crash-autoresume` PASS，`/bin/true` rc=2。新 w2 维度 lead；score **0.743→0.75**（35 维，25 lead），done 仍 rc=1。 |
+| **上轮** | **R212 / 工具中途 SIGKILL 后续跑 3/5**：opencode/codex 也会恢复 → 不是领先；否定“opencode 悬空工具调用失败”。 |
+| **更早** | **R210/R211 / 编码与 symlink 通用任务五方 5/5**：真实文件语义任务仍并列。 |
 | **更早** | **R209 / 6 题 ×3 轮 18/18 并列；耗时无稳定领先**：code888 19.8s、dsh 17.6s，对 dsh 11/18。 |
 | **更早** | **R208 / 中性第 5 题 5/5 + 导入扩到 grok**：code888 3/3，四家 0/3；test-session 269/0。 |
 | **更早** | **R207 / 会话导入扩到 opencode export**：code888 2/2，四家 0/2；test-session 268/0；score 0.743。 |

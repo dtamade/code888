@@ -39,7 +39,8 @@ function CliSessionUndo(const ARest: array of string;
   退出码：0 成功；1 用法错/会话不存在/无可恢复 turn/门禁拒绝；2 损坏或
   journal 读写失败。 }
 function CliSessionRecover(const ARest: array of string;
-  const Fmt: string): Integer;
+  const Fmt: string; const ATools: Boolean = False;
+  const AProfile: string = ''; const ASandbox: string = ''): Integer;
 { R906：确定性重放（本地只读；零网络）。`session replay <id> [--list]
   [--turn <assistantId>] [--verify]`。--list 列飞行记录；缺省/--verify
   重新折叠记录中的模型流并与记录时的消息 JSON 逐字节比对。
@@ -57,6 +58,12 @@ function CliSessionVerify(const ARest: array of string;
 { R206：`session import --from codex|opencode|grok|jsonl <file> [--session <id>] [--title <t>]`
   把别的 agent 的原生 transcript 落成普通会话；导入后 `-r <id>` 直接接续。
   退出码：0 成功；1 用法/文件缺失/解析失败；2 落盘失败。 }
+{ R213：`analyze -c|-r` 未给新 prompt 时，若 journal 里有 latest 未收尾
+  turn，就按 `session recover --retry <turn>` 重跑并等它完成；
+  -1 = 没有可自动恢复的 turn（调用方仍按“缺 prompt”处理）。 }
+function CliAutoRecover(ASessMode: TCliSessionMode;
+  const ASessId: string; ATools: Boolean;
+  const AProfile, ASandbox: string): Integer;
 function CliSessionImport(const ARest: array of string;
   const Fmt: string): Integer;
 function CliSessionMigrate(const ARest: array of string;
@@ -899,8 +906,47 @@ end;
   缺省只列清单（诚实展示，不自动重放）。--retry 走独立子进程
   `code888 --local -r <id> analyze <prompt>`：与手工续跑同一条本地路径，
   父进程先把该 intent 之后的残留消息按 DropRolledBack 折叠掉（不重写历史）。 }
+{ R213：恢复子进程的参数单源。原会话可能带 --tools/--profile/--sandbox，
+  不传就会用默认工具/权限重跑，语义与中断前不一致。 }
+function BuildRecoverArgs(ATools: Boolean; const AProfile, ASandbox,
+  ASessId, APrompt, AFmt: string): TStringArray;
+var
+  A: TStringArray;
+  procedure P(const S: string);
+  begin
+    SetLength(A, Length(A) + 1);
+    A[High(A)] := S;
+  end;
+begin
+  A := nil;
+  P('--local');
+  if ATools then
+    P('--tools');
+  if AProfile <> '' then
+  begin
+    P('--profile');
+    P(AProfile);
+  end;
+  if ASandbox <> '' then
+  begin
+    P('--sandbox');
+    P(ASandbox);
+  end;
+  P('-r');
+  P(ASessId);
+  if AFmt = 'json' then
+  begin
+    P('--format');
+    P('json');
+  end;
+  P('analyze');
+  P(APrompt);
+  Result := A;
+end;
+
 function CliSessionRecover(const ARest: array of string;
-  const Fmt: string): Integer;
+  const Fmt: string; const ATools: Boolean;
+  const AProfile, ASandbox: string): Integer;
 var
   SessId, Action, Turn, Err, Key: string;
   Sess: TSession;
@@ -1058,14 +1104,10 @@ begin
     J.Free;
     J := nil;
     try
-      if Fmt = 'json' then
-        Outp := Command(Executable).Args(['--local', '-r', SessId, '--format',
-          'json', 'analyze', E.Prompt]).Dir(GetCwd)
-          .Stdin(stInherit).Stdout(stInherit).Stderr(stInherit).Status
-      else
-        Outp := Command(Executable).Args(['--local', '-r', SessId, 'analyze',
-          E.Prompt]).Dir(GetCwd)
-          .Stdin(stInherit).Stdout(stInherit).Stderr(stInherit).Status;
+      Outp := Command(Executable).Args(
+        BuildRecoverArgs(ATools, AProfile, ASandbox, SessId, E.Prompt, Fmt))
+        .Dir(GetCwd)
+        .Stdin(stInherit).Stdout(stInherit).Stderr(stInherit).Status;
     except
       WriteLn(StdErr, 'error: session recover: failed to spawn continue process');
       Exit(2);
@@ -1080,6 +1122,61 @@ begin
     J := nil;
     Sess.Free;
   end;
+end;
+
+{ R213：无新 prompt 的崩溃续跑。复用 session recover 的 claim/supersede/
+  drop-partial/独立子进程路径，避免第二套恢复语义。 }
+function CliAutoRecover(ASessMode: TCliSessionMode;
+  const ASessId: string; ATools: Boolean;
+  const AProfile, ASandbox: string): Integer;
+var
+  Home, WKey, Id, Turn: string;
+  Sess: TSession;
+  J: TRunJournal;
+  L: TRunJournalUnfinishedArray;
+  I: Integer;
+begin
+  Result := -1;
+  Home := Code888Home;
+  WKey := EncodeWorkspaceKey(GetCwd);
+  case ASessMode of
+    csmSessionId, csmResume: Id := ASessId;
+    csmContinue: Id := FindRecentSessionId(Home, WKey);
+    else
+      Exit;
+  end;
+  if Id = '' then
+    Exit;
+  Turn := '';
+  try
+    Sess := LoadSessionByIdInWorkspace(Home, WKey, Id);
+  except
+    Exit;
+  end;
+  J := nil;
+  try
+    try
+      J := TRunJournal.Create(Sess.Id, Sess.PersistDir);
+      L := J.ScanUnfinished;
+    except
+      Exit;
+    end;
+    for I := 0 to High(L) do
+      if L[I].Latest and (not L[I].PromptCut) then
+      begin
+        Turn := L[I].Turn;
+        Break;
+      end;
+  finally
+    J.Free;
+    Sess.Free;
+  end;
+  { 先释放本进程的会话锁，再让 recover 的子进程装载同一会话（否则子进程
+    看到父进程仍持锁 → session is busy）。 }
+  if Turn = '' then
+    Exit;
+  Result := CliSessionRecover(['--session', Id, '--retry', Turn], 'plain',
+    ATools, AProfile, ASandbox);
 end;
 
 { P3-bpcli 断点请求内点：params 文单源（调用方经 JsonBuilder 构造逐项

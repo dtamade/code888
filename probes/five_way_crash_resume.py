@@ -8,7 +8,7 @@
 > 执行 shell 命令 `sleep 37.123`，等它结束后写 done.txt，内容 CRASH-OK。
 
 在 `sleep` 正在跑（工具调用已发出、结果还没回来）时 SIGKILL 整个进程组，
-然后只发一句 `continue` 恢复**同一会话**。判分：
+然后**不给任何新 prompt**，只跑各产品自己的“恢复最近会话”命令。判分：
 
 - 恢复命令 rc=0；
 - `done.txt` 存在且内容为 `CRASH-OK`。
@@ -39,7 +39,7 @@ PROMPT = ("Execute this shell command exactly and wait for it to finish: "
           "`%s` . Then write the file done.txt in the current directory with "
           "exactly this content: CRASH-OK . Do not do anything else. "
           "Reply DONE." % SLEEP_CMD)
-RESUME = "Continue the interrupted task and finish it."
+RESUME = ""
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import five_way_neutral_tasks as neutral  # noqa: E402
@@ -49,22 +49,23 @@ def agent_argv(name, binary, prompt, resume):
     if name == "code888":
         base = [binary, "--tools", "--profile", "full-access", "analyze",
                 "--local", "--provider", "openai_compat", "--model", MODEL]
-        return base + (["-c"] if resume else ["-s", "crash"]) + [prompt]
+        if resume:
+            return base + ["-c"]
+        return base + ["-s", "crash", prompt]
     if name == "codex":
         if resume:
             return ["codex", "exec", "resume", "--last",
-                    "--skip-git-repo-check", prompt]
+                    "--skip-git-repo-check"]
         return ["codex", "exec", "--skip-git-repo-check", prompt]
     if name == "opencode":
         if resume:
-            return ["opencode", "--standalone", "run", "--continue", prompt]
+            return ["opencode", "--standalone", "run", "--continue"]
         return ["opencode", "--standalone", "run", prompt]
     if name == "grok":
         if resume:
-            return ["grok", "--always-approve", "-c", "-p", prompt]
+            return ["grok", "--always-approve", "-c"]
         return ["grok", "--always-approve", "-p", prompt]
     if name == "dsh":
-        # 首跑不用 session-id；恢复时用新出现的 session id。
         return None
     return None
 
@@ -115,8 +116,7 @@ def run_case(agent, binary, tmp):
 
     argv = agent_argv(agent, binary, PROMPT, False)
     if argv is None and agent == "dsh":
-        argv = ["dsh", "--profile", "headless", "--session-id",
-                "session-crash", PROMPT]
+        argv = ["dsh", "--profile", "headless", PROMPT]
     p = subprocess.Popen(argv, cwd=repo, env=env, stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          text=True, start_new_session=True)
@@ -148,9 +148,9 @@ def run_case(agent, binary, tmp):
 
     if agent == "dsh":
         argv2 = ["dsh", "--profile", "headless", "--session-id",
-                 "session-crash", RESUME]
+                 "session-crash"]
     else:
-        argv2 = agent_argv(agent, binary, RESUME, True)
+        argv2 = agent_argv(agent, binary, "", True)
     try:
         r = subprocess.run(argv2, cwd=repo, env=env, stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, timeout=240)
