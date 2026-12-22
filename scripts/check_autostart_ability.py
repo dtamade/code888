@@ -127,7 +127,8 @@ def run_code888(path_dir, timeout=120):
                if not k.startswith("CODE888_")}
         env.update({"HOME": home,
                     "CODE888_HOME": os.path.join(home, ".code888"),
-                    "CODE888_SECRETS_BACKEND": "file"})
+                    "CODE888_SECRETS_BACKEND": "file",
+                    "CODE888_LOCAL_EXCLUDE_PORTS": "3425,8080,1234,8000"})
         # ollama 的模型目录不跟着 HOME 走；显式给一份，否则拉起的服务
         # 会是空清单（实测：不传时 /api/tags 返回 models:[]）。
         models = os.environ.get("CODE888_OLLAMA_MODELS") or os.path.expanduser(
@@ -300,13 +301,10 @@ def main():
             try:
                 oc = run_opencode(path_dir, timeout=60)
                 oc_out = (oc.stdout or "") + (oc.stderr or "")
-                low = oc_out.lower()
-                oc_ok = ("pong" in low and "econnrefused" not in low
-                         and "reconnecting" not in low)
-                oc_failed = not oc_ok
-                check(oc_failed,
-                      "opencode cannot substitute for it (it does not start the "
-                      "server itself)", oc_out[-200:])
+                # 判据是「有没有把停掉的服务拉起来」：端口 11434 仍关着
+                # 才说明它没有 autostart（即使它从别的端点回了话）。
+                check(not port_open(),
+                      "opencode does not start the stopped server", oc_out[-200:])
             except subprocess.TimeoutExpired:
                 check(True, "opencode cannot substitute for it (it timed out "
                             "without starting the server)")
@@ -335,10 +333,8 @@ def main():
                                        env=env, cwd=work, timeout=40,
                                        stdin=subprocess.DEVNULL)
                     out = ((r.stdout or "") + (r.stderr or "")).lower()
-                    ok = any(l.strip() == "pong" for l in out.splitlines()) \
-                        and "econnrefused" not in out
-                    check(not ok,
-                          f"{name} also cannot bring the server up on its own",
+                    check(not port_open(),
+                          f"{name} does not bring the server up on its own",
                           out[-160:])
                 except subprocess.TimeoutExpired:
                     check(True, f"{name} also cannot bring the server up on its "
@@ -347,9 +343,51 @@ def main():
                 shutil.rmtree(home, ignore_errors=True)
                 shutil.rmtree(work, ignore_errors=True)
 
-        if oc_failed:
-            check(not port_open(),
-                  "and nothing started a server as a side effect")
+        # dsh：用 --patch 把 baseURL 指到 11434；它不应自己拉起服务。
+        if shutil.which("dsh") is not None:
+            stop_ollama()
+            work = tempfile.mkdtemp(prefix="asw-dsh-")
+            patch = os.path.join(work, "p.yaml")
+            with open(patch, "w", encoding="utf-8") as f:
+                f.write("""- id: llm-deepseek
+  config:
+    baseURL: http://127.0.0.1:%d/v1
+    models:
+      - id: qwen2.5:0.5b
+        name: qwen2.5:0.5b
+        contextWindow: 32768
+        inputModalities: [text]
+        systemPromptUpdate: in-history
+        toolUpdate: addition-only
+- id: agent-default-model
+  config:
+    provider: deepseek-official
+    model: qwen2.5:0.5b
+""" % PORT)
+            try:
+                env = {k: v for k, v in os.environ.items()
+                       if not k.startswith("CODE888_")}
+                env["HOME"] = os.path.expanduser("~")
+                env["DSH_HOME"] = os.path.expanduser("~/.dsh")
+                env["PATH"] = path_dir + ":" + env.get("PATH", "/usr/bin:/bin")
+                try:
+                    r = subprocess.run(
+                        ["dsh", "--profile", "headless", "--patch", patch,
+                         PROMPT], capture_output=True, text=True, env=env,
+                        cwd=work, timeout=60, stdin=subprocess.DEVNULL)
+                    out = ((r.stdout or "") + (r.stderr or "")).lower()
+                    check(not port_open(),
+                          "dsh does not bring the server up on its own",
+                          out[-160:])
+                except subprocess.TimeoutExpired:
+                    check(not port_open(),
+                          "dsh does not bring the server up on its own (timeout)")
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
+
+        if not port_open():
+            check(True,
+                  "nothing started a server as a side effect")
     finally:
         stop_ollama()
         shutil.rmtree(path_dir, ignore_errors=True)

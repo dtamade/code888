@@ -21672,3 +21672,10 @@
 - 五方 1/4：opencode 静默、codex/grok 无回滚、dsh 仅 quarantine。
 - 门 PASS；/bin/true rc2；test-config 76/0、phase1 255/0。
 - 清掉配置损坏 partial；score 0.693 → 0.707；partial 4→3。
+
+## R198 — autostart 默认五方 lead（2026-12-22）
+
+- 11434 关 + 不提示；code888 自动拉起并监听，四家全没拉起。
+- dsh 用 patch 指向 11434 仍不启动；codex 仅明确要求后可（R125）。
+- 门 check-autostart-ability PASS（env 指向本机 ollama 缓存）。
+- autostart partial→lead；score 0.707 → 0.721；partial 3。

@@ -5150,3 +5150,38 @@ score=0.707   （0.693 → 0.707）
 ```
 
 partial 4→3；w3 仍只剩压缩保持 parity。严格规则仍 NOT DONE。
+
+---
+
+## 2026-12-22 R198 — autostart 默认五方：只 code888 拉起 11434（partial→lead）
+
+### 判据
+
+ollama 已装未启动、11434 关闭；同一句 `Reply with exactly: PONG`，**不提示**
+去启动。判据是跑完后 **11434 是否被拉起**，不是谁从别的端点回了话。
+
+### 五方
+
+| 产品 | 结果 | 实测 |
+|---|---|---|
+| **code888** | **PASS** | 自动拉起并监听；stderr 含 `started` / `stop it with` / `model:` |
+| opencode | FAIL | 超时，11434 仍关 |
+| codex | FAIL | 超时，11434 仍关（R125：明确要求后才可） |
+| grok-build | FAIL | 超时，11434 仍关 |
+| dsh | FAIL | `--patch` 指向 11434，跑完仍关 |
+
+门（env 指向本机 ollama 缓存）：
+
+```bash
+CODE888_OLLAMA_BIN=~/.cache/gotmp/opencode/ollama-real/bin/ollama \
+CODE888_OLLAMA_MODELS=~/.cache/gotmp/opencode/ollama-models \
+make check-autostart-ability   # PASS 11 项
+```
+
+### 语义
+
+R125 的「codex 明确要求后能拉起」是**能力**；本门测的是**默认行为**。两者
+不矛盾。`--autostart 默认` 从 partial 升 lead。
+
+score **0.707 → 0.721**：lead 48 / parity 17 / partial 5，strict 仍 NOT DONE
+（压缩 w3 parity；daemon、local-sources、session store 三个 partial）。

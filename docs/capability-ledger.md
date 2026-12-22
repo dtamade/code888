@@ -1530,6 +1530,29 @@ make check-first-run-baseline --autostart
 （w3 未全 lead）仍红。`make scorecard` 打印；`make scorecard-done` 当前 rc=1。
 只有记分卡四条规则全部满足才可判 done。
 
+### 3.2.32 领先：autostart 默认（R198，1/4）
+
+R125 的追问结论是「codex 在**明确要求**后能用 shell 拉起 ollama」——这否定了
+「能力独有」，但不否定「**不问自取**」这个默认行为。旧表把
+`--autostart 默认` 记 partial 就是因为这两件事混在一起。
+
+R198 把判据钉死为**默认**：ollama 已装未启动、11434 关闭，同一句
+`Reply with exactly: PONG`，不提示“去启动”。判据是**跑完后 11434 是否被拉起来**，
+不是“从哪个端点回了话”。
+
+| 产品 | 起 11434 | 证据 |
+|---|---|---|
+| **code888** | **PASS** | 自动拉起并监听；stderr 说明 `started` / `stop it with` / `model:` |
+| opencode | FAIL | 超时，11434 仍关 |
+| codex | FAIL | 超时，11434 仍关（明确要求才可，R125） |
+| grok-build | FAIL | 超时，11434 仍关 |
+| dsh | FAIL | `--patch` 指向 11434，跑完 11434 仍关 |
+
+门：`CODE888_OLLAMA_BIN=... CODE888_OLLAMA_MODELS=... make check-autostart-ability`
+PASS（11 项）。这是**默认行为**领先，不与 R125 的“明确要求后可”矛盾。
+
+score **0.707 → 0.721**；partial 4→3（daemon、local-sources、session store）。严格规则仍 NOT DONE：压缩 w3 parity + 剩下 partial。
+
 ## 7. 更新规则
 
 - 本表是**当前状态单源**，更新它，不要另起文档。
