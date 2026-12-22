@@ -6128,12 +6128,26 @@ begin
     取消只依赖跨连接共享的 gate 表：按 sessionId 广播即可。 }
   if AMsg.Method = 'code888/turn/cancel' then
   begin
+    { 未知会话仍按旧语义 -32602（测试/客户端契约）；已在盘但本连接未载入的
+      会话可以只经共享 gate 广播取消，不再 load（load 会撞运行中 turn 的锁）。 }
+    if (Find(SessId) < 0) and (FindDiskWorkspaceKey(SessId) = '') then
+    begin
+      AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
+        ServerUnknownSessionText(SessId), '{"code":"' +
+        ResumeAbsentDataCode(False, False, False) + '"}');
+      CopyJsonRpcId(AMsg, AResponse);
+      AHasResponse := True;
+      Exit;
+    end;
     if FGates <> nil then
     begin
       FGates.RequestQueuedCancel(SessId, CancelOwner);
       FGates.MarkCancelled(SessId, CancelOwner);
       FGates.BroadcastCancel(SessId);
     end;
+    { 本连接已载入的 entry：同时打 runtime 取消，state 立即可查（旧语义）。 }
+    if Find(SessId) >= 0 then
+      EntryRuntime(Find(SessId)).RequestCancel;
     EmitEvent(SessId, 'turn-cancelled', '{"by":"' + CancelOwner + '"}');
     RespondResult(AMsg, 'null', AResponse, AHasResponse);
     Exit;

@@ -611,6 +611,7 @@ var
   A: string;
   P: UInt16;
   D, DE: string;
+  H: Boolean;
 begin
   CheckTrue(ParseRelayOutboundOptions(['--hub-url', 'ws://h/ws',
     '--hub-ticket', 't', '--tenant', 'tn'], U, T, N, E), 'outbound happy');
@@ -624,14 +625,14 @@ begin
   CheckTrue(not ParseRelayOutboundOptions(['--hub-ticket'], U, T, N, E),
     'outbound missing value refused');
   CheckTrue(ParseServerDaemonOptions(['--port', '8080', '--hub-url',
-    'ws://h/ws', '--hub-ticket', 't', '--tenant', 'tn'], A, P, D, DE),
+    'ws://h/ws', '--hub-ticket', 't', '--tenant', 'tn'], A, P, D, H, DE),
     'daemon skips outbound flags');
   CheckEqual(Int64(8080), Int64(P), 'daemon port intact');
   CheckTrue(not ParseServerDaemonOptions(['--hub-url', 'a', '--hub-url',
-    'b'], A, P, D, DE), 'daemon dup hub-url refused');
-  CheckTrue(not ParseServerDaemonOptions(['--hub-url'], A, P, D, DE),
+    'b'], A, P, D, H, DE), 'daemon dup hub-url refused');
+  CheckTrue(not ParseServerDaemonOptions(['--hub-url'], A, P, D, H, DE),
     'daemon hub-url missing value refused');
-  CheckTrue(not ParseServerDaemonOptions(['--bogus'], A, P, D, DE),
+  CheckTrue(not ParseServerDaemonOptions(['--bogus'], A, P, D, H, DE),
     'daemon unknown still refused');
 end;
 

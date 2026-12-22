@@ -21798,3 +21798,10 @@
 - 服务端 stateless broadcast cancel；客户端去预载；tool_use 半截帧不落盘。
 - 门 turn_cancel_capability：cancel + 同会话写 CANCEL-OK PASS；/bin/true rc=2。
 - codex 用 SIGINT+resume 也过 → 并列，不是新 lead；score 0.750 不变。
+
+## R219 — daemon 首轮工具面定位，修复回退（2026-12-22）
+
+- 确认 daemon 需 `--provider`；已有会话工具面正常。
+- 新会话首轮仍 unknown → 本地、无 tools。
+- session/create 修复在 stub 上通过，但破坏 3 条 server e2e；已回退。
+- 保留 test_http 的 ParseServerDaemonOptions 签名修复；score 0.750。

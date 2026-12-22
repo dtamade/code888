@@ -5662,3 +5662,34 @@ PASS code888
 
 回归：`test-runtime` 全绿（R-B82 cancel keeps partial output 仍过）、
 `test-phase1` 255/0。score 仍 **0.750 / done rc=1**。
+
+---
+
+## 2026-12-22 R219 — daemon 首轮工具面：定位到根因，但修复回退（仍待修）
+
+### 定位事实（保留）
+
+- `server daemon` 必须带 `--provider openai_compat`，否则 runtime 落 fake；
+- 工具面本身正常：已有会话 + `--provider` 时 stub 日志 `has_tools=true`，
+  工具表含 `Exec/WriteFile`；
+- `analyze -s <新 id>` 首轮先走 RPC，daemon 报 unknown → CLI 回退本地；本地
+  没有 `--tools`，模型拿不到工具，输出 `<run_shell>` 文本。
+
+### 尝试
+
+`-s` 新 id unknown 时先 `session/create(id, root=cwd)` 再重试 turn。stub
+验证首轮 `has_tools=true` 且 Exec 正常执行。
+
+### 为什么回退
+
+server e2e 直接驱动 `CliAnalyze`/自建 UDS accept 循环，新增的 create 连接
+改变了它们的连接时序；`L2-A analyze via daemon rpc`、`L2-A hard error`、
+`L2-3 state snapshot` 三个用例失败/超时。修复需要同时重构这三条测试夹具
+（连接数、首轮语义），改动面超出本轮，**未验证改动已全部回退**。
+
+### 当前状态
+
+- daemon 首轮仍回退本地、仍无工具：**待修**；
+- 已保留的独立修复：`test_http` 的 `ParseServerDaemonOptions` 旧签名编译错
+  （test-server 此前根本编不过）；
+- score 仍 0.750 / done rc=1。

@@ -133,6 +133,11 @@ R218 把 `turn cancel` 修好（运行中不再 `session is busy`；取消不落
 tool_use 的半截帧）：daemon 慢测试中取消后，同会话可继续写 `CANCEL-OK`。
 但 **codex 用 SIGINT + resume 也能完成同一件事** → 仍是并列，不新增维度。
 
+R219 尝试修 daemon **新会话首轮**工具面（先 session/create 再重试 turn），
+stub 已证明首轮可带 `Exec`；但该改动破坏三条 server e2e 的连接时序
+（via daemon rpc / hard error / state snapshot），未验证并已回退。首轮
+回退本地、无工具的问题**仍在**，留待连同测试夹具一起修。
+
 R202 顺带修了中性任务暴露的真实 bug：`--profile full-access` 仍被默认 Exec
 白名单挡住，`python3 -m pytest` 被拒；现 full-access 对单条命令不再受默认
 allowlist 限制（链/denylist/git 风险门保留），`test-permission` 149/0。修复后
