@@ -111,3 +111,21 @@ allowlist 限制（链/denylist/git 风险门保留），`test-permission` 149/0
 
 已知边界：有网时 opencode 的 big-pickle 仍可零配置；空机器无本地模型/无别家
 配置时只有 opencode 有托管免费档。这些保留，不冒充领先。
+
+## 裁决（2026-12-22，用户确认）
+
+**接受 `0.736 / NOT DONE`，不修订判据。** 结论按严格口径固定为：
+
+- **能力面**：23 项 lead / 8 项 parity / 2 项 partial，加权
+  lead 50 / parity 17 / partial 3；这是“多项能力领先”，**不是整体超越**。
+- **一般 agent 工作**：共享 bugfix、data transform、search-and-edit、
+  multi-file refactor、structured extraction 全部五方并列（5/5、4/4）。
+- **严格 done 不可达的结构原因**：
+  - `daemon 传输/鉴权`（w2）：codex 用固定 `/tmp/codex-daemon-<uid>`
+    0700 + 启动 fail-closed + socket 0600，按已写判据合法通过；改判失败
+    属于换判据。
+  - `长会话压缩保持`（w3）：R188 的 100 条事实 code888 与 opencode 均
+    100/100；没有“四家全失败”的可执行判据。
+- 后续只允许用**新执行证据**升维；不再为 done 改判据、改 N/A 或拆维度。
+- `python3 scripts/check_capability_scorecard.py --assert-done` 保持
+  **rc=1**，这是诚实状态而非待修 bug。

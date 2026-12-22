@@ -21711,3 +21711,9 @@
   socket 0600，无 token 握手 → 按现有判据仍 PASS，改判即换判据。
 - 故 daemon(w2) 不能 lead、compaction(w3) 不能 lead → 不改规则则 DONE 恒为 rc=1。
 - score 保持 0.736 / NOT DONE。
+
+## R205 — 用户裁决：接受 0.736 / NOT DONE（2026-12-22）
+
+- 不修订判据；daemon(w2)/compaction(w3) 保持 partial/parity。
+- 结论固定：23 lead、一般 agent 工作并列、整体超越未证明。
+- done rc=1 为诚实状态。
