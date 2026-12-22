@@ -21783,3 +21783,11 @@
 - R205/R215 两次确认不修订判据。
 - 能力面 25 lead；通用任务无四家全败；daemon/compaction 仍 partial/parity。
 - score 0.750 / done rc=1 冻结。
+
+## R216/R217 — turn/cancel 尝试被 daemon 工具面与 403 挡住（2026-12-22）
+
+- 发现运行中 `turn cancel` 报 session busy（服务端先 load 持锁会话）。
+- 无状态广播 + 不落半截帧的尝试：cancel 返回 cancelled，但被取消/后续 turn
+  输出 `<run_shell>` 文本且不执行；daemon RPC analyze 同样缺工具 schema。
+- 网关随后 403；未验证改动全部回退，工作树干净。
+- 下一步先修 daemon RPC 工具面，再做 cancel 五方门；score 0.750 / done rc=1。

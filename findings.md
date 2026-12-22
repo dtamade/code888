@@ -5571,3 +5571,53 @@ pass），不新增维度。
 - daemon（w2）与 compaction（w3）保持 partial/parity；不再为 done 造判据、
   改 N/A 或拆维度。
 - `--assert-done` 维持 rc=1；0.750 是最终诚实分数。
+
+---
+
+## 2026-12-22 R216/R217 — turn/cancel 语义尝试：被 daemon 工具面与网关 403 挡住（未验证，已回退）
+
+### 发现 1：运行中的 turn 无法被取消
+
+daemon 模式下跑真实慢测试（`pytest` 内 `sleep`），运行中：
+
+```text
+code888 turn cancel --session tcancel
+→ daemon: internal error: session is busy: another process is writing ...
+```
+
+原因：`turn/cancel` 服务端仍先 `CreateOrGet`/load 会话，而正在跑的 turn
+持有写锁——最需要取消时恰好取消不了。
+
+### 尝试
+
+- 服务端加无状态 cancel 分支：不 load，直接 `FGates.BroadcastCancel(SessId)`；
+- 客户端 `BpCall` 对 `turn/cancel` 去掉 auth→load 预载；
+- 取消 turn 不落半截 assistant 帧（`RecordCancelledPartial` 空实现，
+  与 `session recover` 的 drop-partial 同语义）。
+
+结果：`turn cancel` 返回 `cancelled`（rc=0），analyze 退出 rc=0。但：
+
+1. 被取消 turn 的模型输出是 `<run_shell>…</run_shell>` **文本工具调用**，
+   不是规范工具结果；
+2. 同会话继续时模型仍输出 `<run_shell>`，没有执行工具，`done.txt` 未写；
+3. 另测 **daemon RPC analyze（无 cancel）** 也输出 `<run_shell>`——说明
+   daemon 的 RPC 工具面本身没有把工具 schema 交给模型（或请求被网关拒绝）；
+4. 随后网关开始返回 `HTTP 403`（magpie 空回复），无法继续端到端验证。
+
+### 处理
+
+三项未验证改动**全部回退**，工作树干净，二进制按已验收源码重建：
+
+```text
+score 0.750  done rc=1
+dimensions=35 lead=25 parity=8 partial=2
+```
+
+### 下一步（真正的前置 bug）
+
+先修/验证 **daemon RPC analyze 的工具面**：`server daemon --tools` 后的
+`analyze` 必须拿到工具 schema（本地 `--local --tools` 是正常的）。修好后
+再加 cancel 的 stateless 路径 + 不落半截帧，端到端验证“取消→同会话继续”；
+否则五方 cancel 门没有意义。
+
+本轮不新增维度、不宣称领先。0.750 / NOT DONE 仍是最终诚实状态。
