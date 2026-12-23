@@ -21818,3 +21818,8 @@
 - grok 摘要 500 后输出 Auto-compact failed，继续并召回 key。
 - code888/grok 2/5 通过；opencode/codex 失败；dsh 未测。
 - 2/4 对手失败 → 不关闭 w3、不加维度；score 0.750。
+
+## R222 — 用户第三次确认接受 0.750 NOT DONE（2026-12-23）
+
+- R219 daemon 首轮修复已入库；R220/R221 摘要失败 property 2/5（grok 通过）。
+- 用户确认不修订判据；0.750 / done rc=1 冻结。

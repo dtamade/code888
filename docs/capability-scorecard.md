@@ -163,7 +163,7 @@ allowlist 限制（链/denylist/git 风险门保留），`test-permission` 149/0
 已知边界：有网时 opencode 的 big-pickle 仍可零配置；空机器无本地模型/无别家
 配置时只有 opencode 有托管免费档。这些保留，不冒充领先。
 
-## 裁决（2026-12-22，R205 与 R215 两次用户确认）
+## 裁决（2026-12-22/23，R205、R215、R222 三次用户确认）
 
 **接受 `0.750 / NOT DONE`，不修订判据。** 结论按严格口径固定为：
 
@@ -174,6 +174,10 @@ allowlist 限制（链/denylist/git 风险门保留），`test-permission` 149/0
   工具挂起 300s 恢复 **3/5**（code888/codex/dsh）。均无四家全败。
 - R213 的“崩溃后无 prompt 自动续跑”是真实的 1/5 通用可靠性 lead；
   R214 的挂起恢复只有 2/4 对手失败，仍是 parity。
+- R218 的 `turn/cancel` 与 codex 的 SIGINT+resume 并列；R219 修好 daemon
+  新会话首轮工具面（对齐，不是 lead）；R220/R221 的“摘要失败继续”property
+  code888 与 **grok 都通过**，opencode/codex 失败 → 2/5，不满足四家全败。
+- R222：用户再次确认接受 0.750 / NOT DONE；不再为 done 造门或改判据。
 - **严格 done 不可达的结构原因**：
   - `daemon 传输/鉴权`（w2）：codex 用固定 `/tmp/codex-daemon-<uid>`
     0700 + 启动 fail-closed + socket 0600，按已写判据合法通过；改判失败

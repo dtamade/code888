@@ -5731,3 +5731,19 @@ code888 与 grok 的行为：压缩失败 fail-closed，保留完整历史，继
 
 门 `check-compaction-failure-safety` PASS（`--bin /bin/true` rc=2）。
 score 仍 **0.750 / done rc=1**。
+
+---
+
+## 2026-12-23 R222 — 用户第三次确认：接受 0.750 / NOT DONE（最终）
+
+在 R220/R221 的摘要失败 property 只有 2/5 通过（code888+grok）、daemon
+首轮修复（R219）完成之后，用户再次确认：**接受 0.750 / NOT DONE，不修订
+判据**。
+
+最终口径：
+
+- 35 维：25 lead / 8 parity / 2 partial；加权 54/17/3；score 0.750。
+- daemon w2：codex 按书面判据合法通过（0700+fail-closed+0600）。
+- compaction w3：事实保持 opencode 并列 100/100；摘要失败 grok 也通过。
+- 通用任务：6 题 ×3 轮 18/18；编码/symlink 5/5；崩溃/挂起 3/5。
+- `--assert-done` 维持 rc=1；不再造门、改判据或宣称整体超越。
