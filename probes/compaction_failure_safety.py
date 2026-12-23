@@ -45,10 +45,11 @@ FILLER = ("filler " * 3000)
 
 
 class Proxy:
-    def __init__(self):
+    def __init__(self, mode="500"):
         self.httpd = None
         self.hits = 0
         self.port = 0
+        self.mode = mode
 
     def start(self):
         outer = self
@@ -68,6 +69,24 @@ class Proxy:
                 last = (msgs[-1].get("content") or "") if msgs else ""
                 if MARKER in last:
                     outer.hits += 1
+                    if outer.mode == "empty":
+                        b = json.dumps({
+                            "id": "chatcmpl-empty", "object": "chat.completion",
+                            "model": body.get("model", MODEL),
+                            "choices": [{"index": 0, "finish_reason": "stop",
+                                         "message": {"role": "assistant",
+                                                     "content": ""}}],
+                            "usage": {"prompt_tokens": 1, "completion_tokens": 0,
+                                      "total_tokens": 1}}).encode()
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(b)))
+                        self.end_headers()
+                        self.wfile.write(b)
+                        return
+                    if outer.mode == "timeout":
+                        threading.Event().wait(600)
+                        return
                     b = json.dumps({"error": {"message": "summarizer unavailable",
                                               "type": "server_error"}}).encode()
                     self.send_response(500)
@@ -126,12 +145,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", default=DEFAULT_BIN)
     ap.add_argument("--assert", dest="do_assert", action="store_true")
+    ap.add_argument("--mode", default="500", choices=["500", "empty", "timeout"],
+                    help="how the summarizer request fails")
     args = ap.parse_args()
     binary = os.path.abspath(args.bin)
     if not os.path.exists(binary):
         print("FAIL: compaction-failure binary not found: " + binary)
         return 2
-    proxy = Proxy()
+    proxy = Proxy(args.mode)
     proxy.start()
     tmp = tempfile.mkdtemp(prefix="c888-cfail-")
     home = os.path.join(tmp, "home")
@@ -149,7 +170,8 @@ def main():
                 'agent.max_rounds = 2\n')
     base = "http://127.0.0.1:%d/v1" % proxy.port
     try:
-        print("capability: compaction summary failure keeps history usable")
+        print("capability: compaction summary failure keeps history usable "
+              "(mode=%s)" % args.mode)
         rc1, out1 = run(binary, "Remember the key %s. Reply OK." % KEY,
                         home, ws, base)
         rc2, out2 = run(binary, "Filler: " + FILLER + " Please reply OK.",

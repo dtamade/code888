@@ -21829,3 +21829,37 @@
 - CLI 入口用 ConfiguredProviderName；显式 --provider 原样。
 - 嵌入式 server 的 EnsureProvider 默认未变（避免测试走真实 provider）。
 - probe PASS；test-server 全绿、phase1 255/0；score 0.750。
+
+## R224 — 压缩摘要多模式复合判据：grok 仍通过，w3 维持 parity（2026-12-23）
+
+- 预注册合取判据：摘要异常 500/空响应/超时三模式任一失败则该维失败；
+  lead 要求四家各至少一模式失败。先自测 code888：三模式全过
+  （`probes/compaction_failure_safety.py --mode 500|empty|timeout` 分别 PASS，
+  代理 500 命中 2 次、empty 2 次、timeout 2 次，key 均召回）。
+- grok `empty` 模式实测通过：`model returned empty response` 后继续，key
+  召回。grok 已通过 500 与 empty 两种模式 → 不满足“四家各至少失败一模式”，
+  该 property 不构成 lead。
+- 按预注册收口：不再换子题找四家全败；w3 长会话压缩保持维持 parity。
+- score 仍 **0.750 / done rc=1**。
+
+## R225 — SO_PEERCRED：core 合入、app 移植、TCP 门闩（2026-12-23）
+
+- core：`task/peercred-r200`（`0caa5471f2`）经独立 worktree 快进合入
+  `origin/main` 并推送；随后加 socket 族门闩提交 `0a707b42f9`
+  （非 AF_UNIX 直接放行，避免 TCP 回环读到 -1 垃圾 uid 而误杀）。
+- app：在当前 main 上只移植 peercred（`RejectForeignPeer` 两个 accept
+  路径共用一处拒绝点），不整分支合并（旧分支基于更旧基线）。
+- 验证：core socketpair 烟测 PASS（同 uid）；TCP 烟测 PASS（无 ucred→放行）；
+  daemon_first_turn_tools PASS、`/bin/true` rc=2。
+- 未验证（诚实边界）：异 UID 客户端拒绝分支。实测本机无 root、无
+  newuidmap、`sudo` 需密码、Docker 无本地镜像且外网不可达，异 UID 进程
+  无法在此合成；`unshare -U` 命名空间映射到同 uid，测不到该腿。
+  分支只在 core socketpair 层证明 facade 能读到正确 uid。
+- 既存回归（非本轮引入）：`test_daemon` 的
+  `accept sched shedding (C3 TC-MS-005)` 与 `accept maxconns cap (TC-MS-006)`
+  失败。在新 core 基线摘掉 peercred、以及在旧基线 core-clean-r167 上
+  复跑，同样 86 passed / 2 failed，失败形态一致
+  （`tcp connect failed (111)` + accept 计数）。判定为基线状态，
+  不归因 peercred；R223 时的 `test-server 全绿` 记录已过期。
+- score 仍 **0.750 / done rc=1**（daemon w2 维持 partial：
+  codex 按书面判据合法通过，grok N/A；SO_PEERCRED 是加固项，不升维）。

@@ -5779,3 +5779,29 @@ test-phase1：255/0
 
 这是修“帮助文档 vs 行为”不一致的 bug / 对齐，不新增维度；score 仍
 **0.750 / done rc=1**。
+
+---
+
+## 2026-12-23 R224 — 压缩摘要多模式复合判据收口（grok 两模式都通过）
+
+预注册判据：摘要异常任一模式（500 / 空响应 / 超时）下历史丢失即该维失败；
+lead 要求四家各至少失败一模式。先自测 code888 三模式全过
+（`compaction_failure_safety.py --mode 500|empty|timeout` 均 PASS），再测
+grok：500 通过（R221）、empty 通过（`Auto-compact failed … model returned
+empty response`，继续并召回 key）。grok 不失败任何模式 → 该 property
+不构成四家全败；按预注册收口，不再换子题。w3 维持 parity。
+
+## 2026-12-23 R225 — SO_PEERCRED 端到端（core 已合、app 已移植、异 UID 腿不可测）
+
+- core `task/peercred-r200`（`0caa5471f2`）经独立 worktree 快进合入并推送；
+  之后补一刀 `0a707b42f9`：TCP 上 getsockopt 未填数据时返回旧值 -1，
+  先用 getsockname 核对 sa_family=AF_UNIX 再读凭据，TCP 一律放行。
+  socketpair 烟测：同 uid `cred_ok=TRUE is_self=TRUE`；TCP 烟测：
+  `cred_ok=FALSE`（放行）。app 侧两处 accept 路径共用 `RejectForeignPeer`
+  一处拒绝点。
+- 异 UID 腿未验证（诚实标注）：本机无 root、无 newuidmap、`sudo -n` 不可，
+  Docker 无本地镜像且拉取超时，`unshare -U` 映射后内核 uid 仍等于本进程。
+  因此“异 UID 被拒并具名日志”只有 core 层 facade 证明和 app 拒绝逻辑
+  代码审阅，没有活进程对活 daemon 的端到端证据；不据此升 daemon 维度。
+- `test_daemon` 的 C3 两条失败是基线状态（新旧 core 基线、摘掉 peercred
+  后同样 86/2），与本轮无关，不冒充回归。

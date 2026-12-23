@@ -1414,6 +1414,7 @@ code888.server.daemon	nextpas.core.net.intf	baseline	-
 code888.server.daemon	nextpas.core.net.server.base	baseline	-
 code888.server.daemon	nextpas.core.net.server.ws.session	baseline	-
 code888.server.daemon	nextpas.core.net.sync	baseline	-
+code888.server.daemon	nextpas.core.net.uds.peer	baseline	-
 code888.server.daemon	nextpas.core.platform.io	baseline	-
 code888.server.daemon	nextpas.core.platform.io.base	baseline	-
 code888.server.daemon	nextpas.core.platform.thread	baseline	-

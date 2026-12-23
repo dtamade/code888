@@ -157,9 +157,13 @@ allowlist 限制（链/denylist/git 风险门保留），`test-permission` 149/0
 
 ## 最大未解决
 
-1. **压缩保持（w3 parity）**：R166/R188/R193 五方都能召回，没有差距可升 lead。
-2. **daemon 传输/鉴权（w2 partial）**：code888+codex 都是 UDS；peer-cred
-   拒绝分支需要异 UID 客户端，本机无 root/newuidmap，无法执行五方门。
+1. **压缩保持（w3 parity）**：R166/R188/R193 五方都能召回；R224 又测过摘要异常
+   三模式（500/空响应/超时）：code888 与 grok 都通过，opencode/codex 失败，
+   dsh 未测。按预注册判据到此收口，不再换子题找四家全败。
+2. **daemon 传输/鉴权（w2 partial）**：code888+codex 都是 UDS；R225 已把
+   SO_PEERCRED 拒绝点落进两个 accept 路径（core `0caa5471f2`+`0a707b42f9`
+   已合入并推送），但异 UID 客户端无法在本机合成（无 root/newuidmap、
+   Docker 无本地镜像），该腿没有端到端执行证据，不升维。
 3. **--local-sources（lead，R203）**：单一 OpenAI 环境两家都能；扩到
    OpenAI/xAI/DeepSeek 三个原生 env family，code888 2/3、dsh 1/3、其余 0/3。
 4. **会话 store 可观测性（w1 partial）**：code888 导出+默认脱敏优于
@@ -183,6 +187,11 @@ allowlist 限制（链/denylist/git 风险门保留），`test-permission` 149/0
   新会话首轮工具面（对齐，不是 lead）；R220/R221 的“摘要失败继续”property
   code888 与 **grok 都通过**，opencode/codex 失败 → 2/5，不满足四家全败。
 - R222：用户再次确认接受 0.750 / NOT DONE；不再为 done 造门或改判据。
+- R224：摘要异常多模式复合判据 code888 与 grok 都通过 → 该赛道关闭，
+  w3 维持 parity（这是预注册后的诚实收口，不是“没测到”）。
+- R225：SO_PEERCRED 已落 core 与两个 accept 路径（TCP 先核对 AF_UNIX 才
+  读凭据）；异 UID 腿在本机不可测，维持 partial。另注：`test_daemon` 的
+  C3 两条（TC-MS-005/006）失败在新旧 core 基线上同样存在，是基线状态。
 - **严格 done 不可达的结构原因**：
   - `daemon 传输/鉴权`（w2）：codex 用固定 `/tmp/codex-daemon-<uid>`
     0700 + 启动 fail-closed + socket 0600，按已写判据合法通过；改判失败

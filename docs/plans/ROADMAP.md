@@ -18,7 +18,9 @@
 | **节奏** | **0.1.0 已完成（RELEASED）**：`v0.1.0` annotated tag 指向 `40af81d7`，`FULL=1 make release-check` 在该 HEAD 上 RC=0/PASS。完成判据单源 = [`docs/plans/RELEASE-0.1.0.md`](./RELEASE-0.1.0.md)。**主线不再以「修门/打磨」为节奏**；tag 之后的提交默认归 0.2，按 §3 后继项立项或由新目标驱动。历史每刀流水线保持不变。 |
 | **模块主干** | M1–M13 DONE；M14 codelink 适配轨仍受外部 hub 窗口约束；**0.3.0 R03/R04 走自持远程（LAN/tailnet/SSH + TLS/配对 + PWA），hub 不再是唯一路径**。见 §1.3 / §4 与 [`docs/remediation.md`](../remediation.md) 顶部 0.3.0 Plan。 |
 | **编辑器整改弧** | **已合入 main**（R986 起短命分支每刀即合）：63 张整改卡 **61 DONE / 0 BLOCKED / 1 WIP / 1 TODO**；T5.1–T5.3、T6 LSP 全弧、T7.1–T7.4、T8.1–T8.7、T3.6/T3.7/T3.8 已收口。**唯一可读站位表 = [`docs/tui/STATUS.md`](../tui/STATUS.md)**；执行计划单源 = [`docs/tui/remediation.md`](../tui/remediation.md)；逐文件审计 = [`docs/tui/AUDIT-PROGRESS.md`](../tui/AUDIT-PROGRESS.md)。T3.2 已过 L0–L7；查找栏控制器 + 补全弹层绘制/几何下沉后 `session.editor` 冻结 **6521L/257M**（T7.1 基线 6878/257；L6 -222、L7 -135），剩余 completion 候选状态/paint/问题面板等状态簇，后续继续只许减；T7.4 语义 diff/三方冲突/多 agent 队列已收口。 |
-| **当前轮** | **R223 / daemon 未传 --provider 自动解析（2026-12-23）**：帮助写的是 default from config/env，但 daemon 空名恒 fake。改为 CLI 入口用 `ConfiguredProviderName` 解析（显式 --provider 原样），嵌入式 server 默认不动（避免 L3 queue 测试走真实 provider）。不带 `--provider` 的 stub 门 PASS（首请求 has_tools=True），test-server 14/95/10/20/23/6 全绿、phase1 255/0。属修 bug/对齐；score **0.750 / done rc=1**。 |
+| **当前轮** | **R225 / SO_PEERCRED 落地（2026-12-23）**：core `0caa5471f2`+`0a707b42f9` 已合入并推送（AF_UNIX 门闩）；app 两 accept 路径共用 `RejectForeignPeer`。异 UID 腿本机不可测（无 root/newuidmap/Docker 镜像），只到 core socketpair+代码审阅证据。daemon_first_turn_tools PASS。`test_daemon` C3 两条失败为基线状态（新旧基线同样 86/2）。R224 已收口：摘要异常三模式 grok 也通过，w3 维持 parity。score **0.750 / done rc=1**。 |
+| **上轮** | **R224 / 压缩摘要多模式复合判据收口**：code888 三模式自测全过；grok 500+empty 两模式都通过 → 不构成四家全败，按预注册关闭该赛道。 |
+| **更早** | **R223 / daemon 未传 --provider 自动解析**：CLI 入口用 `ConfiguredProviderName` 解析；stub 门 PASS（当时记录 test-server 全绿，现该记录已过期，见 R225 注）。 |
 | **上轮** | **R218 / turn/cancel 修好**：取消挂起 turn 后同会话继续写 CANCEL-OK；codex 用 SIGINT 也过 → 并列。 |
 | **更早** | **R217 / cancel 尝试被 daemon 工具面与 403 挡住**：未验证改动回退，0.750。 |
 | **更早** | **R215 / 用户接受 0.750 NOT DONE**：判据冻结。 |

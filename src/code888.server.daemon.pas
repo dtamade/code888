@@ -17,6 +17,7 @@ uses
   nextpas.core.net,
   nextpas.core.net.intf,
   nextpas.core.net.sync,
+  nextpas.core.net.uds.peer,
   nextpas.core.exception,
   nextpas.core.thread,
   nextpas.core.time.cpu,
@@ -2027,6 +2028,33 @@ end;
   只占提交瞬间；queue/reject 统一按 shed 处理）→ 提交。
   任一步失败 → 关闭连接 + 归还已占位 + 计数；accept 线程永不阻塞
   （只用 TryEnter，不用 Enter）。Result=True=已提交；False=已 shed 关闭。 }
+{ R225: UDS peer UID must equal this process euid (SO_PEERCRED). The default
+  0700/0600 already blocks a foreign UID; this guards the case where the socket
+  permissions were loosened (or a proxy forwards) and the token alone would be
+  enough. On TCP getsockopt returns no ucred, so TryUdsPeerCred=False passes.
+  Single rejection point shared by the pool and reactor accept paths. }
+function RejectForeignPeer(const AConn: ITcpStream;
+  const ARt: ITcpStreamRuntime): Boolean;
+var
+  Cred: TUdsPeerCred;
+begin
+  Result := False;
+  if (ARt = nil) or (not TryUdsPeerCred(ARt.NativeSocketHandle, Cred)) then
+    Exit;
+  if UdsPeerIsSelf(Cred) then
+    Exit;
+  WriteLn(StdErr, 'code888 daemon: peer rejected: uid=', IntToStr(Cred.Uid),
+    ' expected=', IntToStr(UdsCurrentUid), ' pid=', IntToStr(Cred.Pid),
+    ' (SO_PEERCRED)');
+  try
+    AConn.Close;
+  except
+    on E: TObject do
+      ;
+  end;
+  Result := True;
+end;
+
 function TrySubmitAcceptedConn(const Pool: IThreadPool;
   const Gates: TSessionGateTable; const AConn: ITcpStream; const AHome: string;
   const AAuthToken: string; const ACfg: TConfig; const AToolsEnabled: Boolean;
@@ -2041,8 +2069,12 @@ var
   Slot: PConnSlotArgs;
   Reason: string;
   D: TSchedDecision;
+  Rt: ITcpStreamRuntime;
 begin
   Result := False;
+  if AConn.QueryInterface(ITcpStreamRuntime, Rt) = 0 then
+    if RejectForeignPeer(AConn, Rt) then
+      Exit(False);
   if (ConnGate <> nil) and (not ConnGate.TryEnter) then
   begin
     StatsMu.Acquire;
@@ -2811,6 +2843,8 @@ var
   D: TSchedDecision;
 begin
   Result := False;
+  if RejectForeignPeer(AConn, ARt) then
+    Exit(False);
   if (ConnGate <> nil) and (not ConnGate.TryEnter) then
   begin
     StatsMu.Acquire;
