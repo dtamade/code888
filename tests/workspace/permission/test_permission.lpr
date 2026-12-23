@@ -1526,7 +1526,7 @@ var
   Dec: TPermissionDecision;
 begin
   { R202：full-access 是文档的“最松档”，不受默认命令白名单限制；
-    命令链仍由 HasCommandChain 拒（见 TestR202FullAccessAnyExec）。 }
+    R226 起命令链在 full-access/bypass 档逐段裁决（见 TestR226ChainPerSegment）。 }
   Ctx := DefaultPermissionContext;
   Ctx.Profile := ppFullAccess;
   SetLength(Ctx.ExecAllowlist, 1);
@@ -2768,7 +2768,7 @@ begin
 end;
 
 { R202：full-access 不应被默认命令白名单挡住（python3/pytest 等）；
-  workspace 仍拒；命令链仍 fail-closed。 }
+  workspace 仍拒。R226 更新：链改为逐段裁决（见 TestR226ChainPerSegment）。 }
 procedure TestR202FullAccessAnyExec;
 var
   Ctx: TPermissionContext;
@@ -2790,8 +2790,76 @@ begin
   Ctx.Profile := ppFullAccess;
   Ctx.CallInput := '{"command":"echo x && rm -rf /tmp/x"}';
   D := Decide(Spec, Ctx);
-  CheckFalse(D.Allowed, 'full-access still rejects chains');
-  CheckTrue(System.Pos('chain', D.Reason) > 0, 'chain reason preserved');
+  CheckTrue(D.Allowed, 'R226 full-access chain per-segment allowed');
+  CheckFalse(D.NeedConfirm, 'R226 safe chain no confirm');
+end;
+
+{ R226：full-access/bypass 链逐段裁决；workspace/unspecified 仍整链拒。 }
+procedure TestR226ChainPerSegment;
+var
+  Ctx: TPermissionContext;
+  Spec: TToolSpec;
+  D: TPermissionDecision;
+begin
+  Spec := MakeSpec('Exec', pcExec, '{}');
+  Ctx := DefaultPermissionContext;
+  Ctx.Profile := ppFullAccess;
+  { 安全链放行 }
+  Ctx.CallInput := '{"command":"ls && grep x file.txt"}';
+  D := Decide(Spec, Ctx);
+  CheckTrue(D.Allowed, 'R226 safe chain allowed');
+  { 危险段：denylist 命中整链拒并具名该段 }
+  SetLength(Ctx.ExecDenylist, 1);
+  Ctx.ExecDenylist[0] := 'rm';
+  Ctx.CallInput := '{"command":"echo ok && rm -rf /tmp/x"}';
+  D := Decide(Spec, Ctx);
+  CheckFalse(D.Allowed, 'R226 denylist segment denies whole chain');
+  CheckTrue(System.Pos('denylist', D.Reason) > 0, 'R226 denylist reason');
+  CheckTrue(System.Pos('rm', D.Reason) > 0, 'R226 reason names segment');
+  Ctx.ExecDenylist := nil;
+  { git 风险段 → NeedConfirm（full-access 非 bypass 保留确认位） }
+  Ctx.GitConfigStatus := gcsClean;
+  Ctx.CallInput := '{"command":"ls && git push origin main"}';
+  D := Decide(Spec, Ctx);
+  CheckTrue(D.Allowed, 'R226 git-risk chain allowed-but-confirm');
+  CheckTrue(D.NeedConfirm, 'R226 git segment needs confirm');
+  { 引号内 ; 不切段：单条走单条裁决 }
+  Ctx.CallInput := '{"command":"python3 -c \"import sys; print(1)\""}';
+  D := Decide(Spec, Ctx);
+  CheckTrue(D.Allowed, 'R226 quoted semicolon single command');
+  { R226b：换行续接链逐段放行（模型验证链真实形态） }
+  Ctx.CallInput := '{"command":"python3 -c \"print(1)\"\necho done"}';
+  D := Decide(Spec, Ctx);
+  CheckTrue(D.Allowed, 'R226b newline chain allowed');
+  { R226b：引号内 $( 形子串（join 拼接字面量）不误杀单条 }
+  Ctx.CallInput := '{"command":"python3 -c \"s='' + ''.join(x)\""}';
+  D := Decide(Spec, Ctx);
+  CheckTrue(D.Allowed, 'R226b quoted dollar-paren literal allowed');
+  { $(...) 整链拒 }
+  Ctx.CallInput := '{"command":"echo $(whoami) && ls"}';
+  D := Decide(Spec, Ctx);
+  CheckFalse(D.Allowed, 'R226 command substitution denied');
+  CheckTrue(System.Pos('chain', D.Reason) > 0, 'R226 chain reason preserved');
+  { 单 & 背景执行整链拒（切段失败不放行） }
+  Ctx.CallInput := '{"command":"ls & echo hi"}';
+  D := Decide(Spec, Ctx);
+  CheckFalse(D.Allowed, 'R226 single-amp denied');
+  { workspace 档仍整链拒 }
+  Ctx.Profile := ppWorkspace;
+  SetLength(Ctx.ExecAllowlist, 2);
+  Ctx.ExecAllowlist[0] := 'ls';
+  Ctx.ExecAllowlist[1] := 'grep';
+  Ctx.CallInput := '{"command":"ls && grep x file.txt"}';
+  D := Decide(Spec, Ctx);
+  CheckFalse(D.Allowed, 'R226 workspace still rejects chains');
+  CheckTrue(System.Pos('chain', D.Reason) > 0, 'R226 workspace chain reason');
+  { bypass 同 full-access 放行（Mode 映射在 Decide 入口） }
+  Ctx.Profile := ppUnspecified;
+  Ctx.Mode := pmBypass;
+  Ctx.CallInput := '{"command":"ls && grep x file.txt"}';
+  D := Decide(Spec, Ctx);
+  CheckTrue(D.Allowed, 'R226 bypass chain allowed');
+  CheckFalse(D.NeedConfirm, 'R226 bypass clears confirm');
 end;
 
 procedure TestRB23DefaultExecAllowlist;
@@ -3632,6 +3700,7 @@ begin
   T.Test('RB20 needs-confirm trusted gate', @TestRB20NeedsConfirmTrusted);
   T.Test('RB23 default exec allowlist', @TestRB23DefaultExecAllowlist);
   T.Test('R202 full-access any exec', @TestR202FullAccessAnyExec);
+  T.Test('R226 chain per segment', @TestR226ChainPerSegment);
   T.Test('R183 MCP tool skips exec allowlist', @TestMcpToolSkipsExecAllowlist);
   T.Test('RB38 permission rules parse', @TestRB38RuleTextParse);
   T.Test('RB38 config rules assembly', @TestRB38ConfigRulesAssembly);

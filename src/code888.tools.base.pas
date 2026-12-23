@@ -148,6 +148,10 @@ type
     { T-24：被调工具名（runtime 每调用填 ACall.Name；MCP 逐工具分发读）。
       尾部 additive：旧构造 Default 即空，非 MCP 工具零消费。 }
     ToolName: string;
+    { R226：命令链逐段裁决放行位（Default=False=拒链；仅 full-access/bypass
+      经 runtime.env 从 FPermCtx 盖章后可为 True，旧胖 TToolContext 无此字段，
+      经 ExecCtxFromToolCtx 投影恒 False）。 }
+    AllowExecChain: Boolean;
   end;
 
   { P1-B2 胖 context 拆窄：Net 切片（联网域窄记录）。
@@ -363,7 +367,8 @@ end;
 function ExecCtxFromToolCtx(const ACtx: TToolContext): TExecCtx;
 begin
   { Default 全清零：窄片尾部 §5b 两键恒零（旧胖签名冻结不进），
-    ToolExec 侧经 Resolve 走缺省；逐字段拷贝避免 record 布局假设。 }
+    ToolExec 侧经 Resolve 走缺省；逐字段拷贝避免 record 布局假设。
+    R226：AllowExecChain 旧胖签名无此字段，恒 False（缺省拒链）。 }
   Result := Default(TExecCtx);
   Result.LogicalRoot := ACtx.LogicalRoot;
   Result.GitRepo := ACtx.GitRepo;
@@ -374,6 +379,7 @@ begin
   Result.Cancel := ACtx.Cancel;
   Result.ReviewHighRisk := ACtx.ReviewHighRisk;
   Result.OnReviewCommand := ACtx.OnReviewCommand;
+  Result.AllowExecChain := False;
 end;
 
 function NetCtxFromToolCtx(const ACtx: TToolContext): TNetCtx;
@@ -389,6 +395,8 @@ end;
 
 function ToolCtxFromSlices(const AExec: TExecCtx; const ANet: TNetCtx): TToolContext;
 begin
+  { R226：AllowExecChain 不回落旧胖签名（无此字段）；旧入口经 ExecCtxFromToolCtx
+    恒 False，窄片直达才是放行面。 }
   Result := Default(TToolContext);
   Result.LogicalRoot := AExec.LogicalRoot;
   Result.GitRepo := AExec.GitRepo;

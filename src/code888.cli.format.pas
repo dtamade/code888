@@ -384,8 +384,8 @@ begin
   WriteLn('  --allow/--deny <class>     Permission class override (read|write|exec|net|meta|pure)');
   WriteLn('  --profile <p>              Explicit exec identity (read-only|workspace|full-access; analyze/init/');
   WriteLn('                             permission explain; mismatch with session record -> reject);');
-  WriteLn('                             full-access bypasses the default Exec allowlist for single commands');
-  WriteLn('                             (command chains, explicit denylists and git risk gates still apply)');
+  WriteLn('                             full-access bypasses the default Exec allowlist; command chains are');
+  WriteLn('                             judged per segment (explicit denylists and git risk gates still apply)');
   WriteLn('  --sandbox <s>              Explicit sandbox identity (none|workspace|devbox|read-only|strict; bwrap|off compat; analyze/init, same check)');
   WriteLn('  --provider <name>          Model provider (fake|anthropic|openai|openai_compat|gemini|grok|xai|');
   WriteLn('                             openai_responses|replay; analyze/workflow run/tui/server daemon; default from config/env)');

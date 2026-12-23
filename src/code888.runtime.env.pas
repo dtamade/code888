@@ -408,6 +408,10 @@ function TRuntimeEnv.BuildExecCtx(const AFat: TToolContext): TExecCtx;
 begin
   Result := ExecCtxFromToolCtx(AFat);
   ApplyExecLimits(Result);
+  { R226：生产窄片唯一出口盖章链放行位——仅 full-access/bypass 档为 True，
+    与 StrategyExec 逐段裁决同源（FPermCtx.Profile/Mode）；其余档恒 False。 }
+  Result.AllowExecChain := (FPermCtx.Profile = ppFullAccess) or
+    (FPermCtx.Mode = pmBypass);
 end;
 
 { K3-3：fetch 配置帽 setter（0=未配；钳制由工具侧 Resolve* 执行，此处存原值） }

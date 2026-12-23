@@ -1952,6 +1952,10 @@ var
     落盘阈定会话内联上限；此处内联恒截预算字节，不随缓冲帽放大）。 }
   LInlineBudget: Integer;
   LReviewOk: Boolean;
+  { R226：链放行时经壳执行的 argv（PosixShArgv 单源；空=单条直执） }
+  LChainArgv: TStringArray;
+  { R226b：链判定切段面（与权限层 TrySplitExecChain 同源）；仅 Count>1 为链 }
+  LChainDummy: TStringArray;
   Out: TProcessOutput;
   Item: TToolStreamItem;
   InputIsObj: Boolean;
@@ -2052,29 +2056,52 @@ begin
       Exit(False);
     end;
   end;
-  if HasCommandChain(Cmd) then
+  { R226：链放行（AllowExecChain=True 时）经壳 `-c` 跑整链——权限层已逐段
+    裁决（denylist/git 风险），此处不再自拆段；壳 argv 单源 PosixShArgv
+    （/bin/sh -c <整链>），ExePath/Args 即壳与参数，下游沙箱/超时/内存帽/
+    取消通道与单条同链。只有放行位才走此路，缺省恒拒链（原文案不变）。 }
+  LChainArgv := nil;
+  { R226b：链判定与权限层同源（TrySplitExecChain 引号感知，含换行分隔）。
+    朴素 HasCommandChain 对引号内 ; / 换行续接的真单条（如多行 python3 -c
+    脚本）误报链——权限层已按单段/逐段裁决放行，执行层须同判，否则单条
+    TokenizeCommandLine 切不开多行脚本又落回整链拒，模型多绕一轮（R226
+    单测 data transform 复现）。多段（Count>1）才走壳整链；单段走单条路。 }
+  if TrySplitExecChain(Cmd, LChainDummy) then
   begin
-    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecChainNotAllowedText(Cmd));
-    Exit(False);
+    if not ACtx.AllowExecChain then
+    begin
+      AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecChainNotAllowedText(Cmd));
+      Exit(False);
+    end;
+    LChainArgv := PosixShArgv(Cmd);
   end;
-  Tokens := TokenizeCommandLine(Cmd);
-  if Length(Tokens) = 0 then
+  if LChainArgv <> nil then
   begin
-    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecInvalidCmdLineText(Cmd));
-    Exit(False);
-  end;
-  if ExecCommandPrincipal(Cmd) = '' then
+    ExePath := LChainArgv[0];
+    SetLength(Args, Length(LChainArgv) - 1);
+    for I := 1 to High(LChainArgv) do Args[I-1] := LChainArgv[I];
+  end
+  else
   begin
-    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecEmptyCommandNameText);
-    Exit(False);
+    Tokens := TokenizeCommandLine(Cmd);
+    if Length(Tokens) = 0 then
+    begin
+      AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecInvalidCmdLineText(Cmd));
+      Exit(False);
+    end;
+    if ExecCommandPrincipal(Cmd) = '' then
+    begin
+      AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecEmptyCommandNameText);
+      Exit(False);
+    end;
+    if not TryLookPath(Tokens[0], ExePath) then
+    begin
+      AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecCommandNotFoundText(Tokens[0]));
+      Exit(False);
+    end;
+    SetLength(Args, Length(Tokens) - 1);
+    for I := 1 to High(Tokens) do Args[I-1] := Tokens[I];
   end;
-  if not TryLookPath(Tokens[0], ExePath) then
-  begin
-    AResult := MakeErrResultCtx(TOOL_EXEC, ACtx.LogicalRoot, AInput, ExecCommandNotFoundText(Tokens[0]));
-    Exit(False);
-  end;
-  SetLength(Args, Length(Tokens) - 1);
-  for I := 1 to High(Tokens) do Args[I-1] := Tokens[I];
   { B17：超时恒有界（三仓一致：codex 10s 默认过期 / opencode 2min 默认；
     旧 0→无界 RunIn 与“0=core 默认”契约相悖，core RunIn 本无超时）。
     §5b CPU 帽并入超时门：ACtx.ExecCpuLimitS 界内 cap 与配置超时取严

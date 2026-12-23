@@ -1507,6 +1507,38 @@ begin
   CheckTrue(Pos('denied', Result.Error) > 0, 'error mentions denied');
 end;
 
+{ R226：窄片 AllowExecChain=True 时链经壳执行（权限层已逐段裁决）；
+  缺省位仍由 TestExecChainDenied 钉死拒链（关位必红自证）。 }
+procedure TestExecChainAllowedWhenFlagSet;
+var
+  Ctx: TExecCtx;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Result: TToolResult;
+  Ok: Boolean;
+begin
+  Ctx := Default(TExecCtx);
+  Ctx.LogicalRoot := '/tmp';
+  Ctx.AllowExecChain := True;
+  TryJsonParse('{"command":"echo aaa; echo bbb"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok');
+  Input := Doc.Root;
+  Ok := ToolExec(Ctx, Input, Result);
+  CheckTrue(Ok, 'chain runs when AllowExecChain set');
+  CheckTrue(Result.Ok, 'result ok');
+  CheckTrue(Pos('aaa', Result.Text) > 0, 'first segment stdout');
+  CheckTrue(Pos('bbb', Result.Text) > 0, 'second segment stdout');
+  { R226b：换行续接链同判定（权限层换行切段后执行层须同源走壳） }
+  Ctx.AllowExecChain := True;
+  TryJsonParse('{"command":"echo ccc\necho ddd"}', Doc);
+  CheckTrue(Assigned(Doc), 'parse ok newline chain');
+  Input := Doc.Root;
+  Ok := ToolExec(Ctx, Input, Result);
+  CheckTrue(Ok, 'newline chain runs when AllowExecChain set');
+  CheckTrue(Pos('ccc', Result.Text) > 0, 'first newline segment stdout');
+  CheckTrue(Pos('ddd', Result.Text) > 0, 'second newline segment stdout');
+end;
+
 procedure TestExecMissingCommand;
 var
   Ctx: TToolContext;
@@ -11114,6 +11146,7 @@ begin
 
   { Exec }
   T.Test('exec chain denied', @TestExecChainDenied);
+  T.Test('R226 exec chain allowed when flag set', @TestExecChainAllowedWhenFlagSet);
   T.Test('exec missing command', @TestExecMissingCommand);
   T.Test('exec command not found', @TestExecNotFound);
   T.Test('exec runs and captures stdout', @TestExecRunOk);

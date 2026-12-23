@@ -336,6 +336,9 @@ function CheckNetAllowlist(const CallInput: string;
 function CheckNetDenylist(const CallInput: string;
   const Denylist: TStringArray): Boolean;
 function HasCommandChain(const Input: string): Boolean;
+{ R226：引号感知切段（仅全量返回 True 时调用方逐段复核；空段/未闭合引号/
+  命令替换/反引号/单 &/重定向出现时整链保持拒）。 }
+function TrySplitExecChain(const Input: string; out ASegments: TStringArray): Boolean;
 function IsProtectedMetadataPath(const APath: string;
   const ProtectedNames: TStringArray): Boolean;
 
@@ -842,13 +845,154 @@ end;
 { 检测 shell 元字符链；fail-closed：有链即 deny（不拆解每段）。
   覆盖 &（后台执行 A & B 亦链式）、;、|、$()、反引号、重定向 > ——
   单字符腿蕴含 && 与 ||（含 && 必含 &，含 || 必含 |），不再单列双字符腿。
-  复杂命令统一拒，用户需拆成多次调用或显式批准。 }
+  复杂命令统一拒，用户需拆成多次调用或显式批准。
+  R226 注：本面保持朴素子串语义供非 full-access 档与 always 判定复用；
+  full-access/bypass 的分段裁决走 TrySplitExecChain（引号感知）。 }
 function HasCommandChain(const Input: string): Boolean;
 begin
   Result := (Pos('&', Input) > 0) or (Pos('|', Input) > 0) or
     (Pos(';', Input) > 0) or
     (Pos('$(', Input) > 0) or (Pos('`', Input) > 0) or
     (Pos('>', Input) > 0);
+end;
+
+{ R226：引号感知的链段切分纯面。仅在引号外、以 ; / && / || / | / 换行切段；
+  引号内分隔符不切；引号外段内 $(...)、反引号、单 &、> 出现、未闭合引号、
+  空段（首尾/连续分隔符）任一命中 → False（整链保持 fail-closed 拒）。
+  引号内 $(...) / > / 反引号不触发拒：双引号内的 $( 在 shell 仍展开，但该段
+  整体只按 principal 裁决，与单条 `python3 -c "..."` 走单条裁决同语义
+  （R226 单测中 `python3 -c "import sys; print(1)"` 已放行；真实模型命令
+  多行脚本引号内出现 `$(` 形子串如 `' + '.join(...)` 不得误杀）。
+  换行切段：模型验证链常用换行续接（`python3 -c "..."\necho ...`），
+  换行在 shell 即命令分隔符，与 ; 同语义，逐段裁决后经壳 -c 跑整链。
+  切得的段保留原文（含引号），供 StrategyExec 逐段复核 principal/denylist/
+  git 风险门；执行层仍按整链经壳 `-c` 跑，不按段自编排。 }
+function TrySplitExecChain(const Input: string; out ASegments: TStringArray): Boolean;
+var
+  I, N, Count: Integer;
+  InS, InD: Boolean;
+  Cur: string;
+  function PushSeg: Boolean;
+  begin
+    if Trim(Cur) = '' then
+    begin
+      ASegments := nil;
+      Exit(False);
+    end;
+    SetLength(ASegments, Count + 1);
+    ASegments[Count] := Cur;
+    Inc(Count);
+    Cur := '';
+    Result := True;
+  end;
+begin
+  Result := True;
+  ASegments := nil;
+  Count := 0;
+  InS := False;
+  InD := False;
+  Cur := '';
+  N := Length(Input);
+  I := 1;
+  while I <= N do
+  begin
+    if InS then
+    begin
+      Cur := Cur + Input[I];
+      if Input[I] = '''' then
+        InS := False;
+      Inc(I);
+      Continue;
+    end;
+    if InD then
+    begin
+      Cur := Cur + Input[I];
+      if Input[I] = '"' then
+        InD := False;
+      Inc(I);
+      Continue;
+    end;
+    { R226b：双引号内 $(...)形子串不触发整链拒——切段器 above 已把双引号内容
+      整体吞入 Cur（InD 分支不做 $ 判定），此为注释锚点：下面引号外 $ 判定仅在
+      非引号区触发。单引号内 shell 不展开，双引号内展开但段只按 principal 裁决，
+      与单条命令同语义（见上注释）。 }
+    if Input[I] = '''' then
+    begin
+      InS := True;
+      Cur := Cur + Input[I];
+      Inc(I);
+      Continue;
+    end;
+    if Input[I] = '"' then
+    begin
+      InD := True;
+      Cur := Cur + Input[I];
+      Inc(I);
+      Continue;
+    end;
+    { 引号外：整链拒类元字符（单 & 与 && 区分见下；$( 与反引号与 > 恒拒）}
+    if (Input[I] = '`') or (Input[I] = '>') then
+    begin
+      ASegments := nil;
+      Exit(False);
+    end;
+    if (Input[I] = '$') and (I < N) and (Input[I + 1] = '(') then
+    begin
+      ASegments := nil;
+      Exit(False);
+    end;
+    if (Input[I] = ';') or (Input[I] = #10) or (Input[I] = #13) then
+    begin
+      { R226b：换行与 ; 同为命令分隔符。#13 紧随的 #10（CRLF）由 PushSeg 的
+        空段拒吸收？否——CRLF 会因空段整链拒；此处显式吞掉成对的 #13#10。 }
+      if not PushSeg then
+        Exit(False);
+      Inc(I);
+      if (Input[I - 1] = #13) and (I <= N) and (Input[I] = #10) then
+        Inc(I);
+      Continue;
+    end;
+    if Input[I] = '&' then
+    begin
+      if (I < N) and (Input[I + 1] = '&') then
+      begin
+        if not PushSeg then
+          Exit(False);
+        Inc(I, 2);
+        Continue;
+      end;
+      ASegments := nil;
+      Exit(False);
+    end;
+    if Input[I] = '|' then
+    begin
+      if (I < N) and (Input[I + 1] = '|') then
+      begin
+        if not PushSeg then
+          Exit(False);
+        Inc(I, 2);
+      end
+      else
+      begin
+        if not PushSeg then
+          Exit(False);
+        Inc(I);
+      end;
+      Continue;
+    end;
+    Cur := Cur + Input[I];
+    Inc(I);
+  end;
+  if InS or InD then
+  begin
+    ASegments := nil;
+    Exit(False);
+  end;
+  if not PushSeg then
+    Exit(False);
+  { Count>1 → True（多段链）；Count=1 → False 但 ASegments 留单段，调用方
+    据此识别「分隔符仅在引号内」的单条命令、走单条裁决，不断链拒。 }
+  Result := Count > 1;
 end;
 
 { ExecCommandPrincipal 下沉 gitrisk 叶（B26 引号感知；本单元仅 inline 转发） }
@@ -2163,6 +2307,14 @@ function StrategyExec(const Spec: TToolSpec; const Ctx: TPermissionContext): TPe
 var
   Cmd, Source: string;
   Info: TGitCommandInfo;
+  { R226：链逐段裁决临时面（full-access/bypass 档专用） }
+  LChain: TStringArray;
+  LSeg: string;
+  LSegPrincipal: string;
+  LSegInfo: TGitCommandInfo;
+  LI: Integer;
+  { R226：单段（分隔符仅在引号内）时跳过朴素子串链拒、走单条裁决 }
+  LSingleSeg: Boolean;
 begin
   { 命令主名来自 Input/CallInput（D25 工具名恒为 Exec）。
     绝不把 Spec.Name 当白名单键——裁决不看工具名。 }
@@ -2179,8 +2331,75 @@ begin
       Result := ExternalConfirm(Spec, 'Exec', 'MCP structured tool');
     Exit;
   end;
+  LSingleSeg := False;
+  { R226：full-access/bypass 链逐段裁决（用户裁决）。
+    仅当切段成功（引号感知；$(/反引号/单&/>/空段/未闭合引号整链拒）时逐段过
+    本档既有门：principal 空→拒、denylist 命中→整链拒并具名、git 风险段→
+    NeedConfirm（并入整链 verdict；bypass 由 Decide 后处理清确认位，与单条同语义）。
+    白名单在本档本就不生效（R202），段内不引入。
+    其余档（workspace/read-only/unspecified）保持整链拒，语义不变。 }
+  if (Ctx.Profile = ppFullAccess) or (Ctx.Mode = pmBypass) then
+  begin
+    if TrySplitExecChain(Source, LChain) then
+    begin
+      Result := AllowedOk;
+      for LI := 0 to High(LChain) do
+      begin
+        LSeg := LChain[LI];
+        LSegPrincipal := ExecCommandPrincipal(LSeg);
+        if LSegPrincipal = '' then
+        begin
+          Result := Denied(Spec, 'Exec',
+            'command chain segment empty principal: ' + Trim(LSeg));
+          Exit;
+        end;
+        if CheckExecDenylist(LSegPrincipal, Ctx.ExecDenylist) then
+        begin
+          Result := Denied(Spec, 'Exec',
+            'command chain segment in denylist: ' + LSegPrincipal +
+            ' in ' + Trim(LSeg));
+          Exit;
+        end;
+        if LSegPrincipal = 'git' then
+        begin
+          LSegInfo := GitCommandInfo(LSeg);
+          case LSegInfo.Risk of
+            code888.workspace.permission.gitrisk.grUnsafe:
+              begin
+                Result.NeedConfirm := True;
+                Result.Reason := 'git command requires confirmation (D-Deep8): ' +
+                  Trim(LSeg);
+              end;
+            code888.workspace.permission.gitrisk.grReadOnly:
+              if (LSegInfo.CTarget <> '') and
+                (GitTargetStatus(Ctx, LSegInfo.CTarget) <> gcsClean) then
+              begin
+                Result.NeedConfirm := True;
+                Result.Reason := 'git repo config not scanned clean (D-Deep8): ' +
+                  Trim(LSeg);
+              end
+              else if (LSegInfo.CTarget = '') and (Ctx.GitConfigStatus <> gcsClean) then
+              begin
+                Result.NeedConfirm := True;
+                Result.Reason := 'git repo config not scanned clean (D-Deep8): ' +
+                  Trim(LSeg);
+              end;
+            code888.workspace.permission.gitrisk.grNotGit:
+              ;
+          end;
+        end;
+      end;
+      { 链放行（或待确认）：无段级拒绝时整链 AllowedOk（git 风险段的
+        NeedConfirm 已并入 Result），执行层凭 AllowExecChain 位经壳跑整链。 }
+      Exit;
+    end
+    else if LChain <> nil then
+      { 单段：分隔符仅在引号内（如 python3 -c "...;..."）→ 走下方单条裁决，
+        跳过朴素子串链拒。 }
+      LSingleSeg := True;
+  end;
   { 命令链 fail-closed：含 &/;/|/$()/`/ > → 拒（不拆解每段；& 蕴含 &&） }
-  if HasCommandChain(Source) then
+  if HasCommandChain(Source) and not LSingleSeg then
     Result := Denied(Spec, 'Exec', 'command chain not allowed: ' + Source)
   else
   begin

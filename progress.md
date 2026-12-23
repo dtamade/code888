@@ -21863,3 +21863,42 @@
   不归因 peercred；R223 时的 `test-server 全绿` 记录已过期。
 - score 仍 **0.750 / done rc=1**（daemon w2 维持 partial：
   codex 按书面判据合法通过，grok N/A；SO_PEERCRED 是加固项，不升维）。
+
+## R226 — full-access/bypass 命令链逐段裁决（两层同改，含换行分隔）（2026-12-23）
+
+- 归因（R209 续）：中性 data transform 题 code888 用 6 次模型请求，其中一条
+  `cat data.csv; echo '---'; python3 -c ...` 验证链被 `StrategyExec` 按设计拒绝
+  （`command chain not allowed`，`denial=capability`），多绕一轮约 5s，是对 dsh
+  耗时落后的主因（取舍而非框架开销）。用户裁决：链逐段裁决（full-access/bypass
+  档按 `;`、`&&`、`||`、`|` 逐段跑 denylist 与 git 风险门，任一段不过整链拒并具名；
+  workspace/read-only 仍全拒链）。
+- 改动（权限层与执行层同改，只改权限层链仍跑不起来）：
+  - `workspace.permission`：引号感知 `TrySplitExecChain`（引号外切段，`$(`/反引号/
+    单 `&`/`>`/空段/未闭合引号整链拒；单段时 `ASegments` 留值供单条裁决）与
+    `StrategyExec` 逐段裁决（principal 空→拒、denylist 命中→整链拒并具名该段、
+    git 风险段置 `NeedConfirm`，bypass 由 `Decide` 后处理清确认位）；其余档仍
+    `HasCommandChain` 朴素子串整链拒。
+  - `tools.base`/`runtime.env`：`TExecCtx.AllowExecChain` 尾部字段，
+    `BuildExecCtx` 仅 full-access/bypass 盖章 True，旧胖签名恒 False。
+  - `tools.exec`：链放行时经壳 `PosixShArgv`（`/bin/sh -c <整链>`）跑整链，
+    沙箱/超时/内存帽/取消同链；缺省原文案拒链。
+  - R226b（单题复跑暴露）：换行与 `;` 同为分隔符（CRLF 成对吞噬），双引号内
+    `$(` 形子串（`' + '.join(...)` 字面量）不误杀单条；执行层链判定改与权限层
+    同源 `TrySplitExecChain`（朴素 `HasCommandChain` 对多行 `python3 -c` 脚本
+    误报链，与权限层分叉）。
+  - `cli.format`：帮助文案改「chains are judged per segment」。
+- 验证：
+  - `test-permission` **150/0**（含 `R226 chain per segment`：安全链放行、denylist
+    段整链拒并具名、git 段 NeedConfirm、引号内 `;` 单段、换行链、引号内 `$(` 字面量、
+    `$(` 拒、单 `&` 拒、workspace 仍拒链、bypass 放行）；负向：关逐段裁决分支 →
+    R202/R226 两用例同红（148/2），恢复全绿。
+  - `test-tools` **428/0 + k8 7/0**（缺省拒链旧用例 giữ nguyên + `R226 exec chain
+    allowed when flag set` 含换行链）；注：runtime 盖章关位探针不红本套件（直设窄片位），
+    判别在 permission 套件上已证。
+  - 单题复跑（同提示、临时 HOME）：修复前事件流含链拒 2 次、模型请求 6 次；
+    修复后链拒 **0 次**、Exec 放行、模型请求 **4 次**，产物 `result.json`
+    （total=60/top=carol）正确。
+  - 中性套件复测一轮 code888 因上游 HTTP 500 read-deadline 超时失败（transient，
+    非链拒），无有效配对；不作耗时胜场声明。
+- 结论：链拒机制已修复并负向自证；耗时仍无稳定优势结论，**不升维、分数不变**，
+  score 仍 **0.750 / done rc=1**。
