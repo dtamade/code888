@@ -21823,3 +21823,9 @@
 
 - R219 daemon 首轮修复已入库；R220/R221 摘要失败 property 2/5（grok 通过）。
 - 用户确认不修订判据；0.750 / done rc=1 冻结。
+
+## R223 — daemon 未传 --provider 自动解析（2026-12-23）
+
+- CLI 入口用 ConfiguredProviderName；显式 --provider 原样。
+- 嵌入式 server 的 EnsureProvider 默认未变（避免测试走真实 provider）。
+- probe PASS；test-server 全绿、phase1 255/0；score 0.750。

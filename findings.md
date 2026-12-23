@@ -5747,3 +5747,35 @@ score 仍 **0.750 / done rc=1**。
 - compaction w3：事实保持 opencode 并列 100/100；摘要失败 grok 也通过。
 - 通用任务：6 题 ×3 轮 18/18；编码/symlink 5/5；崩溃/挂起 3/5。
 - `--assert-done` 维持 rc=1；不再造门、改判据或宣称整体超越。
+
+---
+
+## 2026-12-23 R223 — `server daemon` 未传 `--provider` 时按 config/env 自动解析
+
+### 问题
+
+`--provider` 的帮助写着 “analyze/workflow/tui/server daemon; default from
+config/env”，但 daemon 的 `EnsureProvider` 在名字为空时恒 `fake`，于是
+`CODE888_OPENAI_*` 已配置、直接跑 `code888 server daemon` 的 daemon 只会回
+`fake-reply`（实测）。
+
+### 修法（不动嵌入式 server 默认）
+
+- 在 `CliServerDaemon` 入口：`AProviderName=''` 时用与 analyze 同一
+  `ConfiguredProviderName` 解析后再 `SetServerProviderName`；显式
+  `--provider` 仍原样。
+- `TAgentServer.EnsureProvider` 的“空名 → fake”默认保持不变，嵌入式
+  server / 测试零行为变化（此前全局改法让 `L3 same-session queue` 走到真实
+  provider，47s 失败；已回退）。
+
+### 验证
+
+```text
+daemon_first_turn_tools（不带 --provider，stub 端点）：
+  PASS first_has_tools=True，Exec 调用执行，TOOL_DONE
+test-server：14/95/10/20/23/6 全绿（0 failed）
+test-phase1：255/0
+```
+
+这是修“帮助文档 vs 行为”不一致的 bug / 对齐，不新增维度；score 仍
+**0.750 / done rc=1**。

@@ -37,6 +37,7 @@ uses
   code888.session,
   code888.server.discover,
   code888.server.facade,
+  code888.provider.assemble,
   code888.server.agent,
   code888.server.lifecycle,
   code888.server.relay.link,
@@ -241,7 +242,13 @@ begin
   { R-A5：--provider <name> 启动期一次注入（空 = 旧 fake 兜底，零行为变化）。
     坏名/缺密钥不在启动期判，由首轮 turn 的 EnsureProvider→
     ResolveNamedProvider fail-closed 点名（与 analyze --provider 同语义）。 }
-  SetServerProviderName(AProviderName);
+  { R223：daemon 未显式 --provider 时按 config/env 自动解析（与 analyze
+    同一单源）；无凭据仍 fake。解析放在 CLI 入口，不改变嵌入式 server 的
+    EnsureProvider 默认（测试/嵌入方零行为变化）。 }
+  if AProviderName <> '' then
+    SetServerProviderName(AProviderName)
+  else
+    SetServerProviderName(ConfiguredProviderName);
   if DUds <> '' then
   begin
     DDir := PathDir(DUds);

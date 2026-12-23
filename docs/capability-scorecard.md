@@ -139,6 +139,11 @@ session/create(root=cwd) → 重试 state/get → turn/run。新会话第一个�
 文本）。门 `daemon_first_turn_tools` PASS，`/bin/true` rc=2；`test-server`
 全绿。属修 bug/对齐，不新增维度。
 
+R223 修好 `server daemon` 未传 `--provider` 时的解析：CLI 入口按 config/env
+自动选择（与 analyze 同一 `ConfiguredProviderName`），不再静默 fake；嵌入式
+server 的默认保持不变。回归门 `daemon_first_turn_tools`（不带 `--provider`）
+PASS，test-server 全绿。属修 bug/对齐，不新增维度。
+
 R220 测“压缩摘要请求 500 时历史是否还在”：code888 **与 grok 都通过**
 （保留历史、继续并召回 key）；opencode `summarizer unavailable`、codex
 反复重试 `pre-sampling compact` 后失败；dsh 未测。**2/5 通过、2/4 对手

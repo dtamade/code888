@@ -5,8 +5,9 @@
 模型只输出 `<run_shell>` 文本。修复：UdsAnalyzeTurn 在同一连接上
 state/get → session/create(root=cwd) → state/get → turn/run。
 
-本门用本地 stub 记录请求体：新 session 的第一个请求必须自带 `tools`
-（含 Exec），并真正执行 Exec 工具调用。
+本门用本地 stub 记录请求体：daemon **不带 `--provider`**（按 config/env
+自动解析），新 session 的第一个请求必须自带 `tools`（含 Exec），并真正
+执行 Exec 工具调用。
 
 负向：`--bin /bin/true` → daemon 起不来 → rc=2。
 
@@ -124,8 +125,7 @@ def main():
     daemon = None
     try:
         daemon = subprocess.Popen(
-            [binary, "--tools", "--provider", "openai_compat",
-             "server", "daemon"], cwd=ws, env=env,
+            [binary, "--tools", "server", "daemon"], cwd=ws, env=env,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, start_new_session=True)
         sock = os.path.join(cfg, "codeServer888.sock")
@@ -134,7 +134,7 @@ def main():
             if daemon.poll() is not None:
                 break
             time.sleep(0.1)
-        print("capability: first analyze turn of a new session runs on the daemon")
+        print("capability: daemon auto-resolves env provider; first turn has tools")
         if not os.path.exists(sock):
             print("  FAIL daemon did not create the UDS")
             return 2
