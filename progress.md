@@ -21922,3 +21922,27 @@
     w3 parity）。
 - 结论：五方并列，w3 维持 parity；轨道关闭，不升维、不换判据。
 - 下一步：无本轮遗留；后续工作认 ROADMAP 与冻结记分卡口径。
+
+## R228 — MCP 崩溃后自动重连交付（2026-12-24 19:20）
+
+- 目标：续测 R182 未测腿——MCP server 首调硬崩后，等冷却、同会话第二调
+  能否自动重连并成功交付；结果须与 R224/R227 冻结裁决对账，不得自行升维。
+- 改动：无产品代码；探针在 `~/.cache/gotmp/opencode/mcp_respawn_probe.py`
+  与 `mcp_respawn_rivals.py`（未入库，与 R227 同法）。结论落
+  `findings.md` R228 节。
+- 验证：
+  - code888 PASS（首调 `mcp stdio eof, child exit=9`；60s 冷却内第二调返回
+    具名 `server cooling down`；等 65s 后同会话第二调拿到
+    `CRASHONCE:R228MARKER`，state_calls=2）。
+  - codex PASS（`Transport closed` → 第二调 completed，state=2）。
+  - opencode PASS（首调具名错误 → 第二调成功，state=2；夹具须用本地
+    provider，托管模型已断连报 `Reconnect OpenCode Console`）。
+  - grok PASS（`Transport closed` → 第二调拿到标记，state=2；隔离 HOME
+    内默认 raccoon 模型 403，改同网关 `auto/deepseek-v4.1-flash`；真实
+    `~/.grok/config.toml` 跑后 `cmp` 校验未触碰）。
+  - dsh 沿用 R182 N/A（headless 未暴露 MCP 工具），本轮未重测 dsh 腿。
+  - 记分卡复核：`dimensions=35 lead=25 parity=8 partial=2 lag=0`、
+    `score=0.750`、`--assert-done rc=1` 不变。
+- 结论：四家可测并列（+ dsh N/A），纳入证据但不升维、不新开维度；
+  MCP 维度仍 parity，冻结判据不变。
+- 下一步：无本轮遗留；后续工作认 ROADMAP 与冻结记分卡口径。

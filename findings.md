@@ -5839,3 +5839,28 @@ empty response`，继续并召回 key）。grok 不失败任何模式 → 该 pr
   列出 10 条。摘要侧四份 compacted 含全部 10 条事实。
 - 结论：双压缩是五方并列证据，不构成升维；且与 R224「不再换子题找四家全败」
   的冻结裁决对账一致，w3 维持 parity，score 仍 0.750 / done rc=1。
+
+---
+
+## 2026-12-24 R228 — MCP 崩溃后自动重连交付：五方并列（R182 续测）
+
+- 问题：R182 只测了 crash-once 的具名错误（4/4 PASS + dsh N/A），没测
+  「崩溃后的同会话第二次调用能否自动重连并成功」。本轮用 crash-once
+  fixture（首个 tools/call 硬退出、后续正常）五方同形实测。
+- 判据（预注册）：首调返回具名崩溃错误、进程不挂；等各自冷却后同会话
+  第二调拿到 `CRASHONCE:R228MARKER` = PASS；探针在
+  `~/.cache/gotmp/opencode/mcp_respawn_probe.py` 与
+  `mcp_respawn_rivals.py`（未入库，与 R227 同法）。
+- 结果：**四家可测皆 PASS**（dsh 沿用 R182 的 N/A：headless 不暴露 MCP 工具）：
+  - code888 PASS：首调 `mcp stdio eof, child exit=9`；60s 冷却未过时第二调
+    返回具名 `server cooling down`（不静默、不假成功）；冷却后同会话第二调
+    成功（state_calls=2）。注意：同一轮内连调必失败于冷却门，须等
+    `CODE888_MCP_COOLDOWN_MS=60000`（`version.pas`）。
+  - codex PASS：`Transport closed` → 第二调 completed（state=2）。
+  - opencode PASS：首调具名错误、第二调成功（state=2）。夹具要点：托管
+    模型已断连（`Reconnect OpenCode Console`），须用本地 provider 配置。
+  - grok PASS：`Transport closed` → 第二调拿到标记（state=2）；隔离 HOME
+    拷贝 config 后默认 raccoon 模型 403，改同网关 `auto/deepseek-v4.1-flash`。
+- 结论：MCP 崩溃重连交付是四家可测并列（+ dsh N/A）能力，纳入证据但不升维、不新开维度；
+  `MCP 非对象 schema / 崩溃恢复` 记分维度仍 parity，score 仍 0.750 / done rc=1。
+  与 R224 冻结裁决对账一致：不在已收口赛道上换子题找四家全败。
