@@ -21902,3 +21902,23 @@
     非链拒），无有效配对；不作耗时胜场声明。
 - 结论：链拒机制已修复并负向自证；耗时仍无稳定优势结论，**不升维、分数不变**，
   score 仍 **0.750 / done rc=1**。
+
+## R227 — 双压缩五方并列验证（2026-12-24 09:56）
+
+- 目标：双压缩（compaction of compaction）下事实保持的五方执行证据，作为 w3
+  是否可升维的最后一块拼图；须与 R224「不再换子题」冻结裁决对账。
+- 改动：无产品代码；探针在 `~/.cache/gotmp/opencode/double_compaction_rivals.py`
+  （未入库）。结论落 `findings.md` R227 节。
+- 验证：
+  - code888 自测 PASS（`double_compaction_probe.py`：compaction events=12，
+    10/10 事实）。
+  - codex PASS（rollout 3 条 `"type":"compacted"`，摘要含全部 10 条；
+    tokens 16k→154k 两轮 filler 各触发一次）。
+  - opencode PASS（SQLite 4 条 completed auto 压缩，摘要含 10/10）。
+  - grok PASS（两次 `Conversation compacted.` + `signals.json
+    compactionCount=8`，10/10；运行后 config 还原校验 `cmp` 一致、toml 可解析）。
+  - dsh PASS（`session.v4.jsonl.zstd` 3 组 start/summary/end，10/10）。
+  - 记分卡复核：`score=0.750`、`--assert-done rc=1` 不变（w2/w1 partial、
+    w3 parity）。
+- 结论：五方并列，w3 维持 parity；轨道关闭，不升维、不换判据。
+- 下一步：无本轮遗留；后续工作认 ROADMAP 与冻结记分卡口径。

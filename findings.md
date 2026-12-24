@@ -5817,3 +5817,25 @@ empty response`，继续并召回 key）。grok 不失败任何模式 → 该 pr
 - 中性套件复测一轮遇上游 HTTP 500 超时（transient），无有效配对，不据此宣称耗时胜场；
   耗时不进 35 维记分卡，score 仍 0.750 / done rc=1。test-permission 150/0、
   test-tools 428+7/0，逐段裁决关位负向已证两用例同红。
+
+---
+
+## 2026-12-24 R227 — 双压缩（compaction of compaction）五方并列，w3 维持 parity
+
+- 探针：`~/.cache/gotmp/opencode/double_compaction_rivals.py`（未入库，与 R166
+  `probes/compaction_retention_capability.py` 同口径但含两轮 filler）；判据为
+  至少两份压缩记录（codex/code888）或至少一份（其余家）+ 10 条事实全召回。
+- 五方全部 PASS：code888 12 事件、codex 3 条 `"type":"compacted"`（rollout）、
+  opencode 4 条 SQLite `session_message type=compaction status=completed`、
+  grok `signals.json compactionCount=8`、dsh 3 组
+  `compaction/start+summary+end`（`session.v4.jsonl.zstd`）。事实 10/10 全召回。
+- 夹具校正三处（均为计数口径问题，非产品行为）：opencode 托管免费模型的
+  `buffer:"99%"` 触发不了压缩，改用本地模型 + 小窗口（context=2000、
+  buffer=200）后真压缩；dsh/grok 的会话在真实 `~/.dsh`/`~/.grok` 而非隔离
+  HOME，计数须按本次 ws 目录限定；dsh 首轮需 `--json` 取 sessionId 且
+  `--patch` 压阈值（R166 同形）。
+- codex 首跑召回失败是模型把交付给它的 handoff 摘要当转述对象（final #7 为
+  「I don't have any FACT_NN pairs」拒绝），而非摘要丢事实；重跑 final #7 正确
+  列出 10 条。摘要侧四份 compacted 含全部 10 条事实。
+- 结论：双压缩是五方并列证据，不构成升维；且与 R224「不再换子题找四家全败」
+  的冻结裁决对账一致，w3 维持 parity，score 仍 0.750 / done rc=1。
